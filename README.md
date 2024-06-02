@@ -11,7 +11,7 @@ audit record for every mutation.
 ```bash
 uv sync --locked
 uv run veinline --db service.db init
-uv run veinline --db service.db donor add --name "Ada Example" --blood-group O- --date-of-birth 1990-04-02
+uv run veinline --db service.db --actor nurse-1 donor add --id D-1 --name "Ada Example" --blood-group O- --date-of-birth 1990-04-02 --sex female --weight-kg 68
 uv run veinline --db service.db donor list
 uv run veinline compat check --donor O- --recipient AB+ --component red_cells
 ```
