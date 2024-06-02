@@ -1,0 +1,283 @@
+"""SQLite persistence: migrations, transactions, and the audit trail.
+
+One transaction boundary per multi-row write: callers open
+``store.transaction()`` and every write inside it, including the audit
+row, commits or rolls back together. Nested calls join the outer
+transaction instead of committing early.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+import stat
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import date, datetime, timezone
+from pathlib import Path
+from types import TracebackType
+
+from veinline.blood import BloodGroup
+from veinline.donors import Donor, Sex, validate_donor
+from veinline.errors import ConflictError, NotFoundError, StorageError, ValidationError
+
+MIGRATIONS: tuple[tuple[int, str], ...] = (
+    (
+        1,
+        """
+        CREATE TABLE donors (
+            donor_id TEXT PRIMARY KEY,
+            full_name TEXT NOT NULL,
+            blood_group TEXT NOT NULL,
+            date_of_birth TEXT NOT NULL,
+            sex TEXT NOT NULL,
+            weight_kg REAL,
+            contact TEXT NOT NULL DEFAULT '',
+            deferred_until TEXT,
+            deferral_reason TEXT NOT NULL DEFAULT '',
+            permanently_deferred INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE audit_log (
+            audit_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            occurred_at TEXT NOT NULL,
+            actor TEXT NOT NULL,
+            action TEXT NOT NULL,
+            entity_type TEXT NOT NULL,
+            entity_id TEXT NOT NULL,
+            detail TEXT NOT NULL DEFAULT ''
+        );
+        CREATE INDEX audit_entity_idx ON audit_log (entity_type, entity_id);
+        """,
+    ),
+)
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _split_statements(script: str) -> tuple[str, ...]:
+    statements: list[str] = []
+    buffer = ""
+    for line in script.splitlines():
+        buffer += line + "\n"
+        if sqlite3.complete_statement(buffer):
+            statements.append(buffer.strip())
+            buffer = ""
+    if buffer.strip():
+        raise StorageError("migration script ends with an incomplete statement")
+    return tuple(statements)
+
+
+def require_actor(actor: str) -> str:
+    cleaned = actor.strip()
+    if not cleaned:
+        raise ValidationError(
+            "every mutation requires a non-blank actor for the audit trail",
+            code="blank_actor",
+        )
+    return cleaned
+
+
+class Store:
+    """A Veinline database file and the operations allowed on it."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self._depth = 0
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            existed = path.exists()
+            self._conn = sqlite3.connect(path, isolation_level=None)
+            self._conn.row_factory = sqlite3.Row
+            self._conn.execute("PRAGMA foreign_keys = ON")
+            self._conn.execute("PRAGMA journal_mode = WAL")
+            if not existed:
+                # The database holds donor health records; it is created
+                # owner-only and never widened by the application.
+                path.chmod(stat.S_IRUSR | stat.S_IWUSR)
+        except (OSError, sqlite3.Error) as exc:
+            raise StorageError(f"cannot open database {path}: {exc}") from exc
+        self._migrate()
+
+    def close(self) -> None:
+        self._conn.close()
+
+    def __enter__(self) -> Store:
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        self.close()
+
+    # -- schema ---------------------------------------------------------
+
+    def _migrate(self) -> None:
+        try:
+            self._conn.execute(
+                "CREATE TABLE IF NOT EXISTS schema_migrations "
+                "(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)"
+            )
+            applied = {
+                int(row[0]) for row in self._conn.execute("SELECT version FROM schema_migrations")
+            }
+            expected = [version for version, _ in MIGRATIONS]
+            if expected != sorted(expected) or len(set(expected)) != len(expected):
+                raise StorageError("migration list is not contiguous and increasing")
+            unknown = applied - set(expected)
+            if unknown:
+                raise StorageError(
+                    f"database has migrations this build does not know: {sorted(unknown)}"
+                )
+            for version, script in MIGRATIONS:
+                if version in applied:
+                    continue
+                with self.transaction():
+                    # executescript would commit the surrounding
+                    # transaction first, so statements run one by one.
+                    for statement in _split_statements(script):
+                        self._conn.execute(statement)
+                    self._conn.execute(
+                        "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+                        (version, _utc_now_iso()),
+                    )
+        except sqlite3.Error as exc:
+            raise StorageError(f"migration failed: {exc}") from exc
+
+    @property
+    def schema_version(self) -> int:
+        row = self._conn.execute("SELECT COALESCE(MAX(version), 0) FROM schema_migrations")
+        return int(row.fetchone()[0])
+
+    # -- transactions ---------------------------------------------------
+
+    @contextmanager
+    def transaction(self) -> Iterator[None]:
+        if self._depth > 0:
+            self._depth += 1
+            try:
+                yield
+            finally:
+                self._depth -= 1
+            return
+        self._conn.execute("BEGIN IMMEDIATE")
+        self._depth = 1
+        try:
+            yield
+        except BaseException:
+            self._conn.execute("ROLLBACK")
+            raise
+        else:
+            self._conn.execute("COMMIT")
+        finally:
+            self._depth = 0
+
+    def _audit(
+        self, actor: str, action: str, entity_type: str, entity_id: str, detail: str
+    ) -> None:
+        self._conn.execute(
+            "INSERT INTO audit_log (occurred_at, actor, action, entity_type, entity_id, detail)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            (_utc_now_iso(), actor, action, entity_type, entity_id, detail),
+        )
+
+    # -- donors ---------------------------------------------------------
+
+    def add_donor(self, donor: Donor, *, actor: str, today: date | None = None) -> Donor:
+        actor = require_actor(actor)
+        validate_donor(donor, today=today or date.today())
+        try:
+            with self.transaction():
+                existing = self._conn.execute(
+                    "SELECT donor_id FROM donors WHERE donor_id = ?", (donor.donor_id,)
+                ).fetchone()
+                if existing is not None:
+                    raise ConflictError(
+                        f"donor {donor.donor_id} already exists", code="duplicate_donor"
+                    )
+                self._conn.execute(
+                    "INSERT INTO donors (donor_id, full_name, blood_group, date_of_birth,"
+                    " sex, weight_kg, contact, deferred_until, deferral_reason,"
+                    " permanently_deferred) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        donor.donor_id,
+                        donor.full_name.strip(),
+                        donor.blood_group.value,
+                        donor.date_of_birth.isoformat(),
+                        donor.sex.value,
+                        donor.weight_kg,
+                        donor.contact,
+                        donor.deferred_until.isoformat() if donor.deferred_until else None,
+                        donor.deferral_reason,
+                        int(donor.permanently_deferred),
+                    ),
+                )
+                self._audit(actor, "donor.add", "donor", donor.donor_id, donor.blood_group.value)
+        except sqlite3.Error as exc:
+            raise StorageError(f"cannot add donor: {exc}") from exc
+        return donor
+
+    @staticmethod
+    def _donor_from_row(row: sqlite3.Row) -> Donor:
+        return Donor(
+            donor_id=str(row["donor_id"]),
+            full_name=str(row["full_name"]),
+            blood_group=BloodGroup.parse(str(row["blood_group"])),
+            date_of_birth=date.fromisoformat(str(row["date_of_birth"])),
+            sex=Sex.parse(str(row["sex"])),
+            weight_kg=float(row["weight_kg"]) if row["weight_kg"] is not None else None,
+            contact=str(row["contact"]),
+            deferred_until=(
+                date.fromisoformat(str(row["deferred_until"]))
+                if row["deferred_until"] is not None
+                else None
+            ),
+            deferral_reason=str(row["deferral_reason"]),
+            permanently_deferred=bool(row["permanently_deferred"]),
+        )
+
+    def get_donor(self, donor_id: str) -> Donor:
+        row = self._conn.execute("SELECT * FROM donors WHERE donor_id = ?", (donor_id,)).fetchone()
+        if row is None:
+            raise NotFoundError(f"donor {donor_id} not found", code="donor_not_found")
+        return self._donor_from_row(row)
+
+    def list_donors(
+        self, *, blood_group: BloodGroup | None = None, limit: int = 100, offset: int = 0
+    ) -> tuple[Donor, ...]:
+        if limit < 1 or offset < 0:
+            raise ValidationError("limit must be positive and offset non-negative", code="bad_page")
+        rows = self._conn.execute(
+            "SELECT * FROM donors WHERE (? IS NULL OR blood_group = ?)"
+            " ORDER BY donor_id LIMIT ? OFFSET ?",
+            (
+                blood_group.value if blood_group else None,
+                blood_group.value if blood_group else None,
+                limit,
+                offset,
+            ),
+        ).fetchall()
+        return tuple(self._donor_from_row(row) for row in rows)
+
+    def count_donors(self) -> int:
+        row = self._conn.execute("SELECT COUNT(*) FROM donors").fetchone()
+        return int(row[0])
+
+    def audit_trail(self, entity_type: str, entity_id: str) -> tuple[dict[str, str], ...]:
+        rows = self._conn.execute(
+            "SELECT occurred_at, actor, action, detail FROM audit_log"
+            " WHERE entity_type = ? AND entity_id = ? ORDER BY audit_id",
+            (entity_type, entity_id),
+        ).fetchall()
+        return tuple(
+            {
+                "occurred_at": str(row["occurred_at"]),
+                "actor": str(row["actor"]),
+                "action": str(row["action"]),
+                "detail": str(row["detail"]),
+            }
+            for row in rows
+        )
