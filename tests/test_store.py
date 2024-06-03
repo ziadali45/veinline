@@ -78,3 +78,40 @@ def test_failed_transaction_rolls_back_audit(store: Store) -> None:
         raise RuntimeError("simulated failure after write")
     assert store.count_donors() == 0
     assert store.audit_trail("donor", "D-1") == ()
+
+
+def test_query_helpers_and_deferral_update(store: Store) -> None:
+    store.add_donor(make_donor(), actor="nurse-1", today=TODAY)
+    assert store.exists("SELECT 1 FROM donors WHERE donor_id = ?", ("D-1",))
+    assert not store.exists("SELECT 1 FROM donors WHERE donor_id = ?", ("D-9",))
+    assert store.scalar("SELECT COUNT(*) FROM donors") == 1
+    assert len(store.query("SELECT donor_id FROM donors")) == 1
+    updated = store.update_donor_deferral(
+        "D-1",
+        deferred_until=date(2027, 3, 1),
+        reason="low haemoglobin",
+        permanently_deferred=False,
+        actor="nurse-1",
+    )
+    assert updated.deferred_until == date(2027, 3, 1)
+    assert updated.deferral_reason == "low haemoglobin"
+    cleared = store.update_donor_deferral(
+        "D-1", deferred_until=None, reason="", permanently_deferred=False, actor="nurse-1"
+    )
+    assert cleared.deferred_until is None
+    actions = [row["action"] for row in store.audit_trail("donor", "D-1")]
+    assert actions == ["donor.add", "donor.deferral", "donor.deferral"]
+
+
+def test_deferral_without_reason_is_refused(store: Store) -> None:
+    store.add_donor(make_donor(), actor="nurse-1", today=TODAY)
+    with pytest.raises(ValidationError) as caught:
+        store.update_donor_deferral(
+            "D-1",
+            deferred_until=date(2027, 3, 1),
+            reason="  ",
+            permanently_deferred=False,
+            actor="nurse-1",
+        )
+    assert caught.value.code == "deferral_without_reason"
+    assert store.get_donor("D-1").deferred_until is None
