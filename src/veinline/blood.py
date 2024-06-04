@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from enum import Enum
 
 from veinline.errors import ValidationError
+from veinline.validation import parse_enum
 
 
 class AboGroup(Enum):
@@ -75,15 +76,7 @@ class ComponentType(Enum):
 
     @classmethod
     def parse(cls, text: str) -> ComponentType:
-        normalised = text.strip().lower().replace("-", "_").replace(" ", "_")
-        for component in cls:
-            if component.value == normalised:
-                return component
-        valid = ", ".join(component.value for component in cls)
-        raise ValidationError(
-            f"unknown component type {text!r}; expected one of {valid}",
-            code="unknown_component_type",
-        )
+        return parse_enum(cls, text, field="component_type")
 
 
 @dataclass(frozen=True)
@@ -110,9 +103,14 @@ COMPONENT_SPECS: dict[ComponentType, ComponentSpec] = {
 }
 
 
+def _rh_sensitises(donor: BloodGroup, recipient: BloodGroup) -> bool:
+    """Rh-positive material can sensitise an Rh-negative recipient."""
+    return donor.rh_positive and not recipient.rh_positive
+
+
 def red_cell_compatible(donor: BloodGroup, recipient: BloodGroup) -> bool:
     """True when donor red cells carry no antigen the recipient reacts to."""
-    if donor.rh_positive and not recipient.rh_positive:
+    if _rh_sensitises(donor, recipient):
         return False
     return donor.abo.antigens <= recipient.abo.antigens
 
@@ -134,7 +132,7 @@ def platelet_compatible(donor: BloodGroup, recipient: BloodGroup) -> bool:
     an emergency override is a clinical decision recorded elsewhere,
     never a silent default here.
     """
-    if donor.rh_positive and not recipient.rh_positive:
+    if _rh_sensitises(donor, recipient):
         return False
     return plasma_compatible(donor, recipient)
 
