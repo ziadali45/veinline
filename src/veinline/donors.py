@@ -14,6 +14,7 @@ from enum import Enum
 
 from veinline.blood import BloodGroup
 from veinline.errors import ValidationError
+from veinline.validation import parse_enum
 
 MIN_RECORDABLE_WEIGHT_KG = 20.0
 MAX_RECORDABLE_WEIGHT_KG = 400.0
@@ -26,12 +27,7 @@ class Sex(Enum):
 
     @classmethod
     def parse(cls, text: str) -> Sex:
-        normalised = text.strip().lower()
-        for sex in cls:
-            if sex.value == normalised:
-                return sex
-        valid = ", ".join(sex.value for sex in cls)
-        raise ValidationError(f"unknown sex {text!r}; expected one of {valid}", code="unknown_sex")
+        return parse_enum(cls, text, field="sex")
 
 
 @dataclass(frozen=True)
