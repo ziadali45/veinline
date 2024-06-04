@@ -41,4 +41,75 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
         CREATE INDEX audit_entity_idx ON audit_log (entity_type, entity_id);
         """,
     ),
+    (
+        2,
+        """
+        CREATE TABLE collection_sessions (
+            session_id TEXT PRIMARY KEY,
+            site_name TEXT NOT NULL,
+            session_date TEXT NOT NULL,
+            starts_at TEXT NOT NULL,
+            ends_at TEXT NOT NULL,
+            capacity INTEGER NOT NULL CHECK (capacity > 0),
+            status TEXT NOT NULL DEFAULT 'planned',
+            lead_actor TEXT NOT NULL DEFAULT '',
+            notes TEXT NOT NULL DEFAULT ''
+        );
+        CREATE TABLE donor_assessments (
+            assessment_id TEXT PRIMARY KEY,
+            donor_id TEXT NOT NULL REFERENCES donors (donor_id),
+            assessed_on TEXT NOT NULL,
+            donation_kind TEXT NOT NULL,
+            haemoglobin_g_l INTEGER,
+            eligible INTEGER NOT NULL,
+            reason_codes TEXT NOT NULL DEFAULT '[]',
+            reassess_on TEXT,
+            actor TEXT NOT NULL
+        );
+        CREATE INDEX assessments_donor_idx
+            ON donor_assessments (donor_id, assessed_on);
+        CREATE TABLE donor_deferrals (
+            deferral_id TEXT PRIMARY KEY,
+            donor_id TEXT NOT NULL REFERENCES donors (donor_id),
+            kind TEXT NOT NULL,
+            deferred_until TEXT,
+            reason TEXT NOT NULL,
+            recorded_on TEXT NOT NULL,
+            actor TEXT NOT NULL,
+            lifted_on TEXT,
+            lifted_by TEXT NOT NULL DEFAULT ''
+        );
+        CREATE INDEX deferrals_donor_idx ON donor_deferrals (donor_id, recorded_on);
+        CREATE TABLE donations (
+            donation_id TEXT PRIMARY KEY,
+            donor_id TEXT NOT NULL REFERENCES donors (donor_id),
+            session_id TEXT REFERENCES collection_sessions (session_id),
+            donation_type TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'collected',
+            blood_group TEXT NOT NULL,
+            collected_at TEXT NOT NULL,
+            volume_ml INTEGER NOT NULL CHECK (volume_ml > 0),
+            haemoglobin_g_l INTEGER,
+            eligibility_reason_codes TEXT NOT NULL DEFAULT '[]',
+            label_check TEXT NOT NULL DEFAULT '',
+            notes TEXT NOT NULL DEFAULT ''
+        );
+        CREATE INDEX donations_donor_idx ON donations (donor_id, collected_at);
+        CREATE INDEX donations_status_idx ON donations (status, collected_at);
+        CREATE TABLE donor_reactions (
+            reaction_id TEXT PRIMARY KEY,
+            donor_id TEXT NOT NULL REFERENCES donors (donor_id),
+            donation_id TEXT REFERENCES donations (donation_id),
+            reaction_type TEXT NOT NULL,
+            severity TEXT NOT NULL,
+            occurred_at TEXT NOT NULL,
+            symptoms TEXT NOT NULL DEFAULT '',
+            treatment TEXT NOT NULL DEFAULT '',
+            resolved_at TEXT,
+            follow_up_required INTEGER NOT NULL DEFAULT 0,
+            follow_up_notes TEXT NOT NULL DEFAULT ''
+        );
+        CREATE INDEX reactions_donor_idx ON donor_reactions (donor_id, occurred_at);
+        """,
+    ),
 )
