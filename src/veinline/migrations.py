@@ -112,4 +112,40 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
         CREATE INDEX reactions_donor_idx ON donor_reactions (donor_id, occurred_at);
         """,
     ),
+    (
+        3,
+        """
+        CREATE TABLE component_units (
+            unit_id TEXT PRIMARY KEY,
+            donation_id TEXT REFERENCES donations (donation_id),
+            parent_unit_id TEXT REFERENCES component_units (unit_id),
+            component_type TEXT NOT NULL,
+            blood_group TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'quarantined',
+            volume_ml INTEGER NOT NULL CHECK (volume_ml > 0),
+            collected_at TEXT NOT NULL,
+            expires_at TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            location_id TEXT REFERENCES storage_locations (location_id),
+            discard_reason TEXT NOT NULL DEFAULT '',
+            irradiated_at TEXT,
+            washed_at TEXT,
+            frozen_at TEXT,
+            thawed_at TEXT,
+            notes TEXT NOT NULL DEFAULT ''
+        );
+        CREATE INDEX component_units_stock_idx
+            ON component_units (status, component_type, blood_group, expires_at);
+        CREATE INDEX component_units_donation_idx ON component_units (donation_id);
+        CREATE INDEX component_units_location_idx ON component_units (location_id);
+        CREATE TABLE component_parents (
+            child_unit_id TEXT NOT NULL REFERENCES component_units (unit_id),
+            parent_unit_id TEXT NOT NULL REFERENCES component_units (unit_id),
+            relation TEXT NOT NULL,
+            PRIMARY KEY (child_unit_id, parent_unit_id, relation)
+        );
+        CREATE INDEX component_parents_parent_idx
+            ON component_parents (parent_unit_id);
+        """,
+    ),
 )
