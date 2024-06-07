@@ -57,3 +57,8 @@ def test_component_schema_tables_exist(store: Store) -> None:
     assert {"component_units", "component_parents"} <= table_names(store)
     columns = {str(row[1]) for row in store.query("PRAGMA table_info(component_units)")}
     assert {"unit_id", "donation_id", "parent_unit_id", "expires_at", "location_id"} <= columns
+
+
+def test_testing_schema_tables_exist(store: Store) -> None:
+    assert store.schema_version >= 4
+    assert {"test_results", "lookback_cases", "donor_antibodies"} <= table_names(store)

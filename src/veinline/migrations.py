@@ -148,4 +148,42 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
             ON component_parents (parent_unit_id);
         """,
     ),
+    (
+        4,
+        """
+        CREATE TABLE test_results (
+            result_id TEXT PRIMARY KEY,
+            donation_id TEXT NOT NULL REFERENCES donations (donation_id),
+            test_code TEXT NOT NULL,
+            stage TEXT NOT NULL,
+            result TEXT NOT NULL,
+            confirmed_group TEXT,
+            detail TEXT NOT NULL DEFAULT '',
+            performed_at TEXT NOT NULL,
+            performed_by TEXT NOT NULL,
+            notes TEXT NOT NULL DEFAULT ''
+        );
+        CREATE INDEX test_results_donation_idx
+            ON test_results (donation_id, test_code, stage);
+        CREATE TABLE lookback_cases (
+            case_id TEXT PRIMARY KEY,
+            donor_id TEXT NOT NULL REFERENCES donors (donor_id),
+            trigger_donation_id TEXT NOT NULL REFERENCES donations (donation_id),
+            prior_donation_id TEXT NOT NULL REFERENCES donations (donation_id),
+            test_code TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'open',
+            created_at TEXT NOT NULL,
+            resolved_at TEXT,
+            resolution_notes TEXT NOT NULL DEFAULT ''
+        );
+        CREATE INDEX lookback_donor_idx ON lookback_cases (donor_id, status);
+        CREATE TABLE donor_antibodies (
+            donor_id TEXT NOT NULL REFERENCES donors (donor_id),
+            specificity TEXT NOT NULL,
+            identified_on TEXT NOT NULL,
+            notes TEXT NOT NULL DEFAULT '',
+            PRIMARY KEY (donor_id, specificity)
+        );
+        """,
+    ),
 )
