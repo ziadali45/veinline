@@ -42,8 +42,8 @@ def _donor_payload(donor: Donor) -> dict[str, object]:
     }
 
 
-def _emit(payload: dict[str, object], *, as_json: bool, text: str, out: TextIO) -> None:
-    if as_json:
+def _emit(args: argparse.Namespace, payload: dict[str, object], text: str, out: TextIO) -> None:
+    if args.json:
         out.write(json.dumps(payload, indent=2, sort_keys=True) + "\n")
     else:
         out.write(text + "\n")
@@ -114,8 +114,8 @@ def _run_donor(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         store.add_donor(donor, actor=args.actor)
         log.info("donor.registered", donor_id=donor.donor_id, actor=args.actor)
         _emit(
+            args,
             {"donor": _donor_payload(donor)},
-            as_json=args.json,
             text=f"registered donor {donor.donor_id} ({donor.blood_group.value})",
             out=out,
         )
@@ -127,8 +127,8 @@ def _run_donor(args: argparse.Namespace, store: Store, out: TextIO) -> int:
             "no donors registered"
         ]
         _emit(
+            args,
             {"donors": [_donor_payload(d) for d in donors], "count": len(donors)},
-            as_json=args.json,
             text="\n".join(lines),
             out=out,
         )
@@ -136,8 +136,8 @@ def _run_donor(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     if args.donor_command == "show":
         donor = store.get_donor(args.donor_id)
         _emit(
+            args,
             {"donor": _donor_payload(donor)},
-            as_json=args.json,
             text=f"{donor.donor_id}\t{donor.blood_group.value}\t{donor.full_name}",
             out=out,
         )
@@ -167,7 +167,7 @@ def _run_donor(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         )
         if result.reassess_on:
             text += f" (reassess on {result.reassess_on.isoformat()})"
-    _emit(payload, as_json=args.json, text=text, out=out)
+    _emit(args, payload, text, out)
     return 0 if result.eligible else 1
 
 
@@ -185,20 +185,20 @@ def _run_compat(args: argparse.Namespace, out: TextIO) -> int:
         }
         verdict = "compatible" if answer else "not compatible"
         _emit(
+            args,
             payload,
-            as_json=args.json,
             text=f"{donor.value} {component.value} for {recipient.value}: {verdict}",
             out=out,
         )
         return 0 if answer else 1
     groups = compatible_donor_groups(recipient, component)
     _emit(
+        args,
         {
             "recipient": recipient.value,
             "component": component.value,
             "donor_groups": [group.value for group in groups],
         },
-        as_json=args.json,
         text=", ".join(group.value for group in groups),
         out=out,
     )
@@ -215,8 +215,8 @@ def main(argv: Sequence[str] | None = None, *, out: TextIO | None = None) -> int
         with Store(Path(args.db)) as store:
             if args.command == "init":
                 _emit(
+                    args,
                     {"db": args.db, "schema_version": store.schema_version},
-                    as_json=args.json,
                     text=f"database ready at {args.db} (schema {store.schema_version})",
                     out=stream,
                 )
