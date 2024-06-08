@@ -43,8 +43,7 @@ def require_actor(actor: str) -> str:
     cleaned = actor.strip()
     if not cleaned:
         raise ValidationError(
-            "every mutation requires a non-blank actor for the audit trail",
-            code="blank_actor",
+            "every mutation requires a non-blank actor for the audit trail", code="blank_actor"
         )
     return cleaned
 

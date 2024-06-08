@@ -55,16 +55,7 @@ def parse_enum(enum_type: type[EnumT], text: str, *, field: str) -> EnumT:
     )
 
 
-def require_int_range(value: int, field: str, *, minimum: int, maximum: int) -> int:
-    if not minimum <= value <= maximum:
-        raise ValidationError(
-            f"{field} {value} is outside the accepted range {minimum}..{maximum}",
-            code=f"{field}_out_of_range",
-        )
-    return value
-
-
-def require_float_range(value: float, field: str, *, minimum: float, maximum: float) -> float:
+def _require_range(value: float, field: str, minimum: float, maximum: float) -> None:
     # NaN fails both comparisons, so it is refused here rather than
     # slipping through as a stored measurement.
     if not minimum <= value <= maximum:
@@ -72,6 +63,15 @@ def require_float_range(value: float, field: str, *, minimum: float, maximum: fl
             f"{field} {value} is outside the accepted range {minimum}..{maximum}",
             code=f"{field}_out_of_range",
         )
+
+
+def require_int_range(value: int, field: str, *, minimum: int, maximum: int) -> int:
+    _require_range(value, field, minimum, maximum)
+    return value
+
+
+def require_float_range(value: float, field: str, *, minimum: float, maximum: float) -> float:
+    _require_range(value, field, minimum, maximum)
     return value
 
 
@@ -79,7 +79,6 @@ def validate_page(limit: int, offset: int) -> tuple[int, int]:
     """Validate list paging; oversized pages are refused, not trimmed."""
     if limit < 1 or limit > MAX_PAGE_LIMIT or offset < 0:
         raise ValidationError(
-            f"limit must be 1..{MAX_PAGE_LIMIT} and offset non-negative",
-            code="bad_page",
+            f"limit must be 1..{MAX_PAGE_LIMIT} and offset non-negative", code="bad_page"
         )
     return limit, offset

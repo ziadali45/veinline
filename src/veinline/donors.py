@@ -123,8 +123,7 @@ def _check_deferral_and_age(
 ) -> None:
     if donor.permanently_deferred:
         findings.add(
-            "permanently_deferred",
-            note=donor.deferral_reason or "permanent deferral on record",
+            "permanently_deferred", note=donor.deferral_reason or "permanent deferral on record"
         )
     if donor.deferred_until is not None and on < donor.deferred_until:
         findings.add(
