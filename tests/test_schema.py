@@ -62,3 +62,13 @@ def test_component_schema_tables_exist(store: Store) -> None:
 def test_testing_schema_tables_exist(store: Store) -> None:
     assert store.schema_version >= 4
     assert {"test_results", "lookback_cases", "donor_antibodies"} <= table_names(store)
+
+
+def test_inventory_schema_tables_exist(store: Store) -> None:
+    assert store.schema_version >= 5
+    assert {
+        "storage_locations",
+        "component_movements",
+        "temperature_readings",
+        "stock_targets",
+    } <= table_names(store)

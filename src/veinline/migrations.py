@@ -186,4 +186,45 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
         );
         """,
     ),
+    (
+        5,
+        """
+        CREATE TABLE storage_locations (
+            location_id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            temp_min_celsius REAL NOT NULL,
+            temp_max_celsius REAL NOT NULL,
+            capacity_units INTEGER NOT NULL CHECK (capacity_units > 0),
+            status TEXT NOT NULL DEFAULT 'active',
+            notes TEXT NOT NULL DEFAULT ''
+        );
+        CREATE TABLE component_movements (
+            movement_id TEXT PRIMARY KEY,
+            unit_id TEXT NOT NULL REFERENCES component_units (unit_id),
+            from_location_id TEXT REFERENCES storage_locations (location_id),
+            to_location_id TEXT REFERENCES storage_locations (location_id),
+            moved_at TEXT NOT NULL,
+            actor TEXT NOT NULL,
+            reason TEXT NOT NULL DEFAULT ''
+        );
+        CREATE INDEX movements_unit_idx ON component_movements (unit_id, moved_at);
+        CREATE TABLE temperature_readings (
+            reading_id TEXT PRIMARY KEY,
+            location_id TEXT NOT NULL REFERENCES storage_locations (location_id),
+            recorded_at TEXT NOT NULL,
+            celsius REAL NOT NULL,
+            actor TEXT NOT NULL,
+            notes TEXT NOT NULL DEFAULT ''
+        );
+        CREATE INDEX temperature_location_idx
+            ON temperature_readings (location_id, recorded_at);
+        CREATE TABLE stock_targets (
+            component_type TEXT NOT NULL,
+            blood_group TEXT NOT NULL,
+            target_units INTEGER NOT NULL CHECK (target_units >= 0),
+            PRIMARY KEY (component_type, blood_group)
+        );
+        """,
+    ),
 )
