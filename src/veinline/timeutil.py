@@ -38,8 +38,7 @@ def parse_datetime(text: str, field: str) -> datetime:
         parsed = datetime.fromisoformat(cleaned)
     except ValueError as exc:
         raise ValidationError(
-            f"{field} must be an ISO datetime (YYYY-MM-DDTHH:MM), got {text!r}",
-            code="bad_datetime",
+            f"{field} must be an ISO datetime (YYYY-MM-DDTHH:MM), got {text!r}", code="bad_datetime"
         ) from exc
     if parsed.tzinfo is None:
         return parsed.replace(tzinfo=timezone.utc)

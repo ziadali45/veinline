@@ -20,19 +20,11 @@ import structlog
 from veinline import __version__
 from veinline.blood import BloodGroup, ComponentType, compatible, compatible_donor_groups
 from veinline.donors import Donor, Sex, evaluate_eligibility
-from veinline.errors import ValidationError, VeinlineError
+from veinline.errors import VeinlineError
 from veinline.store import Store
+from veinline.timeutil import parse_date
 
 log: structlog.stdlib.BoundLogger = structlog.get_logger("veinline")
-
-
-def _parse_date(text: str, field: str) -> date:
-    try:
-        return date.fromisoformat(text)
-    except ValueError as exc:
-        raise ValidationError(
-            f"{field} must be an ISO date (YYYY-MM-DD), got {text!r}", code="bad_date"
-        ) from exc
 
 
 def _donor_payload(donor: Donor) -> dict[str, object]:
@@ -114,7 +106,7 @@ def _run_donor(args: argparse.Namespace, store: Store, out: TextIO) -> int:
             donor_id=args.id,
             full_name=args.name,
             blood_group=BloodGroup.parse(args.blood_group),
-            date_of_birth=_parse_date(args.date_of_birth, "date-of-birth"),
+            date_of_birth=parse_date(args.date_of_birth, "date-of-birth"),
             sex=Sex.parse(args.sex),
             weight_kg=args.weight_kg,
             contact=args.contact,
@@ -152,7 +144,7 @@ def _run_donor(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         return 0
     # assess
     donor = store.get_donor(args.donor_id)
-    on = _parse_date(args.on, "on") if args.on else date.today()
+    on = parse_date(args.on, "on") if args.on else date.today()
     result = evaluate_eligibility(
         donor,
         on=on,
