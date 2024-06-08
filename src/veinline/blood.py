@@ -62,8 +62,7 @@ class BloodGroup(Enum):
                 return group
         valid = ", ".join(group.value for group in cls)
         raise ValidationError(
-            f"unknown blood group {text!r}; expected one of {valid}",
-            code="unknown_blood_group",
+            f"unknown blood group {text!r}; expected one of {valid}", code="unknown_blood_group"
         )
 
 
