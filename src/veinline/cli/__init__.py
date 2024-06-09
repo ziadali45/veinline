@@ -15,16 +15,13 @@ from datetime import date
 from pathlib import Path
 from typing import TextIO
 
-import structlog
-
 from veinline import __version__
 from veinline.blood import BloodGroup, ComponentType, compatible, compatible_donor_groups
+from veinline.cli.common import emit, log
 from veinline.donors import Donor, Sex, evaluate_eligibility
 from veinline.errors import VeinlineError
 from veinline.store import Store
 from veinline.timeutil import parse_date
-
-log: structlog.stdlib.BoundLogger = structlog.get_logger("veinline")
 
 
 def _donor_payload(donor: Donor) -> dict[str, object]:
@@ -40,13 +37,6 @@ def _donor_payload(donor: Donor) -> dict[str, object]:
         "deferral_reason": donor.deferral_reason,
         "permanently_deferred": donor.permanently_deferred,
     }
-
-
-def _emit(args: argparse.Namespace, payload: dict[str, object], text: str, out: TextIO) -> None:
-    if args.json:
-        out.write(json.dumps(payload, indent=2, sort_keys=True) + "\n")
-    else:
-        out.write(text + "\n")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -113,7 +103,7 @@ def _run_donor(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         )
         store.add_donor(donor, actor=args.actor)
         log.info("donor.registered", donor_id=donor.donor_id, actor=args.actor)
-        _emit(
+        emit(
             args,
             {"donor": _donor_payload(donor)},
             text=f"registered donor {donor.donor_id} ({donor.blood_group.value})",
@@ -126,7 +116,7 @@ def _run_donor(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         lines = [f"{d.donor_id}\t{d.blood_group.value}\t{d.full_name}" for d in donors] or [
             "no donors registered"
         ]
-        _emit(
+        emit(
             args,
             {"donors": [_donor_payload(d) for d in donors], "count": len(donors)},
             text="\n".join(lines),
@@ -135,7 +125,7 @@ def _run_donor(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         return 0
     if args.donor_command == "show":
         donor = store.get_donor(args.donor_id)
-        _emit(
+        emit(
             args,
             {"donor": _donor_payload(donor)},
             text=f"{donor.donor_id}\t{donor.blood_group.value}\t{donor.full_name}",
@@ -167,7 +157,7 @@ def _run_donor(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         )
         if result.reassess_on:
             text += f" (reassess on {result.reassess_on.isoformat()})"
-    _emit(args, payload, text, out)
+    emit(args, payload, text, out)
     return 0 if result.eligible else 1
 
 
@@ -184,7 +174,7 @@ def _run_compat(args: argparse.Namespace, out: TextIO) -> int:
             "compatible": answer,
         }
         verdict = "compatible" if answer else "not compatible"
-        _emit(
+        emit(
             args,
             payload,
             text=f"{donor.value} {component.value} for {recipient.value}: {verdict}",
@@ -192,7 +182,7 @@ def _run_compat(args: argparse.Namespace, out: TextIO) -> int:
         )
         return 0 if answer else 1
     groups = compatible_donor_groups(recipient, component)
-    _emit(
+    emit(
         args,
         {
             "recipient": recipient.value,
@@ -214,7 +204,7 @@ def main(argv: Sequence[str] | None = None, *, out: TextIO | None = None) -> int
             return _run_compat(args, stream)
         with Store(Path(args.db)) as store:
             if args.command == "init":
-                _emit(
+                emit(
                     args,
                     {"db": args.db, "schema_version": store.schema_version},
                     text=f"database ready at {args.db} (schema {store.schema_version})",
