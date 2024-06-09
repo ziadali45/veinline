@@ -16,7 +16,8 @@ from pathlib import Path
 from typing import TextIO
 
 from veinline import __version__
-from veinline.blood import BloodGroup, ComponentType, compatible, compatible_donor_groups
+from veinline.blood import BloodGroup
+from veinline.cli import compat_cli
 from veinline.cli.common import emit, log
 from veinline.donors import Donor, Sex, evaluate_eligibility
 from veinline.errors import VeinlineError
@@ -78,15 +79,7 @@ def build_parser() -> argparse.ArgumentParser:
     assess.add_argument("--haemoglobin", type=int, default=None, help="haemoglobin in g/L")
     assess.add_argument("--platelets", action="store_true", help="assess for platelet donation")
 
-    compat = sub.add_parser("compat", help="blood compatibility questions")
-    compat_sub = compat.add_subparsers(dest="compat_command", required=True)
-    check = compat_sub.add_parser("check", help="can this donor supply this recipient?")
-    check.add_argument("--donor", required=True)
-    check.add_argument("--recipient", required=True)
-    check.add_argument("--component", required=True)
-    donors_for = compat_sub.add_parser("donors-for", help="groups that may supply a recipient")
-    donors_for.add_argument("--recipient", required=True)
-    donors_for.add_argument("--component", required=True)
+    compat_cli.register(sub)
     return parser
 
 
@@ -161,47 +154,13 @@ def _run_donor(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     return 0 if result.eligible else 1
 
 
-def _run_compat(args: argparse.Namespace, out: TextIO) -> int:
-    recipient = BloodGroup.parse(args.recipient)
-    component = ComponentType.parse(args.component)
-    if args.compat_command == "check":
-        donor = BloodGroup.parse(args.donor)
-        answer = compatible(donor, recipient, component)
-        payload: dict[str, object] = {
-            "donor": donor.value,
-            "recipient": recipient.value,
-            "component": component.value,
-            "compatible": answer,
-        }
-        verdict = "compatible" if answer else "not compatible"
-        emit(
-            args,
-            payload,
-            text=f"{donor.value} {component.value} for {recipient.value}: {verdict}",
-            out=out,
-        )
-        return 0 if answer else 1
-    groups = compatible_donor_groups(recipient, component)
-    emit(
-        args,
-        {
-            "recipient": recipient.value,
-            "component": component.value,
-            "donor_groups": [group.value for group in groups],
-        },
-        text=", ".join(group.value for group in groups),
-        out=out,
-    )
-    return 0
-
-
 def main(argv: Sequence[str] | None = None, *, out: TextIO | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     stream = out if out is not None else sys.stdout
     try:
         if args.command == "compat":
-            return _run_compat(args, stream)
+            return compat_cli.run(args, None, stream)
         with Store(Path(args.db)) as store:
             if args.command == "init":
                 emit(
