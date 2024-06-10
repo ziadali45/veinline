@@ -1,8 +1,10 @@
 """Thin command-line layer: parse, call, format.
 
-Business rules live in the domain modules and persistence in the store;
-this module only translates arguments into calls and results into text
-or JSON, applying the exit-code contract from ``veinline.errors``.
+Business rules live in the domain modules and persistence in the
+repositories; command-area modules under this package only translate
+arguments into calls and results into text or JSON, applying the
+exit-code contract from ``veinline.errors``. This module owns the
+top-level parser, the area registry, and dispatch.
 """
 
 from __future__ import annotations
@@ -11,33 +13,18 @@ import argparse
 import json
 import sys
 from collections.abc import Sequence
-from datetime import date
 from pathlib import Path
 from typing import TextIO
 
 from veinline import __version__
-from veinline.blood import BloodGroup
-from veinline.cli import compat_cli
-from veinline.cli.common import emit, log
-from veinline.donors import Donor, Sex, evaluate_eligibility
+from veinline.cli import compat_cli, donor_cli
+from veinline.cli.common import CliModule, emit
 from veinline.errors import VeinlineError
 from veinline.store import Store
-from veinline.timeutil import parse_date
 
-
-def _donor_payload(donor: Donor) -> dict[str, object]:
-    return {
-        "donor_id": donor.donor_id,
-        "full_name": donor.full_name,
-        "blood_group": donor.blood_group.value,
-        "date_of_birth": donor.date_of_birth.isoformat(),
-        "sex": donor.sex.value,
-        "weight_kg": donor.weight_kg,
-        "contact": donor.contact,
-        "deferred_until": donor.deferred_until.isoformat() if donor.deferred_until else None,
-        "deferral_reason": donor.deferral_reason,
-        "permanently_deferred": donor.permanently_deferred,
-    }
+# Command areas register here; adding an area is one module plus one
+# entry in this tuple, never surgery on the dispatcher.
+MODULES: tuple[CliModule, ...] = (donor_cli, compat_cli)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -54,104 +41,20 @@ def build_parser() -> argparse.ArgumentParser:
         help="who is performing a mutation; required for writes and audited",
     )
     sub = parser.add_subparsers(dest="command", required=True)
-
     sub.add_parser("init", help="create or migrate the database")
-
-    donor = sub.add_parser("donor", help="donor registration and assessment")
-    donor_sub = donor.add_subparsers(dest="donor_command", required=True)
-    add = donor_sub.add_parser("add", help="register a donor")
-    add.add_argument("--id", required=True, help="unique donor identifier")
-    add.add_argument("--name", required=True, help="donor full name")
-    add.add_argument("--blood-group", required=True, help="for example O- or AB+")
-    add.add_argument("--date-of-birth", required=True, help="ISO date, YYYY-MM-DD")
-    add.add_argument("--sex", default="unspecified", help="female, male, or unspecified")
-    add.add_argument("--weight-kg", type=float, default=None)
-    add.add_argument("--contact", default="")
-    listing = donor_sub.add_parser("list", help="list registered donors")
-    listing.add_argument("--blood-group", default=None)
-    listing.add_argument("--limit", type=int, default=100)
-    listing.add_argument("--offset", type=int, default=0)
-    show = donor_sub.add_parser("show", help="show one donor")
-    show.add_argument("donor_id")
-    assess = donor_sub.add_parser("assess", help="assess donation eligibility")
-    assess.add_argument("donor_id")
-    assess.add_argument("--on", default=None, help="assessment date, YYYY-MM-DD")
-    assess.add_argument("--haemoglobin", type=int, default=None, help="haemoglobin in g/L")
-    assess.add_argument("--platelets", action="store_true", help="assess for platelet donation")
-
-    compat_cli.register(sub)
+    for module in MODULES:
+        module.register(sub)
     return parser
 
 
-def _run_donor(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    if args.donor_command == "add":
-        donor = Donor(
-            donor_id=args.id,
-            full_name=args.name,
-            blood_group=BloodGroup.parse(args.blood_group),
-            date_of_birth=parse_date(args.date_of_birth, "date-of-birth"),
-            sex=Sex.parse(args.sex),
-            weight_kg=args.weight_kg,
-            contact=args.contact,
-        )
-        store.add_donor(donor, actor=args.actor)
-        log.info("donor.registered", donor_id=donor.donor_id, actor=args.actor)
-        emit(
-            args,
-            {"donor": _donor_payload(donor)},
-            text=f"registered donor {donor.donor_id} ({donor.blood_group.value})",
-            out=out,
-        )
-        return 0
-    if args.donor_command == "list":
-        group = BloodGroup.parse(args.blood_group) if args.blood_group else None
-        donors = store.list_donors(blood_group=group, limit=args.limit, offset=args.offset)
-        lines = [f"{d.donor_id}\t{d.blood_group.value}\t{d.full_name}" for d in donors] or [
-            "no donors registered"
-        ]
-        emit(
-            args,
-            {"donors": [_donor_payload(d) for d in donors], "count": len(donors)},
-            text="\n".join(lines),
-            out=out,
-        )
-        return 0
-    if args.donor_command == "show":
-        donor = store.get_donor(args.donor_id)
-        emit(
-            args,
-            {"donor": _donor_payload(donor)},
-            text=f"{donor.donor_id}\t{donor.blood_group.value}\t{donor.full_name}",
-            out=out,
-        )
-        return 0
-    # assess
-    donor = store.get_donor(args.donor_id)
-    on = parse_date(args.on, "on") if args.on else date.today()
-    result = evaluate_eligibility(
-        donor,
-        on=on,
-        haemoglobin_g_l=args.haemoglobin,
-        for_platelets=args.platelets,
+def _run_init(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    emit(
+        args,
+        {"db": args.db, "schema_version": store.schema_version},
+        text=f"database ready at {args.db} (schema {store.schema_version})",
+        out=out,
     )
-    payload: dict[str, object] = {
-        "donor_id": donor.donor_id,
-        "on": on.isoformat(),
-        "eligible": result.eligible,
-        "reason_codes": list(result.reason_codes),
-        "reassess_on": result.reassess_on.isoformat() if result.reassess_on else None,
-        "notes": list(result.notes),
-    }
-    if result.eligible:
-        text = f"{donor.donor_id} is eligible to donate on {on.isoformat()}"
-    else:
-        text = f"{donor.donor_id} is not eligible on {on.isoformat()}: " + ", ".join(
-            result.reason_codes
-        )
-        if result.reassess_on:
-            text += f" (reassess on {result.reassess_on.isoformat()})"
-    emit(args, payload, text, out)
-    return 0 if result.eligible else 1
+    return 0
 
 
 def main(argv: Sequence[str] | None = None, *, out: TextIO | None = None) -> int:
@@ -159,18 +62,14 @@ def main(argv: Sequence[str] | None = None, *, out: TextIO | None = None) -> int
     args = parser.parse_args(argv)
     stream = out if out is not None else sys.stdout
     try:
-        if args.command == "compat":
-            return compat_cli.run(args, None, stream)
+        if args.command == "init":
+            with Store(Path(args.db)) as store:
+                return _run_init(args, store, stream)
+        module = next(item for item in MODULES if args.command == item.COMMAND)
+        if not module.NEEDS_DB:
+            return module.run(args, None, stream)
         with Store(Path(args.db)) as store:
-            if args.command == "init":
-                emit(
-                    args,
-                    {"db": args.db, "schema_version": store.schema_version},
-                    text=f"database ready at {args.db} (schema {store.schema_version})",
-                    out=stream,
-                )
-                return 0
-            return _run_donor(args, store, stream)
+            return module.run(args, store, stream)
     except VeinlineError as exc:
         if args.json:
             stream.write(
