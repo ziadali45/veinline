@@ -11,7 +11,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum
 
-from veinline.errors import ValidationError
 from veinline.validation import parse_enum
 
 
@@ -56,14 +55,7 @@ class BloodGroup(Enum):
 
     @classmethod
     def parse(cls, text: str) -> BloodGroup:
-        normalised = text.strip().upper().replace(" ", "")
-        for group in cls:
-            if group.value == normalised:
-                return group
-        valid = ", ".join(group.value for group in cls)
-        raise ValidationError(
-            f"unknown blood group {text!r}; expected one of {valid}", code="unknown_blood_group"
-        )
+        return parse_enum(cls, text.replace(" ", ""), field="blood_group")
 
 
 class ComponentType(Enum):
