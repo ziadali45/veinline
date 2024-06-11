@@ -19,36 +19,7 @@ from types import TracebackType
 from veinline.blood import BloodGroup
 from veinline.donors import Donor, Sex, validate_donor
 from veinline.errors import ConflictError, NotFoundError, StorageError, ValidationError
-
-MIGRATIONS: tuple[tuple[int, str], ...] = (
-    (
-        1,
-        """
-        CREATE TABLE donors (
-            donor_id TEXT PRIMARY KEY,
-            full_name TEXT NOT NULL,
-            blood_group TEXT NOT NULL,
-            date_of_birth TEXT NOT NULL,
-            sex TEXT NOT NULL,
-            weight_kg REAL,
-            contact TEXT NOT NULL DEFAULT '',
-            deferred_until TEXT,
-            deferral_reason TEXT NOT NULL DEFAULT '',
-            permanently_deferred INTEGER NOT NULL DEFAULT 0
-        );
-        CREATE TABLE audit_log (
-            audit_id INTEGER PRIMARY KEY AUTOINCREMENT,
-            occurred_at TEXT NOT NULL,
-            actor TEXT NOT NULL,
-            action TEXT NOT NULL,
-            entity_type TEXT NOT NULL,
-            entity_id TEXT NOT NULL,
-            detail TEXT NOT NULL DEFAULT ''
-        );
-        CREATE INDEX audit_entity_idx ON audit_log (entity_type, entity_id);
-        """,
-    ),
-)
+from veinline.migrations import MIGRATIONS
 
 
 def _utc_now_iso() -> str:
@@ -72,8 +43,7 @@ def require_actor(actor: str) -> str:
     cleaned = actor.strip()
     if not cleaned:
         raise ValidationError(
-            "every mutation requires a non-blank actor for the audit trail",
-            code="blank_actor",
+            "every mutation requires a non-blank actor for the audit trail", code="blank_actor"
         )
     return cleaned
 
@@ -175,14 +145,36 @@ class Store:
         finally:
             self._depth = 0
 
-    def _audit(
-        self, actor: str, action: str, entity_type: str, entity_id: str, detail: str
-    ) -> None:
+    def audit(self, actor: str, action: str, entity_type: str, entity_id: str, detail: str) -> None:
         self._conn.execute(
             "INSERT INTO audit_log (occurred_at, actor, action, entity_type, entity_id, detail)"
             " VALUES (?, ?, ?, ?, ?, ?)",
             (_utc_now_iso(), actor, action, entity_type, entity_id, detail),
         )
+
+    # -- shared persistence helpers for the repository modules ----------
+    # Repositories (donations, components, testing, inventory) are part
+    # of the persistence layer: they issue literal SQL with bound
+    # parameters through these helpers and never touch the connection
+    # directly, so transaction and error handling stay in one place.
+
+    def query(self, sql: str, params: tuple[object, ...] = ()) -> list[sqlite3.Row]:
+        return self._conn.execute(sql, params).fetchall()
+
+    def query_one(self, sql: str, params: tuple[object, ...] = ()) -> sqlite3.Row | None:
+        row: sqlite3.Row | None = self._conn.execute(sql, params).fetchone()
+        return row
+
+    def execute(self, sql: str, params: tuple[object, ...] = ()) -> int:
+        """Run one write statement; returns the affected row count."""
+        return self._conn.execute(sql, params).rowcount
+
+    def scalar(self, sql: str, params: tuple[object, ...] = ()) -> object:
+        row = self.query_one(sql, params)
+        return None if row is None else row[0]
+
+    def exists(self, sql: str, params: tuple[object, ...] = ()) -> bool:
+        return self.query_one(sql, params) is not None
 
     # -- donors ---------------------------------------------------------
 
@@ -215,10 +207,55 @@ class Store:
                         int(donor.permanently_deferred),
                     ),
                 )
-                self._audit(actor, "donor.add", "donor", donor.donor_id, donor.blood_group.value)
+                self.audit(actor, "donor.add", "donor", donor.donor_id, donor.blood_group.value)
         except sqlite3.Error as exc:
             raise StorageError(f"cannot add donor: {exc}") from exc
         return donor
+
+    def update_donor_deferral(
+        self,
+        donor_id: str,
+        *,
+        deferred_until: date | None,
+        reason: str,
+        permanently_deferred: bool,
+        actor: str,
+    ) -> Donor:
+        """Replace a donor's deferral state, audited in the same transaction.
+
+        Clearing a deferral is the same write with ``deferred_until``
+        None and ``permanently_deferred`` False; the reason is kept so
+        the record shows why the donor had been deferred.
+        """
+        actor = require_actor(actor)
+        if (deferred_until is not None or permanently_deferred) and not reason.strip():
+            raise ValidationError(
+                "a deferral requires a recorded reason", code="deferral_without_reason"
+            )
+        try:
+            with self.transaction():
+                self.get_donor(donor_id)
+                self.execute(
+                    "UPDATE donors SET deferred_until = ?, deferral_reason = ?,"
+                    " permanently_deferred = ? WHERE donor_id = ?",
+                    (
+                        deferred_until.isoformat() if deferred_until else None,
+                        reason.strip(),
+                        int(permanently_deferred),
+                        donor_id,
+                    ),
+                )
+                detail = (
+                    "permanent"
+                    if permanently_deferred
+                    else deferred_until.isoformat()
+                    if deferred_until
+                    else "cleared"
+                )
+                self.audit(actor, "donor.deferral", "donor", donor_id, detail)
+                return self.get_donor(donor_id)
+        except sqlite3.Error as exc:
+            raise StorageError(f"cannot update donor deferral: {exc}") from exc
 
     @staticmethod
     def _donor_from_row(row: sqlite3.Row) -> Donor:
