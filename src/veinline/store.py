@@ -12,7 +12,7 @@ import sqlite3
 import stat
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import date, datetime, timezone
+from datetime import date
 from pathlib import Path
 from types import TracebackType
 
@@ -20,10 +20,8 @@ from veinline.blood import BloodGroup
 from veinline.donors import Donor, Sex, validate_donor
 from veinline.errors import ConflictError, NotFoundError, StorageError, ValidationError
 from veinline.migrations import MIGRATIONS
-
-
-def _utc_now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+from veinline.timeutil import format_datetime, utc_now
+from veinline.validation import validate_page
 
 
 def _split_statements(script: str) -> tuple[str, ...]:
@@ -112,7 +110,7 @@ class Store:
                         self._conn.execute(statement)
                     self._conn.execute(
                         "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
-                        (version, _utc_now_iso()),
+                        (version, format_datetime(utc_now())),
                     )
         except sqlite3.Error as exc:
             raise StorageError(f"migration failed: {exc}") from exc
@@ -149,7 +147,7 @@ class Store:
         self._conn.execute(
             "INSERT INTO audit_log (occurred_at, actor, action, entity_type, entity_id, detail)"
             " VALUES (?, ?, ?, ?, ?, ?)",
-            (_utc_now_iso(), actor, action, entity_type, entity_id, detail),
+            (format_datetime(utc_now()), actor, action, entity_type, entity_id, detail),
         )
 
     # -- shared persistence helpers for the repository modules ----------
@@ -285,8 +283,7 @@ class Store:
     def list_donors(
         self, *, blood_group: BloodGroup | None = None, limit: int = 100, offset: int = 0
     ) -> tuple[Donor, ...]:
-        if limit < 1 or offset < 0:
-            raise ValidationError("limit must be positive and offset non-negative", code="bad_page")
+        validate_page(limit, offset)
         rows = self._conn.execute(
             "SELECT * FROM donors WHERE (? IS NULL OR blood_group = ?)"
             " ORDER BY donor_id LIMIT ? OFFSET ?",
