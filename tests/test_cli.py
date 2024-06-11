@@ -1,21 +1,7 @@
-import io
 import json
 from pathlib import Path
 
-import pytest
-
-from veinline.cli import main
-
-
-def run_cli(db: Path, *argv: str) -> tuple[int, str]:
-    out = io.StringIO()
-    code = main(["--db", str(db), *argv], out=out)
-    return code, out.getvalue()
-
-
-@pytest.fixture()
-def db(tmp_path: Path) -> Path:
-    return tmp_path / "service.db"
+from conftest import register_donor, run_cli
 
 
 def test_init_reports_schema(db: Path) -> None:
@@ -25,25 +11,7 @@ def test_init_reports_schema(db: Path) -> None:
 
 
 def test_donor_add_list_show_flow(db: Path) -> None:
-    code, _ = run_cli(
-        db,
-        "--actor",
-        "nurse-1",
-        "donor",
-        "add",
-        "--id",
-        "D-1",
-        "--name",
-        "Ada Example",
-        "--blood-group",
-        "O-",
-        "--date-of-birth",
-        "1990-04-02",
-        "--sex",
-        "female",
-        "--weight-kg",
-        "68",
-    )
+    code, _ = register_donor(db)
     assert code == 0
     code, text = run_cli(db, "--json", "donor", "list")
     payload = json.loads(text)
@@ -73,21 +41,7 @@ def test_write_without_actor_fails_with_exit_2(db: Path) -> None:
 
 
 def test_assess_ineligible_returns_exit_1(db: Path) -> None:
-    run_cli(
-        db,
-        "--actor",
-        "nurse-1",
-        "donor",
-        "add",
-        "--id",
-        "D-1",
-        "--name",
-        "Ada Example",
-        "--blood-group",
-        "O-",
-        "--date-of-birth",
-        "1990-04-02",
-    )
+    register_donor(db)
     code, text = run_cli(db, "--json", "donor", "assess", "D-1", "--on", "2026-12-24")
     payload = json.loads(text)
     assert code == 1
