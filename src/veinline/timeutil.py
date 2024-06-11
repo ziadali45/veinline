@@ -1,0 +1,64 @@
+"""Date and time parsing with one explicit convention.
+
+Stored timestamps are ISO-8601 in UTC. Input may carry any UTC offset
+and is converted; input with no offset is read as UTC, which is stated
+in the CLI help rather than guessed per call site. Dates are ISO
+calendar dates. Anything else fails with a stable error code instead
+of being reinterpreted.
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime, timezone
+
+from veinline.errors import ValidationError
+
+
+def utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def parse_date(text: str, field: str) -> date:
+    try:
+        return date.fromisoformat(text.strip())
+    except ValueError as exc:
+        raise ValidationError(
+            f"{field} must be an ISO date (YYYY-MM-DD), got {text!r}", code="bad_date"
+        ) from exc
+
+
+def parse_datetime(text: str, field: str) -> datetime:
+    """Parse an ISO datetime, returning an aware UTC datetime."""
+    cleaned = text.strip()
+    # datetime.fromisoformat before 3.11 rejects the trailing Z that
+    # operators copy from other systems; normalise it explicitly.
+    if cleaned.endswith(("Z", "z")):
+        cleaned = cleaned[:-1] + "+00:00"
+    try:
+        parsed = datetime.fromisoformat(cleaned)
+    except ValueError as exc:
+        raise ValidationError(
+            f"{field} must be an ISO datetime (YYYY-MM-DDTHH:MM), got {text!r}", code="bad_datetime"
+        ) from exc
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def format_datetime(moment: datetime) -> str:
+    """Render an aware datetime as stored ISO-8601 UTC text."""
+    if moment.tzinfo is None:
+        raise ValidationError("cannot store a naive datetime", code="naive_datetime")
+    return moment.astimezone(timezone.utc).isoformat(timespec="seconds")
+
+
+def stored_datetime(text: str) -> datetime:
+    """Read back a timestamp this application stored."""
+    return parse_datetime(text, "stored timestamp")
+
+
+def require_ordered(start: datetime, end: datetime, *, start_field: str, end_field: str) -> None:
+    if end <= start:
+        raise ValidationError(
+            f"{end_field} must be after {start_field}", code="end_not_after_start"
+        )

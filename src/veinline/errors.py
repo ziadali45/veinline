@@ -25,7 +25,6 @@ class ValidationError(VeinlineError):
     """Input that cannot be accepted as given; never silently corrected."""
 
     code = "validation_error"
-    exit_status = 2
 
 
 class NotFoundError(VeinlineError):
@@ -46,4 +45,3 @@ class StorageError(VeinlineError):
     """The database could not be opened, migrated, or written."""
 
     code = "storage_error"
-    exit_status = 2
