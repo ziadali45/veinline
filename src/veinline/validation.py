@@ -47,7 +47,10 @@ def parse_enum(enum_type: type[EnumT], text: str, *, field: str) -> EnumT:
     """Parse an enum by value, accepting dashes/spaces for underscores."""
     normalised = text.strip().lower().replace("-", "_").replace(" ", "_")
     for member in enum_type:
-        if str(member.value) == normalised:
+        # Member values are normalised the same way, so values that
+        # legitimately contain a dash (blood groups such as "O-")
+        # still match their own spelling.
+        if str(member.value).lower().replace("-", "_") == normalised:
             return member
     valid = ", ".join(str(member.value) for member in enum_type)
     raise ValidationError(
