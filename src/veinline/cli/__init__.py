@@ -17,14 +17,14 @@ from pathlib import Path
 from typing import TextIO
 
 from veinline import __version__
-from veinline.cli import compat_cli, donor_cli
+from veinline.cli import compat_cli, donor_cli, inventory_cli
 from veinline.cli.common import CliModule, emit
 from veinline.errors import VeinlineError
 from veinline.store import Store
 
 # Command areas register here; adding an area is one module plus one
 # entry in this tuple, never surgery on the dispatcher.
-MODULES: tuple[CliModule, ...] = (donor_cli, compat_cli)
+MODULES: tuple[CliModule, ...] = (donor_cli, compat_cli, inventory_cli)
 
 
 def build_parser() -> argparse.ArgumentParser:
