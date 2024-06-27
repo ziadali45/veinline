@@ -15,7 +15,7 @@ from datetime import datetime, timedelta
 from veinline.blood import BloodGroup, ComponentType, compatible_donor_groups
 from veinline.inventory_rows import UNIT_COLUMNS, unit_from_row
 from veinline.placement import StockUnit, UnitStatus
-from veinline.store import Store, require_actor
+from veinline.store import Repository, require_actor
 from veinline.timeutil import format_datetime
 from veinline.validation import require_int_range, validate_page
 
@@ -31,11 +31,8 @@ class StockCellCounts:
     expired_awaiting_sweep: int
 
 
-class StockStore:
+class StockStore(Repository):
     """Stock-level reads and the expiry sweep over a shared Store."""
-
-    def __init__(self, store: Store) -> None:
-        self._store = store
 
     def stock_summary(self, *, now: datetime) -> tuple[StockCellCounts, ...]:
         """Zero-filled grid over every component type and blood group."""
