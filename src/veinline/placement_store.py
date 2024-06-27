@@ -23,7 +23,7 @@ from veinline.inventory_rows import (
 from veinline.location_store import LocationStore
 from veinline.locations import LocationStatus
 from veinline.placement import StockUnit, require_placement
-from veinline.store import Store, require_actor
+from veinline.store import Repository, Store, require_actor
 from veinline.timeutil import format_datetime
 from veinline.validation import require_text, validate_page
 
@@ -33,11 +33,11 @@ _INSERT_MOVEMENT = (
 )
 
 
-class PlacementStore:
+class PlacementStore(Repository):
     """Placement and movements over a shared :class:`Store`."""
 
     def __init__(self, store: Store) -> None:
-        self._store = store
+        super().__init__(store)
         self._locations = LocationStore(store)
 
     def get_unit(self, unit_id: str) -> StockUnit:

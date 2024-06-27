@@ -22,7 +22,7 @@ from veinline.locations import (
     validate_location,
 )
 from veinline.placement import UnitStatus
-from veinline.store import Store, require_actor
+from veinline.store import Repository, require_actor
 from veinline.validation import validate_page
 
 _INSERT_LOCATION = (
@@ -31,11 +31,8 @@ _INSERT_LOCATION = (
 )
 
 
-class LocationStore:
+class LocationStore(Repository):
     """Storage locations over a shared :class:`Store`."""
-
-    def __init__(self, store: Store) -> None:
-        self._store = store
 
     def create_location(self, location: StorageLocation, *, actor: str) -> StorageLocation:
         creator = require_actor(actor)

@@ -24,7 +24,7 @@ from veinline.donation_rows import (
 from veinline.errors import ConflictError, ValidationError
 from veinline.positive_results import discard_for_positive, record_antibody
 from veinline.release_rules import ReleaseEvaluation, evaluate_release
-from veinline.store import Store, require_actor
+from veinline.store import Repository, require_actor
 from veinline.test_algorithm import (
     Interpretation,
     InterpretationStatus,
@@ -66,13 +66,10 @@ class RecordOutcome:
     antibody_recorded: bool = False
 
 
-class TestingStore:
+class TestingStore(Repository):
     """Laboratory testing repository over a shared ``Store``."""
 
     __test__ = False  # not a pytest test class
-
-    def __init__(self, store: Store) -> None:
-        self._store = store
 
     def _results(self, donation_id: str) -> tuple[ResultRow, ...]:
         sql = "SELECT * FROM test_results WHERE donation_id = ? ORDER BY rowid"
