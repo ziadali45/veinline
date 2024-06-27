@@ -15,7 +15,7 @@ from datetime import datetime
 from veinline.blood import BloodGroup, ComponentType
 from veinline.errors import ValidationError
 from veinline.stock import StockAssessment, assess_stock
-from veinline.store import Store, require_actor
+from veinline.store import Repository, require_actor
 from veinline.timeutil import format_datetime
 from veinline.validation import require_int_range
 
@@ -37,11 +37,8 @@ def _target_from_row(row: sqlite3.Row) -> StockTarget:
     )
 
 
-class TargetStore:
+class TargetStore(Repository):
     """Stock targets over a shared :class:`Store`."""
-
-    def __init__(self, store: Store) -> None:
-        self._store = store
 
     def set_target(
         self,

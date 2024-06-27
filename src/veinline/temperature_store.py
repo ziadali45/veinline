@@ -19,17 +19,17 @@ from datetime import datetime
 from veinline.errors import ConflictError
 from veinline.location_store import LocationStore
 from veinline.locations import LocationStatus
-from veinline.store import Store, require_actor
+from veinline.store import Repository, Store, require_actor
 from veinline.temperature import Excursion, TemperatureReading, find_excursions, validate_celsius
 from veinline.timeutil import format_datetime, stored_datetime
 from veinline.validation import validate_page
 
 
-class TemperatureStore:
+class TemperatureStore(Repository):
     """Readings and excursion holds over a shared :class:`Store`."""
 
     def __init__(self, store: Store) -> None:
-        self._store = store
+        super().__init__(store)
         self._locations = LocationStore(store)
 
     def _audit_temperature(

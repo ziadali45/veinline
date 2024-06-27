@@ -315,3 +315,15 @@ class Store:
             }
             for row in rows
         )
+
+
+class Repository:
+    """Base for area repositories sharing one :class:`Store`.
+
+    Repositories own SQL for their tables and compose each other over
+    the same connection, so a multi-area write still happens inside
+    one transaction boundary opened on the shared store.
+    """
+
+    def __init__(self, store: Store) -> None:
+        self._store = store

@@ -18,7 +18,7 @@ from uuid import uuid4
 from veinline.donation_rows import discard_donation_units
 from veinline.errors import ConflictError, NotFoundError, ValidationError
 from veinline.release_rules import PriorDonation
-from veinline.store import Store, require_actor
+from veinline.store import Repository, Store, require_actor
 from veinline.testing import TestCode
 from veinline.timeutil import format_datetime, stored_datetime, utc_now
 from veinline.validation import validate_page
@@ -119,11 +119,8 @@ _CASE_SELECT = (
 )
 
 
-class LookbackStore:
+class LookbackStore(Repository):
     """Repository for lookback cases over a shared ``Store``."""
-
-    def __init__(self, store: Store) -> None:
-        self._store = store
 
     def get_case(self, case_id: str) -> LookbackCase:
         row = self._store.query_one(_CASE_SELECT + " WHERE c.case_id = ?", (case_id,))
