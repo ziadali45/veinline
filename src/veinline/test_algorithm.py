@@ -159,11 +159,8 @@ def interpret_test(test_code: TestCode, history: tuple[RecordedResult, ...]) -> 
 def validate_next(
     test_code: TestCode,
     history: tuple[RecordedResult, ...],
-    stage: Stage,
-    result: Result,
+    entry: RecordedResult,
     *,
-    confirmed_group: BloodGroup | None = None,
-    detail: str = "",
     labelled_group: BloodGroup | None = None,
 ) -> Interpretation:
     """Refuse a result the algorithm does not allow next.
@@ -172,50 +169,38 @@ def validate_next(
     can plan side effects before writing.
     """
     current = interpret_test(test_code, history)
-    if stage not in current.next_stages:
-        allowed = ", ".join(s.value for s in current.next_stages) or "none (test complete)"
+    if entry.stage not in current.next_stages:
+        allowed = ", ".join(stage.value for stage in current.next_stages)
+        allowed = allowed or "none (test complete)"
         message = (
-            f"cannot record {stage.value} for {test_code.value} while it is "
+            f"cannot record {entry.stage.value} for {test_code.value} while it is "
             f"{current.status.value}; allowed stage: {allowed}"
         )
         raise ValidationError(message, code="invalid_result_sequence")
-    _validate_fields(
-        test_code,
-        status=current.status,
-        stage=stage,
-        result=result,
-        group=confirmed_group,
-        detail=detail,
-        labelled=labelled_group,
-    )
-    return interpret_test(
-        test_code, (*history, RecordedResult(stage, result, confirmed_group, detail))
-    )
+    _validate_fields(test_code, status=current.status, entry=entry, labelled=labelled_group)
+    return interpret_test(test_code, (*history, entry))
 
 
 def _validate_fields(
     code: TestCode,
     *,
     status: _Status,
-    stage: Stage,
-    result: Result,
-    group: BloodGroup | None,
-    detail: str,
+    entry: RecordedResult,
     labelled: BloodGroup | None,
 ) -> None:
     if code.category is TestCategory.GROUPING:
-        _validate_grouping(result, group, labelled)
-    elif group is not None:
+        _validate_grouping(entry.result, entry.confirmed_group, labelled)
+    elif entry.confirmed_group is not None:
         message = "confirmed_group is only recorded for abo_rh_confirmation"
         raise ValidationError(message, code="unexpected_confirmed_group")
     if code is not TestCode.ANTIBODY_SCREEN:
         return
     pending_id = status is _Status.ANTIBODY_IDENTIFICATION_PENDING
-    if pending_id and (result is not Result.REACTIVE or not detail.strip()):
+    if pending_id and (entry.result is not Result.REACTIVE or not entry.detail.strip()):
         message = "antibody identification requires reactive confirmatory result with specificity"
         raise ValidationError(message, code="antibody_identification_required")
-    reactive_confirmatory = stage is Stage.CONFIRMATORY and result is Result.REACTIVE
-    if not pending_id and reactive_confirmatory and not detail.strip():
+    reactive_confirmatory = entry.stage is Stage.CONFIRMATORY and entry.result is Result.REACTIVE
+    if not pending_id and reactive_confirmatory and not entry.detail.strip():
         message = "reactive antibody confirmatory result requires specificity in detail"
         raise ValidationError(message, code="antibody_specificity_required")
 

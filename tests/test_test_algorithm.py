@@ -12,10 +12,10 @@ import pytest
 from conftest import raises_code
 from veinline.blood import BloodGroup
 from veinline.test_algorithm import (
+    Interpretation,
     InterpretationStatus,
     RecordedResult,
     interpret_test,
-    validate_next,
 )
 from veinline.testing import Result, Stage, TestCode
 
@@ -69,6 +69,20 @@ def test_screening_algorithm_table(
     assert interpretation.is_terminal is (not next_stages)
 
 
+def next_result(
+    code: TestCode,
+    entries: tuple[RecordedResult, ...],
+    stage: Stage,
+    result: Result,
+    *,
+    group: BloodGroup | None = None,
+    detail: str = "",
+    labelled: BloodGroup | None = None,
+) -> Interpretation:
+    entry = RecordedResult(stage, result, group, detail)
+    return validate_next(code, entries, entry, labelled_group=labelled)
+
+
 def test_interpretation_counts_valid_invalid_and_repeats() -> None:
     spec = "i:inv i:rea r:inv r:neg"
     interpretation = interpret_test(TestCode.HIV_NAT, history(spec))
@@ -105,15 +119,15 @@ def test_antibody_identification_pending_and_resolution() -> None:
     interpretation = interpret_test(TestCode.ANTIBODY_SCREEN, pending)
     assert interpretation.status is S.ANTIBODY_IDENTIFICATION_PENDING
     assert interpretation.next_stages == (Stage.CONFIRMATORY,)
-    resolved = validate_next(
+    resolved = next_result(
         TestCode.ANTIBODY_SCREEN, pending, Stage.CONFIRMATORY, Result.REACTIVE, detail="anti-K"
     )
     assert resolved.status is S.CONFIRMED_POSITIVE
     assert resolved.specificity == "anti-K"
     with raises_code("antibody_identification_required"):
-        validate_next(TestCode.ANTIBODY_SCREEN, pending, Stage.CONFIRMATORY, Result.NEGATIVE)
+        next_result(TestCode.ANTIBODY_SCREEN, pending, Stage.CONFIRMATORY, Result.NEGATIVE)
     with raises_code("antibody_identification_required"):
-        validate_next(
+        next_result(
             TestCode.ANTIBODY_SCREEN, pending, Stage.CONFIRMATORY, Result.REACTIVE, detail="  "
         )
 
@@ -137,31 +151,29 @@ def test_impossible_histories_are_refused(spec: str) -> None:
 
 def test_validate_next_stage_and_field_rules() -> None:
     with raises_code("invalid_result_sequence"):
-        validate_next(TestCode.HIV_NAT, (), Stage.REPEAT, Result.NEGATIVE)
+        next_result(TestCode.HIV_NAT, (), Stage.REPEAT, Result.NEGATIVE)
     with raises_code("unexpected_confirmed_group"):
-        validate_next(
-            TestCode.HIV_NAT, (), Stage.INITIAL, Result.NEGATIVE, confirmed_group=BloodGroup.O_NEG
-        )
+        next_result(TestCode.HIV_NAT, (), Stage.INITIAL, Result.NEGATIVE, group=BloodGroup.O_NEG)
     with raises_code("confirmed_group_required"):
-        validate_next(TestCode.ABO_RH_CONFIRMATION, (), Stage.INITIAL, Result.NEGATIVE)
+        next_result(TestCode.ABO_RH_CONFIRMATION, (), Stage.INITIAL, Result.NEGATIVE)
     for result, group in [(Result.NEGATIVE, BloodGroup.A_POS), (Result.REACTIVE, BloodGroup.O_NEG)]:
         with raises_code("grouping_result_inconsistent"):
-            validate_next(
+            next_result(
                 TestCode.ABO_RH_CONFIRMATION,
                 (),
                 Stage.INITIAL,
                 result,
-                confirmed_group=group,
-                labelled_group=BloodGroup.O_NEG,
+                group=group,
+                labelled=BloodGroup.O_NEG,
             )
     # Indeterminate grouping may carry either provisional reading.
-    provisional = validate_next(
+    provisional = next_result(
         TestCode.ABO_RH_CONFIRMATION,
         (),
         Stage.INITIAL,
         Result.INDETERMINATE,
-        confirmed_group=BloodGroup.O_NEG,
-        labelled_group=BloodGroup.O_NEG,
+        group=BloodGroup.O_NEG,
+        labelled=BloodGroup.O_NEG,
     )
     assert provisional.status is S.UNRESOLVED_DISCREPANCY
 
@@ -169,8 +181,8 @@ def test_validate_next_stage_and_field_rules() -> None:
 def test_antibody_confirmatory_reactive_requires_specificity() -> None:
     entries = history("i:rea r:rea r:neg")
     with raises_code("antibody_specificity_required"):
-        validate_next(TestCode.ANTIBODY_SCREEN, entries, Stage.CONFIRMATORY, Result.REACTIVE)
-    identified = validate_next(
+        next_result(TestCode.ANTIBODY_SCREEN, entries, Stage.CONFIRMATORY, Result.REACTIVE)
+    identified = next_result(
         TestCode.ANTIBODY_SCREEN, entries, Stage.CONFIRMATORY, Result.REACTIVE, detail="anti-D"
     )
     assert identified.specificity == "anti-D"
