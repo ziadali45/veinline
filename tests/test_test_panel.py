@@ -14,17 +14,13 @@ from veinline.testing import (
     required_panel,
 )
 
-GROUPING = TestCode.ABO_RH_CONFIRMATION
-ANTIBODY = TestCode.ANTIBODY_SCREEN
-HIV = TestCode.HIV_NAT
-
 
 def test_panel_is_same_for_every_donation_type() -> None:
     for donation_type in DONATION_TYPES:
         panel = required_panel(donation_type)
         assert panel == REQUIRED_PANEL
         assert TestCode.MALARIA_ANTIBODY not in panel
-        assert GROUPING in panel and ANTIBODY in panel
+        assert TestCode.ABO_RH_CONFIRMATION in panel and TestCode.ANTIBODY_SCREEN in panel
     assert len(REQUIRED_PANEL) == 9
     assert frozenset({TestCode.MALARIA_ANTIBODY}) == OPTIONAL_TESTS
 
@@ -38,17 +34,17 @@ def test_malaria_flagged_panel_and_unknown_type() -> None:
 
 
 def test_test_categories_and_confirmatory_flags() -> None:
-    assert GROUPING.category is TestCategory.GROUPING
-    assert GROUPING.confirmatory_applies is False
-    assert ANTIBODY.category is TestCategory.ANTIBODY
-    assert ANTIBODY.confirmatory_applies is True
+    assert TestCode.ABO_RH_CONFIRMATION.category is TestCategory.GROUPING
+    assert TestCode.ABO_RH_CONFIRMATION.confirmatory_applies is False
+    assert TestCode.ANTIBODY_SCREEN.category is TestCategory.ANTIBODY
+    assert TestCode.ANTIBODY_SCREEN.confirmatory_applies is True
     infectious = [c for c in TestCode if c.category is TestCategory.INFECTIOUS]
     assert len(infectious) == 8
     assert all(c.confirmatory_applies for c in infectious)
 
 
 def test_enum_parsing_rejects_unknown_values() -> None:
-    assert TestCode.parse("hiv-nat") is HIV
+    assert TestCode.parse("hiv-nat") is TestCode.HIV_NAT
     assert Stage.parse("confirmatory") is Stage.CONFIRMATORY
     assert Result.parse("indeterminate") is Result.INDETERMINATE
     with raises_code("unknown_test_code"):
