@@ -19,9 +19,6 @@ from veinline.test_algorithm import (
 )
 from veinline.testing import Result, Stage, TestCode
 
-HIV = TestCode.HIV_NAT
-GROUPING = TestCode.ABO_RH_CONFIRMATION
-ANTIBODY = TestCode.ANTIBODY_SCREEN
 S = InterpretationStatus
 
 
@@ -66,7 +63,7 @@ ALGORITHM_CASES = [
 def test_screening_algorithm_table(
     spec: str, status: InterpretationStatus, next_stages: tuple[Stage, ...]
 ) -> None:
-    interpretation = interpret_test(HIV, history(spec))
+    interpretation = interpret_test(TestCode.HIV_NAT, history(spec))
     assert interpretation.status is status
     assert interpretation.next_stages == next_stages
     assert interpretation.is_terminal is (not next_stages)
@@ -74,7 +71,7 @@ def test_screening_algorithm_table(
 
 def test_interpretation_counts_valid_invalid_and_repeats() -> None:
     spec = "i:inv i:rea r:inv r:neg"
-    interpretation = interpret_test(HIV, history(spec))
+    interpretation = interpret_test(TestCode.HIV_NAT, history(spec))
     assert interpretation.valid_results == 2
     assert interpretation.invalid_results == 2
     assert interpretation.repeat_results == 1
@@ -97,7 +94,7 @@ def test_grouping_algorithm_table(
     next_stages: tuple[Stage, ...],
     group: BloodGroup | None,
 ) -> None:
-    interpretation = interpret_test(GROUPING, history(spec))
+    interpretation = interpret_test(TestCode.ABO_RH_CONFIRMATION, history(spec))
     assert interpretation.status is status
     assert interpretation.next_stages == next_stages
     assert interpretation.confirmed_group is group
@@ -105,18 +102,20 @@ def test_grouping_algorithm_table(
 
 def test_antibody_identification_pending_and_resolution() -> None:
     pending = history("i:rea r:rea r:neg c:rea")
-    interpretation = interpret_test(ANTIBODY, pending)
+    interpretation = interpret_test(TestCode.ANTIBODY_SCREEN, pending)
     assert interpretation.status is S.ANTIBODY_IDENTIFICATION_PENDING
     assert interpretation.next_stages == (Stage.CONFIRMATORY,)
     resolved = validate_next(
-        ANTIBODY, pending, Stage.CONFIRMATORY, Result.REACTIVE, detail="anti-K"
+        TestCode.ANTIBODY_SCREEN, pending, Stage.CONFIRMATORY, Result.REACTIVE, detail="anti-K"
     )
     assert resolved.status is S.CONFIRMED_POSITIVE
     assert resolved.specificity == "anti-K"
     with raises_code("antibody_identification_required"):
-        validate_next(ANTIBODY, pending, Stage.CONFIRMATORY, Result.NEGATIVE)
+        validate_next(TestCode.ANTIBODY_SCREEN, pending, Stage.CONFIRMATORY, Result.NEGATIVE)
     with raises_code("antibody_identification_required"):
-        validate_next(ANTIBODY, pending, Stage.CONFIRMATORY, Result.REACTIVE, detail="  ")
+        validate_next(
+            TestCode.ANTIBODY_SCREEN, pending, Stage.CONFIRMATORY, Result.REACTIVE, detail="  "
+        )
 
 
 @pytest.mark.parametrize(
@@ -133,20 +132,22 @@ def test_antibody_identification_pending_and_resolution() -> None:
 )
 def test_impossible_histories_are_refused(spec: str) -> None:
     with raises_code("invalid_result_sequence"):
-        interpret_test(HIV, history(spec))
+        interpret_test(TestCode.HIV_NAT, history(spec))
 
 
 def test_validate_next_stage_and_field_rules() -> None:
     with raises_code("invalid_result_sequence"):
-        validate_next(HIV, (), Stage.REPEAT, Result.NEGATIVE)
+        validate_next(TestCode.HIV_NAT, (), Stage.REPEAT, Result.NEGATIVE)
     with raises_code("unexpected_confirmed_group"):
-        validate_next(HIV, (), Stage.INITIAL, Result.NEGATIVE, confirmed_group=BloodGroup.O_NEG)
+        validate_next(
+            TestCode.HIV_NAT, (), Stage.INITIAL, Result.NEGATIVE, confirmed_group=BloodGroup.O_NEG
+        )
     with raises_code("confirmed_group_required"):
-        validate_next(GROUPING, (), Stage.INITIAL, Result.NEGATIVE)
+        validate_next(TestCode.ABO_RH_CONFIRMATION, (), Stage.INITIAL, Result.NEGATIVE)
     for result, group in [(Result.NEGATIVE, BloodGroup.A_POS), (Result.REACTIVE, BloodGroup.O_NEG)]:
         with raises_code("grouping_result_inconsistent"):
             validate_next(
-                GROUPING,
+                TestCode.ABO_RH_CONFIRMATION,
                 (),
                 Stage.INITIAL,
                 result,
@@ -155,7 +156,7 @@ def test_validate_next_stage_and_field_rules() -> None:
             )
     # Indeterminate grouping may carry either provisional reading.
     provisional = validate_next(
-        GROUPING,
+        TestCode.ABO_RH_CONFIRMATION,
         (),
         Stage.INITIAL,
         Result.INDETERMINATE,
@@ -168,8 +169,8 @@ def test_validate_next_stage_and_field_rules() -> None:
 def test_antibody_confirmatory_reactive_requires_specificity() -> None:
     entries = history("i:rea r:rea r:neg")
     with raises_code("antibody_specificity_required"):
-        validate_next(ANTIBODY, entries, Stage.CONFIRMATORY, Result.REACTIVE)
+        validate_next(TestCode.ANTIBODY_SCREEN, entries, Stage.CONFIRMATORY, Result.REACTIVE)
     identified = validate_next(
-        ANTIBODY, entries, Stage.CONFIRMATORY, Result.REACTIVE, detail="anti-D"
+        TestCode.ANTIBODY_SCREEN, entries, Stage.CONFIRMATORY, Result.REACTIVE, detail="anti-D"
     )
     assert identified.specificity == "anti-D"
