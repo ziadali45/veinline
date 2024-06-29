@@ -39,11 +39,6 @@ def _evaluate(
     )
 
 
-GROUPING = TestCode.ABO_RH_CONFIRMATION
-ANTIBODY = TestCode.ANTIBODY_SCREEN
-HIV = TestCode.HIV_NAT
-
-
 def test_release_all_negative_is_releasable() -> None:
     evaluation = _evaluate()
     assert evaluation.releasable is True
@@ -63,19 +58,21 @@ def test_release_all_negative_is_releasable() -> None:
     ],
 )
 def test_release_blocking_codes_per_status(status: InterpretationStatus, code: str) -> None:
-    evaluation = _evaluate({HIV: status})
+    evaluation = _evaluate({TestCode.HIV_NAT: status})
     assert evaluation.releasable is False
     assert evaluation.blocking_codes == (code,)
-    assert evaluation.blocking[0].test_code is HIV
+    assert evaluation.blocking[0].test_code is TestCode.HIV_NAT
     assert evaluation.must_discard is (code == "test_confirmed_positive")
 
 
 def test_release_grouping_and_antibody_blocking() -> None:
-    discrepancy = _evaluate({GROUPING: S.UNRESOLVED_DISCREPANCY})
+    discrepancy = _evaluate({TestCode.ABO_RH_CONFIRMATION: S.UNRESOLVED_DISCREPANCY})
     assert discrepancy.blocking_codes == ("grouping_discrepancy",)
-    pending = _evaluate({ANTIBODY: S.ANTIBODY_IDENTIFICATION_PENDING})
+    pending = _evaluate({TestCode.ANTIBODY_SCREEN: S.ANTIBODY_IDENTIFICATION_PENDING})
     assert pending.blocking_codes == ("antibody_identification_pending",)
-    identified = _evaluate({ANTIBODY: S.CONFIRMED_POSITIVE})  # identified antibody: no block
+    identified = _evaluate(
+        {TestCode.ANTIBODY_SCREEN: S.CONFIRMED_POSITIVE}
+    )  # identified antibody: no block
     assert identified.releasable is True
     assert identified.must_discard is False
 
