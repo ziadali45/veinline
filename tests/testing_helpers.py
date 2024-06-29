@@ -10,13 +10,12 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from conftest import ACTOR, make_donor
+from conftest import ACTOR, make_donor, seed_donation_row, seed_unit_row
 from veinline.blood import BloodGroup
 from veinline.donation_release import ReleaseOutcome, release_donation
 from veinline.store import Store
 from veinline.testing import REQUIRED_PANEL, Result, Stage, TestCode
 from veinline.testing_store import PanelStatus, RecordOutcome, TestingStore
-from veinline.timeutil import format_datetime
 
 COLLECTED = datetime(2026, 12, 20, 9, 0, tzinfo=timezone.utc)
 TESTED = datetime(2026, 12, 20, 15, 0, tzinfo=timezone.utc)
@@ -43,12 +42,15 @@ def seed_donation_via_sql(
     group: str = "O-",
     collected: datetime = COLLECTED,
 ) -> None:
-    sql = (
-        "INSERT INTO donations (donation_id, donor_id, session_id, donation_type,"
-        " status, blood_group, collected_at, volume_ml) VALUES (?, ?, NULL, ?, ?, ?, ?, 450)"
+    seed_donation_row(
+        store,
+        donation_id,
+        donor_id=donor_id,
+        status=status,
+        donation_type=kind,
+        blood_group=group,
+        collected_at=collected,
     )
-    params = (donation_id, donor_id, kind, status, group, format_datetime(collected))
-    store.execute(sql, params)
 
 
 def seed_unit_via_sql(
@@ -61,22 +63,16 @@ def seed_unit_via_sql(
     kind: str = "red_cells",
     group: str = "O-",
 ) -> None:
-    sql = (
-        "INSERT INTO component_units (unit_id, donation_id, parent_unit_id, component_type,"
-        " blood_group, status, volume_ml, collected_at, expires_at, created_at)"
-        " VALUES (?, ?, NULL, ?, ?, ?, 280, ?, ?, ?)"
-    )
-    params = (
+    seed_unit_row(
+        store,
         unit_id,
         donation_id,
-        kind,
-        group,
-        status,
-        format_datetime(COLLECTED),
-        format_datetime(expires),
-        format_datetime(COLLECTED),
+        component_type=kind,
+        blood_group=group,
+        status=status,
+        collected_at=COLLECTED,
+        expires_at=expires,
     )
-    store.execute(sql, params)
 
 
 def record(

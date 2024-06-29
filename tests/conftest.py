@@ -1,8 +1,11 @@
 """Shared fixtures and factories for the test suite.
 
 Seed data is built through domain creators and the real CLI entry
-point, never raw inserts, so tests exercise the same paths operators
-use. Helpers live here once instead of being copied per test module.
+point wherever the creator is the subject under test. The two
+``seed_*_row`` helpers are the documented exception: later-stage
+tests (testing, inventory) insert prerequisite donation/unit rows
+directly through one shared implementation instead of copying SQL
+per area. Helpers live here once instead of being copied per module.
 """
 
 from __future__ import annotations
@@ -10,7 +13,7 @@ from __future__ import annotations
 import io
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -20,6 +23,7 @@ from veinline.cli import main
 from veinline.donors import Donor, Sex
 from veinline.errors import VeinlineError
 from veinline.store import Store
+from veinline.timeutil import format_datetime
 
 TODAY = date(2026, 12, 24)
 NOW = datetime(2026, 12, 24, 9, 30, tzinfo=timezone.utc)
@@ -95,4 +99,73 @@ def register_donor(db_path: Path, donor_id: str = "D-1", group: str = "O-") -> t
         "female",
         "--weight-kg",
         "68",
+    )
+
+
+def seed_donation_row(
+    store: Store,
+    donation_id: str,
+    *,
+    donor_id: str = "D-1",
+    status: str = "collected",
+    donation_type: str = "whole_blood",
+    blood_group: str = "O-",
+    collected_at: datetime | None = None,
+    volume_ml: int = 450,
+) -> None:
+    """Insert one donation row directly.
+
+    For tests whose subject is a later stage (testing, inventory)
+    and which need a prerequisite donation without exercising the
+    collection flow. Collection behaviour itself is tested through
+    the real creators.
+    """
+    collected = collected_at or (NOW - timedelta(days=2))
+    store.execute(
+        "INSERT INTO donations (donation_id, donor_id, donation_type, status,"
+        " blood_group, collected_at, volume_ml) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (
+            donation_id,
+            donor_id,
+            donation_type,
+            status,
+            blood_group,
+            format_datetime(collected),
+            volume_ml,
+        ),
+    )
+
+
+def seed_unit_row(
+    store: Store,
+    unit_id: str,
+    donation_id: str | None,
+    *,
+    component_type: str = "red_cells",
+    blood_group: str = "O-",
+    status: str = "quarantined",
+    volume_ml: int = 280,
+    collected_at: datetime | None = None,
+    expires_at: datetime | None = None,
+    location_id: str | None = None,
+) -> None:
+    """Insert one component-unit row directly; see seed_donation_row."""
+    collected = collected_at or (NOW - timedelta(days=2))
+    expires = expires_at or (NOW + timedelta(days=20))
+    store.execute(
+        "INSERT INTO component_units (unit_id, donation_id, component_type,"
+        " blood_group, status, volume_ml, collected_at, expires_at, created_at,"
+        " location_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            unit_id,
+            donation_id,
+            component_type,
+            blood_group,
+            status,
+            volume_ml,
+            format_datetime(collected),
+            format_datetime(expires),
+            format_datetime(collected),
+            location_id,
+        ),
     )
