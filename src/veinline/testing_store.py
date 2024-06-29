@@ -132,24 +132,19 @@ class TestingStore(Repository):
             if rows and performed_at < rows[-1].performed_at:
                 message = f"{test_code.value} results must be recorded in performed order"
                 raise ValidationError(message, code="result_out_of_order")
+            entry = RecordedResult(stage, result, confirmed_group, detail.strip())
             interpretation = validate_next(
                 test_code,
                 tuple(row.recorded for row in rows),
-                stage,
-                result,
-                confirmed_group=confirmed_group,
-                detail=detail.strip(),
+                entry,
                 labelled_group=donation.blood_group,
             )
             result_id = self._insert_result(
                 donation,
                 code=test_code,
-                stage=stage,
-                result=result,
+                entry=entry,
                 by=actor,
                 at=performed_at,
-                group=confirmed_group,
-                detail=detail.strip(),
                 notes=notes.strip(),
             )
             status = self._quarantine_on_first_result(donation, actor)
@@ -168,12 +163,9 @@ class TestingStore(Repository):
         donation: DonationSnapshot,
         *,
         code: TestCode,
-        stage: Stage,
-        result: Result,
+        entry: RecordedResult,
         by: str,
         at: datetime,
-        group: BloodGroup | None,
-        detail: str,
         notes: str,
     ) -> str:
         result_id = f"TR-{uuid4().hex}"
@@ -185,16 +177,16 @@ class TestingStore(Repository):
                 result_id,
                 donation.donation_id,
                 code.value,
-                stage.value,
-                result.value,
-                group.value if group else None,
-                detail,
+                entry.stage.value,
+                entry.result.value,
+                entry.confirmed_group.value if entry.confirmed_group else None,
+                entry.detail,
                 format_datetime(at),
                 by,
                 notes,
             ),
         )
-        detail_text = f"{code.value} {stage.value} {result.value} result_id={result_id}"
+        detail_text = f"{code.value} {entry.stage.value} {entry.result.value} id={result_id}"
         self._store.audit(by, "test.result_recorded", "donation", donation.donation_id, detail_text)
         return result_id
 
