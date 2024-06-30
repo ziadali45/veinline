@@ -16,6 +16,7 @@ from veinline.test_algorithm import (
     InterpretationStatus,
     RecordedResult,
     interpret_test,
+    validate_next,
 )
 from veinline.testing import Result, Stage, TestCode
 
