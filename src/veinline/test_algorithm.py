@@ -182,11 +182,7 @@ def validate_next(
 
 
 def _validate_fields(
-    code: TestCode,
-    *,
-    status: _Status,
-    entry: RecordedResult,
-    labelled: BloodGroup | None,
+    code: TestCode, *, status: _Status, entry: RecordedResult, labelled: BloodGroup | None
 ) -> None:
     if code.category is TestCategory.GROUPING:
         _validate_grouping(entry.result, entry.confirmed_group, labelled)
