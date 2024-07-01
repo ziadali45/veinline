@@ -23,11 +23,7 @@ from veinline.timeutil import format_datetime, stored_datetime
 
 
 def discard_for_positive(
-    store: Store,
-    donation: DonationSnapshot,
-    code: TestCode,
-    by: str,
-    at: datetime,
+    store: Store, donation: DonationSnapshot, code: TestCode, by: str, at: datetime
 ) -> tuple[tuple[str, ...], tuple[str, ...]]:
     set_donation_status(store, donation.donation_id, "discarded")
     store.audit(
@@ -53,11 +49,7 @@ def discard_for_positive(
 
 
 def _defer_donor_permanently(
-    store: Store,
-    donation: DonationSnapshot,
-    code: TestCode,
-    by: str,
-    at: datetime,
+    store: Store, donation: DonationSnapshot, code: TestCode, by: str, at: datetime
 ) -> None:
     reason = f"confirmed positive {code.value}"
     already = store.exists(
