@@ -1,0 +1,152 @@
+"""Shared plumbing for the repository modules.
+
+Every mutation in this area follows the same contract: a non-blank
+actor for the audit trail, and one transaction covering the write and
+its audit rows. The ``mutation`` decorator is that contract in one
+place. ``fetch`` and ``require_new`` cover the two identifier lookups
+every repository repeats; table and column names are internal
+literals, values are always bound parameters.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from collections.abc import Callable, Sequence
+from datetime import date, datetime
+from enum import Enum
+from functools import wraps
+from typing import Concatenate, ParamSpec, TypeVar, cast
+
+from veinline.errors import NotFoundError
+from veinline.failures import block
+from veinline.store import Store, require_actor
+from veinline.timeutil import format_datetime
+from veinline.validation import validate_page
+
+P = ParamSpec("P")
+R = TypeVar("R")
+
+
+def mutation(
+    function: Callable[Concatenate[Store, P], R],
+) -> Callable[Concatenate[Store, P], R]:
+    """Run a repository mutation in one audited transaction.
+
+    The wrapped function takes ``actor`` as a keyword argument; it is
+    validated (and stripped) before the transaction opens, and every
+    write inside, audit rows included, commits or rolls back together.
+    """
+
+    @wraps(function)
+    def wrapper(store: Store, *args: P.args, **kwargs: P.kwargs) -> R:
+        raw_actor = kwargs.get("actor")
+        if not isinstance(raw_actor, str):
+            raise TypeError("mutation requires an actor keyword argument")
+        kwargs["actor"] = require_actor(raw_actor)
+        with store.transaction():
+            return function(store, *args, **kwargs)
+
+    return cast(Callable[Concatenate[Store, P], R], wrapper)
+
+
+# Primary-key column per table this area looks up by identifier.
+_KEY_COLUMNS = {
+    "collection_sessions": "session_id",
+    "donations": "donation_id",
+    "donor_assessments": "assessment_id",
+    "donor_deferrals": "deferral_id",
+    "donor_reactions": "reaction_id",
+}
+
+
+def fetch(store: Store, table: str, value: str, code: str) -> sqlite3.Row:
+    key = _KEY_COLUMNS[table]
+    row = store.query_one(f"SELECT * FROM {table} WHERE {key} = ?", (value,))
+    if row is None:
+        raise NotFoundError(f"{key} {value} not found", code=code)
+    return row
+
+
+def require_new(store: Store, table: str, value: str, code: str) -> None:
+    """Refuse a duplicate identifier before inserting it."""
+    key = _KEY_COLUMNS[table]
+    if store.exists(f"SELECT 1 FROM {table} WHERE {key} = ?", (value,)):
+        block(f"{key} {value} already exists", code)
+
+
+def insert(store: Store, table: str, values: dict[str, object]) -> None:
+    """Insert one row; column names are internal literals, values bound."""
+    columns = ", ".join(values)
+    placeholders = ", ".join("?" for _ in values)
+    store.execute(
+        f"INSERT INTO {table} ({columns}) VALUES ({placeholders})", tuple(values.values())
+    )
+
+
+def update(store: Store, table: str, value: str, changes: dict[str, object]) -> None:
+    """Update one row by primary key; see ``insert`` for the contract."""
+    assignments = ", ".join(f"{column} = ?" for column in changes)
+    key = _KEY_COLUMNS[table]
+    store.execute(f"UPDATE {table} SET {assignments} WHERE {key} = ?", (*changes.values(), value))
+
+
+def page(
+    store: Store,
+    table: str,
+    filters: Sequence[tuple[str, object]],
+    order: str,
+    page_range: tuple[int, int],
+) -> list[sqlite3.Row]:
+    """Paged select with literal filter conditions and bound values."""
+    where = f" WHERE {' AND '.join(condition for condition, _ in filters)}" if filters else ""
+    params = (*(value for _, value in filters), *validate_page(*page_range))
+    return store.query(f"SELECT * FROM {table}{where} ORDER BY {order} LIMIT ? OFFSET ?", params)
+
+
+def chosen(candidates: list[tuple[str, object]]) -> list[tuple[str, object]]:
+    """Drop optional filters the caller did not supply."""
+    return [(condition, value) for condition, value in candidates if value is not None]
+
+
+def audit(store: Store, actor: str, action: str, entity_id: str, detail: str) -> None:
+    """Audit one mutation; the entity type is the action's prefix.
+
+    Actions in this area are named ``<entity>.<verb>`` (for example
+    ``donation.collect``), so the entity type never needs repeating.
+    """
+    store.audit(actor, action, action.split(".", 1)[0], entity_id, detail)
+
+
+def sum_by(rows: Sequence[sqlite3.Row], key: str, value: str = "n") -> dict[str, int]:
+    """Total a grouped-count column by another column's value."""
+    totals: dict[str, int] = {}
+    for row in rows:
+        totals[str(row[key])] = totals.get(str(row[key]), 0) + int(row[value])
+    return totals
+
+
+def render_values(record: object, *, storage: bool = False, **extra: object) -> dict[str, object]:
+    """Render a dataclass record as JSON payload or storage row values.
+
+    Enums, dates and datetimes become their text forms either way;
+    storage additionally encodes booleans as integers and tuples as
+    JSON text, matching the schema. ``extra`` adds derived fields.
+    """
+    values = {key: _render(value, storage) for key, value in vars(record).items()}
+    values.update(extra)
+    return values
+
+
+def _render(value: object, storage: bool) -> object:
+    if isinstance(value, Enum):
+        return value.value
+    if isinstance(value, datetime):
+        return format_datetime(value)
+    if isinstance(value, date):
+        return value.isoformat()
+    if isinstance(value, bool):
+        return int(value) if storage else value
+    if isinstance(value, tuple):
+        return json.dumps(list(value)) if storage else list(value)
+    return value
