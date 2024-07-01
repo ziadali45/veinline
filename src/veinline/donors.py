@@ -127,9 +127,7 @@ def _check_deferral_and_age(
         )
     if donor.deferred_until is not None and on < donor.deferred_until:
         findings.add(
-            "temporarily_deferred",
-            note=donor.deferral_reason,
-            reassess_on=donor.deferred_until,
+            "temporarily_deferred", note=donor.deferral_reason, reassess_on=donor.deferred_until
         )
     age = donor.age_on(on)
     if age < policy.min_age_years:
