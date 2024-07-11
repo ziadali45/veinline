@@ -13,7 +13,7 @@ from dataclasses import dataclass, replace
 from enum import Enum
 
 from veinline.blood import COMPONENT_SPECS, ComponentType
-from veinline.errors import ValidationError
+from veinline.failures import reject
 from veinline.validation import parse_enum, require_identifier, require_int_range, require_text
 
 MIN_CAPACITY_UNITS = 1
@@ -109,16 +109,16 @@ def validate_location(location: StorageLocation) -> StorageLocation:
     low, high = location.temp_min_celsius, location.temp_max_celsius
     # NaN fails every comparison below, so reject it explicitly first.
     if low != low or high != high:  # noqa: PLR0124 - deliberate NaN check
-        raise ValidationError("temperature band must be numeric", code="band_not_numeric")
+        reject("temperature band must be numeric", "band_not_numeric")
     if low >= high:
-        raise ValidationError(f"band {low}..{high} is inverted", code="band_inverted")
+        reject(f"band {low}..{high} is inverted", "band_inverted")
     envelope_low, envelope_high = location.kind.envelope
     if low < envelope_low or high > envelope_high:
         envelope_msg = (
             f"band {low}..{high} exceeds {location.kind.value} "
             f"envelope {envelope_low}..{envelope_high}"
         )
-        raise ValidationError(envelope_msg, code="band_outside_envelope")
+        reject(envelope_msg, "band_outside_envelope")
     capacity = require_int_range(
         location.capacity_units,
         "capacity_units",

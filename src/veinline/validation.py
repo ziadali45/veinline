@@ -13,6 +13,7 @@ from enum import Enum
 from typing import TypeVar
 
 from veinline.errors import ValidationError
+from veinline.failures import reject
 
 EnumT = TypeVar("EnumT", bound=Enum)
 
@@ -27,7 +28,7 @@ def require_text(value: str, field: str, *, code: str | None = None) -> str:
     """Return ``value`` stripped, refusing blank text."""
     cleaned = value.strip()
     if not cleaned:
-        raise ValidationError(f"{field} must not be blank", code=code or f"blank_{field}")
+        reject(f"{field} must not be blank", code or f"blank_{field}")
     return cleaned
 
 
@@ -53,18 +54,16 @@ def parse_enum(enum_type: type[EnumT], text: str, *, field: str) -> EnumT:
         if str(member.value).lower().replace("-", "_") == normalised:
             return member
     valid = ", ".join(str(member.value) for member in enum_type)
-    raise ValidationError(
-        f"unknown {field} {text!r}; expected one of {valid}", code=f"unknown_{field}"
-    )
+    return reject(f"unknown {field} {text!r}; expected one of {valid}", f"unknown_{field}")
 
 
 def _require_range(value: float, field: str, minimum: float, maximum: float) -> None:
     # NaN fails both comparisons, so it is refused here rather than
     # slipping through as a stored measurement.
     if not minimum <= value <= maximum:
-        raise ValidationError(
+        reject(
             f"{field} {value} is outside the accepted range {minimum}..{maximum}",
-            code=f"{field}_out_of_range",
+            f"{field}_out_of_range",
         )
 
 
@@ -81,7 +80,5 @@ def require_float_range(value: float, field: str, *, minimum: float, maximum: fl
 def validate_page(limit: int, offset: int) -> tuple[int, int]:
     """Validate list paging; oversized pages are refused, not trimmed."""
     if limit < 1 or limit > MAX_PAGE_LIMIT or offset < 0:
-        raise ValidationError(
-            f"limit must be 1..{MAX_PAGE_LIMIT} and offset non-negative", code="bad_page"
-        )
+        reject(f"limit must be 1..{MAX_PAGE_LIMIT} and offset non-negative", "bad_page")
     return limit, offset

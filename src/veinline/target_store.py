@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from veinline.blood import BloodGroup, ComponentType
-from veinline.errors import ValidationError
+from veinline.failures import reject
 from veinline.stock import StockAssessment, assess_stock
 from veinline.store import Repository, require_actor
 from veinline.timeutil import format_datetime
@@ -83,7 +83,7 @@ class TargetStore(Repository):
             (format_datetime(now),),
         )
         if not shortage_rows:
-            raise ValidationError("no stock targets set", code="no_stock_targets")
+            reject("no stock targets set", "no_stock_targets")
         available = {
             (
                 ComponentType.parse(str(r["component_type"])),

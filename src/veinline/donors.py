@@ -13,7 +13,7 @@ from datetime import date, timedelta
 from enum import Enum
 
 from veinline.blood import BloodGroup
-from veinline.errors import ValidationError
+from veinline.failures import reject
 from veinline.validation import parse_enum
 
 MIN_RECORDABLE_WEIGHT_KG = 20.0
@@ -52,23 +52,18 @@ class Donor:
 
 def validate_donor(donor: Donor, *, today: date) -> None:
     if not donor.donor_id.strip():
-        raise ValidationError("donor id must not be blank", code="blank_donor_id")
+        reject("donor id must not be blank", "blank_donor_id")
     if not donor.full_name.strip():
-        raise ValidationError("donor name must not be blank", code="blank_donor_name")
+        reject("donor name must not be blank", "blank_donor_name")
     if donor.date_of_birth > today:
-        raise ValidationError("date of birth is in the future", code="future_date_of_birth")
+        reject("date of birth is in the future", "future_date_of_birth")
     if (
         donor.weight_kg is not None
         and not MIN_RECORDABLE_WEIGHT_KG <= donor.weight_kg <= MAX_RECORDABLE_WEIGHT_KG
     ):
-        raise ValidationError(
-            f"weight {donor.weight_kg} kg is outside the recordable range",
-            code="implausible_weight",
-        )
+        reject(f"weight {donor.weight_kg} kg is outside the recordable range", "implausible_weight")
     if donor.deferred_until is not None and not donor.deferral_reason.strip():
-        raise ValidationError(
-            "a deferral date requires a recorded reason", code="deferral_without_reason"
-        )
+        reject("a deferral date requires a recorded reason", "deferral_without_reason")
 
 
 @dataclass(frozen=True)
