@@ -12,6 +12,7 @@ from __future__ import annotations
 from datetime import date, datetime, timezone
 
 from veinline.errors import ValidationError
+from veinline.failures import reject
 
 
 def utc_now() -> datetime:
@@ -38,7 +39,8 @@ def parse_datetime(text: str, field: str) -> datetime:
         parsed = datetime.fromisoformat(cleaned)
     except ValueError as exc:
         raise ValidationError(
-            f"{field} must be an ISO datetime (YYYY-MM-DDTHH:MM), got {text!r}", code="bad_datetime"
+            f"{field} must be an ISO datetime (YYYY-MM-DDTHH:MM), got {text!r}",
+            code="bad_datetime",
         ) from exc
     if parsed.tzinfo is None:
         return parsed.replace(tzinfo=timezone.utc)
@@ -48,7 +50,7 @@ def parse_datetime(text: str, field: str) -> datetime:
 def format_datetime(moment: datetime) -> str:
     """Render an aware datetime as stored ISO-8601 UTC text."""
     if moment.tzinfo is None:
-        raise ValidationError("cannot store a naive datetime", code="naive_datetime")
+        reject("cannot store a naive datetime", "naive_datetime")
     return moment.astimezone(timezone.utc).isoformat(timespec="seconds")
 
 
@@ -59,6 +61,4 @@ def stored_datetime(text: str) -> datetime:
 
 def require_ordered(start: datetime, end: datetime, *, start_field: str, end_field: str) -> None:
     if end <= start:
-        raise ValidationError(
-            f"{end_field} must be after {start_field}", code="end_not_after_start"
-        )
+        reject(f"{end_field} must be after {start_field}", "end_not_after_start")

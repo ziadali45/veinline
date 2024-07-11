@@ -18,7 +18,8 @@ from types import TracebackType
 
 from veinline.blood import BloodGroup
 from veinline.donors import Donor, Sex, validate_donor
-from veinline.errors import ConflictError, NotFoundError, StorageError, ValidationError
+from veinline.errors import NotFoundError, StorageError
+from veinline.failures import block, reject
 from veinline.migrations import MIGRATIONS
 from veinline.timeutil import format_datetime, utc_now
 from veinline.validation import validate_page
@@ -40,9 +41,7 @@ def _split_statements(script: str) -> tuple[str, ...]:
 def require_actor(actor: str) -> str:
     cleaned = actor.strip()
     if not cleaned:
-        raise ValidationError(
-            "every mutation requires a non-blank actor for the audit trail", code="blank_actor"
-        )
+        reject("every mutation requires a non-blank actor for the audit trail", "blank_actor")
     return cleaned
 
 
@@ -185,9 +184,7 @@ class Store:
                     "SELECT donor_id FROM donors WHERE donor_id = ?", (donor.donor_id,)
                 ).fetchone()
                 if existing is not None:
-                    raise ConflictError(
-                        f"donor {donor.donor_id} already exists", code="duplicate_donor"
-                    )
+                    block(f"donor {donor.donor_id} already exists", "duplicate_donor")
                 self._conn.execute(
                     "INSERT INTO donors (donor_id, full_name, blood_group, date_of_birth,"
                     " sex, weight_kg, contact, deferred_until, deferral_reason,"
@@ -227,9 +224,7 @@ class Store:
         """
         actor = require_actor(actor)
         if (deferred_until is not None or permanently_deferred) and not reason.strip():
-            raise ValidationError(
-                "a deferral requires a recorded reason", code="deferral_without_reason"
-            )
+            reject("a deferral requires a recorded reason", "deferral_without_reason")
         try:
             with self.transaction():
                 self.get_donor(donor_id)

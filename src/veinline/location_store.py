@@ -7,7 +7,8 @@ occupy no shelf space.
 
 from __future__ import annotations
 
-from veinline.errors import ConflictError, NotFoundError
+from veinline.errors import NotFoundError
+from veinline.failures import block
 from veinline.inventory_rows import (
     LOCATION_COLUMNS,
     STORED_PLACEHOLDERS,
@@ -42,7 +43,7 @@ class LocationStore(Repository):
                 "SELECT 1 FROM storage_locations WHERE location_id = ?", (checked.location_id,)
             ):
                 duplicate_msg = f"{checked.location_id} already exists"
-                raise ConflictError(duplicate_msg, code="duplicate_location")
+                block(duplicate_msg, "duplicate_location")
             location_params = (
                 checked.location_id,
                 checked.name,
@@ -123,12 +124,12 @@ class LocationStore(Repository):
             refusal = location_transition_refusal(current.status, target)
             if refusal is not None:
                 transition_msg = f"{location_id}: {current.status.value} -> {target.value}"
-                raise ConflictError(transition_msg, code=refusal)
+                block(transition_msg, refusal)
             if target is LocationStatus.DECOMMISSIONED:
                 inside = self.stored_unit_count(location_id)
                 if inside > 0:
                     occupied_msg = f"{location_id} holds {inside} unit(s); empty it first"
-                    raise ConflictError(occupied_msg, code="location_not_empty")
+                    block(occupied_msg, "location_not_empty")
             status_sql = "UPDATE storage_locations SET status = ? WHERE location_id = ?"
             self._store.execute(status_sql, (target.value, location_id))
             self._store.audit(

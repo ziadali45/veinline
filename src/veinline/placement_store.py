@@ -11,7 +11,8 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from veinline.errors import ConflictError, NotFoundError
+from veinline.errors import NotFoundError
+from veinline.failures import block
 from veinline.inventory_rows import (
     STORED_PLACEHOLDERS,
     STORED_STATUSES,
@@ -82,19 +83,19 @@ class PlacementStore(Repository):
             destination = self._locations.get_location(location_id)
             if initial and unit.location_id is not None:
                 placed_msg = f"{unit_id} already placed in {unit.location_id}; use move"
-                raise ConflictError(placed_msg, code="unit_already_placed")
+                block(placed_msg, "unit_already_placed")
             if not initial and unit.location_id is None:
-                raise ConflictError(f"{unit_id} is unplaced; use place", code="unit_not_placed")
+                block(f"{unit_id} is unplaced; use place", "unit_not_placed")
             if unit.location_id == location_id:
                 there_msg = f"{unit_id} already in {location_id}"
-                raise ConflictError(there_msg, code="unit_already_there")
+                block(there_msg, "unit_already_there")
             if destination.status is not LocationStatus.ACTIVE:
                 inactive_msg = f"{location_id} is {destination.status.value}; no placements"
-                raise ConflictError(inactive_msg, code="location_not_active")
+                block(inactive_msg, "location_not_active")
             require_placement(unit.status, unit.component_type, destination, unit_id=unit_id)
             if self._locations.stored_unit_count(location_id) >= destination.capacity_units:
                 capacity_msg = f"{location_id} at capacity {destination.capacity_units}"
-                raise ConflictError(capacity_msg, code="location_at_capacity")
+                block(capacity_msg, "location_at_capacity")
             movement = Movement(
                 movement_id=f"MV-{uuid.uuid4().hex}",
                 unit_id=unit_id,

@@ -16,7 +16,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from veinline.errors import ConflictError
+from veinline.failures import block
 from veinline.location_store import LocationStore
 from veinline.locations import LocationStatus
 from veinline.store import Repository, Store, require_actor
@@ -49,7 +49,7 @@ class TemperatureStore(Repository):
             location = self._locations.get_location(location_id)
             if location.status is LocationStatus.DECOMMISSIONED:
                 gone_msg = f"{location_id} decommissioned; readings refused"
-                raise ConflictError(gone_msg, code="location_decommissioned")
+                block(gone_msg, "location_decommissioned")
             reading_sql = (
                 "INSERT INTO temperature_readings (reading_id, location_id,"
                 " recorded_at, celsius, actor, notes) VALUES (?, ?, ?, ?, ?, ?)"
