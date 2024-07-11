@@ -14,7 +14,7 @@ from datetime import datetime
 from enum import Enum
 
 from veinline.blood import BloodGroup, ComponentType
-from veinline.errors import ConflictError
+from veinline.failures import block
 from veinline.locations import LocationKind, StorageLocation, band_within_spec
 from veinline.validation import parse_enum
 
@@ -94,7 +94,7 @@ def require_placement(
             f"{location.location_id} ({location.kind.value} "
             f"{location.temp_min_celsius}..{location.temp_max_celsius})"
         )
-        raise ConflictError(placement_msg, code=refusal)
+        block(placement_msg, refusal)
 
 
 @dataclass(frozen=True)
