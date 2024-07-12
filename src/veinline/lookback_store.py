@@ -16,7 +16,8 @@ from datetime import datetime
 from uuid import uuid4
 
 from veinline.donation_rows import discard_donation_units
-from veinline.errors import ConflictError, NotFoundError, ValidationError
+from veinline.errors import NotFoundError
+from veinline.failures import block, reject
 from veinline.release_rules import PriorDonation
 from veinline.store import Repository, Store, require_actor
 from veinline.testing import TestCode
@@ -139,7 +140,7 @@ class LookbackStore(Repository):
         if status is not None and status not in LOOKBACK_STATUSES:
             valid = ", ".join(LOOKBACK_STATUSES)
             message = f"unknown lookback status {status!r}; expected one of {valid}"
-            raise ValidationError(message, code="unknown_lookback_status")
+            reject(message, "unknown_lookback_status")
         validate_page(limit, offset)
         rows = self._store.query(
             _CASE_SELECT + " WHERE (? IS NULL OR c.status = ?) AND (? IS NULL OR c.donor_id = ?)"
@@ -172,11 +173,9 @@ class LookbackStore(Repository):
         if outcome not in LOOKBACK_OUTCOMES:
             valid = ", ".join(LOOKBACK_OUTCOMES)
             message = f"unknown lookback outcome {outcome!r}; expected one of {valid}"
-            raise ValidationError(message, code="unknown_lookback_outcome")
+            reject(message, "unknown_lookback_outcome")
         if not notes.strip():
-            raise ValidationError(
-                "lookback resolution requires notes", code="blank_resolution_notes"
-            )
+            reject("lookback resolution requires notes", "blank_resolution_notes")
         moment = resolved_at or utc_now()
         with self._store.transaction():
             case = self.get_case(case_id)
@@ -207,7 +206,7 @@ class LookbackStore(Repository):
         }[case.status]
         if outcome not in allowed:
             message = f"lookback case {case.case_id} is {case.status}, cannot become {outcome}"
-            raise ConflictError(message, code="invalid_lookback_transition")
+            block(message, "invalid_lookback_transition")
 
     def _discard_prior_units(self, case: LookbackCase, actor: str) -> tuple[str, ...]:
         unit_ids = discard_donation_units(

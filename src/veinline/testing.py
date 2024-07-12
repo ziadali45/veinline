@@ -22,7 +22,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum
 
-from veinline.errors import ValidationError
+from veinline.failures import reject
 from veinline.validation import parse_enum
 
 # Donation types are owned by the donations area; testing only needs to
@@ -113,9 +113,9 @@ def required_panel(donation_type: str, *, malaria_flagged: bool = False) -> tupl
     """Panel that must be resolved before a donation may be released."""
     if donation_type not in DONATION_TYPES:
         valid = ", ".join(DONATION_TYPES)
-        raise ValidationError(
+        reject(
             f"unknown donation type {donation_type!r}; expected one of {valid}",
-            code="unknown_donation_type",
+            "unknown_donation_type",
         )
     if malaria_flagged:
         return (*REQUIRED_PANEL, TestCode.MALARIA_ANTIBODY)

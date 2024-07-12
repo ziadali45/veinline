@@ -21,7 +21,7 @@ from veinline.donation_rows import (
     refuse_finished_donation,
     set_donation_status,
 )
-from veinline.errors import ConflictError, ValidationError
+from veinline.failures import block, reject
 from veinline.positive_results import discard_for_positive, record_antibody
 from veinline.release_rules import ReleaseEvaluation, evaluate_release
 from veinline.store import Repository, require_actor
@@ -101,7 +101,7 @@ class TestingStore(Repository):
             refuse_finished_donation(donation)
             if donation.status == "quarantined":
                 message = f"donation {donation_id} is already quarantined"
-                raise ConflictError(message, code="already_quarantined")
+                block(message, "already_quarantined")
             set_donation_status(self._store, donation_id, "quarantined")
             self._store.audit(actor, "donation.quarantined", "donation", donation_id, "manual")
             return "quarantined"
@@ -125,13 +125,11 @@ class TestingStore(Repository):
             donation = donation_snapshot(self._store, donation_id)
             refuse_finished_donation(donation)
             if performed_at < donation.collected_at:
-                raise ValidationError(
-                    "test performed before collection", code="result_before_collection"
-                )
+                reject("test performed before collection", "result_before_collection")
             rows = [row for row in self._results(donation_id) if row.test_code is test_code]
             if rows and performed_at < rows[-1].performed_at:
                 message = f"{test_code.value} results must be recorded in performed order"
-                raise ValidationError(message, code="result_out_of_order")
+                reject(message, "result_out_of_order")
             entry = RecordedResult(stage, result, confirmed_group, detail.strip())
             interpretation = validate_next(
                 test_code,
