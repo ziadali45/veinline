@@ -53,18 +53,28 @@ class Store:
         self._depth = 0
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            existed = path.exists()
             self._conn = sqlite3.connect(path, isolation_level=None)
             self._conn.row_factory = sqlite3.Row
             self._conn.execute("PRAGMA foreign_keys = ON")
             self._conn.execute("PRAGMA journal_mode = WAL")
-            if not existed:
-                # The database holds donor health records; it is created
-                # owner-only and never widened by the application.
-                path.chmod(stat.S_IRUSR | stat.S_IWUSR)
         except (OSError, sqlite3.Error) as exc:
             raise StorageError(f"cannot open database {path}: {exc}") from exc
         self._migrate()
+        self._restrict_permissions()
+
+    def _restrict_permissions(self) -> None:
+        """Keep the database and its WAL sidecars owner-only (0600).
+
+        The database holds donor health records. WAL mode writes
+        ``-wal``/``-shm`` files beside it with default permissions, so
+        all three are narrowed after migration creates them; an
+        existing database with wider permissions is narrowed too,
+        never widened.
+        """
+        for suffix in ("", "-wal", "-shm"):
+            sidecar = self.path.with_name(self.path.name + suffix)
+            if sidecar.exists():
+                sidecar.chmod(stat.S_IRUSR | stat.S_IWUSR)
 
     def close(self) -> None:
         self._conn.close()
