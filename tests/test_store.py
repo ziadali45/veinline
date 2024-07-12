@@ -16,6 +16,20 @@ def test_database_created_owner_only(tmp_path: Path) -> None:
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
 
 
+def test_wal_sidecars_and_existing_database_are_narrowed(tmp_path: Path) -> None:
+    path = tmp_path / "service.db"
+    with Store(path) as store:
+        store.add_donor(make_donor(), actor=ACTOR, today=TODAY)
+        for suffix in ("", "-wal", "-shm"):
+            sidecar = path.with_name(path.name + suffix)
+            if sidecar.exists():
+                assert stat.S_IMODE(sidecar.stat().st_mode) == 0o600, suffix
+    path.chmod(0o644)
+    with Store(path):
+        pass
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
 def test_add_get_list_round_trip(store_with_donor: Store) -> None:
     store_with_donor.add_donor(make_donor("D-2", BloodGroup.A_POS), actor=ACTOR, today=TODAY)
     assert store_with_donor.count_donors() == 2
