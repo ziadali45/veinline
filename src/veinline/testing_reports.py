@@ -12,7 +12,7 @@ import json
 from dataclasses import dataclass
 from datetime import date, datetime
 
-from veinline.errors import ValidationError
+from veinline.failures import reject
 from veinline.store import Store
 from veinline.testing import TestCategory, TestCode
 from veinline.timeutil import format_datetime
@@ -84,7 +84,7 @@ def testing_summary(
     reporting periods never double-count a boundary row.
     """
     if performed_from is not None and performed_to is not None and performed_to <= performed_from:
-        raise ValidationError("summary range end must be after its start", code="bad_summary_range")
+        reject("summary range end must be after its start", "bad_summary_range")
     start = format_datetime(performed_from) if performed_from else None
     end = format_datetime(performed_to) if performed_to else None
     result_rows = store.query(

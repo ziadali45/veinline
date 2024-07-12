@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from enum import Enum
 
 from veinline.blood import BloodGroup
-from veinline.errors import ValidationError
+from veinline.failures import reject
 from veinline.testing import REPEAT_DUPLICATE_COUNT, Result, Stage, TestCategory, TestCode
 
 
@@ -68,7 +68,7 @@ _NEXT_STAGES: dict[_Status, tuple[Stage, ...]] = {
 
 def _sequence_error(test_code: TestCode, entry: RecordedResult, status: _Status) -> None:
     message = f"{entry.stage.value} result cannot follow {status.value} for {test_code.value}"
-    raise ValidationError(message, code="invalid_result_sequence")
+    reject(message, "invalid_result_sequence")
 
 
 def _grouping_status(valid: list[RecordedResult]) -> _Status:
@@ -176,7 +176,7 @@ def validate_next(
             f"cannot record {entry.stage.value} for {test_code.value} while it is "
             f"{current.status.value}; allowed stage: {allowed}"
         )
-        raise ValidationError(message, code="invalid_result_sequence")
+        reject(message, "invalid_result_sequence")
     _validate_fields(test_code, status=current.status, entry=entry, labelled=labelled_group)
     return interpret_test(test_code, (*history, entry))
 
@@ -188,17 +188,17 @@ def _validate_fields(
         _validate_grouping(entry.result, entry.confirmed_group, labelled)
     elif entry.confirmed_group is not None:
         message = "confirmed_group is only recorded for abo_rh_confirmation"
-        raise ValidationError(message, code="unexpected_confirmed_group")
+        reject(message, "unexpected_confirmed_group")
     if code is not TestCode.ANTIBODY_SCREEN:
         return
     pending_id = status is _Status.ANTIBODY_IDENTIFICATION_PENDING
     if pending_id and (entry.result is not Result.REACTIVE or not entry.detail.strip()):
         message = "antibody identification requires reactive confirmatory result with specificity"
-        raise ValidationError(message, code="antibody_identification_required")
+        reject(message, "antibody_identification_required")
     reactive_confirmatory = entry.stage is Stage.CONFIRMATORY and entry.result is Result.REACTIVE
     if not pending_id and reactive_confirmatory and not entry.detail.strip():
         message = "reactive antibody confirmatory result requires specificity in detail"
-        raise ValidationError(message, code="antibody_specificity_required")
+        reject(message, "antibody_specificity_required")
 
 
 def _validate_grouping(
@@ -206,7 +206,7 @@ def _validate_grouping(
 ) -> None:
     if group is None:
         message = "abo_rh_confirmation requires the laboratory confirmed_group"
-        raise ValidationError(message, code="confirmed_group_required")
+        reject(message, "confirmed_group_required")
     if labelled is None or result is Result.INVALID:
         return
     # Negative means concordant and reactive means discrepant; a row
@@ -220,4 +220,4 @@ def _validate_grouping(
             f"grouping result {result.value} inconsistent with confirmed group "
             f"{group.value} against labelled {labelled.value}"
         )
-        raise ValidationError(message, code="grouping_result_inconsistent")
+        reject(message, "grouping_result_inconsistent")

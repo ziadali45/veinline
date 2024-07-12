@@ -13,7 +13,8 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from veinline.blood import BloodGroup
-from veinline.errors import ConflictError, NotFoundError
+from veinline.errors import NotFoundError
+from veinline.failures import block
 from veinline.store import Store
 from veinline.timeutil import stored_datetime
 
@@ -53,13 +54,9 @@ def set_donation_status(store: Store, donation_id: str, status: str) -> None:
 def refuse_finished_donation(donation: DonationSnapshot) -> None:
     """Released and discarded donations accept no further testing."""
     if donation.status == "released":
-        raise ConflictError(
-            f"donation {donation.donation_id} has already been released", code="already_released"
-        )
+        block(f"donation {donation.donation_id} has already been released", "already_released")
     if donation.status == "discarded":
-        raise ConflictError(
-            f"donation {donation.donation_id} has been discarded", code="donation_discarded"
-        )
+        block(f"donation {donation.donation_id} has been discarded", "donation_discarded")
 
 
 def discard_donation_units(
