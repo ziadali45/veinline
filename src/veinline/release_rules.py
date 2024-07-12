@@ -17,7 +17,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from veinline.errors import ValidationError
+from veinline.failures import reject
 from veinline.test_algorithm import Interpretation, InterpretationStatus
 from veinline.testing import OPTIONAL_TESTS, TestCategory, TestCode, required_panel
 
@@ -122,9 +122,7 @@ def evaluate_release(
     panel, so panel views of finished donations stay truthful.
     """
     if donation_status not in DONATION_STATUSES:
-        raise ValidationError(
-            f"unknown donation status {donation_status!r}", code="unknown_donation_status"
-        )
+        reject(f"unknown donation status {donation_status!r}", "unknown_donation_status")
     required = required_panel(donation_type, malaria_flagged=malaria_flagged)
     considered = list(required)
     considered.extend(

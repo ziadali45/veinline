@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from veinline.donation_rows import donation_snapshot, refuse_finished_donation, set_donation_status
-from veinline.errors import ConflictError
+from veinline.failures import block
 from veinline.release_rules import ReleaseEvaluation
 from veinline.store import Store, require_actor
 from veinline.testing_store import TestingStore
@@ -50,9 +50,7 @@ def release_donation(
                 f"{reason.code}:{reason.test_code.value if reason.test_code else '-'}"
                 for reason in panel.evaluation.blocking
             )
-            raise ConflictError(
-                f"donation {donation_id} cannot be released: {reasons}", code="release_blocked"
-            )
+            block(f"donation {donation_id} cannot be released: {reasons}", "release_blocked")
         set_donation_status(store, donation_id, "released")
         store.audit(actor, "donation.released", "donation", donation_id, "panel_complete")
         released, held = _release_units(store, donation_id, actor, moment)

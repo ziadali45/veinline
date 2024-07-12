@@ -14,7 +14,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 
-from veinline.errors import ValidationError
+from veinline.failures import reject
 from veinline.validation import require_float_range
 
 # Plausibility window for a recorded reading: wider than any storage
@@ -104,7 +104,7 @@ def find_excursions(
     location_ids = {reading.location_id for reading in readings}
     if len(location_ids) != 1:
         mixed_msg = f"readings span locations {sorted(location_ids)}"
-        raise ValidationError(mixed_msg, code="mixed_location_readings")
+        reject(mixed_msg, "mixed_location_readings")
     ordered = sorted(readings, key=lambda r: (r.recorded_at, r.reading_id))
     excursions: list[Excursion] = []
     run: list[TemperatureReading] = []

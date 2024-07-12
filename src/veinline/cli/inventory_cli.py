@@ -25,7 +25,7 @@ from veinline.cli.inventory_payloads import (
     unit_line,
     unit_payload,
 )
-from veinline.errors import ValidationError
+from veinline.failures import reject
 from veinline.location_store import LocationStore
 from veinline.locations import LocationKind, LocationStatus, StorageLocation
 from veinline.placement_store import PlacementStore
@@ -97,9 +97,9 @@ def _register_movements(commands: argparse._SubParsersAction[argparse.ArgumentPa
 def _location_add(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
     kind = LocationKind.parse(args.kind)
     if (args.temp_min is None) != (args.temp_max is None):
-        raise ValidationError("give both --temp-min/--temp-max", code="incomplete_band")
+        reject("give both --temp-min/--temp-max", "incomplete_band")
     if args.temp_min is None and kind.operator_set_band:
-        raise ValidationError(f"{kind.value} band is operator-set", code="band_required")
+        reject(f"{kind.value} band is operator-set", "band_required")
     low, high = (args.temp_min, args.temp_max) if args.temp_min is not None else kind.envelope
     location = stores.locations.create_location(
         StorageLocation(
