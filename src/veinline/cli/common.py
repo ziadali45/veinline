@@ -1,7 +1,8 @@
 """Shared CLI plumbing: output emission and the module contract.
 
-Each command area is a module with ``COMMAND``, ``NEEDS_DB``,
-``register(subparsers)``, and ``run(args, store, out)``. The package
+Each command area module exports one ``AREA`` value: a ``DbArea``
+whose handler receives an open store, or a ``PureArea`` for questions
+that need no database. The package
 ``__init__`` owns the top-level parser and dispatch; area modules own
 their flags and formatting and call domain/store APIs only. Paging
 flags and list emission also live here so every area spells them the
@@ -12,12 +13,12 @@ from __future__ import annotations
 
 import argparse
 import json
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import date, datetime
-from typing import TYPE_CHECKING, Protocol, TextIO
+from typing import TYPE_CHECKING, TextIO, TypeAlias
 
 import structlog
-
-from veinline.errors import StorageError
 
 if TYPE_CHECKING:
     from veinline.store import Store
@@ -25,15 +26,30 @@ if TYPE_CHECKING:
 log: structlog.stdlib.BoundLogger = structlog.get_logger("veinline")
 
 
-class CliModule(Protocol):
-    """Contract every command-area module satisfies."""
+# _SubParsersAction is subscriptable only in typeshed, so the
+# alias is a string at runtime and a real type for mypy.
+Register: TypeAlias = "Callable[[argparse._SubParsersAction[argparse.ArgumentParser]], None]"
 
-    COMMAND: str
-    NEEDS_DB: bool
 
-    def register(self, sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None: ...
+@dataclass(frozen=True)
+class DbArea:
+    """A command area whose handler receives an open store."""
 
-    def run(self, args: argparse.Namespace, store: Store | None, out: TextIO) -> int: ...
+    name: str
+    register: Register
+    run: Callable[[argparse.Namespace, Store, TextIO], int]
+
+
+@dataclass(frozen=True)
+class PureArea:
+    """A command area answered from domain rules alone, no database."""
+
+    name: str
+    register: Register
+    run: Callable[[argparse.Namespace, TextIO], int]
+
+
+Area = DbArea | PureArea
 
 
 def emit(args: argparse.Namespace, payload: dict[str, object], text: str, out: TextIO) -> None:
@@ -42,13 +58,6 @@ def emit(args: argparse.Namespace, payload: dict[str, object], text: str, out: T
         out.write(json.dumps(payload, indent=2, sort_keys=True) + "\n")
     else:
         out.write(text + "\n")
-
-
-def require_store(store: Store | None) -> Store:
-    """Narrow the optional store for commands that declared NEEDS_DB."""
-    if store is None:
-        raise StorageError("command requires a database but none was opened")
-    return store
 
 
 def iso_or_none(value: date | datetime | None) -> str | None:
