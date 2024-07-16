@@ -6,7 +6,7 @@ import argparse
 from typing import TYPE_CHECKING, TextIO
 
 from veinline.blood import BloodGroup
-from veinline.cli.common import emit, log, require_store
+from veinline.cli.common import DbArea, emit, log
 from veinline.cli.lookback_cli import (
     antibodies_command,
     lookback_command,
@@ -24,8 +24,6 @@ from veinline.timeutil import parse_datetime, utc_now
 if TYPE_CHECKING:
     from veinline.store import Store
 
-COMMAND = "test"
-NEEDS_DB = True
 _DATETIME_HELP = "ISO datetime, for example 2026-12-24T09:30; naive values are read as UTC"
 
 
@@ -68,7 +66,7 @@ def _panel_payload(panel: PanelStatus) -> dict[str, object]:
 
 
 def register(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    test = sub.add_parser(COMMAND, help="laboratory testing, release, and lookback")
+    test = sub.add_parser("test", help="laboratory testing, release, and lookback")
     test_sub = test.add_subparsers(dest="test_command", required=True)
     record = test_sub.add_parser("record", help="record one test result")
     record.add_argument("donation_id")
@@ -191,8 +189,7 @@ def _release(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     return 0
 
 
-def run(args: argparse.Namespace, store_or_none: Store | None, out: TextIO) -> int:
-    store = require_store(store_or_none)
+def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     handler = {
         "record": _record,
         "panel": _panel,
@@ -202,3 +199,6 @@ def run(args: argparse.Namespace, store_or_none: Store | None, out: TextIO) -> i
         "summary": summary_command,
     }[args.test_command]
     return handler(args, store, out)
+
+
+AREA = DbArea("test", register, run)

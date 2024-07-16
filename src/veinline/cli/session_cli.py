@@ -7,11 +7,11 @@ from typing import TextIO
 
 from veinline.cli.common import (
     DATETIME_HELP,
+    DbArea,
     add_page_arguments,
     emit,
     emit_listing,
     log,
-    require_store,
 )
 from veinline.repository import render_values
 from veinline.session_store import (
@@ -25,9 +25,6 @@ from veinline.session_store import (
 from veinline.sessions import CollectionSession, SessionStatus
 from veinline.store import Store
 from veinline.timeutil import parse_date, parse_datetime
-
-COMMAND = "session"
-NEEDS_DB = True
 
 _TRANSITION_COMMANDS = {
     "open": SessionStatus.OPEN,
@@ -61,7 +58,7 @@ def _session_line(session: CollectionSession) -> str:
 
 
 def register(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    session = sub.add_parser(COMMAND, help="collection session planning")
+    session = sub.add_parser("session", help="collection session planning")
     session_sub = session.add_subparsers(dest="session_command", required=True)
     add = session_sub.add_parser("add", help="plan a collection session")
     add.add_argument("--id", required=True, help="unique session identifier")
@@ -83,8 +80,7 @@ def register(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
         parser.add_argument("session_id")
 
 
-def run(args: argparse.Namespace, store_or_none: Store | None, out: TextIO) -> int:
-    store = require_store(store_or_none)
+def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     command: str = args.session_command
     if command == "add":
         session = CollectionSession(
@@ -132,3 +128,6 @@ def run(args: argparse.Namespace, store_or_none: Store | None, out: TextIO) -> i
         payload["summary"] = summary_payload(session_summary(store, moved.session_id))
     emit(args, payload, _session_line(moved), out)
     return 0
+
+
+AREA = DbArea("session", register, run)

@@ -15,7 +15,7 @@ import argparse
 from typing import TYPE_CHECKING, TextIO
 
 from veinline.cli import stock_commands, temperature_commands
-from veinline.cli.common import emit, log, require_store
+from veinline.cli.common import DbArea, emit, log
 from veinline.cli.inventory_context import AT_HELP, Handler, Stores, at_moment, emit_lines
 from veinline.cli.inventory_payloads import (
     location_line,
@@ -35,9 +35,6 @@ from veinline.temperature_store import TemperatureStore
 
 if TYPE_CHECKING:
     from veinline.store import Store
-
-COMMAND = "inventory"
-NEEDS_DB = True
 
 
 def register(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -213,8 +210,7 @@ _HANDLERS: dict[str, Handler] = {
 }
 
 
-def run(args: argparse.Namespace, store_or_none: Store | None, out: TextIO) -> int:
-    store = require_store(store_or_none)
+def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     stores = Stores(
         LocationStore(store),
         PlacementStore(store),
@@ -223,3 +219,6 @@ def run(args: argparse.Namespace, store_or_none: Store | None, out: TextIO) -> i
         TemperatureStore(store),
     )
     return _HANDLERS[args.inventory_command](args, stores, out)
+
+
+AREA = DbArea("inventory", register, run)
