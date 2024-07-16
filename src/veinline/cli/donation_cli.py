@@ -13,12 +13,12 @@ from typing import TextIO
 from veinline.cli.assessment_commands import ASSESSMENT_COMMANDS, register_assessment_commands
 from veinline.cli.common import (
     DATETIME_HELP,
+    DbArea,
     add_page_arguments,
     emit,
     emit_listing,
     iso_or_none,
     log,
-    require_store,
 )
 from veinline.donation_reports import collection_totals, donor_history
 from veinline.donation_store import (
@@ -32,9 +32,6 @@ from veinline.labels import format_label, parse_label
 from veinline.repository import render_values
 from veinline.store import Store
 from veinline.timeutil import format_datetime, parse_date, parse_datetime, utc_now
-
-COMMAND = "donation"
-NEEDS_DB = True
 
 _LIFECYCLE = {
     "quarantine": DonationStatus.QUARANTINED,
@@ -60,7 +57,7 @@ def _donation_line(donation: Donation) -> str:
 
 
 def register(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    donation = sub.add_parser(COMMAND, help="donations, assessment, and deferral")
+    donation = sub.add_parser("donation", help="donations, assessment, and deferral")
     donation_sub = donation.add_subparsers(dest="donation_command", required=True)
     collect = donation_sub.add_parser("collect", help="collect a donation from a donor")
     collect.add_argument("--id", required=True, help="unique donation identifier (bag label id)")
@@ -125,8 +122,7 @@ def _run_collect(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     return 0
 
 
-def run(args: argparse.Namespace, store_or_none: Store | None, out: TextIO) -> int:
-    store = require_store(store_or_none)
+def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     command: str = args.donation_command
     if command == "collect":
         return _run_collect(args, store, out)
@@ -225,3 +221,6 @@ def run(args: argparse.Namespace, store_or_none: Store | None, out: TextIO) -> i
         emit(args, payload, f"{args.label.strip()}: {verdict}", out)
         result = 0 if parsed.is_valid else 1
     return result
+
+
+AREA = DbArea("donation", register, run)
