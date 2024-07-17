@@ -10,7 +10,6 @@ from veinline.cli.common import DbArea, emit, log
 from veinline.cli.lookback_cli import (
     antibodies_command,
     lookback_command,
-    payload_fields,
     summary_command,
 )
 from veinline.donation_release import release_donation
@@ -29,40 +28,42 @@ _DATETIME_HELP = "ISO datetime, for example 2026-12-24T09:30; naive values are r
 
 def _blocking_payload(evaluation: ReleaseEvaluation) -> list[dict[str, object]]:
     return [
-        payload_fields(
-            code=r.code, test_code=r.test_code.value if r.test_code else None, message=r.message
-        )
+        {
+            "code": r.code,
+            "test_code": r.test_code.value if r.test_code else None,
+            "message": r.message,
+        }
         for r in evaluation.blocking
     ]
 
 
 def _interpretation_payload(item: Interpretation) -> dict[str, object]:
-    return payload_fields(
-        test_code=item.test_code.value,
-        category=item.test_code.category.value,
-        status=item.status.value,
-        next_stages=[s.value for s in item.next_stages],
-        valid_results=item.valid_results,
-        invalid_results=item.invalid_results,
-        repeat_results=item.repeat_results,
-        confirmed_group=item.confirmed_group.value if item.confirmed_group else None,
-        specificity=item.specificity or None,
-    )
+    return {
+        "test_code": item.test_code.value,
+        "category": item.test_code.category.value,
+        "status": item.status.value,
+        "next_stages": [s.value for s in item.next_stages],
+        "valid_results": item.valid_results,
+        "invalid_results": item.invalid_results,
+        "repeat_results": item.repeat_results,
+        "confirmed_group": item.confirmed_group.value if item.confirmed_group else None,
+        "specificity": item.specificity or None,
+    }
 
 
 def _panel_payload(panel: PanelStatus) -> dict[str, object]:
     donation = panel.donation
-    return payload_fields(
-        donation_id=donation.donation_id,
-        donor_id=donation.donor_id,
-        donation_type=donation.donation_type,
-        donation_status=donation.status,
-        blood_group=donation.blood_group.value,
-        releasable=panel.evaluation.releasable,
-        must_discard=panel.evaluation.must_discard,
-        tests=[_interpretation_payload(item) for item in panel.interpretations],
-        blocking_reasons=_blocking_payload(panel.evaluation),
-    )
+    return {
+        "donation_id": donation.donation_id,
+        "donor_id": donation.donor_id,
+        "donation_type": donation.donation_type,
+        "donation_status": donation.status,
+        "blood_group": donation.blood_group.value,
+        "releasable": panel.evaluation.releasable,
+        "must_discard": panel.evaluation.must_discard,
+        "tests": [_interpretation_payload(item) for item in panel.interpretations],
+        "blocking_reasons": _blocking_payload(panel.evaluation),
+    }
 
 
 def register(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -120,17 +121,17 @@ def _record(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         notes=args.notes,
     )
     item = outcome.interpretation
-    payload: dict[str, object] = payload_fields(
-        result_id=outcome.result_id,
-        donation_id=args.donation_id,
-        donation_status=outcome.donation_status,
-        interpretation=_interpretation_payload(item),
-        units_discarded=list(outcome.units_discarded),
-        lookback_case_ids=list(outcome.lookback_case_ids),
-        donor_permanently_deferred=outcome.donor_permanently_deferred,
-        antibody_specificity=outcome.antibody_specificity or None,
-        antibody_recorded=outcome.antibody_recorded,
-    )
+    payload: dict[str, object] = {
+        "result_id": outcome.result_id,
+        "donation_id": args.donation_id,
+        "donation_status": outcome.donation_status,
+        "interpretation": _interpretation_payload(item),
+        "units_discarded": list(outcome.units_discarded),
+        "lookback_case_ids": list(outcome.lookback_case_ids),
+        "donor_permanently_deferred": outcome.donor_permanently_deferred,
+        "antibody_specificity": outcome.antibody_specificity or None,
+        "antibody_recorded": outcome.antibody_recorded,
+    }
     log.info("test.result_recorded", donation_id=args.donation_id, test_code=item.test_code.value)
     text = (
         f"{args.donation_id} {item.test_code.value}: {item.status.value} "
@@ -176,13 +177,13 @@ def _release(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         )
         emit(args, payload, text=f"{args.donation_id} cannot be released: {reasons}", out=out)
         return 1
-    payload = payload_fields(
-        donation_id=outcome.donation_id,
-        released=True,
-        units_released=list(outcome.units_released),
-        units_held_expired=list(outcome.units_held_expired),
-        blocking_reasons=[],
-    )
+    payload = {
+        "donation_id": outcome.donation_id,
+        "released": True,
+        "units_released": list(outcome.units_released),
+        "units_held_expired": list(outcome.units_held_expired),
+        "blocking_reasons": [],
+    }
     units_text = ", ".join(outcome.units_released) or "none"
     text = f"released {outcome.donation_id}; units available: {units_text}"
     emit(args, payload, text=text, out=out)
