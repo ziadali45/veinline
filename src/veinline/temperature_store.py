@@ -32,11 +32,6 @@ class TemperatureStore(Repository):
         super().__init__(store)
         self._locations = LocationStore(store)
 
-    def _audit_temperature(
-        self, actor: str, action: str, entity_type: str, entity_id: str, detail: str
-    ) -> None:
-        self._store.audit(actor, action, entity_type, entity_id, detail)
-
     def record_reading(
         self, location_id: str, celsius: float, *, actor: str, at: datetime, notes: str = ""
     ) -> TemperatureReading:
@@ -63,7 +58,7 @@ class TemperatureStore(Repository):
                 reading.notes,
             )
             self._store.execute(reading_sql, reading_params)
-            self._audit_temperature(
+            self._store.audit(
                 recorder,
                 "inventory.temperature_record",
                 "storage_location",
@@ -167,7 +162,7 @@ class TemperatureStore(Repository):
                     f"held in {location_id}; worst deviation {worst} C"
                     f" across {len(overlapping)} excursion(s)"
                 )
-                self._audit_temperature(
+                self._store.audit(
                     flagger, "inventory.excursion_hold", "component_unit", unit_id, hold_detail
                 )
                 held.append(unit_id)
