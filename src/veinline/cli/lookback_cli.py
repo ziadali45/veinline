@@ -14,26 +14,21 @@ if TYPE_CHECKING:
     from veinline.store import Store
 
 
-def payload_fields(**fields: object) -> dict[str, object]:
-    """Build a JSON payload; keyword form keeps call sites compact."""
-    return fields
-
-
 def case_payload(case: LookbackCase) -> dict[str, object]:
-    return payload_fields(
-        case_id=case.case_id,
-        donor_id=case.donor_id,
-        trigger_donation_id=case.trigger_donation_id,
-        prior_donation_id=case.prior_donation_id,
-        prior_donation_status=case.prior_donation_status,
-        prior_collected_at=case.prior_collected_at.isoformat(),
-        test_code=case.test_code.value,
-        status=case.status,
-        priority=case.priority,
-        created_at=case.created_at.isoformat(),
-        resolved_at=iso_or_none(case.resolved_at),
-        resolution_notes=case.resolution_notes,
-    )
+    return {
+        "case_id": case.case_id,
+        "donor_id": case.donor_id,
+        "trigger_donation_id": case.trigger_donation_id,
+        "prior_donation_id": case.prior_donation_id,
+        "prior_donation_status": case.prior_donation_status,
+        "prior_collected_at": case.prior_collected_at.isoformat(),
+        "test_code": case.test_code.value,
+        "status": case.status,
+        "priority": case.priority,
+        "created_at": case.created_at.isoformat(),
+        "resolved_at": iso_or_none(case.resolved_at),
+        "resolution_notes": case.resolution_notes,
+    }
 
 
 def lookback_command(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -47,7 +42,7 @@ def lookback_command(args: argparse.Namespace, store: Store, out: TextIO) -> int
             f"prior={c.prior_donation_id} ({c.prior_donation_status})"
             for c in cases
         ] or ["no lookback cases"]
-        payload = payload_fields(cases=[case_payload(c) for c in cases], count=len(cases))
+        payload = {"cases": [case_payload(c) for c in cases], "count": len(cases)}
         emit(args, payload, text="\n".join(case_lines), out=out)
         return 0
     resolution = lookbacks.resolve_case(
@@ -69,12 +64,14 @@ def antibodies_command(args: argparse.Namespace, store: Store, out: TextIO) -> i
     found = donor_antibodies(store, args.donor_id)
     antibody_lines = [f"{a.specificity}	identified {a.identified_on.isoformat()}" for a in found]
     entries = [
-        payload_fields(
-            specificity=a.specificity, identified_on=a.identified_on.isoformat(), notes=a.notes
-        )
+        {
+            "specificity": a.specificity,
+            "identified_on": a.identified_on.isoformat(),
+            "notes": a.notes,
+        }
         for a in found
     ]
-    payload = payload_fields(donor_id=args.donor_id, count=len(found), antibodies=entries)
+    payload = {"donor_id": args.donor_id, "count": len(found), "antibodies": entries}
     text = "\n".join(antibody_lines) or f"no identified antibodies for {args.donor_id}"
     emit(args, payload, text=text, out=out)
     return 0
@@ -95,23 +92,21 @@ def summary_command(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         for m in summary.confirmed_positives
     )
     summary_lines.append(f"open lookbacks: {summary.open_lookbacks}")
-    payload = payload_fields(
-        total_results=summary.total_results,
-        results=[
-            payload_fields(
-                test_code=r.test_code.value, stage=r.stage, result=r.result, count=r.count
-            )
+    payload = {
+        "total_results": summary.total_results,
+        "results": [
+            {"test_code": r.test_code.value, "stage": r.stage, "result": r.result, "count": r.count}
             for r in summary.results
         ],
-        confirmed_positives=[
-            payload_fields(test_code=m.test_code.value, donations=m.donations)
+        "confirmed_positives": [
+            {"test_code": m.test_code.value, "donations": m.donations}
             for m in summary.confirmed_positives
         ],
-        lookbacks=[
-            payload_fields(status=lb.status, test_code=lb.test_code.value, count=lb.count)
+        "lookbacks": [
+            {"status": lb.status, "test_code": lb.test_code.value, "count": lb.count}
             for lb in summary.lookbacks
         ],
-        open_lookbacks=summary.open_lookbacks,
-    )
+        "open_lookbacks": summary.open_lookbacks,
+    }
     emit(args, payload, text="\n".join(summary_lines), out=out)
     return 0
