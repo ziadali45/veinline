@@ -1,7 +1,11 @@
+import io
 import json
 from pathlib import Path
 
+import pytest
+
 from conftest import register_donor, run_cli
+from veinline.cli import main
 
 
 def test_init_reports_schema(db: Path) -> None:
@@ -76,3 +80,16 @@ def test_bad_input_is_exit_2_with_error_code(db: Path) -> None:
     )
     assert code == 2
     assert json.loads(text)["error"] == "unknown_blood_group"
+
+
+@pytest.mark.parametrize("argv", [[], ["bogus-command"], ["donor", "add"]])
+def test_unusable_invocation_exits_two(argv: list[str]) -> None:
+    with pytest.raises(SystemExit) as caught:
+        main(argv, out=io.StringIO())
+    assert caught.value.code == 2
+
+
+def test_help_exits_zero() -> None:
+    with pytest.raises(SystemExit) as caught:
+        main(["--help"], out=io.StringIO())
+    assert caught.value.code == 0
