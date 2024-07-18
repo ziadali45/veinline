@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import sqlite3
 import stat
+import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import date
@@ -51,6 +52,7 @@ class Store:
     def __init__(self, path: Path) -> None:
         self.path = path
         self._depth = 0
+        self._owner_thread = threading.get_ident()
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
             self._conn = sqlite3.connect(path, isolation_level=None)
@@ -131,8 +133,19 @@ class Store:
 
     # -- transactions ---------------------------------------------------
 
+    def _check_thread(self) -> None:
+        """A Store wraps one connection and is single-threaded by design.
+
+        Cross-thread use would corrupt the transaction depth counter,
+        so it fails typed here instead of surfacing sqlite3's raw
+        ProgrammingError midway through a write.
+        """
+        if threading.get_ident() != self._owner_thread:
+            raise StorageError("store used from a thread other than its creator")
+
     @contextmanager
     def transaction(self) -> Iterator[None]:
+        self._check_thread()
         if self._depth > 0:
             self._depth += 1
             try:
@@ -166,6 +179,7 @@ class Store:
     # directly, so transaction and error handling stay in one place.
 
     def query(self, sql: str, params: tuple[object, ...] = ()) -> list[sqlite3.Row]:
+        self._check_thread()
         return self._conn.execute(sql, params).fetchall()
 
     def query_one(self, sql: str, params: tuple[object, ...] = ()) -> sqlite3.Row | None:
@@ -174,6 +188,7 @@ class Store:
 
     def execute(self, sql: str, params: tuple[object, ...] = ()) -> int:
         """Run one write statement; returns the affected row count."""
+        self._check_thread()
         return self._conn.execute(sql, params).rowcount
 
     def scalar(self, sql: str, params: tuple[object, ...] = ()) -> object:

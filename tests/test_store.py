@@ -1,4 +1,5 @@
 import stat
+import threading
 from datetime import date
 from pathlib import Path
 
@@ -103,3 +104,20 @@ def test_deferral_without_reason_is_refused(store_with_donor: Store) -> None:
             actor=ACTOR,
         )
     assert store_with_donor.get_donor("D-1").deferred_until is None
+
+
+def test_store_refuses_cross_thread_use(store: Store) -> None:
+    failures: list[BaseException] = []
+
+    def misuse() -> None:
+        try:
+            with store.transaction():
+                pass
+        except BaseException as exc:
+            failures.append(exc)
+
+    thread = threading.Thread(target=misuse)
+    thread.start()
+    thread.join()
+    assert len(failures) == 1
+    assert getattr(failures[0], "code", None) == "storage_error"
