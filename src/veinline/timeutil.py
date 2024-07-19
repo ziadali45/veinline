@@ -62,3 +62,10 @@ def stored_datetime(text: str) -> datetime:
 def require_ordered(start: datetime, end: datetime, *, start_field: str, end_field: str) -> None:
     if end <= start:
         reject(f"{end_field} must be after {start_field}", "end_not_after_start")
+
+
+def require_aware(moment: datetime) -> datetime:
+    """Refuse a naive datetime; domain instants always carry a zone."""
+    if moment.tzinfo is None:
+        reject("timestamps must carry a timezone", "naive_datetime")
+    return moment
