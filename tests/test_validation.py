@@ -2,10 +2,12 @@ from datetime import datetime, timezone
 
 from conftest import raises_code
 from veinline.blood import ComponentType
+from veinline.failures import missing
 from veinline.timeutil import (
     format_datetime,
     parse_date,
     parse_datetime,
+    require_aware,
     require_ordered,
     stored_datetime,
 )
@@ -83,3 +85,15 @@ def test_format_and_stored_round_trip_and_ordering() -> None:
     )
     with raises_code("end_not_after_start"):
         require_ordered(moment, moment, start_field="starts_at", end_field="ends_at")
+
+
+def test_missing_guard_raises_not_found_with_code() -> None:
+    with raises_code("unit_not_found"):
+        missing("unit U-9 not found", "unit_not_found")
+
+
+def test_require_aware_refuses_naive_datetime() -> None:
+    with raises_code("naive_datetime"):
+        require_aware(datetime(2026, 12, 24, 9, 0))
+    aware = datetime(2026, 12, 24, 9, 0, tzinfo=timezone.utc)
+    assert require_aware(aware) is aware
