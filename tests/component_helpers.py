@@ -5,9 +5,12 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 
-from conftest import raises_code
+from conftest import ACTOR, TODAY, make_donor, raises_code, seed_donation_row
 from veinline.blood import BloodGroup, ComponentType
+from veinline.component_store import ComponentStore
 from veinline.components import ComponentStatus, ComponentUnit, Units, initial_expiry
+from veinline.preparation import ComponentYield, Yields
+from veinline.store import Store
 
 COLLECTED = datetime(2026, 12, 24, 8, 0, tzinfo=timezone.utc)
 PREPARED = COLLECTED + timedelta(hours=4)
@@ -62,3 +65,86 @@ def platelet_units(
         )
         for index in range(1, count + 1)
     )
+
+
+def seed_donation_via_sql(
+    store: Store,
+    donation_id: str = "DON-1",
+    *,
+    donor_id: str = "D-1",
+    donation_type: str = "whole_blood",
+    status: str = "collected",
+    group: BloodGroup = BloodGroup.O_NEG,
+    collected_at: datetime = COLLECTED,
+    volume_ml: int = 450,
+) -> str:
+    """Seed a prerequisite donation row; collection itself is tested
+    through the real creators in the donations area tests."""
+    if not store.exists("SELECT 1 FROM donors WHERE donor_id = ?", (donor_id,)):
+        store.add_donor(make_donor(donor_id, group), actor=ACTOR, today=TODAY)
+    seed_donation_row(
+        store,
+        donation_id,
+        donor_id=donor_id,
+        status=status,
+        donation_type=donation_type,
+        blood_group=group.value,
+        collected_at=collected_at,
+        volume_ml=volume_ml,
+    )
+    return donation_id
+
+
+def set_donation_status_via_sql(store: Store, donation_id: str, status: str) -> None:
+    store.execute("UPDATE donations SET status = ? WHERE donation_id = ?", (status, donation_id))
+
+
+def whole_blood_yields(
+    red_ml: int = 280, plasma_ml: int = 250, platelet_ml: int | None = None
+) -> Yields:
+    yields = [
+        ComponentYield(ComponentType.RED_CELLS, red_ml),
+        ComponentYield(ComponentType.PLASMA, plasma_ml),
+    ]
+    if platelet_ml is not None:
+        yields.append(ComponentYield(ComponentType.PLATELETS, platelet_ml))
+    return tuple(yields)
+
+
+def derive_whole_blood(
+    store: Store,
+    donation_id: str = "DON-1",
+    *,
+    group: BloodGroup = BloodGroup.O_NEG,
+    platelet_ml: int | None = None,
+    status: str = "collected",
+    collected_at: datetime = COLLECTED,
+    donor_id: str = "D-1",
+) -> Units:
+    seed_donation_via_sql(
+        store, donation_id, donor_id=donor_id, group=group, status=status, collected_at=collected_at
+    )
+    if platelet_ml is None:
+        yields = whole_blood_yields()
+    else:
+        # Buffy-coat platelets come out of the plasma fraction.
+        yields = whole_blood_yields(plasma_ml=190, platelet_ml=platelet_ml)
+    return ComponentStore(store).derive_components(
+        donation_id, yields, actor=ACTOR, at=collected_at + timedelta(hours=4)
+    )
+
+
+def seed_platelet_parents(store: Store, count: int = 4) -> tuple[str, ...]:
+    """Buffy-coat platelet units from distinct A+ donations, for pooling."""
+    ids: list[str] = []
+    for index in range(1, count + 1):
+        units = derive_whole_blood(
+            store,
+            f"DON-{index}",
+            group=BloodGroup.A_POS,
+            platelet_ml=60,
+            donor_id=f"D-{index}",
+            collected_at=COLLECTED + timedelta(hours=index),
+        )
+        ids.append(units[-1].unit_id)
+    return tuple(ids)
