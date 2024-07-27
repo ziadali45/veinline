@@ -19,6 +19,7 @@ from typing import TextIO
 from veinline import __version__
 from veinline.cli import (
     compat_cli,
+    component_cli,
     donation_cli,
     donor_cli,
     inventory_cli,
@@ -37,6 +38,7 @@ AREAS: tuple[Area, ...] = (
     compat_cli.AREA,
     session_cli.AREA,
     donation_cli.AREA,
+    component_cli.AREA,
     reaction_cli.AREA,
     inventory_cli.AREA,
     testing_cli.AREA,
