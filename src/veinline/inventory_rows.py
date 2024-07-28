@@ -12,15 +12,16 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from veinline.blood import BloodGroup, ComponentType
+from veinline.components import ComponentStatus
 from veinline.locations import LocationKind, LocationStatus, StorageLocation
-from veinline.placement import StockUnit, UnitStatus
+from veinline.placement import StockUnit
 from veinline.timeutil import stored_datetime
 
 LOCATION_COLUMNS = (
     "location_id, name, kind, temp_min_celsius, temp_max_celsius, capacity_units, status, notes"
 )
 UNIT_COLUMNS = "unit_id, component_type, blood_group, status, volume_ml, expires_at, location_id"
-# Statuses that physically occupy shelf space (see placement.UnitStatus).
+# Statuses that physically occupy shelf space (ComponentStatus.physically_stored).
 STORED_STATUSES = ("quarantined", "available", "discarded", "expired")
 # Placeholder list only; the status values themselves stay bound parameters.
 STORED_PLACEHOLDERS = ", ".join("?" for _ in STORED_STATUSES)
@@ -44,7 +45,7 @@ def unit_from_row(row: sqlite3.Row) -> StockUnit:
         unit_id=str(row["unit_id"]),
         component_type=ComponentType.parse(str(row["component_type"])),
         blood_group=BloodGroup.parse(str(row["blood_group"])),
-        status=UnitStatus.parse(str(row["status"])),
+        status=ComponentStatus.parse(str(row["status"])),
         volume_ml=int(row["volume_ml"]),
         expires_at=stored_datetime(str(row["expires_at"])),
         location_id=str(row["location_id"]) if row["location_id"] is not None else None,

@@ -13,8 +13,9 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from veinline.blood import BloodGroup, ComponentType, compatible_donor_groups
+from veinline.components import ComponentStatus
 from veinline.inventory_rows import UNIT_COLUMNS, unit_from_row
-from veinline.placement import StockUnit, UnitStatus
+from veinline.placement import StockUnit
 from veinline.store import Repository, require_actor
 from veinline.timeutil import format_datetime
 from veinline.validation import require_int_range, validate_page
@@ -144,10 +145,10 @@ class StockStore(Repository):
                 swept.append(unit_id)
         return tuple(swept)
 
-    def unit_status_counts(self) -> dict[UnitStatus, int]:
+    def unit_status_counts(self) -> dict[ComponentStatus, int]:
         """Whole-service unit counts by status, zero-filled."""
         status_rows = self._store.query(
             "SELECT status, COUNT(*) AS units FROM component_units GROUP BY status"
         )
-        found = {UnitStatus.parse(str(r["status"])): int(r["units"]) for r in status_rows}
-        return {status: found.get(status, 0) for status in UnitStatus}
+        found = {ComponentStatus.parse(str(r["status"])): int(r["units"]) for r in status_rows}
+        return {status: found.get(status, 0) for status in ComponentStatus}

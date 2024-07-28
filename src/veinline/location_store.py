@@ -7,6 +7,7 @@ occupy no shelf space.
 
 from __future__ import annotations
 
+from veinline.components import ComponentStatus
 from veinline.errors import NotFoundError
 from veinline.failures import block
 from veinline.inventory_rows import (
@@ -22,7 +23,6 @@ from veinline.locations import (
     location_transition_refusal,
     validate_location,
 )
-from veinline.placement import UnitStatus
 from veinline.store import Repository, require_actor
 from veinline.validation import validate_page
 
@@ -96,7 +96,7 @@ class LocationStore(Repository):
         )
         return tuple(location_from_row(row) for row in location_rows)
 
-    def occupancy(self, location_id: str) -> dict[UnitStatus, int]:
+    def occupancy(self, location_id: str) -> dict[ComponentStatus, int]:
         """Physically stored unit counts by status; zero-filled."""
         self.get_location(location_id)
         occupancy_rows = self._store.query(
@@ -104,8 +104,8 @@ class LocationStore(Repository):
             " WHERE location_id = ? GROUP BY status",
             (location_id,),
         )
-        counts = {UnitStatus.parse(str(r["status"])): int(r["units"]) for r in occupancy_rows}
-        return {s: counts.get(s, 0) for s in UnitStatus if s.physically_stored}
+        counts = {ComponentStatus.parse(str(r["status"])): int(r["units"]) for r in occupancy_rows}
+        return {s: counts.get(s, 0) for s in ComponentStatus if s.physically_stored}
 
     def stored_unit_count(self, location_id: str) -> int:
         total = self._store.scalar(

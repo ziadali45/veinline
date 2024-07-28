@@ -14,9 +14,9 @@ from datetime import datetime
 
 from conftest import ACTOR, NOW, TODAY, make_donor, seed_donation_row, seed_unit_row
 from veinline.blood import BloodGroup, ComponentType
+from veinline.components import ComponentStatus
 from veinline.location_store import LocationStore
 from veinline.locations import LocationKind, StorageLocation
-from veinline.placement import UnitStatus
 from veinline.placement_store import PlacementStore
 from veinline.store import Store
 
@@ -27,7 +27,7 @@ def seed_unit_via_sql(
     *,
     component_type: ComponentType = ComponentType.RED_CELLS,
     blood_group: BloodGroup = BloodGroup.O_NEG,
-    status: UnitStatus = UnitStatus.AVAILABLE,
+    status: ComponentStatus = ComponentStatus.AVAILABLE,
     expires_at: datetime | None = None,
     collected_at: datetime | None = None,
     volume_ml: int = 280,
