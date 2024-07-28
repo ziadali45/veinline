@@ -43,6 +43,15 @@ class ComponentStatus(_ComponentEnum):
     POOLED = "pooled"
     SPLIT = "split"
 
+    @property
+    def physically_stored(self) -> bool:
+        """Pooled/split units were consumed into other units.
+
+        They keep their row for traceability but occupy no shelf
+        space, so capacity and occupancy counts exclude them.
+        """
+        return self not in (ComponentStatus.POOLED, ComponentStatus.SPLIT)
+
 
 _ALLOWED_TRANSITIONS: dict[ComponentStatus, frozenset[ComponentStatus]] = {
     ComponentStatus.QUARANTINED: frozenset(

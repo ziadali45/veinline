@@ -8,9 +8,9 @@ from conftest import ACTOR, NOW, raises_code
 from inventory_helpers import add_location, fridge, place, quarantine
 from inventory_helpers import seed_unit_via_sql as seed
 from veinline.blood import ComponentType
+from veinline.components import ComponentStatus
 from veinline.location_store import LocationStore
 from veinline.locations import LocationKind
-from veinline.placement import UnitStatus
 from veinline.placement_store import PlacementStore
 from veinline.store import Store
 
@@ -79,7 +79,7 @@ def test_placement_rules_enforced_by_repository(store: Store) -> None:
     fridge(store, "FRIDGE-R")
     quarantine(store, "QUAR-R")
     add_location(store, "INC-R", LocationKind.PLATELET_INCUBATOR)
-    seed(store, "U-QUAR", status=UnitStatus.QUARANTINED)
+    seed(store, "U-QUAR", status=ComponentStatus.QUARANTINED)
     with raises_code("quarantined_requires_quarantine_store"):
         rules.place_unit("U-QUAR", "FRIDGE-R", actor=ACTOR, at=NOW, reason="early")
     place(store, "U-QUAR", "QUAR-R", reason="awaiting tests")
@@ -87,7 +87,7 @@ def test_placement_rules_enforced_by_repository(store: Store) -> None:
     with raises_code("platelets_require_incubator"):
         rules.place_unit("U-PLT", "FRIDGE-R", actor=ACTOR, at=NOW, reason="wrong shelf")
     place(store, "U-PLT", "INC-R", reason="agitating")
-    seed(store, "U-POOL", status=UnitStatus.POOLED)
+    seed(store, "U-POOL", status=ComponentStatus.POOLED)
     with raises_code("unit_not_movable"):
         rules.place_unit("U-POOL", "FRIDGE-R", actor=ACTOR, at=NOW, reason="consumed")
 
@@ -114,8 +114,8 @@ def test_occupancy_and_units_in_location_fefo(store: Store) -> None:
     fridge(store, "FRIDGE-O", capacity=10)
     seed(store, "U-LATE", expires_at=NOW + timedelta(days=9))
     seed(store, "U-EARLY", expires_at=NOW + timedelta(days=2))
-    seed(store, "U-HELD-O", status=UnitStatus.QUARANTINED, expires_at=NOW + timedelta(days=1))
-    seed(store, "U-POOL-O", status=UnitStatus.POOLED)
+    seed(store, "U-HELD-O", status=ComponentStatus.QUARANTINED, expires_at=NOW + timedelta(days=1))
+    seed(store, "U-POOL-O", status=ComponentStatus.POOLED)
     place(store, "U-LATE", "FRIDGE-O")
     place(store, "U-EARLY", "FRIDGE-O")
     # Held/pooled rows placed directly to test counting, bypassing rules
@@ -127,10 +127,10 @@ def test_occupancy_and_units_in_location_fefo(store: Store) -> None:
         )
         store.execute(shelf_sql)
     counts = LocationStore(store).occupancy("FRIDGE-O")
-    assert counts[UnitStatus.AVAILABLE] == 2
-    assert counts[UnitStatus.QUARANTINED] == 1
-    assert counts[UnitStatus.EXPIRED] == 0
-    assert UnitStatus.POOLED not in counts
+    assert counts[ComponentStatus.AVAILABLE] == 2
+    assert counts[ComponentStatus.QUARANTINED] == 1
+    assert counts[ComponentStatus.EXPIRED] == 0
+    assert ComponentStatus.POOLED not in counts
     units = occupancy.units_in_location("FRIDGE-O")
     assert [unit.unit_id for unit in units] == ["U-HELD-O", "U-EARLY", "U-LATE"]
     page = occupancy.units_in_location("FRIDGE-O", limit=1, offset=2)
