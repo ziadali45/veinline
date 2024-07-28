@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-
 from datetime import timedelta
 
 import pytest
@@ -30,8 +29,8 @@ from veinline.components import ComponentStatus, ProcessingAction, Units
 from veinline.preparation import ComponentYield
 from veinline.store import Store
 
-
 pytest_plugins = ["component_fixtures"]
+
 
 def test_derive_whole_blood(store: Store, preparation: ComponentStore, derived: Units) -> None:
     red, plasma = derived

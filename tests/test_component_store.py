@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-
 from component_helpers import (
     COLLECTED,
     DAY,
@@ -32,8 +31,8 @@ from veinline.component_store import ComponentStore
 from veinline.components import ComponentStatus, DiscardReason, ProcessingAction, Units
 from veinline.store import Store
 
-
 pytest_plugins = ["component_fixtures"]
+
 
 def test_process_discard_expire_lifecycle(
     store: Store, preparation: ComponentStore, lifecycle: ComponentLifecycle, derived: Units
