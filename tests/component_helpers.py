@@ -148,3 +148,7 @@ def seed_platelet_parents(store: Store, count: int = 4) -> tuple[str, ...]:
         )
         ids.append(units[-1].unit_id)
     return tuple(ids)
+
+
+def audit_actions(store: Store, entity_id: str) -> list[str]:
+    return [row["action"] for row in store.audit_trail("component_unit", entity_id)]
