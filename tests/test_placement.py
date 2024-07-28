@@ -6,11 +6,12 @@ import pytest
 
 from location_factory import make_location
 from veinline.blood import ComponentType
+from veinline.components import ComponentStatus
 from veinline.locations import LocationKind, StorageLocation, band_within_spec
-from veinline.placement import UnitStatus, placement_refusal
+from veinline.placement import placement_refusal
 
 K = LocationKind
-S = UnitStatus
+S = ComponentStatus
 C = ComponentType
 
 
@@ -61,7 +62,7 @@ BOX_WIDE = make_location(K.TRANSPORT_BOX, (0.0, 10.0))
     ],
 )
 def test_placement_matrix(
-    status: UnitStatus, component: ComponentType, dest: StorageLocation, refusal: str | None
+    status: ComponentStatus, component: ComponentType, dest: StorageLocation, refusal: str | None
 ) -> None:
     assert placement_refusal(status, component, dest) == refusal
 
