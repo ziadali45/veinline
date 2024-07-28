@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import pytest
 
 from component_helpers import (
     COLLECTED,
     DAY,
     HOUR,
     PREPARED,
+    audit_actions,
     derive_whole_blood,
     make_unit,
     refused,
@@ -33,24 +33,7 @@ from veinline.components import ComponentStatus, DiscardReason, ProcessingAction
 from veinline.store import Store
 
 
-@pytest.fixture()
-def preparation(store: Store) -> ComponentStore:
-    return ComponentStore(store)
-
-
-@pytest.fixture()
-def lifecycle(store: Store) -> ComponentLifecycle:
-    return ComponentLifecycle(store)
-
-
-@pytest.fixture()
-def derived(store: Store) -> Units:
-    return derive_whole_blood(store)
-
-
-def audit_actions(store: Store, entity_id: str) -> list[str]:
-    return [row["action"] for row in store.audit_trail("component_unit", entity_id)]
-
+pytest_plugins = ["component_fixtures"]
 
 def test_process_discard_expire_lifecycle(
     store: Store, preparation: ComponentStore, lifecycle: ComponentLifecycle, derived: Units
