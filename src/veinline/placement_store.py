@@ -24,7 +24,7 @@ from veinline.inventory_rows import (
 from veinline.location_store import LocationStore
 from veinline.locations import LocationStatus
 from veinline.placement import StockUnit, require_placement
-from veinline.store import Repository, Store, require_actor
+from veinline.store import Repository, Store
 from veinline.timeutil import format_datetime
 from veinline.validation import require_text, validate_page
 
@@ -73,9 +73,8 @@ class PlacementStore(Repository):
         reason: str,
         initial: bool,
     ) -> Movement:
-        mover = require_actor(actor)
         why = require_text(reason, "movement_reason")
-        with self._store.transaction():
+        with self._write(actor) as mover:
             # Re-read both rows inside the transaction: the placement
             # decision and capacity count must see committed state,
             # not whatever the caller read earlier.
@@ -118,7 +117,7 @@ class PlacementStore(Repository):
             )
             self._store.execute(_INSERT_MOVEMENT, movement_params)
             move_action = "inventory.place" if initial else "inventory.move"
-            self._store.audit(
+            self._audit(
                 mover,
                 move_action,
                 "component_unit",

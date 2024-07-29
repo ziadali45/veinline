@@ -23,7 +23,7 @@ from veinline.locations import (
     location_transition_refusal,
     validate_location,
 )
-from veinline.store import Repository, require_actor
+from veinline.store import Repository
 from veinline.validation import validate_page
 
 _INSERT_LOCATION = (
@@ -36,9 +36,8 @@ class LocationStore(Repository):
     """Storage locations over a shared :class:`Store`."""
 
     def create_location(self, location: StorageLocation, *, actor: str) -> StorageLocation:
-        creator = require_actor(actor)
         checked = validate_location(location)
-        with self._store.transaction():
+        with self._write(actor) as creator:
             if self._store.exists(
                 "SELECT 1 FROM storage_locations WHERE location_id = ?", (checked.location_id,)
             ):
@@ -59,7 +58,7 @@ class LocationStore(Repository):
                 f"{checked.kind.value} {checked.temp_min_celsius}.."
                 f"{checked.temp_max_celsius} capacity {checked.capacity_units}"
             )
-            self._store.audit(
+            self._audit(
                 creator,
                 "inventory.location_add",
                 "storage_location",
@@ -118,8 +117,7 @@ class LocationStore(Repository):
     def transition_location(
         self, location_id: str, target: LocationStatus, *, actor: str
     ) -> StorageLocation:
-        changer = require_actor(actor)
-        with self._store.transaction():
+        with self._write(actor) as changer:
             current = self.get_location(location_id)
             refusal = location_transition_refusal(current.status, target)
             if refusal is not None:
@@ -132,7 +130,7 @@ class LocationStore(Repository):
                     block(occupied_msg, "location_not_empty")
             status_sql = "UPDATE storage_locations SET status = ? WHERE location_id = ?"
             self._store.execute(status_sql, (target.value, location_id))
-            self._store.audit(
+            self._audit(
                 changer,
                 "inventory.location_status",
                 "storage_location",
