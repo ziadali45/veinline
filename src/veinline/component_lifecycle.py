@@ -47,7 +47,7 @@ class ComponentLifecycle(ComponentRepository):
                 (format_datetime(at), format_datetime(processed.expires_at), unit_id),
             )
             detail = f"expires {format_datetime(processed.expires_at)}"
-            self._audit(who, f"component.{action.value}", unit_id, detail)
+            self._audit_unit(who, f"component.{action.value}", unit_id, detail)
             return processed
 
     def discard_unit(
@@ -63,7 +63,7 @@ class ComponentLifecycle(ComponentRepository):
                 " notes = ? WHERE unit_id = ?",
                 (reason.value, final_notes, unit_id),
             )
-            self._audit(
+            self._audit_unit(
                 who,
                 "component.discard",
                 unit_id,
@@ -77,7 +77,7 @@ class ComponentLifecycle(ComponentRepository):
             if at < unit.expires_at:
                 block(f"{unit_id} expires {unit.expires_at.isoformat()}", "unit_not_expired_yet")
             moved = self._move(unit, ComponentStatus.EXPIRED)
-            self._audit(who, "component.expire", unit_id, format_datetime(unit.expires_at))
+            self._audit_unit(who, "component.expire", unit_id, format_datetime(unit.expires_at))
             return moved
 
     def release_unit(
@@ -92,7 +92,7 @@ class ComponentLifecycle(ComponentRepository):
                 unit.ensure_ready_at(at)
             self._ensure_donations_released(unit)
             moved = self._move(unit, ComponentStatus.AVAILABLE)
-            self._audit(who, "component.release", unit_id, unit.blood_group.value)
+            self._audit_unit(who, "component.release", unit_id, unit.blood_group.value)
             return moved
 
     def _ensure_donations_released(self, unit: ComponentUnit) -> None:

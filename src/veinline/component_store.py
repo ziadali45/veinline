@@ -126,7 +126,7 @@ class ComponentStore(ComponentRepository):
                 at,
             )
             self._insert(unit)
-            self._audit(
+            self._audit_unit(
                 auditor,
                 "component.derive",
                 unit_id,
@@ -162,8 +162,8 @@ class ComponentStore(ComponentRepository):
             for parent in parents:
                 self._move(parent, ComponentStatus.POOLED)
                 self._link(pool_id, parent.unit_id, "pooled")
-                self._audit(who, "component.pooled", parent.unit_id, f"into {pool_id}")
-            self._audit(who, "component.pool", pool_id, ",".join(plan.parent_ids))
+                self._audit_unit(who, "component.pooled", parent.unit_id, f"into {pool_id}")
+            self._audit_unit(who, "component.pool", pool_id, ",".join(plan.parent_ids))
             return pool
 
     def _fetch_many(self, unit_ids: tuple[str, ...]) -> Units:
@@ -198,10 +198,12 @@ class ComponentStore(ComponentRepository):
                 )
                 self._insert(child)
                 self._link(child_id, unit_id, "split")
-                self._audit(who, "component.split_child", child_id, f"{volume}ml from {unit_id}")
+                self._audit_unit(
+                    who, "component.split_child", child_id, f"{volume}ml from {unit_id}"
+                )
                 children.append(child)
             self._move(parent, ComponentStatus.SPLIT)
-            self._audit(
+            self._audit_unit(
                 who, "component.split", unit_id, ",".join(child.unit_id for child in children)
             )
             return tuple(children)
@@ -237,6 +239,6 @@ class ComponentStore(ComponentRepository):
             # The plasma is consumed by processing; ``split`` is the
             # documented consumption state, the relation says why.
             self._move(parent, ComponentStatus.SPLIT)
-            self._audit(who, "component.cryo", child_id, f"from plasma {plasma_unit_id}")
-            self._audit(who, "component.consumed_for_cryo", plasma_unit_id, f"into {child_id}")
+            self._audit_unit(who, "component.cryo", child_id, f"from plasma {plasma_unit_id}")
+            self._audit_unit(who, "component.consumed_for_cryo", plasma_unit_id, f"into {child_id}")
             return child

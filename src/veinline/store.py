@@ -13,7 +13,7 @@ import stat
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from types import TracebackType
 
@@ -22,7 +22,7 @@ from veinline.donors import Donor, Sex, validate_donor
 from veinline.errors import NotFoundError, StorageError
 from veinline.failures import block, reject
 from veinline.migrations import MIGRATIONS
-from veinline.timeutil import format_datetime, utc_now
+from veinline.timeutil import format_datetime, require_aware, utc_now
 from veinline.validation import validate_page
 
 
@@ -347,3 +347,22 @@ class Repository:
 
     def __init__(self, store: Store) -> None:
         self._store = store
+
+    @contextmanager
+    def _write(self, actor: str, at: datetime | None = None) -> Iterator[str]:
+        """One audited mutation: cleaned actor, aware instant, one transaction.
+
+        Yields the cleaned actor for audit rows; every write inside,
+        audit included, commits or rolls back together. Nested calls
+        join the outer transaction.
+        """
+        cleaned = require_actor(actor)
+        if at is not None:
+            require_aware(at)
+        with self._store.transaction():
+            yield cleaned
+
+    def _audit(
+        self, actor: str, action: str, entity_type: str, entity_id: str, detail: str
+    ) -> None:
+        self._store.audit(actor, action, entity_type, entity_id, detail)
