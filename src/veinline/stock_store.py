@@ -16,7 +16,7 @@ from veinline.blood import BloodGroup, ComponentType, compatible_donor_groups
 from veinline.components import ComponentStatus
 from veinline.inventory_rows import UNIT_COLUMNS, unit_from_row
 from veinline.placement import StockUnit
-from veinline.store import Repository, require_actor
+from veinline.store import Repository
 from veinline.timeutil import format_datetime
 from veinline.validation import require_int_range, validate_page
 
@@ -125,9 +125,8 @@ class StockStore(Repository):
         Idempotent: swept units leave the candidate statuses, so a
         second sweep at the same instant returns nothing.
         """
-        sweeper = require_actor(actor)
         swept: list[str] = []
-        with self._store.transaction():
+        with self._write(actor) as sweeper:
             stale_rows = self._store.query(
                 "SELECT unit_id, status, expires_at FROM component_units"
                 " WHERE status IN ('available', 'quarantined') AND expires_at <= ?"
@@ -139,9 +138,7 @@ class StockStore(Repository):
                 expire_sql = "UPDATE component_units SET status = 'expired' WHERE unit_id = ?"
                 self._store.execute(expire_sql, (unit_id,))
                 expire_detail = f"{row['status']} -> expired; expiry {row['expires_at']}"
-                self._store.audit(
-                    sweeper, "inventory.expire", "component_unit", unit_id, expire_detail
-                )
+                self._audit(sweeper, "inventory.expire", "component_unit", unit_id, expire_detail)
                 swept.append(unit_id)
         return tuple(swept)
 

@@ -15,7 +15,7 @@ from datetime import datetime
 from veinline.blood import BloodGroup, ComponentType
 from veinline.failures import reject
 from veinline.stock import StockAssessment, assess_stock
-from veinline.store import Repository, require_actor
+from veinline.store import Repository
 from veinline.timeutil import format_datetime
 from veinline.validation import require_int_range
 
@@ -48,11 +48,10 @@ class TargetStore(Repository):
         *,
         actor: str,
     ) -> StockTarget:
-        setter = require_actor(actor)
         checked = require_int_range(
             target_units, "target_units", minimum=0, maximum=MAX_TARGET_UNITS
         )
-        with self._store.transaction():
+        with self._write(actor) as setter:
             target_sql = (
                 "INSERT INTO stock_targets (component_type, blood_group, target_units)"
                 " VALUES (?, ?, ?) ON CONFLICT (component_type, blood_group)"
@@ -60,7 +59,7 @@ class TargetStore(Repository):
             )
             self._store.execute(target_sql, (component_type.value, blood_group.value, checked))
             target_key = f"{component_type.value}:{blood_group.value}"
-            self._store.audit(
+            self._audit(
                 setter, "inventory.target_set", "stock_target", target_key, f"target {checked}"
             )
         return StockTarget(component_type, blood_group, checked)
