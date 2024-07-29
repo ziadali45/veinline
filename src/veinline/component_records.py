@@ -7,8 +7,6 @@ here, so a stored row becomes a ``ComponentUnit`` in exactly one way.
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterator
-from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from typing import NoReturn
@@ -17,7 +15,7 @@ from veinline.blood import BloodGroup, ComponentType
 from veinline.components import ComponentStatus, ComponentUnit, DiscardReason, Units
 from veinline.failures import block, missing
 from veinline.repository import render_values
-from veinline.store import Repository, Store, require_actor
+from veinline.store import Repository, Store
 from veinline.timeutil import format_datetime, require_aware, stored_datetime
 from veinline.validation import validate_page
 
@@ -115,22 +113,8 @@ def link_parent(store: Store, child_id: str, parent_id: str, relation: str) -> N
     store.execute(sql, (child_id, parent_id, relation))
 
 
-def checked_actor(actor: str, at: datetime | None = None) -> str:
-    """Every mutation needs an auditable actor and an aware timestamp."""
-    cleaned = require_actor(actor)
-    if at is not None:
-        require_aware(at)
-    return cleaned
-
-
 class ComponentRepository(Repository):
     """Base for preparation repositories: one transaction per mutation."""
-
-    @contextmanager
-    def _write(self, actor: str, at: datetime | None = None) -> Iterator[str]:
-        cleaned = checked_actor(actor, at)
-        with self._store.transaction():
-            yield cleaned
 
     def _fetch(self, unit_id: str) -> ComponentUnit:
         return fetch_unit(self._store, unit_id)
@@ -144,8 +128,8 @@ class ComponentRepository(Repository):
     def _move(self, unit: ComponentUnit, target: ComponentStatus) -> ComponentUnit:
         return set_status(self._store, unit, target)
 
-    def _audit(self, actor: str, action: str, unit_id: str, detail: str) -> None:
-        self._store.audit(actor, action, "component_unit", unit_id, detail)
+    def _audit_unit(self, actor: str, action: str, unit_id: str, detail: str) -> None:
+        self._audit(actor, action, "component_unit", unit_id, detail)
 
     def _checked_id(self, candidate: str) -> str:
         return ensure_new_unit_id(self._store, candidate)
