@@ -19,7 +19,7 @@ from veinline.donation_rows import discard_donation_units
 from veinline.errors import NotFoundError
 from veinline.failures import block, reject
 from veinline.release_rules import PriorDonation
-from veinline.store import Repository, Store, require_actor
+from veinline.store import Repository, Store
 from veinline.testing import TestCode
 from veinline.timeutil import format_datetime, stored_datetime, utc_now
 from veinline.validation import validate_page
@@ -169,7 +169,6 @@ class LookbackStore(Repository):
         appends to the resolution notes and keeps the original
         resolution time.
         """
-        actor = require_actor(actor)
         if outcome not in LOOKBACK_OUTCOMES:
             valid = ", ".join(LOOKBACK_OUTCOMES)
             message = f"unknown lookback outcome {outcome!r}; expected one of {valid}"
@@ -177,7 +176,7 @@ class LookbackStore(Repository):
         if not notes.strip():
             reject("lookback resolution requires notes", "blank_resolution_notes")
         moment = resolved_at or utc_now()
-        with self._store.transaction():
+        with self._write(actor) as actor:
             case = self.get_case(case_id)
             self._check_transition(case, outcome)
             units = self._discard_prior_units(case, actor) if outcome == "confirmed" else ()
@@ -191,9 +190,7 @@ class LookbackStore(Repository):
                 " resolution_notes = ? WHERE case_id = ?",
                 (outcome, format_datetime(case.resolved_at or moment), combined_notes, case_id),
             )
-            self._store.audit(
-                actor, f"lookback.{outcome}", "lookback_case", case_id, combined_notes
-            )
+            self._audit(actor, f"lookback.{outcome}", "lookback_case", case_id, combined_notes)
             return LookbackResolution(case=self.get_case(case_id), units_discarded=units)
 
     @staticmethod
@@ -218,7 +215,5 @@ class LookbackStore(Repository):
                 (case.prior_donation_id,),
             )
             detail = f"lookback_confirmed case={case.case_id}"
-            self._store.audit(
-                actor, "donation.discarded", "donation", case.prior_donation_id, detail
-            )
+            self._audit(actor, "donation.discarded", "donation", case.prior_donation_id, detail)
         return unit_ids
