@@ -176,10 +176,10 @@ class LookbackStore(Repository):
         if not notes.strip():
             reject("lookback resolution requires notes", "blank_resolution_notes")
         moment = resolved_at or utc_now()
-        with self._write(actor) as actor:
+        with self._write(actor) as who:
             case = self.get_case(case_id)
             self._check_transition(case, outcome)
-            units = self._discard_prior_units(case, actor) if outcome == "confirmed" else ()
+            units = self._discard_prior_units(case, who) if outcome == "confirmed" else ()
             combined_notes = (
                 f"{case.resolution_notes}; {notes.strip()}"
                 if outcome == "closed" and case.resolution_notes

@@ -95,14 +95,14 @@ class TestingStore(Repository):
 
     def quarantine_donation(self, donation_id: str, *, actor: str) -> str:
         """Move a collected donation into quarantine explicitly."""
-        with self._write(actor) as actor:
+        with self._write(actor) as who:
             donation = donation_snapshot(self._store, donation_id)
             refuse_finished_donation(donation)
             if donation.status == "quarantined":
                 message = f"donation {donation_id} is already quarantined"
                 block(message, "already_quarantined")
             set_donation_status(self._store, donation_id, "quarantined")
-            self._audit(actor, "donation.quarantined", "donation", donation_id, "manual")
+            self._audit(who, "donation.quarantined", "donation", donation_id, "manual")
             return "quarantined"
 
     def record_result(
@@ -119,7 +119,7 @@ class TestingStore(Repository):
         notes: str = "",
     ) -> RecordOutcome:
         format_datetime(performed_at)  # refuses naive timestamps loudly
-        with self._write(actor) as actor:
+        with self._write(actor) as who:
             donation = donation_snapshot(self._store, donation_id)
             refuse_finished_donation(donation)
             if performed_at < donation.collected_at:
@@ -139,18 +139,18 @@ class TestingStore(Repository):
                 donation,
                 code=test_code,
                 entry=entry,
-                by=actor,
+                by=who,
                 at=performed_at,
                 notes=notes.strip(),
             )
-            status = self._quarantine_on_first_result(donation, actor)
+            status = self._quarantine_on_first_result(donation, who)
             return self._apply_side_effects(
                 donation,
                 code=test_code,
                 interpreted=interpretation,
                 result_id=result_id,
                 status=status,
-                by=actor,
+                by=who,
                 at=performed_at,
             )
 
