@@ -9,8 +9,6 @@ apart.
 
 from __future__ import annotations
 
-import json
-import sqlite3
 from dataclasses import dataclass
 from datetime import date
 
@@ -28,6 +26,7 @@ from veinline.failures import block
 from veinline.repository import (
     audit,
     fetch,
+    from_row,
     insert,
     mutation,
     page,
@@ -43,20 +42,6 @@ class AssessmentOutcome:
     assessment_id: str
     eligibility: Eligibility
     deferral_id: str | None
-
-
-def _assessment_from_row(row: sqlite3.Row) -> DonorAssessment:
-    return DonorAssessment(
-        str(row["assessment_id"]),
-        str(row["donor_id"]),
-        date.fromisoformat(str(row["assessed_on"])),
-        DonationKind.parse(str(row["donation_kind"])),
-        int(row["haemoglobin_g_l"]) if row["haemoglobin_g_l"] is not None else None,
-        bool(row["eligible"]),
-        tuple(json.loads(str(row["reason_codes"]))),
-        date.fromisoformat(str(row["reassess_on"])) if row["reassess_on"] else None,
-        str(row["actor"]),
-    )
 
 
 def _insert_deferral_row(store: Store, deferral: DonorDeferral) -> None:
@@ -159,26 +144,12 @@ def list_assessments(
     assessment_rows = page(
         store, "donor_assessments", donor_filter, "assessed_on, assessment_id", (limit, offset)
     )
-    return tuple(map(_assessment_from_row, assessment_rows))
-
-
-def _deferral_from_row(row: sqlite3.Row) -> DonorDeferral:
-    return DonorDeferral(
-        str(row["deferral_id"]),
-        str(row["donor_id"]),
-        DeferralKind.parse(str(row["kind"])),
-        str(row["reason"]),
-        date.fromisoformat(str(row["recorded_on"])),
-        str(row["actor"]),
-        date.fromisoformat(str(row["deferred_until"])) if row["deferred_until"] else None,
-        date.fromisoformat(str(row["lifted_on"])) if row["lifted_on"] else None,
-        str(row["lifted_by"]),
-    )
+    return tuple(from_row(DonorAssessment, row) for row in assessment_rows)
 
 
 def get_deferral(store: Store, deferral_id: str) -> DonorDeferral:
     row = fetch(store, "donor_deferrals", deferral_id, "deferral_not_found")
-    return _deferral_from_row(row)
+    return from_row(DonorDeferral, row)
 
 
 @mutation
@@ -247,4 +218,4 @@ def list_deferrals(
     deferral_rows = page(
         store, "donor_deferrals", donor_filter, "recorded_on, deferral_id", (limit, offset)
     )
-    return tuple(map(_deferral_from_row, deferral_rows))
+    return tuple(from_row(DonorDeferral, row) for row in deferral_rows)
