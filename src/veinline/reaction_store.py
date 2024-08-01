@@ -2,16 +2,16 @@
 
 from __future__ import annotations
 
-import sqlite3
 from datetime import datetime
 
 from veinline.donation_store import get_donation
 from veinline.failures import block, reject
-from veinline.reactions import DonorReaction, ReactionSeverity, ReactionType, validate_reaction
+from veinline.reactions import DonorReaction, validate_reaction
 from veinline.repository import (
     audit,
     chosen,
     fetch,
+    from_row,
     insert,
     mutation,
     page,
@@ -20,29 +20,13 @@ from veinline.repository import (
     update,
 )
 from veinline.store import Store
-from veinline.timeutil import format_datetime, stored_datetime, utc_now
+from veinline.timeutil import format_datetime, utc_now
 from veinline.validation import validate_page
-
-
-def _reaction_from_row(row: sqlite3.Row) -> DonorReaction:
-    return DonorReaction(
-        str(row["reaction_id"]),
-        str(row["donor_id"]),
-        ReactionType.parse(str(row["reaction_type"])),
-        ReactionSeverity.parse(str(row["severity"])),
-        stored_datetime(str(row["occurred_at"])),
-        str(row["symptoms"]),
-        str(row["donation_id"]) if row["donation_id"] is not None else None,
-        str(row["treatment"]),
-        stored_datetime(str(row["resolved_at"])) if row["resolved_at"] else None,
-        bool(row["follow_up_required"]),
-        str(row["follow_up_notes"]),
-    )
 
 
 def get_reaction(store: Store, reaction_id: str) -> DonorReaction:
     row = fetch(store, "donor_reactions", reaction_id, "reaction_not_found")
-    return _reaction_from_row(row)
+    return from_row(DonorReaction, row)
 
 
 @mutation
@@ -83,7 +67,7 @@ def list_reactions(
     reaction_rows = page(
         store, "donor_reactions", chosen(candidates), "occurred_at, reaction_id", (limit, offset)
     )
-    return tuple(map(_reaction_from_row, reaction_rows))
+    return tuple(from_row(DonorReaction, row) for row in reaction_rows)
 
 
 @mutation
@@ -120,4 +104,4 @@ def open_follow_ups(store: Store, *, limit: int = 100) -> tuple[DonorReaction, .
         " ORDER BY occurred_at, reaction_id LIMIT ?",
         (validate_page(limit, 0)[0],),
     )
-    return tuple(map(_reaction_from_row, rows))
+    return tuple(from_row(DonorReaction, row) for row in rows)
