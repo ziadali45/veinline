@@ -2,11 +2,28 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+from datetime import date, datetime, timezone
+
 import pytest
 
 from conftest import raises_code
-from veinline.repository import fetch, insert, page, require_new, update
+from veinline.blood import BloodGroup
+from veinline.repository import fetch, from_row, insert, page, render_values, require_new, update
 from veinline.store import Store
+
+
+@dataclass(frozen=True)
+class Sample:
+    sample_id: str
+    blood_group: BloodGroup
+    taken_on: date
+    taken_at: datetime
+    volume_ml: int
+    ratio: float
+    eligible: bool
+    reason_codes: tuple[str, ...]
+    notes: str | None
 
 
 @pytest.mark.parametrize(
@@ -23,3 +40,26 @@ from veinline.store import Store
 def test_identifiers_outside_allowlist_fail_typed(store: Store, call: object) -> None:
     with raises_code("storage_error"):
         call(store)  # type: ignore[operator]
+
+
+def test_from_row_round_trips_render_values(store: Store) -> None:
+    sample = Sample(
+        "S-1",
+        BloodGroup.O_NEG,
+        date(2026, 12, 24),
+        datetime(2026, 12, 24, 9, 30, tzinfo=timezone.utc),
+        450,
+        0.5,
+        True,
+        ("low_hb",),
+        None,
+    )
+    values = render_values(sample, storage=True)
+    columns = ", ".join(values)
+    placeholders = ", ".join("?" for _ in values)
+    store.execute("CREATE TABLE sample (" + ", ".join(values) + ")")
+    store.execute(f"INSERT INTO sample ({columns}) VALUES ({placeholders})", tuple(values.values()))
+    row = store.query_one("SELECT * FROM sample")
+    assert row is not None
+    assert from_row(Sample, row) == sample
+    assert from_row(Sample, row, notes="derived").notes == "derived"
