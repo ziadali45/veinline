@@ -14,9 +14,9 @@ from typing import NoReturn
 from veinline.blood import BloodGroup, ComponentType
 from veinline.components import ComponentStatus, ComponentUnit, DiscardReason, Units
 from veinline.failures import block, missing
-from veinline.records import render_values
+from veinline.records import from_row, render_values
 from veinline.store import Repository, Store
-from veinline.timeutil import format_datetime, require_aware, stored_datetime
+from veinline.timeutil import format_datetime, require_aware
 from veinline.validation import validate_page
 
 UNIT_COLUMNS = (
@@ -28,41 +28,8 @@ UNIT_COLUMNS = (
 MAX_UNIT_ID_LENGTH = 64
 
 
-def _optional_text(row: sqlite3.Row, column: str) -> str | None:
-    value = row[column]
-    return None if value is None else str(value)
-
-
-def unit_from_row(row: sqlite3.Row) -> ComponentUnit:
-    reason = str(row["discard_reason"])
-    return ComponentUnit(
-        unit_id=str(row["unit_id"]),
-        donation_id=_optional_text(row, "donation_id"),
-        parent_unit_id=_optional_text(row, "parent_unit_id"),
-        component_type=ComponentType.parse(str(row["component_type"])),
-        blood_group=BloodGroup.parse(str(row["blood_group"])),
-        status=ComponentStatus.parse(str(row["status"])),
-        volume_ml=int(row["volume_ml"]),
-        collected_at=stored_datetime(str(row["collected_at"])),
-        expires_at=stored_datetime(str(row["expires_at"])),
-        created_at=stored_datetime(str(row["created_at"])),
-        location_id=_optional_text(row, "location_id"),
-        discard_reason=DiscardReason.parse(reason) if reason else None,
-        irradiated_at=_optional_moment(row, "irradiated_at"),
-        washed_at=_optional_moment(row, "washed_at"),
-        frozen_at=_optional_moment(row, "frozen_at"),
-        thawed_at=_optional_moment(row, "thawed_at"),
-        notes=str(row["notes"]),
-    )
-
-
 def _units_from_rows(rows: list[sqlite3.Row]) -> Units:
-    return tuple(unit_from_row(row) for row in rows)
-
-
-def _optional_moment(row: sqlite3.Row, column: str) -> datetime | None:
-    value = row[column]
-    return None if value is None else stored_datetime(str(value))
+    return tuple(from_row(ComponentUnit, row) for row in rows)
 
 
 def unit_not_found(unit_id: str) -> NoReturn:
@@ -79,7 +46,7 @@ def fetch_unit(store: Store, unit_id: str) -> ComponentUnit:
     )
     if row is None:
         unit_not_found(unit_id)
-    return unit_from_row(row)
+    return from_row(ComponentUnit, row)
 
 
 def ensure_new_unit_id(store: Store, unit_id: str) -> str:

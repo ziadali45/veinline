@@ -21,7 +21,6 @@ from veinline.component_records import (
     UNIT_COLUMNS,
     ComponentRepository,
     donation_not_found,
-    unit_from_row,
     unit_not_found,
 )
 from veinline.components import ComponentStatus, ComponentUnit, Units, initial_expiry
@@ -35,6 +34,7 @@ from veinline.preparation import (
     plan_pool,
     plan_split,
 )
+from veinline.records import from_row
 from veinline.timeutil import stored_datetime
 
 MAX_PREPARATION_DELAY_HOURS = 24
@@ -172,7 +172,7 @@ class ComponentStore(ComponentRepository):
             " WHERE unit_id IN (SELECT value FROM json_each(?))",
             (json.dumps(list(unit_ids)),),
         )
-        by_id = {str(row["unit_id"]): unit_from_row(row) for row in rows}
+        by_id = {str(row["unit_id"]): from_row(ComponentUnit, row) for row in rows}
         for unit_id in unit_ids:
             if unit_id not in by_id:
                 unit_not_found(unit_id)

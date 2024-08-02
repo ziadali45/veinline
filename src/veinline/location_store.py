@@ -14,7 +14,6 @@ from veinline.inventory_rows import (
     LOCATION_COLUMNS,
     STORED_PLACEHOLDERS,
     STORED_STATUSES,
-    location_from_row,
 )
 from veinline.locations import (
     LocationKind,
@@ -23,6 +22,7 @@ from veinline.locations import (
     location_transition_refusal,
     validate_location,
 )
+from veinline.records import from_row
 from veinline.store import Repository
 from veinline.validation import validate_page
 
@@ -74,7 +74,7 @@ class LocationStore(Repository):
         )
         if found is None:
             raise NotFoundError(f"location {location_id} not found", code="location_not_found")
-        return location_from_row(found)
+        return from_row(StorageLocation, found)
 
     def list_locations(
         self,
@@ -93,7 +93,7 @@ class LocationStore(Repository):
             " ORDER BY location_id LIMIT ? OFFSET ?",
             (kind_value, kind_value, status_value, status_value, limit, offset),
         )
-        return tuple(location_from_row(row) for row in location_rows)
+        return tuple(from_row(StorageLocation, row) for row in location_rows)
 
     def occupancy(self, location_id: str) -> dict[ComponentStatus, int]:
         """Physically stored unit counts by status; zero-filled."""
