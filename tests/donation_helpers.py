@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import json
 from datetime import date, datetime, timedelta, timezone
-from pathlib import Path
 
-from conftest import ACTOR, NOW, TODAY, run_cli
+from conftest import ACTOR, NOW, TODAY
 from veinline.assessment_store import (
     AssessmentOutcome,
     lift_deferral,
@@ -137,10 +135,6 @@ def make_deferral(
     )
 
 
-def cli_json(db_path: Path, *argv: str) -> tuple[int, dict[str, object]]:
-    code, text = run_cli(db_path, "--json", *argv)
-    payload: dict[str, object] = json.loads(text)
-    return code, payload
 
 
 def assess(

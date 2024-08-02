@@ -11,6 +11,7 @@ per area. Helpers live here once instead of being copied per module.
 from __future__ import annotations
 
 import io
+import json
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
@@ -78,6 +79,21 @@ def run_cli(db_path: Path, *argv: str) -> tuple[int, str]:
     out = io.StringIO()
     code = main(["--db", str(db_path), *argv], out=out)
     return code, out.getvalue()
+
+
+def cli_json(db_path: Path, expect: int, *argv: str) -> dict[str, object]:
+    """Run the CLI with --json, assert the exit code, return the payload."""
+    code, text = run_cli(db_path, "--json", *argv)
+    assert code == expect, text
+    payload: dict[str, object] = json.loads(text)
+    return payload
+
+
+def cli_text(db_path: Path, expect: int, *argv: str) -> str:
+    """Run the CLI, assert the exit code, return stdout."""
+    code, text = run_cli(db_path, *argv)
+    assert code == expect, text
+    return text
 
 
 def register_donor(db_path: Path, donor_id: str = "D-1", group: str = "O-") -> tuple[int, str]:
@@ -169,3 +185,10 @@ def seed_unit_row(
             location_id,
         ),
     )
+
+
+@pytest.fixture()
+def db_with_donor(db: Path) -> Path:
+    code, _ = register_donor(db)
+    assert code == 0
+    return db
