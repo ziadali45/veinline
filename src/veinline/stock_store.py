@@ -14,8 +14,9 @@ from datetime import datetime, timedelta
 
 from veinline.blood import BloodGroup, ComponentType, compatible_donor_groups
 from veinline.components import ComponentStatus
-from veinline.inventory_rows import UNIT_COLUMNS, unit_from_row
+from veinline.inventory_rows import UNIT_COLUMNS
 from veinline.placement import StockUnit
+from veinline.records import from_row
 from veinline.store import Repository
 from veinline.timeutil import format_datetime
 from veinline.validation import require_int_range, validate_page
@@ -100,7 +101,7 @@ class StockStore(Repository):
                 " ORDER BY expires_at, unit_id LIMIT ?",
                 (component_type.value, format_datetime(now), json.dumps(groups), limit),
             )
-        return tuple(unit_from_row(row) for row in fefo_rows)
+        return tuple(from_row(StockUnit, row) for row in fefo_rows)
 
     def expiring_within(
         self, *, hours: int, now: datetime, limit: int = 100
@@ -114,7 +115,7 @@ class StockStore(Repository):
             " AND expires_at > ? AND expires_at <= ? ORDER BY expires_at, unit_id LIMIT ?",
             (format_datetime(now), format_datetime(now + timedelta(hours=window)), limit),
         )
-        return tuple(unit_from_row(row) for row in expiring_rows)
+        return tuple(from_row(StockUnit, row) for row in expiring_rows)
 
     def expired_sweep(self, *, actor: str, now: datetime) -> tuple[str, ...]:
         """Expire every quarantined/available unit past its expiry.

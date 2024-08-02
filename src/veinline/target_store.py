@@ -8,12 +8,12 @@ grouped query.
 
 from __future__ import annotations
 
-import sqlite3
 from dataclasses import dataclass
 from datetime import datetime
 
 from veinline.blood import BloodGroup, ComponentType
 from veinline.failures import reject
+from veinline.records import from_row
 from veinline.stock import StockAssessment, assess_stock
 from veinline.store import Repository
 from veinline.timeutil import format_datetime
@@ -27,14 +27,6 @@ class StockTarget:
     component_type: ComponentType
     blood_group: BloodGroup
     target_units: int
-
-
-def _target_from_row(row: sqlite3.Row) -> StockTarget:
-    return StockTarget(
-        component_type=ComponentType.parse(str(row["component_type"])),
-        blood_group=BloodGroup.parse(str(row["blood_group"])),
-        target_units=int(row["target_units"]),
-    )
 
 
 class TargetStore(Repository):
@@ -69,7 +61,7 @@ class TargetStore(Repository):
             "SELECT component_type, blood_group, target_units FROM stock_targets"
             " ORDER BY component_type, blood_group"
         )
-        return tuple(_target_from_row(r) for r in target_rows)
+        return tuple(from_row(StockTarget, r) for r in target_rows)
 
     def shortage_report(self, *, now: datetime) -> StockAssessment:
         """Targets joined with issuable counts in one grouped query."""

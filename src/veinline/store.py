@@ -18,10 +18,11 @@ from pathlib import Path
 from types import TracebackType
 
 from veinline.blood import BloodGroup
-from veinline.donors import Donor, Sex, validate_donor
+from veinline.donors import Donor, validate_donor
 from veinline.errors import NotFoundError, StorageError
 from veinline.failures import block, reject
 from veinline.migrations import MIGRATIONS
+from veinline.records import from_row
 from veinline.timeutil import format_datetime, require_aware, utc_now
 from veinline.validation import validate_page
 
@@ -275,30 +276,11 @@ class Store:
         except sqlite3.Error as exc:
             raise StorageError(f"cannot update donor deferral: {exc}") from exc
 
-    @staticmethod
-    def _donor_from_row(row: sqlite3.Row) -> Donor:
-        return Donor(
-            donor_id=str(row["donor_id"]),
-            full_name=str(row["full_name"]),
-            blood_group=BloodGroup.parse(str(row["blood_group"])),
-            date_of_birth=date.fromisoformat(str(row["date_of_birth"])),
-            sex=Sex.parse(str(row["sex"])),
-            weight_kg=float(row["weight_kg"]) if row["weight_kg"] is not None else None,
-            contact=str(row["contact"]),
-            deferred_until=(
-                date.fromisoformat(str(row["deferred_until"]))
-                if row["deferred_until"] is not None
-                else None
-            ),
-            deferral_reason=str(row["deferral_reason"]),
-            permanently_deferred=bool(row["permanently_deferred"]),
-        )
-
     def get_donor(self, donor_id: str) -> Donor:
         row = self._conn.execute("SELECT * FROM donors WHERE donor_id = ?", (donor_id,)).fetchone()
         if row is None:
             raise NotFoundError(f"donor {donor_id} not found", code="donor_not_found")
-        return self._donor_from_row(row)
+        return from_row(Donor, row)
 
     def list_donors(
         self, *, blood_group: BloodGroup | None = None, limit: int = 100, offset: int = 0
@@ -314,7 +296,7 @@ class Store:
                 offset,
             ),
         ).fetchall()
-        return tuple(self._donor_from_row(row) for row in rows)
+        return tuple(from_row(Donor, row) for row in rows)
 
     def count_donors(self) -> int:
         row = self._conn.execute("SELECT COUNT(*) FROM donors").fetchone()
