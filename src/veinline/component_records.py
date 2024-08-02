@@ -14,7 +14,7 @@ from typing import NoReturn
 from veinline.blood import BloodGroup, ComponentType
 from veinline.components import ComponentStatus, ComponentUnit, DiscardReason, Units
 from veinline.failures import block, missing
-from veinline.repository import render_values
+from veinline.records import render_values
 from veinline.store import Repository, Store
 from veinline.timeutil import format_datetime, require_aware, stored_datetime
 from veinline.validation import validate_page

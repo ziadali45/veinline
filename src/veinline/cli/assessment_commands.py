@@ -22,7 +22,7 @@ from veinline.assessment_store import (
 from veinline.cli.common import add_page_arguments, emit, emit_listing, iso_or_none
 from veinline.deferrals import DeferralKind, DonorAssessment, DonorDeferral
 from veinline.donations import DonationKind
-from veinline.repository import render_values
+from veinline.records import render_values
 from veinline.store import Store
 from veinline.timeutil import parse_date
 

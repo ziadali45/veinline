@@ -20,7 +20,7 @@ from veinline.reaction_store import (
     resolve_reaction,
 )
 from veinline.reactions import DonorReaction, ReactionSeverity, ReactionType
-from veinline.repository import render_values
+from veinline.records import render_values
 from veinline.store import Store
 from veinline.timeutil import format_datetime, parse_datetime, utc_now
 
