@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import json
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
-from conftest import ACTOR, register_donor, run_cli
+from conftest import ACTOR, cli_json, register_donor
 from testing_helpers import (
     COLLECTED,
     complete_panel_negative,
@@ -28,21 +27,12 @@ def make_cli_db(db: Path) -> Path:
     return db
 
 
-def cli_json(db: Path, expected: int, *argv: str) -> dict[str, Any]:
-    code, out = run_cli(db, "--json", *argv)
-    assert code == expected, out
-    payload: dict[str, Any] = json.loads(out)
-    return payload
 
 
 def lab_json(db: Path, expected: int, *argv: str) -> dict[str, Any]:
     return cli_json(db, expected, "--actor", ACTOR, "test", *argv)
 
 
-def cli_text(db: Path, expected: int, *argv: str) -> str:
-    code, out = run_cli(db, *argv)
-    assert code == expected, out
-    return out
 
 
 def seed_cli(db: Path, action: str) -> None:

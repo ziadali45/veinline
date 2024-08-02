@@ -7,7 +7,8 @@ from typing import Any
 
 import pytest
 
-from testing_cli_helpers import cli_json, cli_text, lab_json, make_cli_db, seed_cli
+from conftest import cli_json, cli_text
+from testing_cli_helpers import lab_json, make_cli_db, seed_cli
 
 
 @pytest.fixture()
