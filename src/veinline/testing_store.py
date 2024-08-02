@@ -9,7 +9,6 @@ started. Release lives in ``veinline.donation_release``.
 
 from __future__ import annotations
 
-import sqlite3
 from dataclasses import dataclass
 from datetime import datetime
 from uuid import uuid4
@@ -23,6 +22,7 @@ from veinline.donation_rows import (
 )
 from veinline.failures import block, reject
 from veinline.positive_results import discard_for_positive, record_antibody
+from veinline.records import from_row
 from veinline.release_rules import ReleaseEvaluation, evaluate_release
 from veinline.store import Repository
 from veinline.test_algorithm import (
@@ -33,7 +33,7 @@ from veinline.test_algorithm import (
     validate_next,
 )
 from veinline.testing import OPTIONAL_TESTS, Result, Stage, TestCategory, TestCode, required_panel
-from veinline.timeutil import format_datetime, stored_datetime
+from veinline.timeutil import format_datetime
 
 
 @dataclass(frozen=True)
@@ -73,7 +73,7 @@ class TestingStore(Repository):
 
     def _results(self, donation_id: str) -> tuple[ResultRow, ...]:
         sql = "SELECT * FROM test_results WHERE donation_id = ? ORDER BY rowid"
-        return tuple(_result_from_row(row) for row in self._store.query(sql, (donation_id,)))
+        return tuple(from_row(ResultRow, row) for row in self._store.query(sql, (donation_id,)))
 
     def panel_status(self, donation_id: str) -> PanelStatus:
         return self._panel(donation_snapshot(self._store, donation_id))
@@ -222,21 +222,3 @@ class TestingStore(Repository):
                 antibody_recorded=recorded,
             )
         return RecordOutcome(result_id, interpreted, status)
-
-
-def _result_from_row(row: sqlite3.Row) -> ResultRow:
-    group = row["confirmed_group"]
-    recorded = RecordedResult(
-        Stage.parse(str(row["stage"])),
-        Result.parse(str(row["result"])),
-        BloodGroup.parse(str(group)) if group is not None else None,
-        str(row["detail"]),
-    )
-    return ResultRow(
-        str(row["result_id"]),
-        TestCode.parse(str(row["test_code"])),
-        recorded,
-        stored_datetime(str(row["performed_at"])),
-        str(row["performed_by"]),
-        str(row["notes"]),
-    )
