@@ -20,7 +20,7 @@ from veinline.components import (
 )
 from veinline.failures import reject
 from veinline.preparation import ComponentYield, Yields
-from veinline.repository import render_values
+from veinline.records import render_values
 from veinline.store import Store
 from veinline.timeutil import parse_datetime, utc_now
 

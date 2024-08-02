@@ -7,15 +7,14 @@ from datetime import datetime
 from veinline.donation_store import get_donation
 from veinline.failures import block, reject
 from veinline.reactions import DonorReaction, validate_reaction
+from veinline.records import from_row, render_values
 from veinline.repository import (
     audit,
     chosen,
     fetch,
-    from_row,
     insert,
     mutation,
     page,
-    render_values,
     require_new,
     update,
 )

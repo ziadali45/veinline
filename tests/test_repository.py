@@ -9,7 +9,8 @@ import pytest
 
 from conftest import raises_code
 from veinline.blood import BloodGroup
-from veinline.repository import fetch, from_row, insert, page, render_values, require_new, update
+from veinline.records import from_row, render_values
+from veinline.repository import fetch, insert, page, require_new, update
 from veinline.store import Store
 
 

@@ -23,14 +23,13 @@ from veinline.donation_store import assess_from_history
 from veinline.donations import DonationKind
 from veinline.donors import Eligibility
 from veinline.failures import block
+from veinline.records import from_row, render_values
 from veinline.repository import (
     audit,
     fetch,
-    from_row,
     insert,
     mutation,
     page,
-    render_values,
     require_new,
     update,
 )
