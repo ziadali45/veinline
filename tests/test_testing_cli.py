@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from conftest import ACTOR
-from testing_cli_helpers import cli_json, cli_text, lab_json, make_cli_db, seed_cli
+from conftest import ACTOR, cli_json, cli_text
+from testing_cli_helpers import lab_json, make_cli_db, seed_cli
 
 
 @pytest.fixture()
