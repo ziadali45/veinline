@@ -6,15 +6,14 @@ from dataclasses import dataclass
 from datetime import date
 
 from veinline.failures import block
+from veinline.records import from_row, render_values
 from veinline.repository import (
     audit,
     chosen,
     fetch,
-    from_row,
     insert,
     mutation,
     page,
-    render_values,
     require_new,
     sum_by,
     update,

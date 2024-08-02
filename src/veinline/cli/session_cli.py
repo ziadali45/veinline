@@ -13,7 +13,7 @@ from veinline.cli.common import (
     emit_listing,
     log,
 )
-from veinline.repository import render_values
+from veinline.records import render_values
 from veinline.session_store import (
     SessionSummary,
     create_session,

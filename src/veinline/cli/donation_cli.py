@@ -29,7 +29,7 @@ from veinline.donation_store import (
 )
 from veinline.donations import Donation, DonationStatus, DonationType
 from veinline.labels import format_label, parse_label
-from veinline.repository import render_values
+from veinline.records import render_values
 from veinline.store import Store
 from veinline.timeutil import format_datetime, parse_date, parse_datetime, utc_now
 
