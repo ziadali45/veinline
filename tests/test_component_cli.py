@@ -7,12 +7,12 @@ from pathlib import Path
 import pytest
 
 from component_helpers import (
+    COLLECTED,
     derive_whole_blood,
-    seed_donation_via_sql,
     seed_platelet_parents,
-    set_donation_status_via_sql,
+    set_donation_status,
 )
-from conftest import ACTOR, cli_json, cli_text
+from conftest import ACTOR, cli_json, cli_text, seed_donation
 from veinline.store import Store
 
 AT = "2026-12-24T12:00"
@@ -39,7 +39,7 @@ def seed(db: Path, *, derived: bool = False, **kwargs: object) -> None:
         if derived:
             derive_whole_blood(store, **kwargs)  # type: ignore[arg-type]
         else:
-            seed_donation_via_sql(store, **kwargs)  # type: ignore[arg-type]
+            seed_donation(store, collected_at=COLLECTED, **kwargs)  # type: ignore[arg-type]
 
 
 def unit_of(payload: dict[str, object]) -> dict[str, object]:
@@ -128,7 +128,7 @@ def test_release_blocked_then_allowed(derived_db: Path) -> None:
     payload = cli_json(derived_db, 1, "--actor", ACTOR, CMD, "release", "DON-1-RC1", "--at", AT)
     assert payload["error"] == "donation_not_released"
     with Store(derived_db) as store:
-        set_donation_status_via_sql(store, "DON-1", "released")
+        set_donation_status(store, "DON-1", "released")
     output = cli_text_actor(derived_db, CMD, "release", "DON-1-RC1", "--at", AT)
     assert "released DON-1-RC1" in output
     assert "\tavailable\t" in output

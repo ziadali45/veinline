@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from conftest import ACTOR, raises_code
+from conftest import ACTOR, raises_code, seed_donation, seed_unit
 from testing_helpers import (
     COLLECTED,
     GROUPING,
@@ -18,8 +18,6 @@ from testing_helpers import (
     panel_of,
     record,
     release,
-    seed_donation_via_sql,
-    seed_unit_via_sql,
     seeded_store,
     unit_state,
 )
@@ -80,10 +78,10 @@ def test_explicit_quarantine_and_conflicts(seeded: Store) -> None:
     assert testing.quarantine_donation("DON-1", actor=ACTOR) == "quarantined"
     with raises_code("already_quarantined"):
         testing.quarantine_donation("DON-1", actor=ACTOR)
-    seed_donation_via_sql(seeded, "DON-2", status="released")
+    seed_donation(seeded, "DON-2", status="released")
     with raises_code("already_released"):
         testing.quarantine_donation("DON-2", actor=ACTOR)
-    seed_donation_via_sql(seeded, "DON-3", status="discarded")
+    seed_donation(seeded, "DON-3", status="discarded")
     with raises_code("donation_discarded"):
         testing.quarantine_donation("DON-3", actor=ACTOR)
     with raises_code("donation_not_found"):
@@ -91,10 +89,10 @@ def test_explicit_quarantine_and_conflicts(seeded: Store) -> None:
 
 
 def test_complete_panel_releases_units_with_expiry_hold(seeded: Store) -> None:
-    seed_unit_via_sql(seeded, "U-1", "DON-1")
-    seed_unit_via_sql(seeded, "U-2", "DON-1", expires=TESTED - timedelta(hours=1))
-    seed_unit_via_sql(seeded, "U-3", None, kind="platelets")  # pooled-style unit
-    seed_unit_via_sql(seeded, "U-4", "DON-1", status="discarded")
+    seed_unit(seeded, "U-1", "DON-1")
+    seed_unit(seeded, "U-2", "DON-1", expires_at=TESTED - timedelta(hours=1))
+    seed_unit(seeded, "U-3", None, component_type="platelets")  # pooled-style unit
+    seed_unit(seeded, "U-4", "DON-1", status="discarded")
     complete_panel_negative(seeded, "DON-1")
     complete_panel = panel_of(seeded)
     assert complete_panel.evaluation.releasable is True
@@ -116,7 +114,7 @@ def test_complete_panel_releases_units_with_expiry_hold(seeded: Store) -> None:
 
 
 def test_blocked_release_lists_codes_and_changes_nothing(seeded: Store) -> None:
-    seed_unit_via_sql(seeded, "U-BLOCKED", "DON-1")
+    seed_unit(seeded, "U-BLOCKED", "DON-1")
     record(seeded, "DON-1", HIV, "initial", "reactive")
     with raises_code("release_blocked"):
         release(seeded)

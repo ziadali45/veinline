@@ -135,8 +135,6 @@ def make_deferral(
     )
 
 
-
-
 def assess(
     store: Store,
     assessment_id: str = "A-1",

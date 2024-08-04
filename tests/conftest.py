@@ -2,10 +2,10 @@
 
 Seed data is built through domain creators and the real CLI entry
 point wherever the creator is the subject under test. The two
-``seed_*_row`` helpers are the documented exception: later-stage
-tests (testing, inventory) insert prerequisite donation/unit rows
-directly through one shared implementation instead of copying SQL
-per area. Helpers live here once instead of being copied per module.
+``seed_*`` helpers are the documented exception: later-stage tests
+(components, testing, inventory) insert prerequisite donation/unit
+rows directly through one shared implementation instead of copying
+SQL per area. Helpers live here once, not copied per module.
 """
 
 from __future__ import annotations
@@ -118,17 +118,17 @@ def register_donor(db_path: Path, donor_id: str = "D-1", group: str = "O-") -> t
     )
 
 
-def seed_donation_row(
+def seed_donation(
     store: Store,
-    donation_id: str,
+    donation_id: str = "DON-1",
     *,
     donor_id: str = "D-1",
     status: str = "collected",
     donation_type: str = "whole_blood",
-    blood_group: str = "O-",
+    blood_group: str | BloodGroup = "O-",
     collected_at: datetime | None = None,
     volume_ml: int = 450,
-) -> None:
+) -> str:
     """Insert one donation row directly.
 
     For tests whose subject is a later stage (testing, inventory)
@@ -136,7 +136,10 @@ def seed_donation_row(
     collection flow. Collection behaviour itself is tested through
     the real creators.
     """
-    collected = collected_at or (NOW - timedelta(days=2))
+    collected = collected_at or (NOW - timedelta(days=4))
+    group = blood_group.value if isinstance(blood_group, BloodGroup) else blood_group
+    if not store.exists("SELECT 1 FROM donors WHERE donor_id = ?", (donor_id,)):
+        store.add_donor(make_donor(donor_id, BloodGroup.parse(group)), actor=ACTOR, today=TODAY)
     store.execute(
         "INSERT INTO donations (donation_id, donor_id, donation_type, status,"
         " blood_group, collected_at, volume_ml) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -145,14 +148,15 @@ def seed_donation_row(
             donor_id,
             donation_type,
             status,
-            blood_group,
+            group,
             format_datetime(collected),
             volume_ml,
         ),
     )
+    return donation_id
 
 
-def seed_unit_row(
+def seed_unit(
     store: Store,
     unit_id: str,
     donation_id: str | None,
@@ -165,8 +169,8 @@ def seed_unit_row(
     expires_at: datetime | None = None,
     location_id: str | None = None,
 ) -> None:
-    """Insert one component-unit row directly; see seed_donation_row."""
-    collected = collected_at or (NOW - timedelta(days=2))
+    """Insert one component-unit row directly; see seed_donation."""
+    collected = collected_at or (NOW - timedelta(days=4))
     expires = expires_at or (NOW + timedelta(days=20))
     store.execute(
         "INSERT INTO component_units (unit_id, donation_id, component_type,"

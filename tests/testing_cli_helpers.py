@@ -6,13 +6,11 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
-from conftest import ACTOR, cli_json, register_donor
+from conftest import ACTOR, cli_json, register_donor, seed_donation, seed_unit
 from testing_helpers import (
     COLLECTED,
     complete_panel_negative,
     confirm_positive,
-    seed_donation_via_sql,
-    seed_unit_via_sql,
 )
 from veinline.store import Store
 from veinline.testing import TestCode
@@ -22,17 +20,13 @@ def make_cli_db(db: Path) -> Path:
     code, _ = register_donor(db)
     assert code == 0
     with Store(db) as store:
-        seed_donation_via_sql(store, "DON-1")
-        seed_unit_via_sql(store, "U-1", "DON-1")
+        seed_donation(store, "DON-1")
+        seed_unit(store, "U-1", "DON-1")
     return db
-
-
 
 
 def lab_json(db: Path, expected: int, *argv: str) -> dict[str, Any]:
     return cli_json(db, expected, "--actor", ACTOR, "test", *argv)
-
-
 
 
 def seed_cli(db: Path, action: str) -> None:
@@ -42,12 +36,12 @@ def seed_cli(db: Path, action: str) -> None:
         elif action == "antibody":
             confirm_positive(store, "DON-1", TestCode.ANTIBODY_SCREEN, detail="anti-D")
         elif action == "lookback":
-            seed_donation_via_sql(
-                store, "P-1", status="released", collected=COLLECTED - timedelta(days=30)
+            seed_donation(
+                store, "P-1", status="released", collected_at=COLLECTED - timedelta(days=30)
             )
-            seed_unit_via_sql(store, "U-PRIOR", "P-1", status="available")
+            seed_unit(store, "U-PRIOR", "P-1", status="available")
             confirm_positive(store, "DON-1", TestCode.HIV_NAT)
         else:
-            seed_donation_via_sql(
-                store, "P-1", status="released", collected=COLLECTED - timedelta(days=10)
+            seed_donation(
+                store, "P-1", status="released", collected_at=COLLECTED - timedelta(days=10)
             )

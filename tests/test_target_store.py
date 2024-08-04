@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import timedelta
 
 from conftest import ACTOR, NOW, raises_code
-from inventory_helpers import seed_unit_via_sql as seed
+from inventory_helpers import seed_stock_unit as seed
 from veinline.blood import BloodGroup, ComponentType
 from veinline.store import Store
 from veinline.target_store import TargetStore

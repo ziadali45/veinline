@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from conftest import ACTOR, NOW, raises_code
 from inventory_helpers import add_location, fridge, place
-from inventory_helpers import seed_unit_via_sql as seed
+from inventory_helpers import seed_stock_unit as seed
 from veinline.location_store import LocationStore
 from veinline.locations import LocationKind, LocationStatus, StorageLocation
 from veinline.placement_store import PlacementStore
