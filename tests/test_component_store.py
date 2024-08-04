@@ -11,12 +11,11 @@ from component_helpers import (
     derive_whole_blood,
     make_unit,
     refused,
-    seed_donation_via_sql,
     seed_platelet_parents,
-    set_donation_status_via_sql,
+    set_donation_status,
     whole_blood_yields,
 )
-from conftest import ACTOR, raises_code
+from conftest import ACTOR, raises_code, seed_donation
 from veinline.blood import BloodGroup, ComponentType
 from veinline.component_lifecycle import ComponentLifecycle
 from veinline.component_records import (
@@ -73,10 +72,10 @@ def test_release_blocked_until_donation_released(
 ) -> None:
     for status in (None, "quarantined"):
         if status:
-            set_donation_status_via_sql(store, "DON-1", status)
+            set_donation_status(store, "DON-1", status)
         with raises_code("donation_not_released"):
             lifecycle.release_unit("DON-1-RC1", actor=ACTOR, at=PREPARED)
-    set_donation_status_via_sql(store, "DON-1", "released")
+    set_donation_status(store, "DON-1", "released")
     assert (
         lifecycle.release_unit("DON-1-RC1", actor=ACTOR, at=PREPARED).status
         is ComponentStatus.AVAILABLE
@@ -101,19 +100,19 @@ def test_pool_and_split_child_release(
     parent_ids = seed_platelet_parents(store)
     pool = preparation.pool_platelets(parent_ids, actor=ACTOR, at=PREPARED + DAY)
     for donation_id in ("DON-1", "DON-2", "DON-3"):
-        set_donation_status_via_sql(store, donation_id, "released")
+        set_donation_status(store, donation_id, "released")
     with raises_code("donation_not_released"):
         lifecycle.release_unit(pool.unit_id, actor=ACTOR, at=PREPARED + DAY)
-    set_donation_status_via_sql(store, "DON-4", "released")
+    set_donation_status(store, "DON-4", "released")
     assert lifecycle.release_unit(pool.unit_id, actor=ACTOR, at=PREPARED + DAY).status is (
         ComponentStatus.AVAILABLE
     )
-    seed_donation_via_sql(store, "DON-9", donor_id="D-9")
+    seed_donation(store, "DON-9", donor_id="D-9", collected_at=COLLECTED)
     preparation.derive_components("DON-9", whole_blood_yields(), actor=ACTOR, at=PREPARED)
     preparation.split_unit("DON-9-RC1", (135, 140), actor=ACTOR, at=PREPARED)
     with raises_code("donation_not_released"):
         lifecycle.release_unit("DON-9-RC1-S1", actor=ACTOR, at=PREPARED)
-    set_donation_status_via_sql(store, "DON-9", "released")
+    set_donation_status(store, "DON-9", "released")
     assert (
         lifecycle.release_unit("DON-9-RC1-S1", actor=ACTOR, at=PREPARED).status
         is ComponentStatus.AVAILABLE
@@ -170,7 +169,7 @@ def test_yield_summary(store: Store, lifecycle: ComponentLifecycle) -> None:
 
 
 def test_generated_id_collision_and_length(store: Store, preparation: ComponentStore) -> None:
-    seed_donation_via_sql(store)
+    seed_donation(store, collected_at=COLLECTED)
     insert_unit(store, make_unit("DON-1-RC1", donation_id=None))
     with raises_code("duplicate_unit_id"):
         preparation.derive_components("DON-1", whole_blood_yields(), actor=ACTOR, at=PREPARED)

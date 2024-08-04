@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from conftest import ACTOR, raises_code
+from conftest import ACTOR, raises_code, seed_donation, seed_unit
 from testing_helpers import (
     ANTIBODY,
     COLLECTED,
@@ -21,8 +21,6 @@ from testing_helpers import (
     panel_of,
     record,
     release,
-    seed_donation_via_sql,
-    seed_unit_via_sql,
     seeded_store,
     unit_state,
 )
@@ -39,10 +37,10 @@ def seeded(store: Store) -> Store:
 
 
 def test_confirmed_positive_cascade_and_permanent_deferral(seeded: Store) -> None:
-    seed_unit_via_sql(seeded, "U-1", "DON-1")
-    seed_unit_via_sql(seeded, "U-2", "DON-1", status="available")
-    seed_unit_via_sql(seeded, "U-3", "DON-1", status="expired")
-    seed_unit_via_sql(seeded, "U-4", None)
+    seed_unit(seeded, "U-1", "DON-1")
+    seed_unit(seeded, "U-2", "DON-1", status="available")
+    seed_unit(seeded, "U-3", "DON-1", status="expired")
+    seed_unit(seeded, "U-4", None)
     outcome = confirm_positive(seeded, "DON-1", HIV)
     assert outcome.donation_status == "discarded"
     assert outcome.units_discarded == ("U-1", "U-2")
@@ -99,7 +97,7 @@ def test_antibody_identification_recorded_and_deduplicated(seeded: Store) -> Non
         ("anti-K", "2026-12-20")
     ]
     assert "DON-1" in found[0].notes
-    seed_donation_via_sql(seeded, "DON-2", collected=COLLECTED + timedelta(days=30))
+    seed_donation(seeded, "DON-2", collected_at=COLLECTED + timedelta(days=30))
     again = confirm_positive(
         seeded, "DON-2", ANTIBODY, at=TESTED + timedelta(days=30), detail="ANTI-K"
     )

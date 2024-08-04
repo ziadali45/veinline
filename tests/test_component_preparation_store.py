@@ -13,11 +13,10 @@ from component_helpers import (
     PREPARED,
     audit_actions,
     derive_whole_blood,
-    seed_donation_via_sql,
     seed_platelet_parents,
     whole_blood_yields,
 )
-from conftest import ACTOR, raises_code
+from conftest import ACTOR, raises_code, seed_donation
 from veinline.blood import BloodGroup, ComponentType
 from veinline.component_lifecycle import ComponentLifecycle
 from veinline.component_records import (
@@ -54,8 +53,13 @@ def test_derive_whole_blood(store: Store, preparation: ComponentStore, derived: 
 
 
 def test_derive_apheresis_ids_indexed(store: Store, preparation: ComponentStore) -> None:
-    seed_donation_via_sql(
-        store, "DON-7", donation_type="plasma_apheresis", volume_ml=600, group=BloodGroup.AB_POS
+    seed_donation(
+        store,
+        "DON-7",
+        donation_type="plasma_apheresis",
+        volume_ml=600,
+        blood_group=BloodGroup.AB_POS,
+        collected_at=COLLECTED,
     )
     yields = (ComponentYield(ComponentType.PLASMA, 280), ComponentYield(ComponentType.PLASMA, 280))
     units = preparation.derive_components("DON-7", yields, actor=ACTOR, at=PREPARED)
@@ -84,7 +88,7 @@ def test_derive_refusals(
 ) -> None:
     seed_status, donation_id, actor, at, code = case
     if seed_status is not None:
-        seed_donation_via_sql(store, status=seed_status)
+        seed_donation(store, status=seed_status, collected_at=COLLECTED)
     with raises_code(code):
         preparation.derive_components(donation_id, whole_blood_yields(), actor=actor, at=at)  # type: ignore[arg-type]
     if seed_status is not None:
@@ -92,7 +96,7 @@ def test_derive_refusals(
 
 
 def test_derive_at_window_boundary_and_rollback(store: Store, preparation: ComponentStore) -> None:
-    seed_donation_via_sql(store)
+    seed_donation(store, collected_at=COLLECTED)
     bad = (ComponentYield(ComponentType.RED_CELLS, 300), ComponentYield(ComponentType.PLASMA, 260))
     with raises_code("yield_exceeds_donation_volume"):
         preparation.derive_components("DON-1", bad, actor=ACTOR, at=PREPARED)
