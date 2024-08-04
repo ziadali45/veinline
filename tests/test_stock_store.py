@@ -6,7 +6,7 @@ from datetime import timedelta
 
 from conftest import ACTOR, NOW, raises_code
 from inventory_helpers import fridge, place
-from inventory_helpers import seed_unit_via_sql as seed
+from inventory_helpers import seed_stock_unit as seed
 from veinline.blood import BloodGroup, ComponentType
 from veinline.components import ComponentStatus
 from veinline.placement_store import PlacementStore

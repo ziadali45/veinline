@@ -6,7 +6,7 @@ from datetime import timedelta
 
 from conftest import ACTOR, NOW
 from inventory_helpers import fridge, place
-from inventory_helpers import seed_unit_via_sql as seed
+from inventory_helpers import seed_stock_unit as seed
 from test_temperature_store import record_series
 from veinline.components import ComponentStatus
 from veinline.placement_store import PlacementStore

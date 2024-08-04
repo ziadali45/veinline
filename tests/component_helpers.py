@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 
-from conftest import ACTOR, TODAY, make_donor, raises_code, seed_donation_row
+from conftest import ACTOR, raises_code, seed_donation
 from veinline.blood import BloodGroup, ComponentType
 from veinline.component_store import ComponentStore
 from veinline.components import ComponentStatus, ComponentUnit, Units, initial_expiry
@@ -67,35 +67,7 @@ def platelet_units(
     )
 
 
-def seed_donation_via_sql(
-    store: Store,
-    donation_id: str = "DON-1",
-    *,
-    donor_id: str = "D-1",
-    donation_type: str = "whole_blood",
-    status: str = "collected",
-    group: BloodGroup = BloodGroup.O_NEG,
-    collected_at: datetime = COLLECTED,
-    volume_ml: int = 450,
-) -> str:
-    """Seed a prerequisite donation row; collection itself is tested
-    through the real creators in the donations area tests."""
-    if not store.exists("SELECT 1 FROM donors WHERE donor_id = ?", (donor_id,)):
-        store.add_donor(make_donor(donor_id, group), actor=ACTOR, today=TODAY)
-    seed_donation_row(
-        store,
-        donation_id,
-        donor_id=donor_id,
-        status=status,
-        donation_type=donation_type,
-        blood_group=group.value,
-        collected_at=collected_at,
-        volume_ml=volume_ml,
-    )
-    return donation_id
-
-
-def set_donation_status_via_sql(store: Store, donation_id: str, status: str) -> None:
+def set_donation_status(store: Store, donation_id: str, status: str) -> None:
     store.execute("UPDATE donations SET status = ? WHERE donation_id = ?", (status, donation_id))
 
 
@@ -121,8 +93,13 @@ def derive_whole_blood(
     collected_at: datetime = COLLECTED,
     donor_id: str = "D-1",
 ) -> Units:
-    seed_donation_via_sql(
-        store, donation_id, donor_id=donor_id, group=group, status=status, collected_at=collected_at
+    seed_donation(
+        store,
+        donation_id,
+        donor_id=donor_id,
+        blood_group=group,
+        status=status,
+        collected_at=collected_at,
     )
     if platelet_ml is None:
         yields = whole_blood_yields()
