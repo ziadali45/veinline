@@ -60,10 +60,12 @@ def mutation(
 # error and fails typed instead of reaching the database.
 _KEY_COLUMNS = {
     "collection_sessions": "session_id",
+    "component_units": "unit_id",
     "donations": "donation_id",
     "donor_assessments": "assessment_id",
     "donor_deferrals": "deferral_id",
     "donor_reactions": "reaction_id",
+    "storage_locations": "location_id",
 }
 
 _IDENTIFIER = re.compile(r"[a-z][a-z0-9_]*")
@@ -132,11 +134,22 @@ def page(
     filters: Sequence[tuple[str, object]],
     order: str,
     page_range: tuple[int, int],
+    *,
+    columns: str = "*",
 ) -> list[sqlite3.Row]:
-    """Paged select with literal filter conditions and bound values."""
+    """Paged select with literal filter conditions and bound values.
+
+    A filter value may be a tuple for ``IN (?, ...)`` conditions;
+    its items are bound in order. ``columns`` is an internal literal
+    column list, validated identifier by identifier.
+    """
     where = f" WHERE {' AND '.join(condition for condition, _ in filters)}" if filters else ""
-    params = (*(value for _, value in filters), *validate_page(*page_range))
-    sql = f"SELECT * FROM {_table(table)}{where} ORDER BY {_order(order)} LIMIT ? OFFSET ?"
+    bound: list[object] = []
+    for _, value in filters:
+        bound.extend(value if isinstance(value, tuple) else (value,))
+    params = (*bound, *validate_page(*page_range))
+    checked = "*" if columns == "*" else ", ".join(_column(c.strip()) for c in columns.split(","))
+    sql = f"SELECT {checked} FROM {_table(table)}{where} ORDER BY {_order(order)} LIMIT ? OFFSET ?"
     return store.query(sql, params)
 
 
