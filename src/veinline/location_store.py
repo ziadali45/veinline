@@ -23,8 +23,8 @@ from veinline.locations import (
     validate_location,
 )
 from veinline.records import from_row
+from veinline.repository import chosen, page
 from veinline.store import Repository
-from veinline.validation import validate_page
 
 _INSERT_LOCATION = (
     "INSERT INTO storage_locations (location_id, name, kind, temp_min_celsius,"
@@ -84,14 +84,18 @@ class LocationStore(Repository):
         limit: int = 100,
         offset: int = 0,
     ) -> tuple[StorageLocation, ...]:
-        validate_page(limit, offset)
-        kind_value = kind.value if kind else None
-        status_value = status.value if status else None
-        location_rows = self._store.query(
-            f"SELECT {LOCATION_COLUMNS} FROM storage_locations"
-            " WHERE (? IS NULL OR kind = ?) AND (? IS NULL OR status = ?)"
-            " ORDER BY location_id LIMIT ? OFFSET ?",
-            (kind_value, kind_value, status_value, status_value, limit, offset),
+        location_rows = page(
+            self._store,
+            "storage_locations",
+            chosen(
+                [
+                    ("kind = ?", kind.value if kind else None),
+                    ("status = ?", status.value if status else None),
+                ]
+            ),
+            "location_id",
+            (limit, offset),
+            columns=LOCATION_COLUMNS,
         )
         return tuple(from_row(StorageLocation, row) for row in location_rows)
 

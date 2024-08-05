@@ -15,9 +15,9 @@ from veinline.blood import BloodGroup, ComponentType
 from veinline.components import ComponentStatus, ComponentUnit, DiscardReason, Units
 from veinline.failures import block, missing
 from veinline.records import from_row, render_values
+from veinline.repository import chosen, page
 from veinline.store import Repository, Store
 from veinline.timeutil import format_datetime, require_aware
-from veinline.validation import validate_page
 
 UNIT_COLUMNS = (
     "unit_id, donation_id, parent_unit_id, component_type, blood_group,"
@@ -114,23 +114,26 @@ def list_units(
     offset: int = 0,
 ) -> Units:
     """Units matching every given filter, earliest expiry first."""
-    validate_page(limit, offset)
     if expiring_before is not None:
         require_aware(expiring_before)
-    filters: list[tuple[object, str]] = [
-        (component_type.value if component_type else None, "component_type = ?"),
-        (blood_group.value if blood_group else None, "blood_group = ?"),
-        (status.value if status else None, "status = ?"),
-        (donation_id, "donation_id = ?"),
-        (format_datetime(expiring_before) if expiring_before else None, "expires_at < ?"),
-    ]
-    active = [(value, sql) for value, sql in filters if value is not None]
-    where = " WHERE " + " AND ".join(sql for _, sql in active) if active else ""
-    params = (*(value for value, _ in active), limit, offset)
-    listed = store.query(
-        f"SELECT {UNIT_COLUMNS} FROM component_units{where}"
-        " ORDER BY expires_at, unit_id LIMIT ? OFFSET ?",
-        params,
+    listed = page(
+        store,
+        "component_units",
+        chosen(
+            [
+                ("component_type = ?", component_type.value if component_type else None),
+                ("blood_group = ?", blood_group.value if blood_group else None),
+                ("status = ?", status.value if status else None),
+                ("donation_id = ?", donation_id),
+                (
+                    "expires_at < ?",
+                    format_datetime(expiring_before) if expiring_before else None,
+                ),
+            ]
+        ),
+        "expires_at, unit_id",
+        (limit, offset),
+        columns=UNIT_COLUMNS,
     )
     return _units_from_rows(listed)
 
