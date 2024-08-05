@@ -23,9 +23,10 @@ from veinline.location_store import LocationStore
 from veinline.locations import LocationStatus
 from veinline.placement import StockUnit, require_placement
 from veinline.records import from_row
+from veinline.repository import page
 from veinline.store import Repository, Store
 from veinline.timeutil import format_datetime
-from veinline.validation import require_text, validate_page
+from veinline.validation import require_text
 
 _INSERT_MOVEMENT = (
     "INSERT INTO component_movements (movement_id, unit_id, from_location_id,"
@@ -140,10 +141,15 @@ class PlacementStore(Repository):
     ) -> tuple[StockUnit, ...]:
         """Units physically in a location, FEFO order, paged."""
         self._locations.get_location(location_id)
-        validate_page(limit, offset)
-        shelf_rows = self._store.query(
-            f"SELECT {UNIT_COLUMNS} FROM component_units WHERE location_id = ?"
-            f" AND status IN ({STORED_PLACEHOLDERS}) ORDER BY expires_at, unit_id LIMIT ? OFFSET ?",
-            (location_id, *STORED_STATUSES, limit, offset),
+        shelf_rows = page(
+            self._store,
+            "component_units",
+            [
+                ("location_id = ?", location_id),
+                (f"status IN ({STORED_PLACEHOLDERS})", STORED_STATUSES),
+            ],
+            "expires_at, unit_id",
+            (limit, offset),
+            columns=UNIT_COLUMNS,
         )
         return tuple(from_row(StockUnit, row) for row in shelf_rows)
