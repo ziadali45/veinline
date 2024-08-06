@@ -6,7 +6,7 @@ from datetime import timedelta
 
 import pytest
 
-from conftest import ACTOR, raises_code, seed_donation, seed_unit
+from conftest import ACTOR, refused, seed_donation, seed_unit
 from testing_helpers import (
     COLLECTED,
     HCV,
@@ -159,22 +159,40 @@ def test_resolve_confirmed_discards_prior_units_and_donation(trigger: Store) -> 
 def test_resolve_guards(trigger: Store) -> None:
     case_id = _open_case(trigger)
     lookbacks = LookbackStore(trigger)
-    with raises_code("invalid_lookback_transition"):
-        lookbacks.resolve_case(case_id, outcome="closed", actor=ACTOR, notes="skip outcome")
-    with raises_code("unknown_lookback_outcome"):
-        lookbacks.resolve_case(case_id, outcome="ignored", actor=ACTOR, notes="no")
-    with raises_code("blank_resolution_notes"):
-        lookbacks.resolve_case(case_id, outcome="cleared", actor=ACTOR, notes="  ")
-    with raises_code("blank_actor"):
-        lookbacks.resolve_case(case_id, outcome="cleared", actor="", notes="x")
-    with raises_code("lookback_not_found"):
-        lookbacks.resolve_case("LB-X", outcome="cleared", actor=ACTOR, notes="x")
+    refused(
+        "invalid_lookback_transition",
+        lambda: lookbacks.resolve_case(
+            case_id, outcome="closed", actor=ACTOR, notes="skip outcome"
+        ),
+    )
+    refused(
+        "unknown_lookback_outcome",
+        lambda: lookbacks.resolve_case(case_id, outcome="ignored", actor=ACTOR, notes="no"),
+    )
+    refused(
+        "blank_resolution_notes",
+        lambda: lookbacks.resolve_case(case_id, outcome="cleared", actor=ACTOR, notes="  "),
+    )
+    refused(
+        "blank_actor",
+        lambda: lookbacks.resolve_case(case_id, outcome="cleared", actor="", notes="x"),
+    )
+    refused(
+        "lookback_not_found",
+        lambda: lookbacks.resolve_case("LB-X", outcome="cleared", actor=ACTOR, notes="x"),
+    )
     lookbacks.resolve_case(case_id, outcome="cleared", actor=ACTOR, notes="negative")
-    with raises_code("invalid_lookback_transition"):
-        lookbacks.resolve_case(case_id, outcome="confirmed", actor=ACTOR, notes="changed mind")
+    refused(
+        "invalid_lookback_transition",
+        lambda: lookbacks.resolve_case(
+            case_id, outcome="confirmed", actor=ACTOR, notes="changed mind"
+        ),
+    )
     lookbacks.resolve_case(case_id, outcome="closed", actor=ACTOR, notes="done")
-    with raises_code("invalid_lookback_transition"):
-        lookbacks.resolve_case(case_id, outcome="closed", actor=ACTOR, notes="again")
+    refused(
+        "invalid_lookback_transition",
+        lambda: lookbacks.resolve_case(case_id, outcome="closed", actor=ACTOR, notes="again"),
+    )
 
 
 def test_list_filters_pagination_and_validation(trigger: Store) -> None:
@@ -188,11 +206,8 @@ def test_list_filters_pagination_and_validation(trigger: Store) -> None:
     page = lookbacks.list_cases(limit=1, offset=1)
     assert [c.prior_donation_id for c in page] == ["P-3"]
     assert lookbacks.list_cases(donor_id="D-OTHER") == ()
-    with raises_code("unknown_lookback_status"):
-        lookbacks.list_cases(status="pending")
-    with raises_code("bad_page"):
-        lookbacks.list_cases(limit=0)
-    with raises_code("lookback_not_found"):
-        lookbacks.get_case("LB-X")
+    refused("unknown_lookback_status", lambda: lookbacks.list_cases(status="pending"))
+    refused("bad_page", lambda: lookbacks.list_cases(limit=0))
+    refused("lookback_not_found", lambda: lookbacks.get_case("LB-X"))
     case = lookbacks.list_cases()[0]
     assert lookbacks.get_case(case.case_id).prior_collected_at == COLLECTED - timedelta(days=30)
