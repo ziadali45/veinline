@@ -7,7 +7,7 @@ from datetime import date
 from typing import TYPE_CHECKING, TextIO
 
 from veinline.blood import BloodGroup
-from veinline.cli.common import DbArea, emit, log
+from veinline.cli.common import DbArea, SubParsers, emit, log
 from veinline.donors import Donor, Sex, evaluate_eligibility
 from veinline.records import render_values
 from veinline.timeutil import parse_date
@@ -20,7 +20,7 @@ def donor_payload(donor: Donor) -> dict[str, object]:
     return render_values(donor)
 
 
-def register(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+def register(sub: SubParsers) -> None:
     donor = sub.add_parser("donor", help="donor registration and assessment")
     donor_sub = donor.add_subparsers(dest="donor_command", required=True)
     add = donor_sub.add_parser("add", help="register a donor")

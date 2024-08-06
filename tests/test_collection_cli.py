@@ -24,8 +24,7 @@ def call(db: Path, command: str, expect: int = 0) -> dict[str, object]:
 
 
 def test_session_lifecycle_and_summary(db_with_donor: Path) -> None:
-    db = db_with_donor
-    payload = call(db, SESSION_ADD.format(sid="S-1", capacity=2))
+    payload = call(db_with_donor, SESSION_ADD.format(sid="S-1", capacity=2))
     session = payload["session"]
     assert isinstance(session, dict)
     assert session["session_id"] == "S-1"
@@ -36,10 +35,10 @@ def test_session_lifecycle_and_summary(db_with_donor: Path) -> None:
     assert session["capacity"] == 2
     assert session["lead_actor"] == ACTOR
     assert session["status"] == "planned"
-    payload = call(db, "session open S-1")
+    payload = call(db_with_donor, "session open S-1")
     assert payload["session"]["status"] == "open"  # type: ignore[index]
-    _payload = call(db, COLLECT.format(did="DON-1") + " --session S-1")
-    payload = call(db, "session summary S-1")
+    _payload = call(db_with_donor, COLLECT.format(did="DON-1") + " --session S-1")
+    payload = call(db_with_donor, "session summary S-1")
     summary = payload["summary"]
     assert isinstance(summary, dict)
     assert summary["donations_collected"] == 1
@@ -48,12 +47,12 @@ def test_session_lifecycle_and_summary(db_with_donor: Path) -> None:
     assert summary["places_remaining"] == 1
     assert summary["is_full"] is False
     assert summary["over_by"] == 0
-    payload = call(db, "session close S-1")
+    payload = call(db_with_donor, "session close S-1")
     assert payload["session"]["status"] == "closed"  # type: ignore[index]
     assert payload["summary"]["donations_collected"] == 1  # type: ignore[index]
-    payload = call(db, "session list --status closed")
+    payload = call(db_with_donor, "session list --status closed")
     assert payload["count"] == 1
-    text = cli_text(db, 0, "session", "show", "S-1")
+    text = cli_text(db_with_donor, 0, "session", "show", "S-1")
     assert "North-Hall" in text and "closed" in text
 
 
@@ -72,8 +71,7 @@ def test_session_errors_and_cancel(db: Path) -> None:
 
 
 def test_donation_collect_show_and_lifecycle(db_with_donor: Path) -> None:
-    db = db_with_donor
-    payload = call(db, COLLECT.format(did="DON-1"))
+    payload = call(db_with_donor, COLLECT.format(did="DON-1"))
     donation = payload["donation"]
     assert isinstance(donation, dict)
     assert donation["donation_id"] == "DON-1"
@@ -89,35 +87,33 @@ def test_donation_collect_show_and_lifecycle(db_with_donor: Path) -> None:
     assert donation["eligibility_reason_codes"] == []
     assert donation["label"] == format_label("DON-1")
     assert donation["session_id"] is None
-    payload = call(db, "donation quarantine DON-1")
+    payload = call(db_with_donor, "donation quarantine DON-1")
     assert payload["donation"]["status"] == "quarantined"  # type: ignore[index]
-    payload = call(db, "donation release DON-1")
+    payload = call(db_with_donor, "donation release DON-1")
     assert payload["donation"]["status"] == "released"  # type: ignore[index]
-    payload = call(db, "donation discard DON-1 --reason too-late", expect=1)
+    payload = call(db_with_donor, "donation discard DON-1 --reason too-late", expect=1)
     assert payload["error"] == "invalid_donation_transition"
-    payload = call(db, "donation list --donor D-1 --status released")
+    payload = call(db_with_donor, "donation list --donor D-1 --status released")
     assert payload["count"] == 1
-    text = cli_text(db, 0, "donation", "show", "DON-1")
+    text = cli_text(db_with_donor, 0, "donation", "show", "DON-1")
     assert format_label("DON-1") in text
 
 
 def test_donation_discard_requires_reason(db_with_donor: Path) -> None:
-    db = db_with_donor
-    call(db, COLLECT.format(did="DON-1"))
-    payload = call(db, "donation discard DON-1", expect=2)
+    call(db_with_donor, COLLECT.format(did="DON-1"))
+    payload = call(db_with_donor, "donation discard DON-1", expect=2)
     assert payload["error"] == "blank_discard_reason"
-    payload = call(db, "donation discard DON-1 --reason haemolysed")
+    payload = call(db_with_donor, "donation discard DON-1 --reason haemolysed")
     assert payload["donation"]["status"] == "discarded"  # type: ignore[index]
     assert payload["donation"]["notes"] == "discard: haemolysed"  # type: ignore[index]
 
 
 def test_collect_ineligible_donor_exit_1(db_with_donor: Path) -> None:
-    db = db_with_donor
-    call(db, COLLECT.format(did="DON-1"))
-    payload = call(db, COLLECT.format(did="DON-2"), expect=1)
+    call(db_with_donor, COLLECT.format(did="DON-1"))
+    payload = call(db_with_donor, COLLECT.format(did="DON-2"), expect=1)
     assert payload["error"] == "donor_ineligible"
     assert "whole_blood_interval_not_met" in str(payload["message"])
-    payload = call(db, "donation show DON-2", expect=1)
+    payload = call(db_with_donor, "donation show DON-2", expect=1)
     assert payload["error"] == "donation_not_found"
 
 
@@ -141,9 +137,8 @@ def test_label_check_exit_codes(db: Path) -> None:
 
 
 def test_history_and_totals(db_with_donor: Path) -> None:
-    db = db_with_donor
-    call(db, COLLECT.format(did="DON-1"))
-    history = call(db, "donation history D-1")
+    call(db_with_donor, COLLECT.format(did="DON-1"))
+    history = call(db_with_donor, "donation history D-1")
     assert history["donor_id"] == "D-1"
     assert history["total_donations"] == 1
     assert history["by_type"] == {"whole_blood": 1}
@@ -152,7 +147,7 @@ def test_history_and_totals(db_with_donor: Path) -> None:
     assert history["last_donation_at"] == "2026-12-20T10:00:00+00:00"
     assert history["last_whole_blood_on"] == "2026-12-20"
     assert history["last_platelet_on"] is None
-    payload = call(db, "donation totals --from 2026-12-01 --to 2026-12-31")
+    payload = call(db_with_donor, "donation totals --from 2026-12-01 --to 2026-12-31")
     assert payload["total_donations"] == 1
     assert payload["total_volume_ml"] == 450
     assert payload["totals"] == [
@@ -163,15 +158,14 @@ def test_history_and_totals(db_with_donor: Path) -> None:
             "volume_ml": 450,
         }
     ]
-    payload = call(db, "donation totals --from 2026-12-31 --to 2026-12-01", expect=2)
+    payload = call(db_with_donor, "donation totals --from 2026-12-31 --to 2026-12-01", expect=2)
     assert payload["error"] == "bad_date_range"
 
 
 def test_assess_defer_and_lift_flow(db_with_donor: Path) -> None:
-    db = db_with_donor
-    call(db, COLLECT.format(did="DON-1"))
+    call(db_with_donor, COLLECT.format(did="DON-1"))
     payload = call(
-        db,
+        db_with_donor,
         "donation assess D-1 --id A-1 --on 2026-12-24 --kind whole_blood --haemoglobin 140",
         expect=1,
     )
@@ -180,41 +174,41 @@ def test_assess_defer_and_lift_flow(db_with_donor: Path) -> None:
     assert payload["reason_codes"] == ["whole_blood_interval_not_met"]
     assert payload["reassess_on"] == "2027-03-14"
     assert payload["deferral_id"] == "A-1-deferral"
-    payload = call(db, "donation assessments D-1")
+    payload = call(db_with_donor, "donation assessments D-1")
     assert payload["count"] == 1
     assert payload["assessments"][0]["donation_kind"] == "whole_blood"  # type: ignore[index]
-    payload = call(db, "donation deferrals D-1")
+    payload = call(db_with_donor, "donation deferrals D-1")
     assert payload["count"] == 1
     assert payload["deferrals"][0]["kind"] == "temporary"  # type: ignore[index]
     assert payload["deferrals"][0]["deferred_until"] == "2027-03-14"  # type: ignore[index]
-    payload = call(db, "donation lift-deferral A-1-deferral --on 2026-12-25")
+    payload = call(db_with_donor, "donation lift-deferral A-1-deferral --on 2026-12-25")
     assert payload["deferral"]["lifted_on"] == "2026-12-25"  # type: ignore[index]
     assert payload["deferral"]["lifted_by"] == ACTOR  # type: ignore[index]
     payload = call(
-        db, "donation assess D-1 --id A-2 --on 2026-12-24 --kind platelets --haemoglobin 140"
+        db_with_donor,
+        "donation assess D-1 --id A-2 --on 2026-12-24 --kind platelets --haemoglobin 140",
     )
     assert payload["eligible"] is True
     assert payload["deferral_id"] is None
 
 
 def test_manual_deferral_commands(db_with_donor: Path) -> None:
-    db = db_with_donor
     payload = call(
-        db, "donation defer D-1 --id DEF-1 --kind permanent --reason exclusion --on 2026-12-24"
+        db_with_donor,
+        "donation defer D-1 --id DEF-1 --kind permanent --reason exclusion --on 2026-12-24",
     )
     assert payload["deferral"]["kind"] == "permanent"  # type: ignore[index]
     assert payload["deferral"]["deferred_until"] is None  # type: ignore[index]
-    payload = call(db, "donation lift-deferral DEF-1 --on 2026-12-25", expect=1)
+    payload = call(db_with_donor, "donation lift-deferral DEF-1 --on 2026-12-25", expect=1)
     assert payload["error"] == "permanent_deferral_cannot_lift"
-    text = cli_text(db, 0, "donation", "deferrals", "D-1")
+    text = cli_text(db_with_donor, 0, "donation", "deferrals", "D-1")
     assert "permanent" in text
 
 
 def test_reaction_flow_and_follow_ups(db_with_donor: Path) -> None:
-    db = db_with_donor
-    call(db, COLLECT.format(did="DON-1"))
+    call(db_with_donor, COLLECT.format(did="DON-1"))
     payload = call(
-        db,
+        db_with_donor,
         "reaction add --id R-1 --donor D-1 --donation DON-1 --type vasovagal "
         "--severity severe --occurred-at 2026-12-20T10:30 --symptoms fainted "
         "--treatment reclined --follow-up",
@@ -227,44 +221,43 @@ def test_reaction_flow_and_follow_ups(db_with_donor: Path) -> None:
     assert reaction["resolved_at"] is None
     assert reaction["needs_follow_up"] is True
     assert reaction["follow_up_due_at"] == "2026-12-21T10:30:00+00:00"
-    payload = call(db, "reaction follow-ups", expect=1)
+    payload = call(db_with_donor, "reaction follow-ups", expect=1)
     assert payload["count"] == 1 and payload["overdue"] == 1
     assert payload["follow_ups"][0]["follow_up_due"] is True  # type: ignore[index]
     payload = call(
-        db, "reaction resolve R-1 --resolved-at 2026-12-21T09:00 --follow-up-notes recovered"
+        db_with_donor,
+        "reaction resolve R-1 --resolved-at 2026-12-21T09:00 --follow-up-notes recovered",
     )
     assert payload["reaction"]["resolved_at"] == "2026-12-21T09:00:00+00:00"  # type: ignore[index]
     assert payload["reaction"]["follow_up_notes"] == "recovered"  # type: ignore[index]
-    payload = call(db, "reaction follow-ups")
+    payload = call(db_with_donor, "reaction follow-ups")
     assert payload["count"] == 0
-    payload = call(db, "reaction list --donor D-1")
+    payload = call(db_with_donor, "reaction list --donor D-1")
     assert payload["count"] == 1
-    text = cli_text(db, 0, "reaction", "list", "--donor", "D-1")
+    text = cli_text(db_with_donor, 0, "reaction", "list", "--donor", "D-1")
     assert "vasovagal" in text
 
 
 def test_follow_up_not_yet_due_exit_0(db_with_donor: Path) -> None:
-    db = db_with_donor
     recent = (datetime.now(timezone.utc) - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M")
     _payload = call(
-        db,
+        db_with_donor,
         f"reaction add --id R-9 --donor D-1 --type haematoma --severity moderate "
         f"--occurred-at {recent} --symptoms bruising --follow-up",
     )
-    payload = call(db, "reaction follow-ups")
+    payload = call(db_with_donor, "reaction follow-ups")
     assert payload["count"] == 1 and payload["overdue"] == 0
     assert payload["follow_ups"][0]["follow_up_due"] is False  # type: ignore[index]
 
 
 def test_bad_inputs_exit_2(db_with_donor: Path) -> None:
-    db = db_with_donor
     payload = call(
-        db,
+        db_with_donor,
         "donation collect --id DON-1 --donor D-1 --type serum --volume-ml 450 --haemoglobin 140",
         expect=2,
     )
     assert "error" in payload
-    payload = call(db, "session list --status bogus", expect=2)
+    payload = call(db_with_donor, "session list --status bogus", expect=2)
     assert "error" in payload
-    payload = call(db, "donation list --limit 0", expect=2)
+    payload = call(db_with_donor, "donation list --limit 0", expect=2)
     assert payload["error"] == "bad_page"
