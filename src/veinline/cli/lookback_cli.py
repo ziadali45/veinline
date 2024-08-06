@@ -5,8 +5,9 @@ from __future__ import annotations
 import argparse
 from typing import TYPE_CHECKING, TextIO
 
-from veinline.cli.common import emit, iso_or_none
+from veinline.cli.common import emit
 from veinline.lookback_store import LookbackCase, LookbackStore
+from veinline.records import render_values
 from veinline.testing_reports import donor_antibodies, testing_summary
 from veinline.timeutil import parse_datetime
 
@@ -15,20 +16,7 @@ if TYPE_CHECKING:
 
 
 def case_payload(case: LookbackCase) -> dict[str, object]:
-    return {
-        "case_id": case.case_id,
-        "donor_id": case.donor_id,
-        "trigger_donation_id": case.trigger_donation_id,
-        "prior_donation_id": case.prior_donation_id,
-        "prior_donation_status": case.prior_donation_status,
-        "prior_collected_at": case.prior_collected_at.isoformat(),
-        "test_code": case.test_code.value,
-        "status": case.status,
-        "priority": case.priority,
-        "created_at": case.created_at.isoformat(),
-        "resolved_at": iso_or_none(case.resolved_at),
-        "resolution_notes": case.resolution_notes,
-    }
+    return render_values(case)
 
 
 def lookback_command(args: argparse.Namespace, store: Store, out: TextIO) -> int:
