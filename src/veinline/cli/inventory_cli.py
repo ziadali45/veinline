@@ -15,7 +15,7 @@ import argparse
 from typing import TYPE_CHECKING, TextIO
 
 from veinline.cli import stock_commands, temperature_commands
-from veinline.cli.common import DbArea, emit, log
+from veinline.cli.common import DbArea, SubParsers, emit, log
 from veinline.cli.inventory_context import AT_HELP, Handler, Stores, at_moment, emit_lines
 from veinline.cli.inventory_payloads import (
     location_line,
@@ -37,7 +37,7 @@ if TYPE_CHECKING:
     from veinline.store import Store
 
 
-def register(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+def register(sub: SubParsers) -> None:
     commands = sub.add_parser(
         "inventory", help="storage locations, stock, and temperature"
     ).add_subparsers(dest="inventory_command", required=True)

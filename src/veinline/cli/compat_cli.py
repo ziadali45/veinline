@@ -6,10 +6,10 @@ import argparse
 from typing import TextIO
 
 from veinline.blood import BloodGroup, ComponentType, compatible, compatible_donor_groups
-from veinline.cli.common import PureArea, emit
+from veinline.cli.common import PureArea, SubParsers, emit
 
 
-def register(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+def register(sub: SubParsers) -> None:
     compat = sub.add_parser("compat", help="blood compatibility questions")
     compat_sub = compat.add_subparsers(dest="compat_command", required=True)
     check = compat_sub.add_parser("check", help="can this donor supply this recipient?")

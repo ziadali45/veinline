@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import TextIO
 
 from veinline.blood import BloodGroup, ComponentType
-from veinline.cli.common import DATETIME_HELP, DbArea, add_page_arguments, emit, log
+from veinline.cli.common import DATETIME_HELP, DbArea, SubParsers, add_page_arguments, emit, log
 from veinline.component_lifecycle import ComponentLifecycle
 from veinline.component_records import list_units, trace_unit, yield_summary
 from veinline.component_store import ComponentStore
@@ -59,7 +59,7 @@ def _at(args: argparse.Namespace) -> datetime:
 
 
 def _command(
-    commands: argparse._SubParsersAction[argparse.ArgumentParser],
+    commands: SubParsers,
     name: str,
     help_text: str,
     *,
@@ -74,7 +74,7 @@ def _command(
     return parser
 
 
-def register(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+def register(sub: SubParsers) -> None:
     component = sub.add_parser("component", help="component preparation and traceability")
     component.set_defaults(at=None)
     commands = component.add_subparsers(dest="component_command", required=True)

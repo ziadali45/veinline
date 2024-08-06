@@ -6,7 +6,7 @@ import argparse
 from typing import TYPE_CHECKING, TextIO
 
 from veinline.blood import BloodGroup
-from veinline.cli.common import DbArea, emit, log
+from veinline.cli.common import DbArea, SubParsers, emit, log
 from veinline.cli.lookback_cli import (
     antibodies_command,
     lookback_command,
@@ -66,7 +66,7 @@ def _panel_payload(panel: PanelStatus) -> dict[str, object]:
     }
 
 
-def register(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+def register(sub: SubParsers) -> None:
     test = sub.add_parser("test", help="laboratory testing, release, and lookback")
     test_sub = test.add_subparsers(dest="test_command", required=True)
     record = test_sub.add_parser("record", help="record one test result")

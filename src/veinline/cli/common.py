@@ -28,7 +28,8 @@ log: structlog.stdlib.BoundLogger = structlog.get_logger("veinline")
 
 # _SubParsersAction is subscriptable only in typeshed, so the
 # alias is a string at runtime and a real type for mypy.
-Register: TypeAlias = "Callable[[argparse._SubParsersAction[argparse.ArgumentParser]], None]"
+SubParsers: TypeAlias = "argparse._SubParsersAction[argparse.ArgumentParser]"
+Register: TypeAlias = "Callable[[SubParsers], None]"
 
 
 @dataclass(frozen=True)

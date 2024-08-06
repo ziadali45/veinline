@@ -8,6 +8,7 @@ from typing import TextIO
 from veinline.cli.common import (
     DATETIME_HELP,
     DbArea,
+    SubParsers,
     add_page_arguments,
     emit,
     emit_listing,
@@ -57,7 +58,7 @@ def _session_line(session: CollectionSession) -> str:
     )
 
 
-def register(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+def register(sub: SubParsers) -> None:
     session = sub.add_parser("session", help="collection session planning")
     session_sub = session.add_subparsers(dest="session_command", required=True)
     add = session_sub.add_parser("add", help="plan a collection session")
