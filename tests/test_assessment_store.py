@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 
-from conftest import TODAY, raises_code
+from conftest import TODAY, refused
 from donation_helpers import assess, collect_on, defer, lift, make_deferral
 from veinline.assessment_store import get_deferral, list_assessments, list_deferrals
 from veinline.deferrals import DeferralKind
@@ -76,12 +76,9 @@ def test_platelet_assessment_uses_platelet_history(store_with_donor: Store) -> N
 
 def test_assessment_refuses_duplicate_and_unknown(store_with_donor: Store) -> None:
     assess(store_with_donor)
-    with raises_code("duplicate_assessment"):
-        assess(store_with_donor)
-    with raises_code("donor_not_found"):
-        assess(store_with_donor, "A-9", donor_id="D-404")
-    with raises_code("blank_actor"):
-        assess(store_with_donor, "A-8", actor="  ")
+    refused("duplicate_assessment", lambda: assess(store_with_donor))
+    refused("donor_not_found", lambda: assess(store_with_donor, "A-9", donor_id="D-404"))
+    refused("blank_actor", lambda: assess(store_with_donor, "A-8", actor="  "))
     assert len(list_assessments(store_with_donor, "D-1")) == 1
 
 
@@ -93,8 +90,7 @@ def test_record_temporary_deferral_updates_donor(store_with_donor: Store) -> Non
     assert donor.deferral_reason == "recent travel"
     trail = store_with_donor.audit_trail("deferral", "DEF-1")
     assert trail[0]["detail"] == "temporary: recent travel"
-    with raises_code("duplicate_deferral"):
-        defer(store_with_donor, make_deferral())
+    refused("duplicate_deferral", lambda: defer(store_with_donor, make_deferral()))
 
 
 def test_permanent_deferral_blocks_temporary_and_lift(store_with_donor: Store) -> None:
@@ -104,10 +100,8 @@ def test_permanent_deferral_blocks_temporary_and_lift(store_with_donor: Store) -
     defer(store_with_donor, permanent)
     donor = store_with_donor.get_donor("D-1")
     assert donor.permanently_deferred and donor.deferred_until is None
-    with raises_code("donor_permanently_deferred"):
-        defer(store_with_donor, make_deferral("DEF-T"))
-    with raises_code("permanent_deferral_cannot_lift"):
-        lift(store_with_donor, "DEF-P")
+    refused("donor_permanently_deferred", lambda: defer(store_with_donor, make_deferral("DEF-T")))
+    refused("permanent_deferral_cannot_lift", lambda: lift(store_with_donor, "DEF-P"))
     assert store_with_donor.get_donor("D-1").permanently_deferred
 
 
@@ -121,18 +115,20 @@ def test_lift_active_deferral_clears_donor_state(store_with_donor: Store) -> Non
     assert donor.deferral_reason == "recent travel"
     actions = [row["action"] for row in store_with_donor.audit_trail("deferral", "DEF-1")]
     assert actions == ["deferral.record", "deferral.lift"]
-    with raises_code("deferral_already_lifted"):
-        lift(store_with_donor, "DEF-1", on=TODAY + timedelta(days=6))
+    refused(
+        "deferral_already_lifted",
+        lambda: lift(store_with_donor, "DEF-1", on=TODAY + timedelta(days=6)),
+    )
 
 
 def test_lift_expired_or_unknown_deferral(store_with_donor: Store) -> None:
     defer(store_with_donor, make_deferral())
-    with raises_code("deferral_not_active"):
-        lift(store_with_donor, "DEF-1", on=TODAY + timedelta(days=30))
-    with raises_code("deferral_not_found"):
-        lift(store_with_donor, "DEF-404")
-    with raises_code("deferral_not_found"):
-        get_deferral(store_with_donor, "DEF-404")
+    refused(
+        "deferral_not_active",
+        lambda: lift(store_with_donor, "DEF-1", on=TODAY + timedelta(days=30)),
+    )
+    refused("deferral_not_found", lambda: lift(store_with_donor, "DEF-404"))
+    refused("deferral_not_found", lambda: get_deferral(store_with_donor, "DEF-404"))
 
 
 def test_lifting_older_deferral_keeps_newer_state(store_with_donor: Store) -> None:
@@ -152,8 +148,6 @@ def test_lifting_older_deferral_keeps_newer_state(store_with_donor: Store) -> No
 
 
 def test_deferral_for_unknown_donor_rolls_back(store: Store) -> None:
-    with raises_code("donor_not_found"):
-        defer(store, make_deferral(donor_id="D-404"))
-    with raises_code("deferral_not_found"):
-        get_deferral(store, "DEF-1")
+    refused("donor_not_found", lambda: defer(store, make_deferral(donor_id="D-404")))
+    refused("deferral_not_found", lambda: get_deferral(store, "DEF-1"))
     assert store.audit_trail("deferral", "DEF-1") == ()
