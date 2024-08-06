@@ -10,12 +10,11 @@ from component_helpers import (
     audit_actions,
     derive_whole_blood,
     make_unit,
-    refused,
     seed_platelet_parents,
     set_donation_status,
     whole_blood_yields,
 )
-from conftest import ACTOR, raises_code, seed_donation
+from conftest import ACTOR, raises_code, refused, seed_donation
 from veinline.blood import BloodGroup, ComponentType
 from veinline.component_lifecycle import ComponentLifecycle
 from veinline.component_records import (

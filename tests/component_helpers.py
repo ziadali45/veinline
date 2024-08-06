@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 
-from conftest import ACTOR, raises_code, seed_donation
+from conftest import ACTOR, seed_donation
 from veinline.blood import BloodGroup, ComponentType
 from veinline.component_store import ComponentStore
 from veinline.components import ComponentStatus, ComponentUnit, Units, initial_expiry
@@ -16,12 +15,6 @@ COLLECTED = datetime(2026, 12, 24, 8, 0, tzinfo=timezone.utc)
 PREPARED = COLLECTED + timedelta(hours=4)
 DAY = timedelta(days=1)
 HOUR = timedelta(hours=1)
-
-
-def refused(code: str, call: Callable[[], object]) -> None:
-    """Assert ``call`` raises exactly the stable error ``code``."""
-    with raises_code(code):
-        call()
 
 
 def make_unit(
