@@ -14,6 +14,7 @@ from veinline.cli.assessment_commands import ASSESSMENT_COMMANDS, register_asses
 from veinline.cli.common import (
     DATETIME_HELP,
     DbArea,
+    SubParsers,
     add_page_arguments,
     emit,
     emit_listing,
@@ -56,7 +57,7 @@ def _donation_line(donation: Donation) -> str:
     )
 
 
-def register(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+def register(sub: SubParsers) -> None:
     donation = sub.add_parser("donation", help="donations, assessment, and deferral")
     donation_sub = donation.add_subparsers(dest="donation_command", required=True)
     collect = donation_sub.add_parser("collect", help="collect a donation from a donor")

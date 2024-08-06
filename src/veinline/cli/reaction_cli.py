@@ -8,6 +8,7 @@ from typing import TextIO
 from veinline.cli.common import (
     DATETIME_HELP,
     DbArea,
+    SubParsers,
     add_page_arguments,
     emit,
     emit_listing,
@@ -41,7 +42,7 @@ def _reaction_line(reaction: DonorReaction) -> str:
     )
 
 
-def register(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+def register(sub: SubParsers) -> None:
     reaction = sub.add_parser("reaction", help="adverse donor reactions")
     reaction_sub = reaction.add_subparsers(dest="reaction_command", required=True)
     add = reaction_sub.add_parser("add", help="record a donor reaction")
