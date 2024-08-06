@@ -44,9 +44,17 @@ def _render(value: object, storage: bool) -> object:
         return value.isoformat()
     if isinstance(value, bool):
         return int(value) if storage else value
-    if isinstance(value, tuple):
-        return json.dumps(list(value)) if storage else list(value)
+    if isinstance(value, tuple) or (is_dataclass(value) and not isinstance(value, type)):
+        return _render_compound(value, storage)
     return value
+
+
+def _render_compound(value: object, storage: bool) -> object:
+    if isinstance(value, tuple):
+        if storage:
+            return json.dumps(list(value))
+        return [_render(item, storage) for item in value]
+    return render_values(value, storage=storage)
 
 
 def from_row(record_type: type[RecordT], row: sqlite3.Row, **overrides: object) -> RecordT:
