@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from conftest import NOW, raises_code
+from conftest import NOW, refused
 from veinline.blood import BloodGroup
 from veinline.donations import (
     Donation,
@@ -122,8 +122,7 @@ def test_recordable_volume_band(donation_type: DonationType, volume: int, ok: bo
     if ok:
         assert require_recordable_volume(donation_type, volume) == volume
     else:
-        with raises_code("volume_ml_out_of_range"):
-            require_recordable_volume(donation_type, volume)
+        refused("volume_ml_out_of_range", lambda: require_recordable_volume(donation_type, volume))
 
 
 @pytest.mark.parametrize(
@@ -133,8 +132,7 @@ def test_plausible_haemoglobin_band(value: int, ok: bool) -> None:
     if ok:
         assert require_plausible_haemoglobin(value) == value
     else:
-        with raises_code("haemoglobin_g_l_out_of_range"):
-            require_plausible_haemoglobin(value)
+        refused("haemoglobin_g_l_out_of_range", lambda: require_plausible_haemoglobin(value))
 
 
 @pytest.mark.parametrize(
@@ -158,13 +156,17 @@ def test_donation_transition_table(
     if allowed:
         ensure_donation_transition(current, target, reason="documented")
     else:
-        with raises_code("invalid_donation_transition"):
-            ensure_donation_transition(current, target, reason="documented")
+        refused(
+            "invalid_donation_transition",
+            lambda: ensure_donation_transition(current, target, reason="documented"),
+        )
 
 
 def test_discard_requires_reason_and_trims_it() -> None:
-    with raises_code("blank_discard_reason"):
-        ensure_donation_transition(DonationStatus.COLLECTED, DonationStatus.DISCARDED)
+    refused(
+        "blank_discard_reason",
+        lambda: ensure_donation_transition(DonationStatus.COLLECTED, DonationStatus.DISCARDED),
+    )
     cleaned = ensure_donation_transition(
         DonationStatus.QUARANTINED, DonationStatus.DISCARDED, reason="  leaking bag  "
     )
@@ -210,8 +212,7 @@ def test_validate_donation_accepts_plausible_capture() -> None:
 def test_validate_donation_refuses_implausible_captures(
     overrides: dict[str, object], code: str
 ) -> None:
-    with raises_code(code):
-        validate_donation(_donation(**overrides), now=NOW)
+    refused(code, lambda: validate_donation(_donation(**overrides), now=NOW))
 
 
 @pytest.mark.parametrize(
@@ -237,8 +238,7 @@ def test_label_check_detects_single_character_corruption() -> None:
         assert not verify_label(corrupted), corrupted
     flipped_check = label[:-1] + ("0" if label[-1] != "0" else "1")
     assert not verify_label(flipped_check)
-    with raises_code("label_check_mismatch"):
-        require_valid_label(flipped_check)
+    refused("label_check_mismatch", lambda: require_valid_label(flipped_check))
 
 
 @pytest.mark.parametrize(
@@ -246,8 +246,7 @@ def test_label_check_detects_single_character_corruption() -> None:
     ["", "DON-1", "-AB", "DON-1-a!", "DON 1-AB", "DON-1-ABC", "DON-1-A"],
 )
 def test_malformed_labels_are_refused(label: str) -> None:
-    with raises_code("malformed_label"):
-        parse_label(label)
+    refused("malformed_label", lambda: parse_label(label))
 
 
 def test_label_check_is_case_sensitive() -> None:
@@ -255,5 +254,4 @@ def test_label_check_is_case_sensitive() -> None:
     assert not verify_label("DON1-AB")
     assert DonationType.parse("platelet-apheresis") is PLATELET
     assert DonationKind.parse("platelets") is DonationKind.PLATELETS
-    with raises_code("unknown_donation_type"):
-        DonationType.parse("serum")
+    refused("unknown_donation_type", lambda: DonationType.parse("serum"))
