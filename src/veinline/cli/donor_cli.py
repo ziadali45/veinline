@@ -7,8 +7,9 @@ from datetime import date
 from typing import TYPE_CHECKING, TextIO
 
 from veinline.blood import BloodGroup
-from veinline.cli.common import DbArea, emit, iso_or_none, log
+from veinline.cli.common import DbArea, emit, log
 from veinline.donors import Donor, Sex, evaluate_eligibility
+from veinline.records import render_values
 from veinline.timeutil import parse_date
 
 if TYPE_CHECKING:
@@ -16,18 +17,7 @@ if TYPE_CHECKING:
 
 
 def donor_payload(donor: Donor) -> dict[str, object]:
-    return {
-        "donor_id": donor.donor_id,
-        "full_name": donor.full_name,
-        "blood_group": donor.blood_group.value,
-        "date_of_birth": donor.date_of_birth.isoformat(),
-        "sex": donor.sex.value,
-        "weight_kg": donor.weight_kg,
-        "contact": donor.contact,
-        "deferred_until": iso_or_none(donor.deferred_until),
-        "deferral_reason": donor.deferral_reason,
-        "permanently_deferred": donor.permanently_deferred,
-    }
+    return render_values(donor)
 
 
 def register(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
