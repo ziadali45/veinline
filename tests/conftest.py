@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import io
 import json
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -29,6 +29,12 @@ from veinline.timeutil import format_datetime
 TODAY = date(2026, 12, 24)
 NOW = datetime(2026, 12, 24, 9, 30, tzinfo=timezone.utc)
 ACTOR = "nurse-1"
+
+
+def refused(code: str, call: Callable[[], object]) -> None:
+    """Assert ``call`` is refused with exactly this error code."""
+    with raises_code(code):
+        call()
 
 
 @contextmanager
