@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from conftest import ACTOR, NOW, raises_code
+from conftest import ACTOR, NOW, refused
 from inventory_helpers import fridge
 from veinline.location_store import LocationStore
 from veinline.locations import LocationStatus
@@ -38,15 +38,20 @@ def test_record_and_list_readings_with_range_filter(store: Store) -> None:
 def test_record_reading_refusals(store: Store) -> None:
     fridge(store, "FRIDGE-TR")
     recorder = TemperatureStore(store)
-    with raises_code("celsius_out_of_range"):
-        recorder.record_reading("FRIDGE-TR", 98.6, actor=ACTOR, at=NOW)
-    with raises_code("location_not_found"):
-        recorder.record_reading("NOPE-TR", 4.0, actor=ACTOR, at=NOW)
+    refused(
+        "celsius_out_of_range",
+        lambda: recorder.record_reading("FRIDGE-TR", 98.6, actor=ACTOR, at=NOW),
+    )
+    refused(
+        "location_not_found", lambda: recorder.record_reading("NOPE-TR", 4.0, actor=ACTOR, at=NOW)
+    )
     LocationStore(store).transition_location(
         "FRIDGE-TR", LocationStatus.DECOMMISSIONED, actor=ACTOR
     )
-    with raises_code("location_decommissioned"):
-        recorder.record_reading("FRIDGE-TR", 4.0, actor=ACTOR, at=NOW)
+    refused(
+        "location_decommissioned",
+        lambda: recorder.record_reading("FRIDGE-TR", 4.0, actor=ACTOR, at=NOW),
+    )
 
 
 def test_excursions_against_location_band(store: Store) -> None:

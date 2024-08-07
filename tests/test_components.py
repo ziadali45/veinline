@@ -6,8 +6,8 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from component_helpers import COLLECTED, DAY, HOUR, make_unit, refused
-from conftest import raises_code
+from component_helpers import COLLECTED, DAY, HOUR, make_unit
+from conftest import refused
 from veinline.blood import ComponentType
 from veinline.components import (
     ComponentStatus,
@@ -227,5 +227,7 @@ def test_processing_refusals(
 
 
 def test_processing_naive_timestamp_refused() -> None:
-    with raises_code("naive_datetime"):
-        apply_processing(make_unit(), ProcessingAction.IRRADIATE, datetime(2026, 12, 25))
+    refused(
+        "naive_datetime",
+        lambda: apply_processing(make_unit(), ProcessingAction.IRRADIATE, datetime(2026, 12, 25)),
+    )

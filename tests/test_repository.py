@@ -7,7 +7,7 @@ from datetime import date, datetime, timezone
 
 import pytest
 
-from conftest import raises_code
+from conftest import refused
 from veinline.blood import BloodGroup
 from veinline.records import from_row, render_values
 from veinline.repository import fetch, insert, page, require_new, update
@@ -39,8 +39,7 @@ class Sample:
     ],
 )
 def test_identifiers_outside_allowlist_fail_typed(store: Store, call: object) -> None:
-    with raises_code("storage_error"):
-        call(store)  # type: ignore[operator]
+    refused("storage_error", lambda: call(store))
 
 
 def test_from_row_round_trips_render_values(store: Store) -> None:

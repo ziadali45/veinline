@@ -7,8 +7,8 @@ from datetime import timedelta
 
 import pytest
 
-from component_helpers import COLLECTED, PREPARED, make_unit, platelet_units, refused
-from conftest import raises_code
+from component_helpers import COLLECTED, PREPARED, make_unit, platelet_units
+from conftest import refused
 from veinline.blood import BloodGroup, ComponentType
 from veinline.components import ComponentStatus, ComponentUnit, DiscardReason, Units
 from veinline.donations import DonationType
@@ -43,8 +43,10 @@ def test_whole_blood_plan_arithmetic() -> None:
 def test_processing_loss_boundary_is_exactly_75() -> None:
     plan = plan_derivation(WB, 450, BloodGroup.B_POS, yields((RC, 280), (PLS, 195)))
     assert plan.unaccounted_ml == 75
-    with raises_code("processing_loss_too_high"):
-        plan_derivation(WB, 450, BloodGroup.B_POS, yields((RC, 280), (PLS, 194)))
+    refused(
+        "processing_loss_too_high",
+        lambda: plan_derivation(WB, 450, BloodGroup.B_POS, yields((RC, 280), (PLS, 194))),
+    )
 
 
 def test_zero_unaccounted_is_allowed() -> None:
@@ -61,13 +63,17 @@ def test_under_volume_whole_blood_yields_plasma_only(volume: int) -> None:
 
 def test_under_volume_plasma_ceiling() -> None:
     plan_derivation(WB, 404, BloodGroup.O_POS, yields((PLS, 304)))
-    with raises_code("yield_exceeds_donation_volume"):
-        plan_derivation(WB, 404, BloodGroup.O_POS, yields((PLS, 305)))
+    refused(
+        "yield_exceeds_donation_volume",
+        lambda: plan_derivation(WB, 404, BloodGroup.O_POS, yields((PLS, 305))),
+    )
 
 
 def test_full_volume_threshold_is_405() -> None:
-    with raises_code("under_volume_donation"):
-        plan_derivation(WB, 404, BloodGroup.O_NEG, yields((RC, 240), (PLS, 200)))
+    refused(
+        "under_volume_donation",
+        lambda: plan_derivation(WB, 404, BloodGroup.O_NEG, yields((RC, 240), (PLS, 200))),
+    )
     plan = plan_derivation(WB, 405, BloodGroup.O_NEG, yields((RC, 250), (PLS, 220)))
     assert plan.unaccounted_ml == 35
 

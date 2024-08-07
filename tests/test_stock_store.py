@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from conftest import ACTOR, NOW, raises_code
+from conftest import ACTOR, NOW, refused
 from inventory_helpers import fridge, place
 from inventory_helpers import seed_stock_unit as seed
 from veinline.blood import BloodGroup, ComponentType
@@ -88,8 +88,7 @@ def test_expiring_within_window_boundaries(store: Store) -> None:
     seed(store, "E-HELD", status=ComponentStatus.QUARANTINED, expires_at=NOW + timedelta(hours=6))
     found = expiry.expiring_within(hours=24, now=NOW)
     assert [unit.unit_id for unit in found] == ["E-HELD", "E-SOON", "E-EDGE"]
-    with raises_code("hours_out_of_range"):
-        expiry.expiring_within(hours=0, now=NOW)
+    refused("hours_out_of_range", lambda: expiry.expiring_within(hours=0, now=NOW))
 
 
 def test_expired_sweep_semantics_and_idempotence(store: Store) -> None:
@@ -111,8 +110,7 @@ def test_expired_sweep_semantics_and_idempotence(store: Store) -> None:
     audit = store.audit_trail("component_unit", "SW-OLD")
     assert [row["action"] for row in audit] == ["inventory.place", "inventory.expire"]
     assert sweeper.expired_sweep(actor=ACTOR, now=NOW) == ()
-    with raises_code("blank_actor"):
-        sweeper.expired_sweep(actor=" ", now=NOW)
+    refused("blank_actor", lambda: sweeper.expired_sweep(actor=" ", now=NOW))
 
 
 def test_unit_status_counts_zero_filled(store: Store) -> None:
