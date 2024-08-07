@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from conftest import ACTOR, NOW, raises_code
+from conftest import ACTOR, NOW, refused
 from inventory_helpers import add_location, fridge, place
 from inventory_helpers import seed_stock_unit as seed
 from veinline.location_store import LocationStore
@@ -35,13 +35,10 @@ def test_create_get_list_locations_with_filters(store: Store) -> None:
 def test_duplicate_location_and_missing_location(store: Store) -> None:
     repo = LocationStore(store)
     fridge(store, "FRIDGE-DUP")
-    with raises_code("duplicate_location"):
-        fridge(store, "FRIDGE-DUP")
-    with raises_code("location_not_found"):
-        repo.get_location("NOPE-1")
+    refused("duplicate_location", lambda: fridge(store, "FRIDGE-DUP"))
+    refused("location_not_found", lambda: repo.get_location("NOPE-1"))
     spare = StorageLocation("F-9", "Spare", LocationKind.FREEZER, -40.0, -25.0, 5)
-    with raises_code("blank_actor"):
-        repo.create_location(spare, actor="  ")
+    refused("blank_actor", lambda: repo.create_location(spare, actor="  "))
 
 
 def test_location_status_transitions_and_guards(store: Store) -> None:
@@ -54,10 +51,18 @@ def test_location_status_transitions_and_guards(store: Store) -> None:
         "FRIDGE-T", LocationStatus.MAINTENANCE, actor=ACTOR
     )
     assert maintained.status is LocationStatus.MAINTENANCE
-    with raises_code("location_not_empty"):
-        transitions.transition_location("FRIDGE-T", LocationStatus.DECOMMISSIONED, actor=ACTOR)
-    with raises_code("location_status_unchanged"):
-        transitions.transition_location("FRIDGE-T", LocationStatus.MAINTENANCE, actor=ACTOR)
+    refused(
+        "location_not_empty",
+        lambda: transitions.transition_location(
+            "FRIDGE-T", LocationStatus.DECOMMISSIONED, actor=ACTOR
+        ),
+    )
+    refused(
+        "location_status_unchanged",
+        lambda: transitions.transition_location(
+            "FRIDGE-T", LocationStatus.MAINTENANCE, actor=ACTOR
+        ),
+    )
     back = transitions.transition_location("FRIDGE-T", LocationStatus.ACTIVE, actor=ACTOR)
     assert back.status is LocationStatus.ACTIVE
     actions = [row["action"] for row in store.audit_trail("storage_location", "FRIDGE-T")]
@@ -73,10 +78,14 @@ def test_decommission_empty_location_is_terminal(store: Store) -> None:
     fridge(store, "FRIDGE-OLD")
     gone = lifecycle.transition_location("FRIDGE-OLD", LocationStatus.DECOMMISSIONED, actor=ACTOR)
     assert gone.status is LocationStatus.DECOMMISSIONED
-    with raises_code("location_transition_forbidden"):
-        lifecycle.transition_location("FRIDGE-OLD", LocationStatus.ACTIVE, actor=ACTOR)
+    refused(
+        "location_transition_forbidden",
+        lambda: lifecycle.transition_location("FRIDGE-OLD", LocationStatus.ACTIVE, actor=ACTOR),
+    )
     seed(store, "U-OLD")
-    with raises_code("location_not_active"):
-        PlacementStore(store).place_unit(
+    refused(
+        "location_not_active",
+        lambda: PlacementStore(store).place_unit(
             "U-OLD", "FRIDGE-OLD", actor=ACTOR, at=NOW, reason="released"
-        )
+        ),
+    )

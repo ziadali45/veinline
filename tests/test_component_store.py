@@ -14,7 +14,7 @@ from component_helpers import (
     set_donation_status,
     whole_blood_yields,
 )
-from conftest import ACTOR, raises_code, refused, seed_donation
+from conftest import ACTOR, refused, seed_donation
 from veinline.blood import BloodGroup, ComponentType
 from veinline.component_lifecycle import ComponentLifecycle
 from veinline.component_records import (
@@ -45,8 +45,10 @@ def test_process_discard_expire_lifecycle(
         COLLECTED + 38 * DAY,
     )
     assert audit_actions(store, "DON-1-RC1")[-1] == "component.irradiate"
-    with raises_code("discard_notes_required"):
-        lifecycle.discard_unit("DON-1-PLS1", DiscardReason.OTHER, actor=ACTOR)
+    refused(
+        "discard_notes_required",
+        lambda: lifecycle.discard_unit("DON-1-PLS1", DiscardReason.OTHER, actor=ACTOR),
+    )
     discarded = lifecycle.discard_unit(
         "DON-1-PLS1", DiscardReason.CLOTTED, actor=ACTOR, notes="clot in line"
     )
@@ -55,15 +57,21 @@ def test_process_discard_expire_lifecycle(
         DiscardReason.CLOTTED,
         "clot in line",
     )
-    with raises_code("invalid_component_transition"):
-        lifecycle.discard_unit("DON-1-PLS1", DiscardReason.CLOTTED, actor=ACTOR)
+    refused(
+        "invalid_component_transition",
+        lambda: lifecycle.discard_unit("DON-1-PLS1", DiscardReason.CLOTTED, actor=ACTOR),
+    )
     assert audit_actions(store, "DON-1-PLS1")[-1] == "component.discard"
-    with raises_code("unit_not_expired_yet"):
-        lifecycle.expire_unit("DON-1-RC1", actor=ACTOR, at=COLLECTED + 37 * DAY)
+    refused(
+        "unit_not_expired_yet",
+        lambda: lifecycle.expire_unit("DON-1-RC1", actor=ACTOR, at=COLLECTED + 37 * DAY),
+    )
     expired = lifecycle.expire_unit("DON-1-RC1", actor=ACTOR, at=COLLECTED + 38 * DAY)
     assert expired.status is ComponentStatus.EXPIRED
-    with raises_code("invalid_component_transition"):
-        lifecycle.expire_unit("DON-1-RC1", actor=ACTOR, at=COLLECTED + 43 * DAY)
+    refused(
+        "invalid_component_transition",
+        lambda: lifecycle.expire_unit("DON-1-RC1", actor=ACTOR, at=COLLECTED + 43 * DAY),
+    )
 
 
 def test_release_blocked_until_donation_released(
@@ -72,22 +80,28 @@ def test_release_blocked_until_donation_released(
     for status in (None, "quarantined"):
         if status:
             set_donation_status(store, "DON-1", status)
-        with raises_code("donation_not_released"):
-            lifecycle.release_unit("DON-1-RC1", actor=ACTOR, at=PREPARED)
+        refused(
+            "donation_not_released",
+            lambda: lifecycle.release_unit("DON-1-RC1", actor=ACTOR, at=PREPARED),
+        )
     set_donation_status(store, "DON-1", "released")
     assert (
         lifecycle.release_unit("DON-1-RC1", actor=ACTOR, at=PREPARED).status
         is ComponentStatus.AVAILABLE
     )
-    with raises_code("invalid_component_transition"):
-        lifecycle.release_unit("DON-1-RC1", actor=ACTOR, at=PREPARED)
+    refused(
+        "invalid_component_transition",
+        lambda: lifecycle.release_unit("DON-1-RC1", actor=ACTOR, at=PREPARED),
+    )
     assert audit_actions(store, "DON-1-RC1")[-1] == "component.release"
 
 
 def test_release_expired_and_orphan_refused(store: Store, lifecycle: ComponentLifecycle) -> None:
     derive_whole_blood(store, status="released")
-    with raises_code("component_expired"):
-        lifecycle.release_unit("DON-1-RC1", actor=ACTOR, at=COLLECTED + 42 * DAY)
+    refused(
+        "component_expired",
+        lambda: lifecycle.release_unit("DON-1-RC1", actor=ACTOR, at=COLLECTED + 42 * DAY),
+    )
     assert lifecycle.release_unit("DON-1-PLS1", actor=ACTOR).status is ComponentStatus.AVAILABLE
     insert_unit(store, make_unit("ORPHAN-1", donation_id=None))
     refused("no_source_donation", lambda: lifecycle.release_unit("ORPHAN-1", actor=ACTOR))
@@ -100,8 +114,10 @@ def test_pool_and_split_child_release(
     pool = preparation.pool_platelets(parent_ids, actor=ACTOR, at=PREPARED + DAY)
     for donation_id in ("DON-1", "DON-2", "DON-3"):
         set_donation_status(store, donation_id, "released")
-    with raises_code("donation_not_released"):
-        lifecycle.release_unit(pool.unit_id, actor=ACTOR, at=PREPARED + DAY)
+    refused(
+        "donation_not_released",
+        lambda: lifecycle.release_unit(pool.unit_id, actor=ACTOR, at=PREPARED + DAY),
+    )
     set_donation_status(store, "DON-4", "released")
     assert lifecycle.release_unit(pool.unit_id, actor=ACTOR, at=PREPARED + DAY).status is (
         ComponentStatus.AVAILABLE
@@ -109,8 +125,10 @@ def test_pool_and_split_child_release(
     seed_donation(store, "DON-9", donor_id="D-9", collected_at=COLLECTED)
     preparation.derive_components("DON-9", whole_blood_yields(), actor=ACTOR, at=PREPARED)
     preparation.split_unit("DON-9-RC1", (135, 140), actor=ACTOR, at=PREPARED)
-    with raises_code("donation_not_released"):
-        lifecycle.release_unit("DON-9-RC1-S1", actor=ACTOR, at=PREPARED)
+    refused(
+        "donation_not_released",
+        lambda: lifecycle.release_unit("DON-9-RC1-S1", actor=ACTOR, at=PREPARED),
+    )
     set_donation_status(store, "DON-9", "released")
     assert (
         lifecycle.release_unit("DON-9-RC1-S1", actor=ACTOR, at=PREPARED).status
@@ -170,8 +188,12 @@ def test_yield_summary(store: Store, lifecycle: ComponentLifecycle) -> None:
 def test_generated_id_collision_and_length(store: Store, preparation: ComponentStore) -> None:
     seed_donation(store, collected_at=COLLECTED)
     insert_unit(store, make_unit("DON-1-RC1", donation_id=None))
-    with raises_code("duplicate_unit_id"):
-        preparation.derive_components("DON-1", whole_blood_yields(), actor=ACTOR, at=PREPARED)
+    refused(
+        "duplicate_unit_id",
+        lambda: preparation.derive_components(
+            "DON-1", whole_blood_yields(), actor=ACTOR, at=PREPARED
+        ),
+    )
     assert units_for_donation(store, "DON-1") == ()
     refused("unit_id_too_long", lambda: ensure_new_unit_id(store, "X" * 65))
     assert ensure_new_unit_id(store, "DON-9-RC1") == "DON-9-RC1"
