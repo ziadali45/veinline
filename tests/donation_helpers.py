@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 
 from conftest import ACTOR, NOW, TODAY
@@ -92,47 +93,34 @@ def collect_on(
     )
 
 
-def make_reaction(
-    reaction_id: str = "R-1",
-    *,
-    donor_id: str = "D-1",
-    donation_id: str | None = None,
-    reaction_type: ReactionType = ReactionType.VASOVAGAL,
-    severity: ReactionSeverity = ReactionSeverity.MILD,
-    occurred_at: datetime = COLLECTED_AT,
-    symptoms: str = "felt faint",
-    follow_up_required: bool = False,
-) -> DonorReaction:
-    return DonorReaction(
-        reaction_id,
-        donor_id,
-        reaction_type,
-        severity,
-        occurred_at,
-        symptoms,
-        donation_id=donation_id,
-        follow_up_required=follow_up_required,
-    )
+_REACTION = DonorReaction(
+    "R-1",
+    "D-1",
+    ReactionType.VASOVAGAL,
+    ReactionSeverity.MILD,
+    COLLECTED_AT,
+    "felt faint",
+    donation_id=None,
+)
 
 
-def make_deferral(
-    deferral_id: str = "DEF-1",
-    *,
-    donor_id: str = "D-1",
-    kind: DeferralKind = DeferralKind.TEMPORARY,
-    reason: str = "recent travel",
-    recorded_on: date = TODAY,
-    deferred_until: date | None = TODAY + timedelta(days=30),
-) -> DonorDeferral:
-    return DonorDeferral(
-        deferral_id,
-        donor_id,
-        kind,
-        reason,
-        recorded_on,
-        ACTOR,
-        deferred_until=deferred_until,
-    )
+def make_reaction(reaction_id: str = "R-1", **overrides: object) -> DonorReaction:
+    return replace(_REACTION, reaction_id=reaction_id, **overrides)  # type: ignore[arg-type]
+
+
+_DEFERRAL = DonorDeferral(
+    "DEF-1",
+    "D-1",
+    DeferralKind.TEMPORARY,
+    "recent travel",
+    TODAY,
+    ACTOR,
+    deferred_until=TODAY + timedelta(days=30),
+)
+
+
+def make_deferral(deferral_id: str = "DEF-1", **overrides: object) -> DonorDeferral:
+    return replace(_DEFERRAL, deferral_id=deferral_id, **overrides)  # type: ignore[arg-type]
 
 
 def assess(
