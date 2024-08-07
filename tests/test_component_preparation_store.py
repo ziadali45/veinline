@@ -16,7 +16,7 @@ from component_helpers import (
     seed_platelet_parents,
     whole_blood_yields,
 )
-from conftest import ACTOR, raises_code, seed_donation
+from conftest import ACTOR, refused, seed_donation
 from veinline.blood import BloodGroup, ComponentType
 from veinline.component_lifecycle import ComponentLifecycle
 from veinline.component_records import (
@@ -47,8 +47,12 @@ def test_derive_whole_blood(store: Store, preparation: ComponentStore, derived: 
         "donation.processed",
         "DON-1-RC1,DON-1-PLS1",
     )
-    with raises_code("donation_already_processed"):
-        preparation.derive_components("DON-1", whole_blood_yields(), actor=ACTOR, at=PREPARED)
+    refused(
+        "donation_already_processed",
+        lambda: preparation.derive_components(
+            "DON-1", whole_blood_yields(), actor=ACTOR, at=PREPARED
+        ),
+    )
     assert len(units_for_donation(store, "DON-1")) == 2
 
 
@@ -89,8 +93,12 @@ def test_derive_refusals(
     seed_status, donation_id, actor, at, code = case
     if seed_status is not None:
         seed_donation(store, status=seed_status, collected_at=COLLECTED)
-    with raises_code(code):
-        preparation.derive_components(donation_id, whole_blood_yields(), actor=actor, at=at)  # type: ignore[arg-type]
+    refused(
+        code,
+        lambda: preparation.derive_components(
+            donation_id, whole_blood_yields(), actor=actor, at=at
+        ),
+    )
     if seed_status is not None:
         assert units_for_donation(store, "DON-1") == ()
 
@@ -98,8 +106,10 @@ def test_derive_refusals(
 def test_derive_at_window_boundary_and_rollback(store: Store, preparation: ComponentStore) -> None:
     seed_donation(store, collected_at=COLLECTED)
     bad = (ComponentYield(ComponentType.RED_CELLS, 300), ComponentYield(ComponentType.PLASMA, 260))
-    with raises_code("yield_exceeds_donation_volume"):
-        preparation.derive_components("DON-1", bad, actor=ACTOR, at=PREPARED)
+    refused(
+        "yield_exceeds_donation_volume",
+        lambda: preparation.derive_components("DON-1", bad, actor=ACTOR, at=PREPARED),
+    )
     assert units_for_donation(store, "DON-1") == ()
     assert store.audit_trail("donation", "DON-1") == ()
     units = preparation.derive_components(
@@ -128,8 +138,10 @@ def test_pool_consumes_parents_and_traces(store: Store, preparation: ComponentSt
 
 def test_pool_unknown_unit_rolls_back(store: Store, preparation: ComponentStore) -> None:
     parent_ids = seed_platelet_parents(store, 3)
-    with raises_code("unit_not_found"):
-        preparation.pool_platelets((*parent_ids, "GHOST"), actor=ACTOR, at=PREPARED + DAY)
+    refused(
+        "unit_not_found",
+        lambda: preparation.pool_platelets((*parent_ids, "GHOST"), actor=ACTOR, at=PREPARED + DAY),
+    )
     assert all(
         preparation.get_unit(pid).status is ComponentStatus.QUARANTINED for pid in parent_ids
     )
