@@ -2,34 +2,103 @@
 
 Veinline is a command-line operations system for a blood transfusion
 service. It follows a unit of blood from donor registration through
-donation, component preparation, laboratory testing, storage,
-allocation to a hospital order, issue, and final traceability — with an
-audit record for every mutation.
+donation, component preparation, laboratory testing, and storage —
+with an audit record for every mutation. Hospital orders, allocation,
+and issue are not implemented yet; nothing in this README describes
+them as available.
 
-## Quick start
+## Install
+
+Veinline needs Python 3.10 or newer. The only runtime dependency is
+`structlog`; storage is SQLite from the standard library.
 
 ```bash
 uv sync --locked
+```
+
+That creates `.venv` with the `veinline` console script. Every
+example below runs it through `uv run`.
+
+## Quick start
+
+Create the database, register a donor, assess eligibility, collect a
+donation, derive components, and record a first test result:
+
+```bash
 uv run veinline --db service.db init
 uv run veinline --db service.db --actor nurse-1 donor add --id D-1 --name "Ada Example" --blood-group O- --date-of-birth 1990-04-02 --sex female --weight-kg 68
-uv run veinline --db service.db donor list
+uv run veinline --db service.db --actor nurse-1 donation assess D-1 --id A-1 --on 2026-12-20 --haemoglobin 140
+uv run veinline --db service.db --actor nurse-1 donation collect --id DON-1 --donor D-1 --type whole_blood --volume-ml 450 --haemoglobin 140 --collected-at 2026-12-20T09:30
+uv run veinline --db service.db --actor tech-1 component derive DON-1 --at 2026-12-20T11:00 --yield red_cells:280 --yield plasma:220
+uv run veinline --db service.db component list
+uv run veinline --db service.db --actor tech-1 test record DON-1 --code hiv_nat --stage initial --result negative --performed-at 2026-12-20T12:00
+uv run veinline --db service.db test panel DON-1 # exit 1
 uv run veinline compat check --donor O- --recipient AB+ --component red_cells
 ```
 
-Add `--json` to any command for machine-readable output. Exit codes are
-stable: `0` answered, `1` negative or partial answer, `2` unusable
-input or environment.
+`test panel` exits `1` here because the panel is incomplete: that is
+a negative answer, not an error. Add `--json` to any command for
+machine-readable output.
+
+## Command overview
+
+Global flags come before the command: `--db` (default
+`veinline.db`), `--json`, `--actor` (required for every mutation and
+written to the audit trail), and `--version`.
+
+| Command     | Covers                                                        |
+| ----------- | ------------------------------------------------------------- |
+| `init`      | Create or migrate the database                                |
+| `donor`     | Registration, listing, eligibility assessment                 |
+| `compat`    | Blood compatibility questions (no database needed)            |
+| `session`   | Collection session planning and lifecycle                     |
+| `donation`  | Collection, quarantine/release/discard, assessment, deferral  |
+| `component` | Derivation, pooling, splitting, processing, traceability      |
+| `reaction`  | Adverse donor reactions and follow-ups                        |
+| `inventory` | Storage locations, stock, targets, temperature excursions     |
+| `test`      | Laboratory results, release panel, lookback, antibodies       |
+
+Run `uv run veinline <command> --help` for subcommands and
+`uv run veinline <command> <subcommand> --help` for flags. User
+guides live in `docs/`:
+
+- `docs/donors-and-donations.md` — registration, assessment,
+  deferrals, sessions, collection, reactions.
+- `docs/components.md` — preparation, processing, expiry, trace.
+- `docs/testing-and-release.md` — panels, release, lookback.
+- `docs/inventory.md` — locations, stock, temperature.
+
+## Configuration
+
+There is no environment-variable or config-file configuration. The
+database path is the `--db` flag; clinical thresholds are policy
+objects in code (`EligibilityPolicy`), injected rather than read from
+the environment, so behaviour is identical on every machine. The
+database file and its WAL sidecars are created owner-only (`0600`).
+
+## Exit codes
+
+Exit codes are stable and safe to script against:
+
+- `0` — answered (including "compatible" and empty lists).
+- `1` — negative or partial answer: incompatible, panel incomplete,
+  stock shortage, excursion found, no FEFO match.
+- `2` — unusable input or environment: unknown identifiers, invalid
+  values, missing `--actor`, unreadable database. The error line
+  carries a stable machine-readable code, for example
+  `error [donor_not_found]: ...`.
+
+Invalid input is never silently clamped, defaulted, or skipped.
 
 ## Design
 
-- SQLite storage, one transaction boundary per multi-row write, database
-  files created `0600`.
-- Typed errors with stable codes; invalid input fails loudly and is
-  never silently clamped, defaulted, or skipped.
+- SQLite storage, one transaction boundary per multi-row write,
+  database files created `0600`.
+- Typed errors with stable codes.
 - Compatibility derived from antigen/antibody rules, not a hand-typed
   table.
-- Every mutation requires a non-blank `--actor` and writes an audit row
-  in the same transaction.
+- Every mutation requires a non-blank `--actor` and writes an audit
+  row in the same transaction.
 
-See `docs/architecture.md` for the layering and `SECURITY.md` for the
-security model.
+See `docs/architecture.md` for the layering, `SECURITY.md` for the
+security model, and `CONTRIBUTING.md` for the development gates.
