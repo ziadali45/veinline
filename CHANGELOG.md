@@ -5,6 +5,8 @@ Keep a Changelog and versions follow Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.2.0] - 2024-12-24
+
 ### Added
 
 - Collection sessions, donation collection/quarantine/discard,
