@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from conftest import ACTOR, raises_code
+from conftest import ACTOR, refused, seed_donation, seed_unit
 from testing_helpers import (
     COLLECTED,
     GROUPING,
@@ -18,8 +18,6 @@ from testing_helpers import (
     panel_of,
     record,
     release,
-    seed_donation_via_sql,
-    seed_unit_via_sql,
     seeded_store,
     unit_state,
 )
@@ -56,45 +54,58 @@ def test_first_result_quarantines_collected_donation(seeded: Store) -> None:
 
 def test_record_validation_errors(seeded: Store) -> None:
     testing = TestingStore(seeded)
-    with raises_code("donation_not_found"):
-        testing.record_result(
+    refused(
+        "donation_not_found",
+        lambda: testing.record_result(
             "DON-X", HIV, Stage.INITIAL, Result.NEGATIVE, actor=ACTOR, performed_at=TESTED
-        )
-    with raises_code("blank_actor"):
-        testing.record_result(
+        ),
+    )
+    refused(
+        "blank_actor",
+        lambda: testing.record_result(
             "DON-1", HIV, Stage.INITIAL, Result.NEGATIVE, actor=" ", performed_at=TESTED
-        )
-    with raises_code("result_before_collection"):
-        record(seeded, "DON-1", HIV, "initial", "negative", at=COLLECTED - timedelta(hours=1))
-    with raises_code("naive_datetime"):
-        record(seeded, "DON-1", HIV, "initial", "reactive", at=datetime(2026, 12, 20, 15, 0))
+        ),
+    )
+    refused(
+        "result_before_collection",
+        lambda: record(
+            seeded, "DON-1", HIV, "initial", "negative", at=COLLECTED - timedelta(hours=1)
+        ),
+    )
+    refused(
+        "naive_datetime",
+        lambda: record(
+            seeded, "DON-1", HIV, "initial", "reactive", at=datetime(2026, 12, 20, 15, 0)
+        ),
+    )
     record(seeded, "DON-1", HIV, "initial", "reactive", at=TESTED + timedelta(hours=2))
-    with raises_code("result_out_of_order"):
-        record(seeded, "DON-1", HIV, "repeat", "negative", at=TESTED)
-    with raises_code("invalid_result_sequence"):
-        record(seeded, "DON-1", HIV, "confirmatory", "negative", at=TESTED + timedelta(hours=3))
+    refused(
+        "result_out_of_order", lambda: record(seeded, "DON-1", HIV, "repeat", "negative", at=TESTED)
+    )
+    refused(
+        "invalid_result_sequence",
+        lambda: record(
+            seeded, "DON-1", HIV, "confirmatory", "negative", at=TESTED + timedelta(hours=3)
+        ),
+    )
 
 
 def test_explicit_quarantine_and_conflicts(seeded: Store) -> None:
     testing = TestingStore(seeded)
     assert testing.quarantine_donation("DON-1", actor=ACTOR) == "quarantined"
-    with raises_code("already_quarantined"):
-        testing.quarantine_donation("DON-1", actor=ACTOR)
-    seed_donation_via_sql(seeded, "DON-2", status="released")
-    with raises_code("already_released"):
-        testing.quarantine_donation("DON-2", actor=ACTOR)
-    seed_donation_via_sql(seeded, "DON-3", status="discarded")
-    with raises_code("donation_discarded"):
-        testing.quarantine_donation("DON-3", actor=ACTOR)
-    with raises_code("donation_not_found"):
-        testing.panel_status("DON-X")
+    refused("already_quarantined", lambda: testing.quarantine_donation("DON-1", actor=ACTOR))
+    seed_donation(seeded, "DON-2", status="released")
+    refused("already_released", lambda: testing.quarantine_donation("DON-2", actor=ACTOR))
+    seed_donation(seeded, "DON-3", status="discarded")
+    refused("donation_discarded", lambda: testing.quarantine_donation("DON-3", actor=ACTOR))
+    refused("donation_not_found", lambda: testing.panel_status("DON-X"))
 
 
 def test_complete_panel_releases_units_with_expiry_hold(seeded: Store) -> None:
-    seed_unit_via_sql(seeded, "U-1", "DON-1")
-    seed_unit_via_sql(seeded, "U-2", "DON-1", expires=TESTED - timedelta(hours=1))
-    seed_unit_via_sql(seeded, "U-3", None, kind="platelets")  # pooled-style unit
-    seed_unit_via_sql(seeded, "U-4", "DON-1", status="discarded")
+    seed_unit(seeded, "U-1", "DON-1")
+    seed_unit(seeded, "U-2", "DON-1", expires_at=TESTED - timedelta(hours=1))
+    seed_unit(seeded, "U-3", None, component_type="platelets")  # pooled-style unit
+    seed_unit(seeded, "U-4", "DON-1", status="discarded")
     complete_panel_negative(seeded, "DON-1")
     complete_panel = panel_of(seeded)
     assert complete_panel.evaluation.releasable is True
@@ -109,17 +120,14 @@ def test_complete_panel_releases_units_with_expiry_hold(seeded: Store) -> None:
     actions = audit_actions(seeded, "donation", "DON-1")
     assert actions[-1] == "donation.released"
     assert audit_actions(seeded, "component_unit", "U-1") == ["component.available"]
-    with raises_code("already_released"):
-        release(seeded)
-    with raises_code("already_released"):
-        record(seeded, "DON-1", HIV, "initial", "negative")
+    refused("already_released", lambda: release(seeded))
+    refused("already_released", lambda: record(seeded, "DON-1", HIV, "initial", "negative"))
 
 
 def test_blocked_release_lists_codes_and_changes_nothing(seeded: Store) -> None:
-    seed_unit_via_sql(seeded, "U-BLOCKED", "DON-1")
+    seed_unit(seeded, "U-BLOCKED", "DON-1")
     record(seeded, "DON-1", HIV, "initial", "reactive")
-    with raises_code("release_blocked"):
-        release(seeded)
+    refused("release_blocked", lambda: release(seeded))
     blocked_panel = panel_of(seeded)
     codes = {(r.code, r.test_code) for r in blocked_panel.evaluation.blocking}
     assert ("test_pending_repeat", HIV) in codes

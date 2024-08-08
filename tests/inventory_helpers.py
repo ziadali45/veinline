@@ -1,50 +1,44 @@
 """Seeding helpers for inventory tests.
 
-Donations/components/testing creators live in other areas and are not
-in this worktree, so prerequisite donation and component-unit rows are
-seeded here through one clearly named bound-parameter SQL helper. The
-donor goes through the real ``Store.add_donor`` and locations through
-the real inventory repository. At integration the coordinator can
-rewire ``seed_unit_via_sql`` to the components creator.
+Prerequisite donation/unit rows come from the shared ``seed_*``
+helpers in conftest; locations go through the real repository.
 """
 
 from __future__ import annotations
 
 from datetime import datetime
 
-from conftest import ACTOR, NOW, TODAY, make_donor, seed_donation_row, seed_unit_row
+from conftest import ACTOR, NOW, seed_donation, seed_unit
 from veinline.blood import BloodGroup, ComponentType
+from veinline.components import ComponentStatus
 from veinline.location_store import LocationStore
 from veinline.locations import LocationKind, StorageLocation
-from veinline.placement import UnitStatus
 from veinline.placement_store import PlacementStore
 from veinline.store import Store
 
 
-def seed_unit_via_sql(
+def seed_stock_unit(
     store: Store,
     unit_id: str,
     *,
     component_type: ComponentType = ComponentType.RED_CELLS,
     blood_group: BloodGroup = BloodGroup.O_NEG,
-    status: UnitStatus = UnitStatus.AVAILABLE,
+    status: ComponentStatus = ComponentStatus.AVAILABLE,
     expires_at: datetime | None = None,
     collected_at: datetime | None = None,
     volume_ml: int = 280,
     location_id: str | None = None,
 ) -> str:
     """Insert one donation + component unit row pair; returns unit_id."""
-    if not store.exists("SELECT 1 FROM donors WHERE donor_id = ?", ("D-SEED",)):
-        store.add_donor(make_donor("D-SEED"), actor=ACTOR, today=TODAY)
     with store.transaction():
-        seed_donation_row(
+        seed_donation(
             store,
             f"DON-{unit_id}",
             donor_id="D-SEED",
             blood_group=blood_group.value,
             collected_at=collected_at,
         )
-        seed_unit_row(
+        seed_unit(
             store,
             unit_id,
             f"DON-{unit_id}",

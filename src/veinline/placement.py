@@ -11,44 +11,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from enum import Enum
 
 from veinline.blood import BloodGroup, ComponentType
+from veinline.components import ComponentStatus
 from veinline.failures import block
 from veinline.locations import LocationKind, StorageLocation, band_within_spec
-from veinline.validation import parse_enum
-
-
-class UnitStatus(Enum):
-    """Component unit lifecycle states owned by the components area.
-
-    Inventory only reads status to decide placement; transitions other
-    than the expiry sweep and excursion hold belong to that area.
-    """
-
-    QUARANTINED = "quarantined"
-    AVAILABLE = "available"
-    DISCARDED = "discarded"
-    EXPIRED = "expired"
-    POOLED = "pooled"
-    SPLIT = "split"
-
-    @classmethod
-    def parse(cls, text: str) -> UnitStatus:
-        return parse_enum(cls, text, field="unit_status")
-
-    @property
-    def physically_stored(self) -> bool:
-        """Pooled/split units were consumed into other units.
-
-        They keep their row for traceability but occupy no shelf space,
-        so capacity and occupancy counts exclude them.
-        """
-        return self not in (UnitStatus.POOLED, UnitStatus.SPLIT)
 
 
 def placement_refusal(
-    status: UnitStatus, component: ComponentType, location: StorageLocation
+    status: ComponentStatus, component: ComponentType, location: StorageLocation
 ) -> str | None:
     """Stable refusal code for placing a unit, or None when allowed.
 
@@ -64,17 +35,19 @@ def placement_refusal(
     owns the current row.
     """
     refusal: str | None = None
-    if status in (UnitStatus.POOLED, UnitStatus.SPLIT):
+    if status in (ComponentStatus.POOLED, ComponentStatus.SPLIT):
         refusal = "unit_not_movable"
-    elif status in (UnitStatus.DISCARDED, UnitStatus.EXPIRED):
+    elif status in (ComponentStatus.DISCARDED, ComponentStatus.EXPIRED):
         if location.kind is not LocationKind.QUARANTINE_STORE:
             refusal = "disposal_requires_quarantine"
-    elif status is UnitStatus.QUARANTINED and location.kind is not LocationKind.QUARANTINE_STORE:
+    elif (
+        status is ComponentStatus.QUARANTINED and location.kind is not LocationKind.QUARANTINE_STORE
+    ):
         refusal = "quarantined_requires_quarantine_store"
-    elif status is UnitStatus.AVAILABLE and location.kind is LocationKind.QUARANTINE_STORE:
+    elif status is ComponentStatus.AVAILABLE and location.kind is LocationKind.QUARANTINE_STORE:
         refusal = "available_in_quarantine_store"
     elif (
-        status is UnitStatus.AVAILABLE
+        status is ComponentStatus.AVAILABLE
         and component is ComponentType.PLATELETS
         and location.kind not in (LocationKind.PLATELET_INCUBATOR, LocationKind.TRANSPORT_BOX)
     ):
@@ -85,7 +58,7 @@ def placement_refusal(
 
 
 def require_placement(
-    status: UnitStatus, component: ComponentType, location: StorageLocation, *, unit_id: str
+    status: ComponentStatus, component: ComponentType, location: StorageLocation, *, unit_id: str
 ) -> None:
     refusal = placement_refusal(status, component, location)
     if refusal is not None:
@@ -104,7 +77,7 @@ class StockUnit:
     unit_id: str
     component_type: ComponentType
     blood_group: BloodGroup
-    status: UnitStatus
+    status: ComponentStatus
     volume_ml: int
     expires_at: datetime
     location_id: str | None

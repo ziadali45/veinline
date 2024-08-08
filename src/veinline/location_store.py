@@ -7,13 +7,13 @@ occupy no shelf space.
 
 from __future__ import annotations
 
+from veinline.components import ComponentStatus
 from veinline.errors import NotFoundError
 from veinline.failures import block
 from veinline.inventory_rows import (
     LOCATION_COLUMNS,
     STORED_PLACEHOLDERS,
     STORED_STATUSES,
-    location_from_row,
 )
 from veinline.locations import (
     LocationKind,
@@ -22,9 +22,9 @@ from veinline.locations import (
     location_transition_refusal,
     validate_location,
 )
-from veinline.placement import UnitStatus
-from veinline.store import Repository, require_actor
-from veinline.validation import validate_page
+from veinline.records import from_row
+from veinline.repository import chosen, page
+from veinline.store import Repository
 
 _INSERT_LOCATION = (
     "INSERT INTO storage_locations (location_id, name, kind, temp_min_celsius,"
@@ -36,9 +36,8 @@ class LocationStore(Repository):
     """Storage locations over a shared :class:`Store`."""
 
     def create_location(self, location: StorageLocation, *, actor: str) -> StorageLocation:
-        creator = require_actor(actor)
         checked = validate_location(location)
-        with self._store.transaction():
+        with self._write(actor) as creator:
             if self._store.exists(
                 "SELECT 1 FROM storage_locations WHERE location_id = ?", (checked.location_id,)
             ):
@@ -59,7 +58,7 @@ class LocationStore(Repository):
                 f"{checked.kind.value} {checked.temp_min_celsius}.."
                 f"{checked.temp_max_celsius} capacity {checked.capacity_units}"
             )
-            self._store.audit(
+            self._audit(
                 creator,
                 "inventory.location_add",
                 "storage_location",
@@ -75,7 +74,7 @@ class LocationStore(Repository):
         )
         if found is None:
             raise NotFoundError(f"location {location_id} not found", code="location_not_found")
-        return location_from_row(found)
+        return from_row(StorageLocation, found)
 
     def list_locations(
         self,
@@ -85,18 +84,22 @@ class LocationStore(Repository):
         limit: int = 100,
         offset: int = 0,
     ) -> tuple[StorageLocation, ...]:
-        validate_page(limit, offset)
-        kind_value = kind.value if kind else None
-        status_value = status.value if status else None
-        location_rows = self._store.query(
-            f"SELECT {LOCATION_COLUMNS} FROM storage_locations"
-            " WHERE (? IS NULL OR kind = ?) AND (? IS NULL OR status = ?)"
-            " ORDER BY location_id LIMIT ? OFFSET ?",
-            (kind_value, kind_value, status_value, status_value, limit, offset),
+        location_rows = page(
+            self._store,
+            "storage_locations",
+            chosen(
+                [
+                    ("kind = ?", kind.value if kind else None),
+                    ("status = ?", status.value if status else None),
+                ]
+            ),
+            "location_id",
+            (limit, offset),
+            columns=LOCATION_COLUMNS,
         )
-        return tuple(location_from_row(row) for row in location_rows)
+        return tuple(from_row(StorageLocation, row) for row in location_rows)
 
-    def occupancy(self, location_id: str) -> dict[UnitStatus, int]:
+    def occupancy(self, location_id: str) -> dict[ComponentStatus, int]:
         """Physically stored unit counts by status; zero-filled."""
         self.get_location(location_id)
         occupancy_rows = self._store.query(
@@ -104,8 +107,8 @@ class LocationStore(Repository):
             " WHERE location_id = ? GROUP BY status",
             (location_id,),
         )
-        counts = {UnitStatus.parse(str(r["status"])): int(r["units"]) for r in occupancy_rows}
-        return {s: counts.get(s, 0) for s in UnitStatus if s.physically_stored}
+        counts = {ComponentStatus.parse(str(r["status"])): int(r["units"]) for r in occupancy_rows}
+        return {s: counts.get(s, 0) for s in ComponentStatus if s.physically_stored}
 
     def stored_unit_count(self, location_id: str) -> int:
         total = self._store.scalar(
@@ -118,8 +121,7 @@ class LocationStore(Repository):
     def transition_location(
         self, location_id: str, target: LocationStatus, *, actor: str
     ) -> StorageLocation:
-        changer = require_actor(actor)
-        with self._store.transaction():
+        with self._write(actor) as changer:
             current = self.get_location(location_id)
             refusal = location_transition_refusal(current.status, target)
             if refusal is not None:
@@ -132,7 +134,7 @@ class LocationStore(Repository):
                     block(occupied_msg, "location_not_empty")
             status_sql = "UPDATE storage_locations SET status = ? WHERE location_id = ?"
             self._store.execute(status_sql, (target.value, location_id))
-            self._store.audit(
+            self._audit(
                 changer,
                 "inventory.location_status",
                 "storage_location",

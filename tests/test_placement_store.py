@@ -4,13 +4,13 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from conftest import ACTOR, NOW, raises_code
+from conftest import ACTOR, NOW, refused
 from inventory_helpers import add_location, fridge, place, quarantine
-from inventory_helpers import seed_unit_via_sql as seed
+from inventory_helpers import seed_stock_unit as seed
 from veinline.blood import ComponentType
+from veinline.components import ComponentStatus
 from veinline.location_store import LocationStore
 from veinline.locations import LocationKind
-from veinline.placement import UnitStatus
 from veinline.placement_store import PlacementStore
 from veinline.store import Store
 
@@ -43,17 +43,27 @@ def test_place_move_state_refusals(store: Store) -> None:
     fridge(store, "FRIDGE-P1")
     fridge(store, "FRIDGE-P2")
     seed(store, "U-P1")
-    with raises_code("unit_not_placed"):
-        placement.move_unit("U-P1", "FRIDGE-P1", actor=ACTOR, at=NOW, reason="early")
+    refused(
+        "unit_not_placed",
+        lambda: placement.move_unit("U-P1", "FRIDGE-P1", actor=ACTOR, at=NOW, reason="early"),
+    )
     place(store, "U-P1", "FRIDGE-P1")
-    with raises_code("unit_already_placed"):
-        placement.place_unit("U-P1", "FRIDGE-P2", actor=ACTOR, at=NOW, reason="again")
-    with raises_code("unit_already_there"):
-        placement.move_unit("U-P1", "FRIDGE-P1", actor=ACTOR, at=NOW, reason="same")
-    with raises_code("unit_not_found"):
-        placement.place_unit("U-404", "FRIDGE-P1", actor=ACTOR, at=NOW, reason="ghost")
-    with raises_code("blank_movement_reason"):
-        placement.move_unit("U-P1", "FRIDGE-P2", actor=ACTOR, at=NOW, reason="   ")
+    refused(
+        "unit_already_placed",
+        lambda: placement.place_unit("U-P1", "FRIDGE-P2", actor=ACTOR, at=NOW, reason="again"),
+    )
+    refused(
+        "unit_already_there",
+        lambda: placement.move_unit("U-P1", "FRIDGE-P1", actor=ACTOR, at=NOW, reason="same"),
+    )
+    refused(
+        "unit_not_found",
+        lambda: placement.place_unit("U-404", "FRIDGE-P1", actor=ACTOR, at=NOW, reason="ghost"),
+    )
+    refused(
+        "blank_movement_reason",
+        lambda: placement.move_unit("U-P1", "FRIDGE-P2", actor=ACTOR, at=NOW, reason="   "),
+    )
     # Refusals wrote nothing: still one movement, still in FRIDGE-P1.
     assert len(placement.unit_location_history("U-P1")) == 1
     assert placement.get_unit("U-P1").location_id == "FRIDGE-P1"
@@ -67,8 +77,7 @@ def test_capacity_enforced_and_freed_by_move_out(store: Store) -> None:
         seed(store, unit_id)
     place(store, "U-C1", "FRIDGE-C1")
     place(store, "U-C2", "FRIDGE-C1")
-    with raises_code("location_at_capacity"):
-        place(store, "U-C3", "FRIDGE-C1")
+    refused("location_at_capacity", lambda: place(store, "U-C3", "FRIDGE-C1"))
     shelves.move_unit("U-C1", "FRIDGE-C2", actor=ACTOR, at=NOW, reason="rebalance")
     place(store, "U-C3", "FRIDGE-C1")
     assert LocationStore(store).stored_unit_count("FRIDGE-C1") == 2
@@ -79,17 +88,23 @@ def test_placement_rules_enforced_by_repository(store: Store) -> None:
     fridge(store, "FRIDGE-R")
     quarantine(store, "QUAR-R")
     add_location(store, "INC-R", LocationKind.PLATELET_INCUBATOR)
-    seed(store, "U-QUAR", status=UnitStatus.QUARANTINED)
-    with raises_code("quarantined_requires_quarantine_store"):
-        rules.place_unit("U-QUAR", "FRIDGE-R", actor=ACTOR, at=NOW, reason="early")
+    seed(store, "U-QUAR", status=ComponentStatus.QUARANTINED)
+    refused(
+        "quarantined_requires_quarantine_store",
+        lambda: rules.place_unit("U-QUAR", "FRIDGE-R", actor=ACTOR, at=NOW, reason="early"),
+    )
     place(store, "U-QUAR", "QUAR-R", reason="awaiting tests")
     seed(store, "U-PLT", component_type=ComponentType.PLATELETS)
-    with raises_code("platelets_require_incubator"):
-        rules.place_unit("U-PLT", "FRIDGE-R", actor=ACTOR, at=NOW, reason="wrong shelf")
+    refused(
+        "platelets_require_incubator",
+        lambda: rules.place_unit("U-PLT", "FRIDGE-R", actor=ACTOR, at=NOW, reason="wrong shelf"),
+    )
     place(store, "U-PLT", "INC-R", reason="agitating")
-    seed(store, "U-POOL", status=UnitStatus.POOLED)
-    with raises_code("unit_not_movable"):
-        rules.place_unit("U-POOL", "FRIDGE-R", actor=ACTOR, at=NOW, reason="consumed")
+    seed(store, "U-POOL", status=ComponentStatus.POOLED)
+    refused(
+        "unit_not_movable",
+        lambda: rules.place_unit("U-POOL", "FRIDGE-R", actor=ACTOR, at=NOW, reason="consumed"),
+    )
 
 
 def test_discarded_unit_moves_to_quarantine_for_disposal(store: Store) -> None:
@@ -102,8 +117,10 @@ def test_discarded_unit_moves_to_quarantine_for_disposal(store: Store) -> None:
     with store.transaction():
         discard_sql = "UPDATE component_units SET status = 'discarded' WHERE unit_id = ?"
         store.execute(discard_sql, ("U-DISC",))
-    with raises_code("disposal_requires_quarantine"):
-        disposal.move_unit("U-DISC", "FRIDGE-D2", actor=ACTOR, at=NOW, reason="shuffle")
+    refused(
+        "disposal_requires_quarantine",
+        lambda: disposal.move_unit("U-DISC", "FRIDGE-D2", actor=ACTOR, at=NOW, reason="shuffle"),
+    )
     # Band containment is waived for disposal segregation.
     disposal.move_unit("U-DISC", "QUAR-D", actor=ACTOR, at=NOW, reason="disposal hold")
     assert disposal.get_unit("U-DISC").location_id == "QUAR-D"
@@ -114,8 +131,8 @@ def test_occupancy_and_units_in_location_fefo(store: Store) -> None:
     fridge(store, "FRIDGE-O", capacity=10)
     seed(store, "U-LATE", expires_at=NOW + timedelta(days=9))
     seed(store, "U-EARLY", expires_at=NOW + timedelta(days=2))
-    seed(store, "U-HELD-O", status=UnitStatus.QUARANTINED, expires_at=NOW + timedelta(days=1))
-    seed(store, "U-POOL-O", status=UnitStatus.POOLED)
+    seed(store, "U-HELD-O", status=ComponentStatus.QUARANTINED, expires_at=NOW + timedelta(days=1))
+    seed(store, "U-POOL-O", status=ComponentStatus.POOLED)
     place(store, "U-LATE", "FRIDGE-O")
     place(store, "U-EARLY", "FRIDGE-O")
     # Held/pooled rows placed directly to test counting, bypassing rules
@@ -127,15 +144,13 @@ def test_occupancy_and_units_in_location_fefo(store: Store) -> None:
         )
         store.execute(shelf_sql)
     counts = LocationStore(store).occupancy("FRIDGE-O")
-    assert counts[UnitStatus.AVAILABLE] == 2
-    assert counts[UnitStatus.QUARANTINED] == 1
-    assert counts[UnitStatus.EXPIRED] == 0
-    assert UnitStatus.POOLED not in counts
+    assert counts[ComponentStatus.AVAILABLE] == 2
+    assert counts[ComponentStatus.QUARANTINED] == 1
+    assert counts[ComponentStatus.EXPIRED] == 0
+    assert ComponentStatus.POOLED not in counts
     units = occupancy.units_in_location("FRIDGE-O")
     assert [unit.unit_id for unit in units] == ["U-HELD-O", "U-EARLY", "U-LATE"]
     page = occupancy.units_in_location("FRIDGE-O", limit=1, offset=2)
     assert [unit.unit_id for unit in page] == ["U-LATE"]
-    with raises_code("bad_page"):
-        occupancy.units_in_location("FRIDGE-O", limit=0)
-    with raises_code("location_not_found"):
-        occupancy.units_in_location("NOPE-O")
+    refused("bad_page", lambda: occupancy.units_in_location("FRIDGE-O", limit=0))
+    refused("location_not_found", lambda: occupancy.units_in_location("NOPE-O"))

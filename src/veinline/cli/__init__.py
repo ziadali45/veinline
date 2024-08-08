@@ -19,6 +19,7 @@ from typing import TextIO
 from veinline import __version__
 from veinline.cli import (
     compat_cli,
+    component_cli,
     donation_cli,
     donor_cli,
     inventory_cli,
@@ -26,20 +27,21 @@ from veinline.cli import (
     session_cli,
     testing_cli,
 )
-from veinline.cli.common import CliModule, emit
+from veinline.cli.common import Area, PureArea, emit
 from veinline.errors import VeinlineError
 from veinline.store import Store
 
 # Command areas register here; adding an area is one module plus one
 # entry in this tuple, never surgery on the dispatcher.
-MODULES: tuple[CliModule, ...] = (
-    donor_cli,
-    compat_cli,
-    session_cli,
-    donation_cli,
-    reaction_cli,
-    inventory_cli,
-    testing_cli,
+AREAS: tuple[Area, ...] = (
+    donor_cli.AREA,
+    compat_cli.AREA,
+    session_cli.AREA,
+    donation_cli.AREA,
+    component_cli.AREA,
+    reaction_cli.AREA,
+    inventory_cli.AREA,
+    testing_cli.AREA,
 )
 
 
@@ -58,8 +60,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("init", help="create or migrate the database")
-    for module in MODULES:
-        module.register(sub)
+    for area in AREAS:
+        area.register(sub)
     return parser
 
 
@@ -81,11 +83,11 @@ def main(argv: Sequence[str] | None = None, *, out: TextIO | None = None) -> int
         if args.command == "init":
             with Store(Path(args.db)) as store:
                 return _run_init(args, store, stream)
-        module = next(item for item in MODULES if args.command == item.COMMAND)
-        if not module.NEEDS_DB:
-            return module.run(args, None, stream)
+        area = next(item for item in AREAS if args.command == item.name)
+        if isinstance(area, PureArea):
+            return area.run(args, stream)
         with Store(Path(args.db)) as store:
-            return module.run(args, store, stream)
+            return area.run(args, store, stream)
     except VeinlineError as exc:
         if args.json:
             stream.write(

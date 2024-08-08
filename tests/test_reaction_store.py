@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from conftest import ACTOR, NOW, make_donor, raises_code
+from conftest import ACTOR, NOW, make_donor, refused
 from donation_helpers import COLLECTED_AT, collect, make_reaction, react
 from veinline.reaction_store import get_reaction, list_reactions, open_follow_ups, resolve_reaction
 from veinline.reactions import ReactionSeverity, ReactionType
@@ -34,15 +34,16 @@ def test_record_and_list_reaction(store_with_donor: Store) -> None:
 def test_record_reaction_refuses_mismatch_and_duplicate(store_with_donor: Store) -> None:
     collect(store_with_donor)
     store_with_donor.add_donor(make_donor("D-2"), actor=ACTOR, today=NOW.date())
-    with raises_code("reaction_donation_mismatch"):
-        react(store_with_donor, make_reaction(donor_id="D-2", donation_id="DON-1"))
-    with raises_code("donation_not_found"):
-        react(store_with_donor, make_reaction(donation_id="DON-404"))
-    with raises_code("donor_not_found"):
-        react(store_with_donor, make_reaction(donor_id="D-404"))
+    refused(
+        "reaction_donation_mismatch",
+        lambda: react(store_with_donor, make_reaction(donor_id="D-2", donation_id="DON-1")),
+    )
+    refused(
+        "donation_not_found", lambda: react(store_with_donor, make_reaction(donation_id="DON-404"))
+    )
+    refused("donor_not_found", lambda: react(store_with_donor, make_reaction(donor_id="D-404")))
     react(store_with_donor, make_reaction())
-    with raises_code("duplicate_reaction"):
-        react(store_with_donor, make_reaction())
+    refused("duplicate_reaction", lambda: react(store_with_donor, make_reaction()))
     assert len(list_reactions(store_with_donor)) == 1
 
 
@@ -62,20 +63,25 @@ def test_resolve_reaction_appends_follow_up_notes(store_with_donor: Store) -> No
     assert not resolved.needs_follow_up
     actions = [row["action"] for row in store_with_donor.audit_trail("reaction", "R-1")]
     assert actions == ["reaction.record", "reaction.resolve"]
-    with raises_code("reaction_already_resolved"):
-        resolve_reaction(store_with_donor, "R-1", resolved_at=resolved_at, actor=ACTOR)
+    refused(
+        "reaction_already_resolved",
+        lambda: resolve_reaction(store_with_donor, "R-1", resolved_at=resolved_at, actor=ACTOR),
+    )
 
 
 def test_resolve_reaction_validation(store_with_donor: Store) -> None:
     react(store_with_donor, make_reaction())
-    with raises_code("resolved_before_occurred"):
-        resolve_reaction(
+    refused(
+        "resolved_before_occurred",
+        lambda: resolve_reaction(
             store_with_donor, "R-1", resolved_at=COLLECTED_AT - timedelta(minutes=1), actor=ACTOR
-        )
-    with raises_code("reaction_not_found"):
-        resolve_reaction(store_with_donor, "R-404", resolved_at=NOW, actor=ACTOR)
-    with raises_code("reaction_not_found"):
-        get_reaction(store_with_donor, "R-404")
+        ),
+    )
+    refused(
+        "reaction_not_found",
+        lambda: resolve_reaction(store_with_donor, "R-404", resolved_at=NOW, actor=ACTOR),
+    )
+    refused("reaction_not_found", lambda: get_reaction(store_with_donor, "R-404"))
     assert get_reaction(store_with_donor, "R-1").resolved_at is None
 
 
@@ -104,5 +110,4 @@ def test_open_follow_ups_includes_flagged_and_severe(store_with_donor: Store) ->
     assert [item.reaction_id for item in remaining] == ["R-SEVERE"]
     assert remaining[0].is_follow_up_due(NOW)
     assert open_follow_ups(store_with_donor, limit=1)[0].reaction_id == "R-SEVERE"
-    with raises_code("bad_page"):
-        open_follow_ups(store_with_donor, limit=0)
+    refused("bad_page", lambda: open_follow_ups(store_with_donor, limit=0))

@@ -18,15 +18,15 @@ from veinline.inventory_rows import (
     STORED_STATUSES,
     UNIT_COLUMNS,
     Movement,
-    movement_from_row,
-    unit_from_row,
 )
 from veinline.location_store import LocationStore
 from veinline.locations import LocationStatus
 from veinline.placement import StockUnit, require_placement
-from veinline.store import Repository, Store, require_actor
+from veinline.records import from_row
+from veinline.repository import page
+from veinline.store import Repository, Store
 from veinline.timeutil import format_datetime
-from veinline.validation import require_text, validate_page
+from veinline.validation import require_text
 
 _INSERT_MOVEMENT = (
     "INSERT INTO component_movements (movement_id, unit_id, from_location_id,"
@@ -47,7 +47,7 @@ class PlacementStore(Repository):
         )
         if unit_row is None:
             raise NotFoundError(f"unit {unit_id} not found", code="unit_not_found")
-        return unit_from_row(unit_row)
+        return from_row(StockUnit, unit_row)
 
     def place_unit(
         self, unit_id: str, location_id: str, *, actor: str, at: datetime, reason: str
@@ -73,9 +73,8 @@ class PlacementStore(Repository):
         reason: str,
         initial: bool,
     ) -> Movement:
-        mover = require_actor(actor)
         why = require_text(reason, "movement_reason")
-        with self._store.transaction():
+        with self._write(actor) as mover:
             # Re-read both rows inside the transaction: the placement
             # decision and capacity count must see committed state,
             # not whatever the caller read earlier.
@@ -118,7 +117,7 @@ class PlacementStore(Repository):
             )
             self._store.execute(_INSERT_MOVEMENT, movement_params)
             move_action = "inventory.place" if initial else "inventory.move"
-            self._store.audit(
+            self._audit(
                 mover,
                 move_action,
                 "component_unit",
@@ -135,17 +134,22 @@ class PlacementStore(Repository):
             " ORDER BY moved_at, movement_id",
             (unit_id,),
         )
-        return tuple(movement_from_row(row) for row in movement_rows)
+        return tuple(from_row(Movement, row) for row in movement_rows)
 
     def units_in_location(
         self, location_id: str, *, limit: int = 100, offset: int = 0
     ) -> tuple[StockUnit, ...]:
         """Units physically in a location, FEFO order, paged."""
         self._locations.get_location(location_id)
-        validate_page(limit, offset)
-        shelf_rows = self._store.query(
-            f"SELECT {UNIT_COLUMNS} FROM component_units WHERE location_id = ?"
-            f" AND status IN ({STORED_PLACEHOLDERS}) ORDER BY expires_at, unit_id LIMIT ? OFFSET ?",
-            (location_id, *STORED_STATUSES, limit, offset),
+        shelf_rows = page(
+            self._store,
+            "component_units",
+            [
+                ("location_id = ?", location_id),
+                (f"status IN ({STORED_PLACEHOLDERS})", STORED_STATUSES),
+            ],
+            "expires_at, unit_id",
+            (limit, offset),
+            columns=UNIT_COLUMNS,
         )
-        return tuple(unit_from_row(row) for row in shelf_rows)
+        return tuple(from_row(StockUnit, row) for row in shelf_rows)

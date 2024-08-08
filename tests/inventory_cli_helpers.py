@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from conftest import ACTOR, NOW, run_cli
-from inventory_helpers import seed_unit_via_sql
+from inventory_helpers import seed_stock_unit
 from veinline.store import Store
 
 NOW_ISO = NOW.isoformat()
@@ -44,4 +44,4 @@ def add_fridge(db: Path, location_id: str = "FRIDGE-1", capacity: str = "10") ->
 
 def seed(db: Path, unit_id: str, **kwargs: object) -> None:
     with Store(db) as store:
-        seed_unit_via_sql(store, unit_id, **kwargs)  # type: ignore[arg-type]
+        seed_stock_unit(store, unit_id, **kwargs)  # type: ignore[arg-type]

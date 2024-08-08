@@ -8,14 +8,14 @@ grouped query.
 
 from __future__ import annotations
 
-import sqlite3
 from dataclasses import dataclass
 from datetime import datetime
 
 from veinline.blood import BloodGroup, ComponentType
 from veinline.failures import reject
+from veinline.records import from_row
 from veinline.stock import StockAssessment, assess_stock
-from veinline.store import Repository, require_actor
+from veinline.store import Repository
 from veinline.timeutil import format_datetime
 from veinline.validation import require_int_range
 
@@ -29,14 +29,6 @@ class StockTarget:
     target_units: int
 
 
-def _target_from_row(row: sqlite3.Row) -> StockTarget:
-    return StockTarget(
-        component_type=ComponentType.parse(str(row["component_type"])),
-        blood_group=BloodGroup.parse(str(row["blood_group"])),
-        target_units=int(row["target_units"]),
-    )
-
-
 class TargetStore(Repository):
     """Stock targets over a shared :class:`Store`."""
 
@@ -48,11 +40,10 @@ class TargetStore(Repository):
         *,
         actor: str,
     ) -> StockTarget:
-        setter = require_actor(actor)
         checked = require_int_range(
             target_units, "target_units", minimum=0, maximum=MAX_TARGET_UNITS
         )
-        with self._store.transaction():
+        with self._write(actor) as setter:
             target_sql = (
                 "INSERT INTO stock_targets (component_type, blood_group, target_units)"
                 " VALUES (?, ?, ?) ON CONFLICT (component_type, blood_group)"
@@ -60,7 +51,7 @@ class TargetStore(Repository):
             )
             self._store.execute(target_sql, (component_type.value, blood_group.value, checked))
             target_key = f"{component_type.value}:{blood_group.value}"
-            self._store.audit(
+            self._audit(
                 setter, "inventory.target_set", "stock_target", target_key, f"target {checked}"
             )
         return StockTarget(component_type, blood_group, checked)
@@ -70,7 +61,7 @@ class TargetStore(Repository):
             "SELECT component_type, blood_group, target_units FROM stock_targets"
             " ORDER BY component_type, blood_group"
         )
-        return tuple(_target_from_row(r) for r in target_rows)
+        return tuple(from_row(StockTarget, r) for r in target_rows)
 
     def shortage_report(self, *, now: datetime) -> StockAssessment:
         """Targets joined with issuable counts in one grouped query."""

@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import sqlite3
 from dataclasses import dataclass
 from datetime import date
 
 from veinline.failures import block
+from veinline.records import from_row, render_values
 from veinline.repository import (
     audit,
     chosen,
@@ -14,7 +14,6 @@ from veinline.repository import (
     insert,
     mutation,
     page,
-    render_values,
     require_new,
     sum_by,
     update,
@@ -29,26 +28,11 @@ from veinline.sessions import (
     validate_session,
 )
 from veinline.store import Store
-from veinline.timeutil import stored_datetime
-
-
-def _session_from_row(row: sqlite3.Row) -> CollectionSession:
-    return CollectionSession(
-        str(row["session_id"]),
-        str(row["site_name"]),
-        date.fromisoformat(str(row["session_date"])),
-        stored_datetime(str(row["starts_at"])),
-        stored_datetime(str(row["ends_at"])),
-        int(row["capacity"]),
-        str(row["lead_actor"]),
-        SessionStatus.parse(str(row["status"])),
-        str(row["notes"]),
-    )
 
 
 def get_session(store: Store, session_id: str) -> CollectionSession:
     row = fetch(store, "collection_sessions", session_id, "session_not_found")
-    return _session_from_row(row)
+    return from_row(CollectionSession, row)
 
 
 @mutation
@@ -63,7 +47,7 @@ def create_session(store: Store, session: CollectionSession, *, actor: str) -> C
         " AND status IN ('planned', 'open')",
         (planned.site_name,),
     )
-    clashes = conflicting_sessions(planned, tuple(_session_from_row(r) for r in rows))
+    clashes = conflicting_sessions(planned, tuple(from_row(CollectionSession, r) for r in rows))
     if clashes:
         block(
             f"site {planned.site_name} already hosts session {clashes[0].session_id} then",
@@ -101,7 +85,7 @@ def list_sessions(
         "session_date, starts_at, session_id",
         (limit, offset),
     )
-    return tuple(map(_session_from_row, session_rows))
+    return tuple(from_row(CollectionSession, row) for row in session_rows)
 
 
 def donation_count(store: Store, session_id: str) -> int:

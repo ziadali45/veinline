@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 from typing import TextIO
 
-from veinline.cli.common import emit
+from veinline.cli.common import SubParsers, emit
 from veinline.cli.inventory_context import (
     AT_HELP,
     Handler,
@@ -18,7 +18,7 @@ from veinline.cli.inventory_payloads import excursion_line, excursion_payload, r
 
 
 def register_temperature_commands(
-    commands: argparse._SubParsersAction[argparse.ArgumentParser],
+    commands: SubParsers,
 ) -> None:
     record = commands.add_parser("temperature-record", help="record a temperature reading")
     record.add_argument("location_id")

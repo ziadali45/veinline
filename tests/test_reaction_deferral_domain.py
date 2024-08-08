@@ -7,7 +7,7 @@ from datetime import date, timedelta
 
 import pytest
 
-from conftest import NOW, TODAY, raises_code
+from conftest import NOW, TODAY, refused
 from donation_helpers import COLLECTED_AT, make_deferral, make_reaction
 from veinline.deferrals import DeferralKind, validate_assessment_inputs, validate_deferral
 from veinline.reactions import ReactionSeverity, ReactionType, validate_reaction
@@ -34,8 +34,7 @@ def test_validate_reaction_normalises_text() -> None:
 def test_validate_reaction_refuses_inconsistent_records(
     overrides: dict[str, object], code: str
 ) -> None:
-    with raises_code(code):
-        validate_reaction(make_reaction(**overrides), now=NOW)  # type: ignore[arg-type]
+    refused(code, lambda: validate_reaction(make_reaction(**overrides), now=NOW))
 
 
 def test_severe_reaction_with_follow_up_is_accepted() -> None:
@@ -48,8 +47,7 @@ def test_severe_reaction_with_follow_up_is_accepted() -> None:
 def test_resolved_before_occurred_is_refused() -> None:
     reaction = make_reaction()
     resolved = replace(reaction, resolved_at=reaction.occurred_at - timedelta(minutes=5))
-    with raises_code("resolved_before_occurred"):
-        validate_reaction(resolved, now=NOW)
+    refused("resolved_before_occurred", lambda: validate_reaction(resolved, now=NOW))
 
 
 @pytest.mark.parametrize(
@@ -76,8 +74,7 @@ def test_resolved_reaction_needs_no_follow_up() -> None:
     assert not resolved.needs_follow_up
     assert not resolved.is_follow_up_due(NOW + timedelta(days=30))
     assert ReactionType.parse("citrate-reaction") is ReactionType.CITRATE_REACTION
-    with raises_code("unknown_severity"):
-        ReactionSeverity.parse("critical")
+    refused("unknown_severity", lambda: ReactionSeverity.parse("critical"))
 
 
 def test_validate_deferral_normalises_reason() -> None:
@@ -103,8 +100,7 @@ def test_validate_deferral_normalises_reason() -> None:
 def test_validate_deferral_refuses_incomplete_instructions(
     overrides: dict[str, object], code: str
 ) -> None:
-    with raises_code(code):
-        validate_deferral(make_deferral(**overrides))  # type: ignore[arg-type]
+    refused(code, lambda: validate_deferral(make_deferral(**overrides)))
 
 
 def test_permanent_deferral_without_date_is_accepted() -> None:
@@ -135,14 +131,11 @@ def test_lifted_deferral_is_never_active() -> None:
     lifted = replace(deferral, lifted_on=TODAY + timedelta(days=2), lifted_by="nurse-2")
     assert not lifted.is_active_on(TODAY + timedelta(days=3))
     assert DeferralKind.parse("permanent") is DeferralKind.PERMANENT
-    with raises_code("unknown_deferral_kind"):
-        DeferralKind.parse("indefinite")
+    refused("unknown_deferral_kind", lambda: DeferralKind.parse("indefinite"))
 
 
 def test_validate_assessment_inputs() -> None:
     validate_assessment_inputs("A-1", "D-1", 140)
     validate_assessment_inputs("A-1", "D-1", None)
-    with raises_code("invalid_assessment_id"):
-        validate_assessment_inputs("bad id", "D-1", 140)
-    with raises_code("haemoglobin_g_l_out_of_range"):
-        validate_assessment_inputs("A-1", "D-1", 999)
+    refused("invalid_assessment_id", lambda: validate_assessment_inputs("bad id", "D-1", 140))
+    refused("haemoglobin_g_l_out_of_range", lambda: validate_assessment_inputs("A-1", "D-1", 999))

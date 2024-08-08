@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from conftest import raises_code
+from conftest import refused
 from location_factory import make_location
 from veinline.locations import (
     LocationKind,
@@ -52,8 +52,7 @@ def test_valid_location_bands(kind: LocationKind, band: tuple[float, float]) -> 
     ],
 )
 def test_location_band_refusals(kind: LocationKind, band: tuple[float, float], code: str) -> None:
-    with raises_code(code):
-        validate_location(make_location(kind, band))
+    refused(code, lambda: validate_location(make_location(kind, band)))
 
 
 def test_location_validation_normalises_and_bounds_capacity() -> None:
@@ -69,14 +68,22 @@ def test_location_validation_normalises_and_bounds_capacity() -> None:
     checked = validate_location(padded)
     assert (checked.location_id, checked.name) == ("FRIDGE-9", "Main fridge")
     assert checked.notes == "door seal checked"
-    with raises_code("capacity_units_out_of_range"):
-        validate_location(make_location(K.REFRIGERATOR, (2.0, 6.0), capacity=0))
-    with raises_code("blank_location_name"):
-        validate_location(StorageLocation("L-1", "   ", K.FREEZER, -40.0, -25.0, 5))
-    with raises_code("invalid_location_id"):
-        validate_location(StorageLocation("bad id!", "Name", K.FREEZER, -40.0, -25.0, 5))
-    with raises_code("band_not_numeric"):
-        validate_location(make_location(K.REFRIGERATOR, (float("nan"), 6.0)))
+    refused(
+        "capacity_units_out_of_range",
+        lambda: validate_location(make_location(K.REFRIGERATOR, (2.0, 6.0), capacity=0)),
+    )
+    refused(
+        "blank_location_name",
+        lambda: validate_location(StorageLocation("L-1", "   ", K.FREEZER, -40.0, -25.0, 5)),
+    )
+    refused(
+        "invalid_location_id",
+        lambda: validate_location(StorageLocation("bad id!", "Name", K.FREEZER, -40.0, -25.0, 5)),
+    )
+    refused(
+        "band_not_numeric",
+        lambda: validate_location(make_location(K.REFRIGERATOR, (float("nan"), 6.0))),
+    )
 
 
 def test_operator_set_band_kinds() -> None:

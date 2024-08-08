@@ -1,16 +1,31 @@
 import stat
+import threading
 from datetime import date
 from pathlib import Path
 
 import pytest
 
-from conftest import ACTOR, TODAY, make_donor, raises_code
+from conftest import ACTOR, TODAY, make_donor, refused
 from veinline.blood import BloodGroup
 from veinline.store import Store
 
 
 def test_database_created_owner_only(tmp_path: Path) -> None:
     path = tmp_path / "service.db"
+    with Store(path):
+        pass
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+def test_wal_sidecars_and_existing_database_are_narrowed(tmp_path: Path) -> None:
+    path = tmp_path / "service.db"
+    with Store(path) as store:
+        store.add_donor(make_donor(), actor=ACTOR, today=TODAY)
+        for suffix in ("", "-wal", "-shm"):
+            sidecar = path.with_name(path.name + suffix)
+            if sidecar.exists():
+                assert stat.S_IMODE(sidecar.stat().st_mode) == 0o600, suffix
+    path.chmod(0o644)
     with Store(path):
         pass
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
@@ -25,20 +40,20 @@ def test_add_get_list_round_trip(store_with_donor: Store) -> None:
 
 
 def test_duplicate_donor_is_a_conflict(store_with_donor: Store) -> None:
-    with raises_code("duplicate_donor"):
-        store_with_donor.add_donor(make_donor(), actor=ACTOR, today=TODAY)
+    refused(
+        "duplicate_donor",
+        lambda: store_with_donor.add_donor(make_donor(), actor=ACTOR, today=TODAY),
+    )
     assert store_with_donor.count_donors() == 1
 
 
 def test_blank_actor_is_refused(store: Store) -> None:
-    with raises_code("blank_actor"):
-        store.add_donor(make_donor(), actor="  ", today=TODAY)
+    refused("blank_actor", lambda: store.add_donor(make_donor(), actor="  ", today=TODAY))
     assert store.count_donors() == 0
 
 
 def test_missing_donor_is_not_found(store: Store) -> None:
-    with raises_code("donor_not_found"):
-        store.get_donor("D-404")
+    refused("donor_not_found", lambda: store.get_donor("D-404"))
 
 
 def test_mutation_and_audit_commit_together(store_with_donor: Store) -> None:
@@ -80,12 +95,31 @@ def test_query_helpers_and_deferral_update(store_with_donor: Store) -> None:
 
 
 def test_deferral_without_reason_is_refused(store_with_donor: Store) -> None:
-    with raises_code("deferral_without_reason"):
-        store_with_donor.update_donor_deferral(
+    refused(
+        "deferral_without_reason",
+        lambda: store_with_donor.update_donor_deferral(
             "D-1",
             deferred_until=date(2027, 3, 1),
             reason="  ",
             permanently_deferred=False,
             actor=ACTOR,
-        )
+        ),
+    )
     assert store_with_donor.get_donor("D-1").deferred_until is None
+
+
+def test_store_refuses_cross_thread_use(store: Store) -> None:
+    failures: list[BaseException] = []
+
+    def misuse() -> None:
+        try:
+            with store.transaction():
+                pass
+        except BaseException as exc:
+            failures.append(exc)
+
+    thread = threading.Thread(target=misuse)
+    thread.start()
+    thread.join()
+    assert len(failures) == 1
+    assert getattr(failures[0], "code", None) == "storage_error"

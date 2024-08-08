@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 from inventory_cli_helpers import NOW_ISO, add_fridge, expect, seed
-from veinline.placement import UnitStatus
+from veinline.components import ComponentStatus
 
 
 def test_location_add_defaults_band_and_json(db: Path) -> None:
@@ -96,7 +96,7 @@ def test_place_move_history_units_flow(db: Path) -> None:
 
 def test_place_refusal_exit_code_and_actor_required(db: Path) -> None:
     add_fridge(db, "FRIDGE-1", "20")
-    seed(db, "U-HELD", status=UnitStatus.QUARANTINED)
+    seed(db, "U-HELD", status=ComponentStatus.QUARANTINED)
     out = expect(db, 1, "place", "U-HELD", "FRIDGE-1", "--reason", "early", json=True)
     assert json.loads(out)["error"] == "quarantined_requires_quarantine_store"
     anonymous = expect(

@@ -6,9 +6,9 @@ from datetime import timedelta
 
 from conftest import ACTOR, NOW
 from inventory_helpers import fridge, place
-from inventory_helpers import seed_unit_via_sql as seed
+from inventory_helpers import seed_stock_unit as seed
 from test_temperature_store import record_series
-from veinline.placement import UnitStatus
+from veinline.components import ComponentStatus
 from veinline.placement_store import PlacementStore
 from veinline.store import Store
 from veinline.temperature_store import TemperatureStore
@@ -18,7 +18,7 @@ def test_flag_excursion_units_holds_present_available_units(store: Store) -> Non
     inventory = PlacementStore(store)
     fridge(store, "FRIDGE-FL")
     seed(store, "FL-PRESENT")
-    seed(store, "FL-HELD", status=UnitStatus.QUARANTINED)
+    seed(store, "FL-HELD", status=ComponentStatus.QUARANTINED)
     place(store, "FL-PRESENT", "FRIDGE-FL")
     with store.transaction():
         held_sql = "UPDATE component_units SET location_id = 'FRIDGE-FL' WHERE unit_id = 'FL-HELD'"
@@ -28,7 +28,7 @@ def test_flag_excursion_units_holds_present_available_units(store: Store) -> Non
     held = flagger.flag_excursion_units("FRIDGE-FL", actor="quality-1", at=NOW + timedelta(hours=4))
     assert held == ("FL-PRESENT",)
     unit = inventory.get_unit("FL-PRESENT")
-    assert unit.status is UnitStatus.QUARANTINED
+    assert unit.status is ComponentStatus.QUARANTINED
     assert unit.location_id == "FRIDGE-FL"  # held in place, not moved
     audit = store.audit_trail("component_unit", "FL-PRESENT")
     assert [row["action"] for row in audit] == ["inventory.place", "inventory.excursion_hold"]
@@ -50,7 +50,7 @@ def test_unit_placed_after_excursion_is_not_held(store: Store) -> None:
         "FRIDGE-LATE", actor=ACTOR, at=NOW + timedelta(hours=3)
     )
     assert late_flag == ()
-    assert inventory.get_unit("LATE-1").status is UnitStatus.AVAILABLE
+    assert inventory.get_unit("LATE-1").status is ComponentStatus.AVAILABLE
 
 
 def test_unit_returned_after_excursion_judged_from_return(store: Store) -> None:
