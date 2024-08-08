@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from conftest import ACTOR, NOW, raises_code
-from inventory_helpers import seed_unit_via_sql as seed
+from conftest import ACTOR, NOW, refused
+from inventory_helpers import seed_stock_unit as seed
 from veinline.blood import BloodGroup, ComponentType
 from veinline.store import Store
 from veinline.target_store import TargetStore
@@ -24,14 +24,15 @@ def test_targets_upsert_list_and_validation(store: Store) -> None:
     ]
     audit = store.audit_trail("stock_target", "red_cells:O-")
     assert [row["detail"] for row in audit] == ["target 10", "target 12"]
-    with raises_code("target_units_out_of_range"):
-        targets.set_target(ComponentType.RED_CELLS, BloodGroup.O_NEG, -1, actor=ACTOR)
+    refused(
+        "target_units_out_of_range",
+        lambda: targets.set_target(ComponentType.RED_CELLS, BloodGroup.O_NEG, -1, actor=ACTOR),
+    )
 
 
 def test_shortage_report_joins_targets_with_issuable_counts(store: Store) -> None:
     shortages = TargetStore(store)
-    with raises_code("no_stock_targets"):
-        shortages.shortage_report(now=NOW)
+    refused("no_stock_targets", lambda: shortages.shortage_report(now=NOW))
     shortages.set_target(ComponentType.RED_CELLS, BloodGroup.O_NEG, 3, actor=ACTOR)
     shortages.set_target(ComponentType.RED_CELLS, BloodGroup.A_POS, 1, actor=ACTOR)
     seed(store, "SH-1")

@@ -9,7 +9,6 @@ started. Release lives in ``veinline.donation_release``.
 
 from __future__ import annotations
 
-import sqlite3
 from dataclasses import dataclass
 from datetime import datetime
 from uuid import uuid4
@@ -23,8 +22,9 @@ from veinline.donation_rows import (
 )
 from veinline.failures import block, reject
 from veinline.positive_results import discard_for_positive, record_antibody
+from veinline.records import from_row
 from veinline.release_rules import ReleaseEvaluation, evaluate_release
-from veinline.store import Repository, require_actor
+from veinline.store import Repository
 from veinline.test_algorithm import (
     Interpretation,
     InterpretationStatus,
@@ -33,7 +33,7 @@ from veinline.test_algorithm import (
     validate_next,
 )
 from veinline.testing import OPTIONAL_TESTS, Result, Stage, TestCategory, TestCode, required_panel
-from veinline.timeutil import format_datetime, stored_datetime
+from veinline.timeutil import format_datetime
 
 
 @dataclass(frozen=True)
@@ -73,7 +73,7 @@ class TestingStore(Repository):
 
     def _results(self, donation_id: str) -> tuple[ResultRow, ...]:
         sql = "SELECT * FROM test_results WHERE donation_id = ? ORDER BY rowid"
-        return tuple(_result_from_row(row) for row in self._store.query(sql, (donation_id,)))
+        return tuple(from_row(ResultRow, row) for row in self._store.query(sql, (donation_id,)))
 
     def panel_status(self, donation_id: str) -> PanelStatus:
         return self._panel(donation_snapshot(self._store, donation_id))
@@ -95,15 +95,14 @@ class TestingStore(Repository):
 
     def quarantine_donation(self, donation_id: str, *, actor: str) -> str:
         """Move a collected donation into quarantine explicitly."""
-        actor = require_actor(actor)
-        with self._store.transaction():
+        with self._write(actor) as who:
             donation = donation_snapshot(self._store, donation_id)
             refuse_finished_donation(donation)
             if donation.status == "quarantined":
                 message = f"donation {donation_id} is already quarantined"
                 block(message, "already_quarantined")
             set_donation_status(self._store, donation_id, "quarantined")
-            self._store.audit(actor, "donation.quarantined", "donation", donation_id, "manual")
+            self._audit(who, "donation.quarantined", "donation", donation_id, "manual")
             return "quarantined"
 
     def record_result(
@@ -119,9 +118,8 @@ class TestingStore(Repository):
         detail: str = "",
         notes: str = "",
     ) -> RecordOutcome:
-        actor = require_actor(actor)
         format_datetime(performed_at)  # refuses naive timestamps loudly
-        with self._store.transaction():
+        with self._write(actor) as who:
             donation = donation_snapshot(self._store, donation_id)
             refuse_finished_donation(donation)
             if performed_at < donation.collected_at:
@@ -141,18 +139,18 @@ class TestingStore(Repository):
                 donation,
                 code=test_code,
                 entry=entry,
-                by=actor,
+                by=who,
                 at=performed_at,
                 notes=notes.strip(),
             )
-            status = self._quarantine_on_first_result(donation, actor)
+            status = self._quarantine_on_first_result(donation, who)
             return self._apply_side_effects(
                 donation,
                 code=test_code,
                 interpreted=interpretation,
                 result_id=result_id,
                 status=status,
-                by=actor,
+                by=who,
                 at=performed_at,
             )
 
@@ -185,7 +183,7 @@ class TestingStore(Repository):
             ),
         )
         detail_text = f"{code.value} {entry.stage.value} {entry.result.value} id={result_id}"
-        self._store.audit(by, "test.result_recorded", "donation", donation.donation_id, detail_text)
+        self._audit(by, "test.result_recorded", "donation", donation.donation_id, detail_text)
         return result_id
 
     def _quarantine_on_first_result(self, donation: DonationSnapshot, by: str) -> str:
@@ -194,7 +192,7 @@ class TestingStore(Repository):
         if donation.status != "collected":
             return donation.status
         set_donation_status(self._store, donation.donation_id, "quarantined")
-        self._store.audit(
+        self._audit(
             by, "donation.quarantined", "donation", donation.donation_id, "first_test_result"
         )
         return "quarantined"
@@ -224,21 +222,3 @@ class TestingStore(Repository):
                 antibody_recorded=recorded,
             )
         return RecordOutcome(result_id, interpreted, status)
-
-
-def _result_from_row(row: sqlite3.Row) -> ResultRow:
-    group = row["confirmed_group"]
-    recorded = RecordedResult(
-        Stage.parse(str(row["stage"])),
-        Result.parse(str(row["result"])),
-        BloodGroup.parse(str(group)) if group is not None else None,
-        str(row["detail"]),
-    )
-    return ResultRow(
-        str(row["result_id"]),
-        TestCode.parse(str(row["test_code"])),
-        recorded,
-        stored_datetime(str(row["performed_at"])),
-        str(row["performed_by"]),
-        str(row["notes"]),
-    )

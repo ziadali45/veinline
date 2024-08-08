@@ -10,18 +10,20 @@ from __future__ import annotations
 
 import sqlite3
 import stat
+import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from types import TracebackType
 
 from veinline.blood import BloodGroup
-from veinline.donors import Donor, Sex, validate_donor
+from veinline.donors import Donor, validate_donor
 from veinline.errors import NotFoundError, StorageError
 from veinline.failures import block, reject
 from veinline.migrations import MIGRATIONS
-from veinline.timeutil import format_datetime, utc_now
+from veinline.records import from_row
+from veinline.timeutil import format_datetime, require_aware, utc_now
 from veinline.validation import validate_page
 
 
@@ -51,20 +53,31 @@ class Store:
     def __init__(self, path: Path) -> None:
         self.path = path
         self._depth = 0
+        self._owner_thread = threading.get_ident()
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            existed = path.exists()
             self._conn = sqlite3.connect(path, isolation_level=None)
             self._conn.row_factory = sqlite3.Row
             self._conn.execute("PRAGMA foreign_keys = ON")
             self._conn.execute("PRAGMA journal_mode = WAL")
-            if not existed:
-                # The database holds donor health records; it is created
-                # owner-only and never widened by the application.
-                path.chmod(stat.S_IRUSR | stat.S_IWUSR)
         except (OSError, sqlite3.Error) as exc:
             raise StorageError(f"cannot open database {path}: {exc}") from exc
         self._migrate()
+        self._restrict_permissions()
+
+    def _restrict_permissions(self) -> None:
+        """Keep the database and its WAL sidecars owner-only (0600).
+
+        The database holds donor health records. WAL mode writes
+        ``-wal``/``-shm`` files beside it with default permissions, so
+        all three are narrowed after migration creates them; an
+        existing database with wider permissions is narrowed too,
+        never widened.
+        """
+        for suffix in ("", "-wal", "-shm"):
+            sidecar = self.path.with_name(self.path.name + suffix)
+            if sidecar.exists():
+                sidecar.chmod(stat.S_IRUSR | stat.S_IWUSR)
 
     def close(self) -> None:
         self._conn.close()
@@ -121,8 +134,19 @@ class Store:
 
     # -- transactions ---------------------------------------------------
 
+    def _check_thread(self) -> None:
+        """A Store wraps one connection and is single-threaded by design.
+
+        Cross-thread use would corrupt the transaction depth counter,
+        so it fails typed here instead of surfacing sqlite3's raw
+        ProgrammingError midway through a write.
+        """
+        if threading.get_ident() != self._owner_thread:
+            raise StorageError("store used from a thread other than its creator")
+
     @contextmanager
     def transaction(self) -> Iterator[None]:
+        self._check_thread()
         if self._depth > 0:
             self._depth += 1
             try:
@@ -156,6 +180,7 @@ class Store:
     # directly, so transaction and error handling stay in one place.
 
     def query(self, sql: str, params: tuple[object, ...] = ()) -> list[sqlite3.Row]:
+        self._check_thread()
         return self._conn.execute(sql, params).fetchall()
 
     def query_one(self, sql: str, params: tuple[object, ...] = ()) -> sqlite3.Row | None:
@@ -164,6 +189,7 @@ class Store:
 
     def execute(self, sql: str, params: tuple[object, ...] = ()) -> int:
         """Run one write statement; returns the affected row count."""
+        self._check_thread()
         return self._conn.execute(sql, params).rowcount
 
     def scalar(self, sql: str, params: tuple[object, ...] = ()) -> object:
@@ -250,30 +276,11 @@ class Store:
         except sqlite3.Error as exc:
             raise StorageError(f"cannot update donor deferral: {exc}") from exc
 
-    @staticmethod
-    def _donor_from_row(row: sqlite3.Row) -> Donor:
-        return Donor(
-            donor_id=str(row["donor_id"]),
-            full_name=str(row["full_name"]),
-            blood_group=BloodGroup.parse(str(row["blood_group"])),
-            date_of_birth=date.fromisoformat(str(row["date_of_birth"])),
-            sex=Sex.parse(str(row["sex"])),
-            weight_kg=float(row["weight_kg"]) if row["weight_kg"] is not None else None,
-            contact=str(row["contact"]),
-            deferred_until=(
-                date.fromisoformat(str(row["deferred_until"]))
-                if row["deferred_until"] is not None
-                else None
-            ),
-            deferral_reason=str(row["deferral_reason"]),
-            permanently_deferred=bool(row["permanently_deferred"]),
-        )
-
     def get_donor(self, donor_id: str) -> Donor:
         row = self._conn.execute("SELECT * FROM donors WHERE donor_id = ?", (donor_id,)).fetchone()
         if row is None:
             raise NotFoundError(f"donor {donor_id} not found", code="donor_not_found")
-        return self._donor_from_row(row)
+        return from_row(Donor, row)
 
     def list_donors(
         self, *, blood_group: BloodGroup | None = None, limit: int = 100, offset: int = 0
@@ -289,7 +296,7 @@ class Store:
                 offset,
             ),
         ).fetchall()
-        return tuple(self._donor_from_row(row) for row in rows)
+        return tuple(from_row(Donor, row) for row in rows)
 
     def count_donors(self) -> int:
         row = self._conn.execute("SELECT COUNT(*) FROM donors").fetchone()
@@ -322,3 +329,22 @@ class Repository:
 
     def __init__(self, store: Store) -> None:
         self._store = store
+
+    @contextmanager
+    def _write(self, actor: str, at: datetime | None = None) -> Iterator[str]:
+        """One audited mutation: cleaned actor, aware instant, one transaction.
+
+        Yields the cleaned actor for audit rows; every write inside,
+        audit included, commits or rolls back together. Nested calls
+        join the outer transaction.
+        """
+        cleaned = require_actor(actor)
+        if at is not None:
+            require_aware(at)
+        with self._store.transaction():
+            yield cleaned
+
+    def _audit(
+        self, actor: str, action: str, entity_type: str, entity_id: str, detail: str
+    ) -> None:
+        self._store.audit(actor, action, entity_type, entity_id, detail)

@@ -6,7 +6,7 @@ from datetime import timedelta
 
 import pytest
 
-from conftest import ACTOR, raises_code
+from conftest import ACTOR, refused, seed_donation, seed_unit
 from testing_helpers import (
     COLLECTED,
     HCV,
@@ -16,9 +16,6 @@ from testing_helpers import (
     confirm_positive,
     donation_status,
     record,
-    seed_donation_via_sql,
-    seed_donor,
-    seed_unit_via_sql,
     unit_state,
 )
 from veinline.lookback_store import LookbackStore
@@ -27,15 +24,14 @@ from veinline.testing_reports import testing_summary as summary_report
 
 
 def _seed_prior(store: Store, donation_id: str, days_before: int, status: str) -> None:
-    seed_donation_via_sql(
-        store, donation_id, status=status, collected=COLLECTED - timedelta(days=days_before)
+    seed_donation(
+        store, donation_id, status=status, collected_at=COLLECTED - timedelta(days=days_before)
     )
 
 
 @pytest.fixture()
 def trigger(store: Store) -> Store:
-    seed_donor(store)
-    seed_donation_via_sql(store, "DON-TRIGGER")
+    seed_donation(store, "DON-TRIGGER", collected_at=COLLECTED)
     return store
 
 
@@ -44,7 +40,7 @@ def test_lookback_cases_created_for_window_priors_only(trigger: Store) -> None:
     _seed_prior(trigger, "P-EDGE", 365, "released")
     _seed_prior(trigger, "P-RECENT", 30, "quarantined")
     _seed_prior(trigger, "P-DISCARDED", 20, "discarded")
-    seed_donation_via_sql(trigger, "P-FUTURE", collected=COLLECTED + timedelta(days=5))
+    seed_donation(trigger, "P-FUTURE", collected_at=COLLECTED + timedelta(days=5))
     outcome = confirm_positive(trigger, "DON-TRIGGER", HIV)
     assert len(outcome.lookback_case_ids) == 2
     cases = LookbackStore(trigger).list_cases(status="open")
@@ -84,10 +80,10 @@ def test_lookback_dedupe_open_case_per_prior_and_test(trigger: Store) -> None:
     _seed_prior(trigger, "P-1", 30, "released")
     first = confirm_positive(trigger, "DON-TRIGGER", HIV)
     assert len(first.lookback_case_ids) == 1
-    seed_donation_via_sql(trigger, "DON-TRIGGER-2", collected=COLLECTED + timedelta(days=10))
+    seed_donation(trigger, "DON-TRIGGER-2", collected_at=COLLECTED + timedelta(days=10))
     second = confirm_positive(trigger, "DON-TRIGGER-2", HIV, at=TESTED + timedelta(days=10))
     assert second.lookback_case_ids == ()  # open case already covers P-1 for HIV
-    seed_donation_via_sql(trigger, "DON-TRIGGER-3", collected=COLLECTED + timedelta(days=20))
+    seed_donation(trigger, "DON-TRIGGER-3", collected_at=COLLECTED + timedelta(days=20))
     third = confirm_positive(trigger, "DON-TRIGGER-3", HCV, at=TESTED + timedelta(days=20))
     assert len(third.lookback_case_ids) == 1  # different marker, new case
     cases = LookbackStore(trigger).list_cases(donor_id="D-1")
@@ -101,7 +97,7 @@ def test_cleared_case_does_not_suppress_new_trigger(trigger: Store) -> None:
     LookbackStore(trigger).resolve_case(
         case.case_id, outcome="cleared", actor=ACTOR, notes="retest negative", resolved_at=TESTED
     )
-    seed_donation_via_sql(trigger, "DON-TRIGGER-2", collected=COLLECTED + timedelta(days=10))
+    seed_donation(trigger, "DON-TRIGGER-2", collected_at=COLLECTED + timedelta(days=10))
     outcome = confirm_positive(trigger, "DON-TRIGGER-2", HIV, at=TESTED + timedelta(days=10))
     assert len(outcome.lookback_case_ids) == 1
     assert len(LookbackStore(trigger).list_cases(status="open")) == 1
@@ -142,9 +138,9 @@ def test_resolve_cleared_then_closed_keeps_notes_and_time(trigger: Store) -> Non
 
 def test_resolve_confirmed_discards_prior_units_and_donation(trigger: Store) -> None:
     case_id = _open_case(trigger)
-    seed_unit_via_sql(trigger, "U-1", "P-1", status="available")
-    seed_unit_via_sql(trigger, "U-2", "P-1", status="quarantined")
-    seed_unit_via_sql(trigger, "U-3", "P-1", status="expired")
+    seed_unit(trigger, "U-1", "P-1", status="available")
+    seed_unit(trigger, "U-2", "P-1", status="quarantined")
+    seed_unit(trigger, "U-3", "P-1", status="expired")
     resolution = LookbackStore(trigger).resolve_case(
         case_id,
         outcome="confirmed",
@@ -163,22 +159,40 @@ def test_resolve_confirmed_discards_prior_units_and_donation(trigger: Store) -> 
 def test_resolve_guards(trigger: Store) -> None:
     case_id = _open_case(trigger)
     lookbacks = LookbackStore(trigger)
-    with raises_code("invalid_lookback_transition"):
-        lookbacks.resolve_case(case_id, outcome="closed", actor=ACTOR, notes="skip outcome")
-    with raises_code("unknown_lookback_outcome"):
-        lookbacks.resolve_case(case_id, outcome="ignored", actor=ACTOR, notes="no")
-    with raises_code("blank_resolution_notes"):
-        lookbacks.resolve_case(case_id, outcome="cleared", actor=ACTOR, notes="  ")
-    with raises_code("blank_actor"):
-        lookbacks.resolve_case(case_id, outcome="cleared", actor="", notes="x")
-    with raises_code("lookback_not_found"):
-        lookbacks.resolve_case("LB-X", outcome="cleared", actor=ACTOR, notes="x")
+    refused(
+        "invalid_lookback_transition",
+        lambda: lookbacks.resolve_case(
+            case_id, outcome="closed", actor=ACTOR, notes="skip outcome"
+        ),
+    )
+    refused(
+        "unknown_lookback_outcome",
+        lambda: lookbacks.resolve_case(case_id, outcome="ignored", actor=ACTOR, notes="no"),
+    )
+    refused(
+        "blank_resolution_notes",
+        lambda: lookbacks.resolve_case(case_id, outcome="cleared", actor=ACTOR, notes="  "),
+    )
+    refused(
+        "blank_actor",
+        lambda: lookbacks.resolve_case(case_id, outcome="cleared", actor="", notes="x"),
+    )
+    refused(
+        "lookback_not_found",
+        lambda: lookbacks.resolve_case("LB-X", outcome="cleared", actor=ACTOR, notes="x"),
+    )
     lookbacks.resolve_case(case_id, outcome="cleared", actor=ACTOR, notes="negative")
-    with raises_code("invalid_lookback_transition"):
-        lookbacks.resolve_case(case_id, outcome="confirmed", actor=ACTOR, notes="changed mind")
+    refused(
+        "invalid_lookback_transition",
+        lambda: lookbacks.resolve_case(
+            case_id, outcome="confirmed", actor=ACTOR, notes="changed mind"
+        ),
+    )
     lookbacks.resolve_case(case_id, outcome="closed", actor=ACTOR, notes="done")
-    with raises_code("invalid_lookback_transition"):
-        lookbacks.resolve_case(case_id, outcome="closed", actor=ACTOR, notes="again")
+    refused(
+        "invalid_lookback_transition",
+        lambda: lookbacks.resolve_case(case_id, outcome="closed", actor=ACTOR, notes="again"),
+    )
 
 
 def test_list_filters_pagination_and_validation(trigger: Store) -> None:
@@ -192,11 +206,8 @@ def test_list_filters_pagination_and_validation(trigger: Store) -> None:
     page = lookbacks.list_cases(limit=1, offset=1)
     assert [c.prior_donation_id for c in page] == ["P-3"]
     assert lookbacks.list_cases(donor_id="D-OTHER") == ()
-    with raises_code("unknown_lookback_status"):
-        lookbacks.list_cases(status="pending")
-    with raises_code("bad_page"):
-        lookbacks.list_cases(limit=0)
-    with raises_code("lookback_not_found"):
-        lookbacks.get_case("LB-X")
+    refused("unknown_lookback_status", lambda: lookbacks.list_cases(status="pending"))
+    refused("bad_page", lambda: lookbacks.list_cases(limit=0))
+    refused("lookback_not_found", lambda: lookbacks.get_case("LB-X"))
     case = lookbacks.list_cases()[0]
     assert lookbacks.get_case(case.case_id).prior_collected_at == COLLECTED - timedelta(days=30)

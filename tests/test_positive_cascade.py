@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from conftest import ACTOR, raises_code
+from conftest import ACTOR, refused, seed_donation, seed_unit
 from testing_helpers import (
     ANTIBODY,
     COLLECTED,
@@ -21,8 +21,6 @@ from testing_helpers import (
     panel_of,
     record,
     release,
-    seed_donation_via_sql,
-    seed_unit_via_sql,
     seeded_store,
     unit_state,
 )
@@ -39,10 +37,10 @@ def seeded(store: Store) -> Store:
 
 
 def test_confirmed_positive_cascade_and_permanent_deferral(seeded: Store) -> None:
-    seed_unit_via_sql(seeded, "U-1", "DON-1")
-    seed_unit_via_sql(seeded, "U-2", "DON-1", status="available")
-    seed_unit_via_sql(seeded, "U-3", "DON-1", status="expired")
-    seed_unit_via_sql(seeded, "U-4", None)
+    seed_unit(seeded, "U-1", "DON-1")
+    seed_unit(seeded, "U-2", "DON-1", status="available")
+    seed_unit(seeded, "U-3", "DON-1", status="expired")
+    seed_unit(seeded, "U-4", None)
     outcome = confirm_positive(seeded, "DON-1", HIV)
     assert outcome.donation_status == "discarded"
     assert outcome.units_discarded == ("U-1", "U-2")
@@ -70,10 +68,8 @@ def test_confirmed_positive_cascade_and_permanent_deferral(seeded: Store) -> Non
         "donor.permanent_deferral",
         "donor.deferral",
     ]
-    with raises_code("donation_discarded"):
-        record(seeded, "DON-1", SYPHILIS, "initial", "negative")
-    with raises_code("donation_discarded"):
-        release(seeded)
+    refused("donation_discarded", lambda: record(seeded, "DON-1", SYPHILIS, "initial", "negative"))
+    refused("donation_discarded", lambda: release(seeded))
 
 
 def test_reactive_then_confirmatory_negative_releases(seeded: Store) -> None:
@@ -99,15 +95,14 @@ def test_antibody_identification_recorded_and_deduplicated(seeded: Store) -> Non
         ("anti-K", "2026-12-20")
     ]
     assert "DON-1" in found[0].notes
-    seed_donation_via_sql(seeded, "DON-2", collected=COLLECTED + timedelta(days=30))
+    seed_donation(seeded, "DON-2", collected_at=COLLECTED + timedelta(days=30))
     again = confirm_positive(
         seeded, "DON-2", ANTIBODY, at=TESTED + timedelta(days=30), detail="ANTI-K"
     )
     assert again.antibody_recorded is False
     assert len(donor_antibodies(seeded, "D-1")) == 1
     assert audit_actions(seeded, "donor", "D-1")[-1] == "donor.antibody_identified"
-    with raises_code("donor_not_found"):
-        donor_antibodies(seeded, "D-X")
+    refused("donor_not_found", lambda: donor_antibodies(seeded, "D-X"))
 
 
 def test_malaria_started_must_resolve_before_release(seeded: Store) -> None:
@@ -140,18 +135,20 @@ def test_summary_counts_ranges_and_confirmed_positives(seeded: Store) -> None:
     assert later.total_results == 0
     window = summary_report(seeded, performed_from=TESTED, performed_to=TESTED + timedelta(hours=1))
     assert window.total_results == 9  # half-open: the +1h repeat is excluded
-    with raises_code("bad_summary_range"):
-        summary_report(seeded, performed_from=TESTED, performed_to=TESTED)
+    refused(
+        "bad_summary_range",
+        lambda: summary_report(seeded, performed_from=TESTED, performed_to=TESTED),
+    )
 
 
 def test_release_of_collected_donation_with_complete_panel(seeded: Store) -> None:
     # Panel recorded while quarantined, then status reset by seed data
     # is not possible; instead verify collected donations with no panel
     # are blocked rather than released.
-    with raises_code("release_blocked"):
-        release(seeded)
+    refused("release_blocked", lambda: release(seeded))
     assert donation_status(seeded, "DON-1") == "collected"
-    with raises_code("blank_actor"):
-        release_donation(seeded, "DON-1", actor="", released_at=TESTED)
-    with raises_code("naive_datetime"):
-        release_donation(seeded, "DON-1", actor=ACTOR, released_at=datetime(2026, 12, 21))
+    refused("blank_actor", lambda: release_donation(seeded, "DON-1", actor="", released_at=TESTED))
+    refused(
+        "naive_datetime",
+        lambda: release_donation(seeded, "DON-1", actor=ACTOR, released_at=datetime(2026, 12, 21)),
+    )

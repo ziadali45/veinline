@@ -18,10 +18,11 @@ from uuid import uuid4
 from veinline.donation_rows import discard_donation_units
 from veinline.errors import NotFoundError
 from veinline.failures import block, reject
+from veinline.records import from_row
 from veinline.release_rules import PriorDonation
-from veinline.store import Repository, Store, require_actor
+from veinline.store import Repository, Store
 from veinline.testing import TestCode
-from veinline.timeutil import format_datetime, stored_datetime, utc_now
+from veinline.timeutil import format_datetime, utc_now
 from veinline.validation import validate_page
 
 LOOKBACK_STATUSES: tuple[str, ...] = ("open", "cleared", "confirmed", "closed")
@@ -95,29 +96,20 @@ def create_lookback_cases(
     return tuple(created)
 
 
-def _case_from_row(row: sqlite3.Row) -> LookbackCase:
-    prior_status = str(row["prior_status"])
-    resolved = row["resolved_at"]
-    return LookbackCase(
-        str(row["case_id"]),
-        str(row["donor_id"]),
-        str(row["trigger_donation_id"]),
-        str(row["prior_donation_id"]),
-        TestCode.parse(str(row["test_code"])),
-        str(row["status"]),
-        "high" if prior_status == "released" else "standard",
-        prior_status,
-        stored_datetime(str(row["prior_collected_at"])),
-        stored_datetime(str(row["created_at"])),
-        stored_datetime(str(resolved)) if resolved is not None else None,
-        str(row["resolution_notes"]),
-    )
-
-
 _CASE_SELECT = (
     "SELECT c.*, d.status AS prior_status, d.collected_at AS prior_collected_at"
     " FROM lookback_cases c JOIN donations d ON d.donation_id = c.prior_donation_id"
 )
+
+
+def _case(row: sqlite3.Row) -> LookbackCase:
+    prior_status = str(row["prior_status"])
+    return from_row(
+        LookbackCase,
+        row,
+        priority="high" if prior_status == "released" else "standard",
+        prior_donation_status=prior_status,
+    )
 
 
 class LookbackStore(Repository):
@@ -127,7 +119,7 @@ class LookbackStore(Repository):
         row = self._store.query_one(_CASE_SELECT + " WHERE c.case_id = ?", (case_id,))
         if row is None:
             raise NotFoundError(f"lookback case {case_id} not found", code="lookback_not_found")
-        return _case_from_row(row)
+        return _case(row)
 
     def list_cases(
         self,
@@ -148,7 +140,7 @@ class LookbackStore(Repository):
             " d.collected_at, c.case_id LIMIT ? OFFSET ?",
             (status, status, donor_id, donor_id, limit, offset),
         )
-        return tuple(_case_from_row(row) for row in rows)
+        return tuple(_case(row) for row in rows)
 
     def resolve_case(
         self,
@@ -169,7 +161,6 @@ class LookbackStore(Repository):
         appends to the resolution notes and keeps the original
         resolution time.
         """
-        actor = require_actor(actor)
         if outcome not in LOOKBACK_OUTCOMES:
             valid = ", ".join(LOOKBACK_OUTCOMES)
             message = f"unknown lookback outcome {outcome!r}; expected one of {valid}"
@@ -177,10 +168,10 @@ class LookbackStore(Repository):
         if not notes.strip():
             reject("lookback resolution requires notes", "blank_resolution_notes")
         moment = resolved_at or utc_now()
-        with self._store.transaction():
+        with self._write(actor) as who:
             case = self.get_case(case_id)
             self._check_transition(case, outcome)
-            units = self._discard_prior_units(case, actor) if outcome == "confirmed" else ()
+            units = self._discard_prior_units(case, who) if outcome == "confirmed" else ()
             combined_notes = (
                 f"{case.resolution_notes}; {notes.strip()}"
                 if outcome == "closed" and case.resolution_notes
@@ -191,9 +182,7 @@ class LookbackStore(Repository):
                 " resolution_notes = ? WHERE case_id = ?",
                 (outcome, format_datetime(case.resolved_at or moment), combined_notes, case_id),
             )
-            self._store.audit(
-                actor, f"lookback.{outcome}", "lookback_case", case_id, combined_notes
-            )
+            self._audit(actor, f"lookback.{outcome}", "lookback_case", case_id, combined_notes)
             return LookbackResolution(case=self.get_case(case_id), units_discarded=units)
 
     @staticmethod
@@ -218,7 +207,5 @@ class LookbackStore(Repository):
                 (case.prior_donation_id,),
             )
             detail = f"lookback_confirmed case={case.case_id}"
-            self._store.audit(
-                actor, "donation.discarded", "donation", case.prior_donation_id, detail
-            )
+            self._audit(actor, "donation.discarded", "donation", case.prior_donation_id, detail)
         return unit_ids

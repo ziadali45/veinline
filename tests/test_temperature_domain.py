@@ -6,7 +6,7 @@ from datetime import timedelta
 
 import pytest
 
-from conftest import NOW, raises_code
+from conftest import NOW, refused
 from veinline.temperature import (
     TemperatureReading,
     deviation,
@@ -84,8 +84,7 @@ def test_run_at_series_edges_and_unsorted_input() -> None:
 
 def test_mixed_locations_refused() -> None:
     mixed = readings(7.0) + readings(7.0, location_id="FRIDGE-2")
-    with raises_code("mixed_location_readings"):
-        find_excursions(mixed, band=BAND)
+    refused("mixed_location_readings", lambda: find_excursions(mixed, band=BAND))
 
 
 def test_excursion_overlap_with_presence_window() -> None:
@@ -105,5 +104,4 @@ def test_plausible_celsius_accepted(value: float) -> None:
 
 @pytest.mark.parametrize("value", [-60.1, 60.1, 98.6, float("nan")])
 def test_implausible_celsius_refused(value: float) -> None:
-    with raises_code("celsius_out_of_range"):
-        validate_celsius(value)
+    refused("celsius_out_of_range", lambda: validate_celsius(value))

@@ -19,7 +19,7 @@ from datetime import datetime
 from veinline.failures import block
 from veinline.location_store import LocationStore
 from veinline.locations import LocationStatus
-from veinline.store import Repository, Store, require_actor
+from veinline.store import Repository, Store
 from veinline.temperature import Excursion, TemperatureReading, find_excursions, validate_celsius
 from veinline.timeutil import format_datetime, stored_datetime
 from veinline.validation import validate_page
@@ -32,20 +32,14 @@ class TemperatureStore(Repository):
         super().__init__(store)
         self._locations = LocationStore(store)
 
-    def _audit_temperature(
-        self, actor: str, action: str, entity_type: str, entity_id: str, detail: str
-    ) -> None:
-        self._store.audit(actor, action, entity_type, entity_id, detail)
-
     def record_reading(
         self, location_id: str, celsius: float, *, actor: str, at: datetime, notes: str = ""
     ) -> TemperatureReading:
-        recorder = require_actor(actor)
         checked = validate_celsius(celsius)
-        reading = TemperatureReading(
-            f"TR-{uuid.uuid4().hex}", location_id, at, checked, recorder, notes.strip()
-        )
-        with self._store.transaction():
+        with self._write(actor) as recorder:
+            reading = TemperatureReading(
+                f"TR-{uuid.uuid4().hex}", location_id, at, checked, recorder, notes.strip()
+            )
             location = self._locations.get_location(location_id)
             if location.status is LocationStatus.DECOMMISSIONED:
                 gone_msg = f"{location_id} decommissioned; readings refused"
@@ -63,7 +57,7 @@ class TemperatureStore(Repository):
                 reading.notes,
             )
             self._store.execute(reading_sql, reading_params)
-            self._audit_temperature(
+            self._audit(
                 recorder,
                 "inventory.temperature_record",
                 "storage_location",
@@ -137,9 +131,8 @@ class TemperatureStore(Repository):
         self, location_id: str, *, actor: str, at: datetime, since: datetime | None = None
     ) -> tuple[str, ...]:
         """Hold available units whose current stay overlaps an excursion."""
-        flagger = require_actor(actor)
         held: list[str] = []
-        with self._store.transaction():
+        with self._write(actor) as flagger:
             found = self.excursions(location_id, since=since, until=at)
             if not found:
                 return ()
@@ -167,7 +160,7 @@ class TemperatureStore(Repository):
                     f"held in {location_id}; worst deviation {worst} C"
                     f" across {len(overlapping)} excursion(s)"
                 )
-                self._audit_temperature(
+                self._audit(
                     flagger, "inventory.excursion_hold", "component_unit", unit_id, hold_detail
                 )
                 held.append(unit_id)

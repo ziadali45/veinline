@@ -8,11 +8,12 @@ import pytest
 
 from conftest import NOW
 from veinline.blood import BloodGroup, ComponentType
-from veinline.placement import StockUnit, UnitStatus
+from veinline.components import ComponentStatus
+from veinline.placement import StockUnit
 from veinline.stock import ExpiryHorizon, assess_stock, expiry_horizon, fefo_key
 
 C = ComponentType
-S = UnitStatus
+S = ComponentStatus
 
 
 @pytest.mark.parametrize(

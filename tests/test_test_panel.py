@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from conftest import raises_code
+from conftest import refused
 from veinline.testing import (
     DONATION_TYPES,
     OPTIONAL_TESTS,
@@ -29,8 +29,7 @@ def test_malaria_flagged_panel_and_unknown_type() -> None:
     flagged = required_panel("plasma_apheresis", malaria_flagged=True)
     assert flagged[-1] is TestCode.MALARIA_ANTIBODY
     assert len(flagged) == 10
-    with raises_code("unknown_donation_type"):
-        required_panel("cord_blood")
+    refused("unknown_donation_type", lambda: required_panel("cord_blood"))
 
 
 def test_test_categories_and_confirmatory_flags() -> None:
@@ -47,9 +46,6 @@ def test_enum_parsing_rejects_unknown_values() -> None:
     assert TestCode.parse("hiv-nat") is TestCode.HIV_NAT
     assert Stage.parse("confirmatory") is Stage.CONFIRMATORY
     assert Result.parse("indeterminate") is Result.INDETERMINATE
-    with raises_code("unknown_test_code"):
-        TestCode.parse("ebv")
-    with raises_code("unknown_stage"):
-        Stage.parse("final")
-    with raises_code("unknown_result"):
-        Result.parse("positive")
+    refused("unknown_test_code", lambda: TestCode.parse("ebv"))
+    refused("unknown_stage", lambda: Stage.parse("final"))
+    refused("unknown_result", lambda: Result.parse("positive"))

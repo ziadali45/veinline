@@ -6,7 +6,7 @@ from datetime import date, timedelta
 
 import pytest
 
-from conftest import ACTOR, TODAY, make_donor, raises_code
+from conftest import ACTOR, TODAY, make_donor, refused
 from donation_helpers import COLLECTED_AT, collect, collect_on, make_session, open_session
 from veinline.blood import BloodGroup
 from veinline.donation_reports import collection_totals, donor_history
@@ -48,11 +48,9 @@ def test_collect_under_volume_whole_blood_is_flagged(store_with_donor: Store) ->
 
 
 def test_collect_refuses_unknown_donor_and_duplicate(store_with_donor: Store) -> None:
-    with raises_code("donor_not_found"):
-        collect(store_with_donor, donor_id="D-404")
+    refused("donor_not_found", lambda: collect(store_with_donor, donor_id="D-404"))
     collect_on(store_with_donor, "DON-1", date(2026, 9, 1))
-    with raises_code("duplicate_donation"):
-        collect(store_with_donor)
+    refused("duplicate_donation", lambda: collect(store_with_donor))
 
 
 @pytest.mark.parametrize(
@@ -67,8 +65,7 @@ def test_collect_refuses_unknown_donor_and_duplicate(store_with_donor: Store) ->
 def test_collect_refuses_bad_captures(
     store_with_donor: Store, overrides: dict[str, object], code: str
 ) -> None:
-    with raises_code(code):
-        collect(store_with_donor, **overrides)  # type: ignore[arg-type]
+    refused(code, lambda: collect(store_with_donor, **overrides))
     assert list_donations(store_with_donor) == ()
 
 
@@ -88,10 +85,12 @@ def test_second_whole_blood_inside_interval_is_refused(store_with_donor: Store) 
 
 def test_platelet_interval_and_whole_blood_independence(store_with_donor: Store) -> None:
     collect_on(store_with_donor, "DON-P1", date(2026, 12, 9), donation_type=PLATELET, volume_ml=300)
-    with raises_code("donor_ineligible"):
-        collect_on(
+    refused(
+        "donor_ineligible",
+        lambda: collect_on(
             store_with_donor, "DON-P2", date(2026, 12, 20), donation_type=PLATELET, volume_ml=300
-        )
+        ),
+    )
     collect_on(
         store_with_donor, "DON-P3", date(2026, 12, 23), donation_type=PLATELET, volume_ml=300
     )
@@ -111,8 +110,7 @@ def test_double_red_cells_resets_whole_blood_interval(store_with_donor: Store) -
     )
     facts = history_facts(store_with_donor, "D-1", TODAY)
     assert facts.last_whole_blood_on == date(2026, 12, 1)
-    with raises_code("donor_ineligible"):
-        collect_on(store_with_donor, "DON-W1", date(2026, 12, 20))
+    refused("donor_ineligible", lambda: collect_on(store_with_donor, "DON-W1", date(2026, 12, 20)))
 
 
 def test_plasma_does_not_reset_intervals(store_with_donor: Store) -> None:
@@ -134,31 +132,37 @@ def test_collect_into_session_rules(store_with_donor: Store) -> None:
     donation = collect(store_with_donor, session_id="S-1")
     assert donation.session_id == "S-1"
     store_with_donor.add_donor(make_donor("D-2"), actor=ACTOR, today=TODAY)
-    with raises_code("session_full"):
-        collect(store_with_donor, "DON-2", donor_id="D-2", session_id="S-1")
+    refused(
+        "session_full", lambda: collect(store_with_donor, "DON-2", donor_id="D-2", session_id="S-1")
+    )
 
 
 def test_collect_session_must_be_open_and_same_day(store_with_donor: Store) -> None:
     create_session(store_with_donor, make_session("S-1"), actor=ACTOR)
-    with raises_code("session_not_open"):
-        collect(store_with_donor, session_id="S-1")
+    refused("session_not_open", lambda: collect(store_with_donor, session_id="S-1"))
     open_session(store_with_donor, make_session("S-2", day=date(2026, 12, 19)))
-    with raises_code("session_date_mismatch"):
-        collect(store_with_donor, session_id="S-2")
-    with raises_code("session_not_found"):
-        collect(store_with_donor, session_id="S-404")
+    refused("session_date_mismatch", lambda: collect(store_with_donor, session_id="S-2"))
+    refused("session_not_found", lambda: collect(store_with_donor, session_id="S-404"))
 
 
 def test_donation_lifecycle_and_discard_notes(store_with_donor: Store) -> None:
     collect(store_with_donor, notes="collected at drive")
-    with raises_code("invalid_donation_transition"):
-        transition_donation(store_with_donor, "DON-1", DonationStatus.RELEASED, actor=ACTOR)
+    refused(
+        "invalid_donation_transition",
+        lambda: transition_donation(
+            store_with_donor, "DON-1", DonationStatus.RELEASED, actor=ACTOR
+        ),
+    )
     quarantined = transition_donation(
         store_with_donor, "DON-1", DonationStatus.QUARANTINED, actor=ACTOR
     )
     assert quarantined.status is DonationStatus.QUARANTINED
-    with raises_code("blank_discard_reason"):
-        transition_donation(store_with_donor, "DON-1", DonationStatus.DISCARDED, actor=ACTOR)
+    refused(
+        "blank_discard_reason",
+        lambda: transition_donation(
+            store_with_donor, "DON-1", DonationStatus.DISCARDED, actor=ACTOR
+        ),
+    )
     discarded = transition_donation(
         store_with_donor,
         "DON-1",
@@ -169,8 +173,12 @@ def test_donation_lifecycle_and_discard_notes(store_with_donor: Store) -> None:
     assert discarded.notes == "collected at drive; discard: haemolysed sample"
     actions = [row["action"] for row in store_with_donor.audit_trail("donation", "DON-1")]
     assert actions == ["donation.collect", "donation.quarantined", "donation.discarded"]
-    with raises_code("invalid_donation_transition"):
-        transition_donation(store_with_donor, "DON-1", DonationStatus.QUARANTINED, actor=ACTOR)
+    refused(
+        "invalid_donation_transition",
+        lambda: transition_donation(
+            store_with_donor, "DON-1", DonationStatus.QUARANTINED, actor=ACTOR
+        ),
+    )
 
 
 def test_release_path(store_with_donor: Store) -> None:
@@ -179,8 +187,7 @@ def test_release_path(store_with_donor: Store) -> None:
     released = transition_donation(store_with_donor, "DON-1", DonationStatus.RELEASED, actor=ACTOR)
     assert released.status is DonationStatus.RELEASED
     assert get_donation(store_with_donor, "DON-1").status is DonationStatus.RELEASED
-    with raises_code("donation_not_found"):
-        get_donation(store_with_donor, "DON-404")
+    refused("donation_not_found", lambda: get_donation(store_with_donor, "DON-404"))
 
 
 def test_list_donations_filters(store_with_donor: Store) -> None:
@@ -200,8 +207,7 @@ def test_list_donations_filters(store_with_donor: Store) -> None:
     )
     assert [d.donation_id for d in ranged] == ["DON-2"]
     assert list_donations(store_with_donor, donor_id="D-404") == ()
-    with raises_code("bad_page"):
-        list_donations(store_with_donor, limit=1001)
+    refused("bad_page", lambda: list_donations(store_with_donor, limit=1001))
 
 
 def test_donor_history_summary(store_with_donor: Store) -> None:
@@ -217,8 +223,7 @@ def test_donor_history_summary(store_with_donor: Store) -> None:
     assert history.last_platelet_on == date(2026, 12, 20)
     assert history.last_donation_at is not None
     assert history.last_donation_at.date() == date(2026, 12, 20)
-    with raises_code("donor_not_found"):
-        donor_history(store_with_donor, "D-404")
+    refused("donor_not_found", lambda: donor_history(store_with_donor, "D-404"))
 
 
 def test_donor_history_empty(store_with_donor: Store) -> None:
@@ -244,13 +249,16 @@ def test_collection_totals_grouping(store_with_donor: Store) -> None:
     assert [(r.donations, r.volume_ml) for r in whole_only] == [(2, 920)]
     empty = collection_totals(store_with_donor, date(2026, 1, 1), date(2026, 1, 31))
     assert empty == ()
-    with raises_code("bad_date_range"):
-        collection_totals(store_with_donor, date(2026, 12, 31), date(2026, 12, 1))
+    refused(
+        "bad_date_range",
+        lambda: collection_totals(store_with_donor, date(2026, 12, 31), date(2026, 12, 1)),
+    )
 
 
 def test_collect_requires_actor(store_with_donor: Store) -> None:
-    with raises_code("blank_actor"):
-        collect_donation(
+    refused(
+        "blank_actor",
+        lambda: collect_donation(
             store_with_donor,
             "DON-1",
             "D-1",
@@ -259,4 +267,5 @@ def test_collect_requires_actor(store_with_donor: Store) -> None:
             volume_ml=450,
             haemoglobin_g_l=140,
             actor="",
-        )
+        ),
+    )
