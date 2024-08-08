@@ -6,7 +6,7 @@ from datetime import date, datetime, timezone
 
 import pytest
 
-from conftest import raises_code
+from conftest import refused
 from donation_helpers import make_session
 from veinline.sessions import (
     SessionStatus,
@@ -56,8 +56,7 @@ def test_validate_session_refuses_inconsistent_sessions(
             session.capacity,
             session.lead_actor,
         )
-    with raises_code(code):
-        validate_session(session)
+    refused(code, lambda: validate_session(session))
 
 
 def test_validate_session_refuses_naive_times() -> None:
@@ -71,8 +70,7 @@ def test_validate_session_refuses_naive_times() -> None:
         session.capacity,
         session.lead_actor,
     )
-    with raises_code("naive_datetime"):
-        validate_session(naive)
+    refused("naive_datetime", lambda: validate_session(naive))
 
 
 @pytest.mark.parametrize(
@@ -98,8 +96,7 @@ def test_session_transition_table(
     if allowed:
         ensure_session_transition(current, target)
     else:
-        with raises_code("invalid_session_transition"):
-            ensure_session_transition(current, target)
+        refused("invalid_session_transition", lambda: ensure_session_transition(current, target))
 
 
 def test_session_status_terminal_and_blocking_flags() -> None:
@@ -110,8 +107,7 @@ def test_session_status_terminal_and_blocking_flags() -> None:
     assert SessionStatus.CANCELLED.is_terminal
     assert not SessionStatus.OPEN.is_terminal
     assert SessionStatus.parse("open") is SessionStatus.OPEN
-    with raises_code("unknown_session_status"):
-        SessionStatus.parse("running")
+    refused("unknown_session_status", lambda: SessionStatus.parse("running"))
 
 
 @pytest.mark.parametrize(
@@ -161,5 +157,4 @@ def test_capacity_state_arithmetic(
 
 
 def test_capacity_state_refuses_negative_count() -> None:
-    with raises_code("negative_count"):
-        capacity_state(make_session(), -1)
+    refused("negative_count", lambda: capacity_state(make_session(), -1))

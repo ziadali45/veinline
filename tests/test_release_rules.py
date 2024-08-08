@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from conftest import raises_code
+from conftest import refused
 from veinline.release_rules import (
     PriorDonation,
     ReleaseEvaluation,
@@ -86,8 +86,7 @@ def test_release_missing_tests_and_finished_donations() -> None:
     discarded = _evaluate(status="discarded")
     assert discarded.blocking_codes == ("donation_discarded",)
     assert discarded.must_discard is True
-    with raises_code("unknown_donation_status"):
-        _evaluate(status="issued")
+    refused("unknown_donation_status", lambda: _evaluate(status="issued"))
 
 
 def test_release_optional_malaria_rules() -> None:

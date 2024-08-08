@@ -7,33 +7,20 @@ from datetime import date
 from typing import TYPE_CHECKING, TextIO
 
 from veinline.blood import BloodGroup
-from veinline.cli.common import emit, iso_or_none, log, require_store
+from veinline.cli.common import DbArea, SubParsers, emit, log
 from veinline.donors import Donor, Sex, evaluate_eligibility
+from veinline.records import render_values
 from veinline.timeutil import parse_date
 
 if TYPE_CHECKING:
     from veinline.store import Store
 
-COMMAND = "donor"
-NEEDS_DB = True
-
 
 def donor_payload(donor: Donor) -> dict[str, object]:
-    return {
-        "donor_id": donor.donor_id,
-        "full_name": donor.full_name,
-        "blood_group": donor.blood_group.value,
-        "date_of_birth": donor.date_of_birth.isoformat(),
-        "sex": donor.sex.value,
-        "weight_kg": donor.weight_kg,
-        "contact": donor.contact,
-        "deferred_until": iso_or_none(donor.deferred_until),
-        "deferral_reason": donor.deferral_reason,
-        "permanently_deferred": donor.permanently_deferred,
-    }
+    return render_values(donor)
 
 
-def register(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+def register(sub: SubParsers) -> None:
     donor = sub.add_parser("donor", help="donor registration and assessment")
     donor_sub = donor.add_subparsers(dest="donor_command", required=True)
     add = donor_sub.add_parser("add", help="register a donor")
@@ -57,8 +44,7 @@ def register(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     assess.add_argument("--platelets", action="store_true", help="assess for platelet donation")
 
 
-def run(args: argparse.Namespace, store_or_none: Store | None, out: TextIO) -> int:
-    store = require_store(store_or_none)
+def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     if args.donor_command == "add":
         donor = Donor(
             donor_id=args.id,
@@ -127,3 +113,6 @@ def run(args: argparse.Namespace, store_or_none: Store | None, out: TextIO) -> i
             text += f" (reassess on {result.reassess_on.isoformat()})"
     emit(args, payload, text, out)
     return 0 if result.eligible else 1
+
+
+AREA = DbArea("donor", register, run)

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pytest
 
-from conftest import raises_code
+from conftest import refused
 from veinline.blood import BloodGroup
 from veinline.test_algorithm import (
     Interpretation,
@@ -125,12 +125,16 @@ def test_antibody_identification_pending_and_resolution() -> None:
     )
     assert resolved.status is S.CONFIRMED_POSITIVE
     assert resolved.specificity == "anti-K"
-    with raises_code("antibody_identification_required"):
-        next_result(TestCode.ANTIBODY_SCREEN, pending, Stage.CONFIRMATORY, Result.NEGATIVE)
-    with raises_code("antibody_identification_required"):
-        next_result(
+    refused(
+        "antibody_identification_required",
+        lambda: next_result(TestCode.ANTIBODY_SCREEN, pending, Stage.CONFIRMATORY, Result.NEGATIVE),
+    )
+    refused(
+        "antibody_identification_required",
+        lambda: next_result(
             TestCode.ANTIBODY_SCREEN, pending, Stage.CONFIRMATORY, Result.REACTIVE, detail="  "
-        )
+        ),
+    )
 
 
 @pytest.mark.parametrize(
@@ -146,27 +150,36 @@ def test_antibody_identification_pending_and_resolution() -> None:
     ],
 )
 def test_impossible_histories_are_refused(spec: str) -> None:
-    with raises_code("invalid_result_sequence"):
-        interpret_test(TestCode.HIV_NAT, history(spec))
+    refused("invalid_result_sequence", lambda: interpret_test(TestCode.HIV_NAT, history(spec)))
 
 
 def test_validate_next_stage_and_field_rules() -> None:
-    with raises_code("invalid_result_sequence"):
-        next_result(TestCode.HIV_NAT, (), Stage.REPEAT, Result.NEGATIVE)
-    with raises_code("unexpected_confirmed_group"):
-        next_result(TestCode.HIV_NAT, (), Stage.INITIAL, Result.NEGATIVE, group=BloodGroup.O_NEG)
-    with raises_code("confirmed_group_required"):
-        next_result(TestCode.ABO_RH_CONFIRMATION, (), Stage.INITIAL, Result.NEGATIVE)
+    refused(
+        "invalid_result_sequence",
+        lambda: next_result(TestCode.HIV_NAT, (), Stage.REPEAT, Result.NEGATIVE),
+    )
+    refused(
+        "unexpected_confirmed_group",
+        lambda: next_result(
+            TestCode.HIV_NAT, (), Stage.INITIAL, Result.NEGATIVE, group=BloodGroup.O_NEG
+        ),
+    )
+    refused(
+        "confirmed_group_required",
+        lambda: next_result(TestCode.ABO_RH_CONFIRMATION, (), Stage.INITIAL, Result.NEGATIVE),
+    )
     for result, group in [(Result.NEGATIVE, BloodGroup.A_POS), (Result.REACTIVE, BloodGroup.O_NEG)]:
-        with raises_code("grouping_result_inconsistent"):
-            next_result(
+        refused(
+            "grouping_result_inconsistent",
+            lambda result=result, group=group: next_result(
                 TestCode.ABO_RH_CONFIRMATION,
                 (),
                 Stage.INITIAL,
                 result,
                 group=group,
                 labelled=BloodGroup.O_NEG,
-            )
+            ),
+        )
     # Indeterminate grouping may carry either provisional reading.
     provisional = next_result(
         TestCode.ABO_RH_CONFIRMATION,
@@ -181,8 +194,10 @@ def test_validate_next_stage_and_field_rules() -> None:
 
 def test_antibody_confirmatory_reactive_requires_specificity() -> None:
     entries = history("i:rea r:rea r:neg")
-    with raises_code("antibody_specificity_required"):
-        next_result(TestCode.ANTIBODY_SCREEN, entries, Stage.CONFIRMATORY, Result.REACTIVE)
+    refused(
+        "antibody_specificity_required",
+        lambda: next_result(TestCode.ANTIBODY_SCREEN, entries, Stage.CONFIRMATORY, Result.REACTIVE),
+    )
     identified = next_result(
         TestCode.ANTIBODY_SCREEN, entries, Stage.CONFIRMATORY, Result.REACTIVE, detail="anti-D"
     )

@@ -10,22 +10,25 @@ literals, values are always bound parameters.
 
 from __future__ import annotations
 
-import json
+import re
 import sqlite3
 from collections.abc import Callable, Sequence
-from datetime import date, datetime
-from enum import Enum
 from functools import wraps
-from typing import Concatenate, ParamSpec, TypeVar, cast
+from typing import (
+    Concatenate,
+    ParamSpec,
+    TypeVar,
+    cast,
+)
 
-from veinline.errors import NotFoundError
+from veinline.errors import NotFoundError, StorageError
 from veinline.failures import block
 from veinline.store import Store, require_actor
-from veinline.timeutil import format_datetime
 from veinline.validation import validate_page
 
 P = ParamSpec("P")
 R = TypeVar("R")
+RecordT = TypeVar("RecordT")
 
 
 def mutation(
@@ -51,17 +54,48 @@ def mutation(
 
 
 # Primary-key column per table this area looks up by identifier.
+# This mapping is also the closed allowlist of tables the helpers
+# below will interpolate into SQL; column and ordering identifiers
+# must match the identifier pattern. Anything else is a programming
+# error and fails typed instead of reaching the database.
 _KEY_COLUMNS = {
     "collection_sessions": "session_id",
+    "component_units": "unit_id",
     "donations": "donation_id",
     "donor_assessments": "assessment_id",
     "donor_deferrals": "deferral_id",
     "donor_reactions": "reaction_id",
+    "storage_locations": "location_id",
 }
+
+_IDENTIFIER = re.compile(r"[a-z][a-z0-9_]*")
+
+
+def _table(name: str) -> str:
+    if name not in _KEY_COLUMNS:
+        raise StorageError(f"table {name!r} is not in the repository allowlist")
+    return name
+
+
+def _column(name: str) -> str:
+    if not _IDENTIFIER.fullmatch(name):
+        raise StorageError(f"column {name!r} is not a plain identifier")
+    return name
+
+
+def _order(clause: str) -> str:
+    parts = [part.strip() for part in clause.split(",")]
+    checked = []
+    for part in parts:
+        column, _, direction = part.partition(" ")
+        if direction not in ("", "ASC", "DESC"):
+            raise StorageError(f"ordering {clause!r} is not plain identifiers")
+        checked.append(_column(column) + (f" {direction}" if direction else ""))
+    return ", ".join(checked)
 
 
 def fetch(store: Store, table: str, value: str, code: str) -> sqlite3.Row:
-    key = _KEY_COLUMNS[table]
+    key = _KEY_COLUMNS[_table(table)]
     row = store.query_one(f"SELECT * FROM {table} WHERE {key} = ?", (value,))
     if row is None:
         raise NotFoundError(f"{key} {value} not found", code=code)
@@ -70,25 +104,28 @@ def fetch(store: Store, table: str, value: str, code: str) -> sqlite3.Row:
 
 def require_new(store: Store, table: str, value: str, code: str) -> None:
     """Refuse a duplicate identifier before inserting it."""
-    key = _KEY_COLUMNS[table]
+    key = _KEY_COLUMNS[_table(table)]
     if store.exists(f"SELECT 1 FROM {table} WHERE {key} = ?", (value,)):
         block(f"{key} {value} already exists", code)
 
 
 def insert(store: Store, table: str, values: dict[str, object]) -> None:
     """Insert one row; column names are internal literals, values bound."""
-    columns = ", ".join(values)
+    columns = ", ".join(_column(column) for column in values)
     placeholders = ", ".join("?" for _ in values)
     store.execute(
-        f"INSERT INTO {table} ({columns}) VALUES ({placeholders})", tuple(values.values())
+        f"INSERT INTO {_table(table)} ({columns}) VALUES ({placeholders})",
+        tuple(values.values()),
     )
 
 
 def update(store: Store, table: str, value: str, changes: dict[str, object]) -> None:
     """Update one row by primary key; see ``insert`` for the contract."""
-    assignments = ", ".join(f"{column} = ?" for column in changes)
-    key = _KEY_COLUMNS[table]
-    store.execute(f"UPDATE {table} SET {assignments} WHERE {key} = ?", (*changes.values(), value))
+    assignments = ", ".join(f"{_column(column)} = ?" for column in changes)
+    key = _KEY_COLUMNS[_table(table)]
+    store.execute(
+        f"UPDATE {_table(table)} SET {assignments} WHERE {key} = ?", (*changes.values(), value)
+    )
 
 
 def page(
@@ -97,11 +134,23 @@ def page(
     filters: Sequence[tuple[str, object]],
     order: str,
     page_range: tuple[int, int],
+    *,
+    columns: str = "*",
 ) -> list[sqlite3.Row]:
-    """Paged select with literal filter conditions and bound values."""
+    """Paged select with literal filter conditions and bound values.
+
+    A filter value may be a tuple for ``IN (?, ...)`` conditions;
+    its items are bound in order. ``columns`` is an internal literal
+    column list, validated identifier by identifier.
+    """
     where = f" WHERE {' AND '.join(condition for condition, _ in filters)}" if filters else ""
-    params = (*(value for _, value in filters), *validate_page(*page_range))
-    return store.query(f"SELECT * FROM {table}{where} ORDER BY {order} LIMIT ? OFFSET ?", params)
+    bound: list[object] = []
+    for _, value in filters:
+        bound.extend(value if isinstance(value, tuple) else (value,))
+    params = (*bound, *validate_page(*page_range))
+    checked = "*" if columns == "*" else ", ".join(_column(c.strip()) for c in columns.split(","))
+    sql = f"SELECT {checked} FROM {_table(table)}{where} ORDER BY {_order(order)} LIMIT ? OFFSET ?"
+    return store.query(sql, params)
 
 
 def chosen(candidates: list[tuple[str, object]]) -> list[tuple[str, object]]:
@@ -124,29 +173,3 @@ def sum_by(rows: Sequence[sqlite3.Row], key: str, value: str = "n") -> dict[str,
     for row in rows:
         totals[str(row[key])] = totals.get(str(row[key]), 0) + int(row[value])
     return totals
-
-
-def render_values(record: object, *, storage: bool = False, **extra: object) -> dict[str, object]:
-    """Render a dataclass record as JSON payload or storage row values.
-
-    Enums, dates and datetimes become their text forms either way;
-    storage additionally encodes booleans as integers and tuples as
-    JSON text, matching the schema. ``extra`` adds derived fields.
-    """
-    values = {key: _render(value, storage) for key, value in vars(record).items()}
-    values.update(extra)
-    return values
-
-
-def _render(value: object, storage: bool) -> object:
-    if isinstance(value, Enum):
-        return value.value
-    if isinstance(value, datetime):
-        return format_datetime(value)
-    if isinstance(value, date):
-        return value.isoformat()
-    if isinstance(value, bool):
-        return int(value) if storage else value
-    if isinstance(value, tuple):
-        return json.dumps(list(value)) if storage else list(value)
-    return value

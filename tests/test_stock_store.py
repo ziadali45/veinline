@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from conftest import ACTOR, NOW, raises_code
+from conftest import ACTOR, NOW, refused
 from inventory_helpers import fridge, place
-from inventory_helpers import seed_unit_via_sql as seed
+from inventory_helpers import seed_stock_unit as seed
 from veinline.blood import BloodGroup, ComponentType
-from veinline.placement import UnitStatus
+from veinline.components import ComponentStatus
 from veinline.placement_store import PlacementStore
 from veinline.stock_store import StockStore
 from veinline.store import Store
@@ -19,17 +19,17 @@ def test_stock_summary_zero_filled_grid_exact_counts(store: Store) -> None:
     seed(store, "S-1")
     seed(store, "S-2")
     seed(store, "S-3", blood_group=BloodGroup.A_POS)
-    seed(store, "S-4", status=UnitStatus.QUARANTINED)
+    seed(store, "S-4", status=ComponentStatus.QUARANTINED)
     seed(store, "S-5", expires_at=NOW - timedelta(hours=1))
     seed(
         store,
         "S-6",
         component_type=ComponentType.PLASMA,
         blood_group=BloodGroup.AB_POS,
-        status=UnitStatus.QUARANTINED,
+        status=ComponentStatus.QUARANTINED,
         expires_at=NOW - timedelta(days=1),
     )
-    seed(store, "S-7", status=UnitStatus.DISCARDED)
+    seed(store, "S-7", status=ComponentStatus.DISCARDED)
     cells = summary.stock_summary(now=NOW)
     assert len(cells) == len(ComponentType) * len(BloodGroup)
     by_cell = {(c.component_type, c.blood_group): c for c in cells}
@@ -49,7 +49,7 @@ def test_fefo_order_compatibility_and_clock_expiry(store: Store) -> None:
     seed(store, "F-EARLY", expires_at=NOW + timedelta(days=2))
     seed(store, "F-APOS", blood_group=BloodGroup.A_POS, expires_at=NOW + timedelta(days=1))
     seed(store, "F-STALE", expires_at=NOW - timedelta(minutes=5))
-    seed(store, "F-HELD", status=UnitStatus.QUARANTINED, expires_at=NOW + timedelta(hours=3))
+    seed(store, "F-HELD", status=ComponentStatus.QUARANTINED, expires_at=NOW + timedelta(hours=3))
     seed(
         store, "F-PLASMA", component_type=ComponentType.PLASMA, expires_at=NOW + timedelta(hours=2)
     )
@@ -85,11 +85,10 @@ def test_expiring_within_window_boundaries(store: Store) -> None:
     seed(store, "E-EDGE", expires_at=NOW + timedelta(hours=24))
     seed(store, "E-FAR", expires_at=NOW + timedelta(hours=25))
     seed(store, "E-GONE", expires_at=NOW)
-    seed(store, "E-HELD", status=UnitStatus.QUARANTINED, expires_at=NOW + timedelta(hours=6))
+    seed(store, "E-HELD", status=ComponentStatus.QUARANTINED, expires_at=NOW + timedelta(hours=6))
     found = expiry.expiring_within(hours=24, now=NOW)
     assert [unit.unit_id for unit in found] == ["E-HELD", "E-SOON", "E-EDGE"]
-    with raises_code("hours_out_of_range"):
-        expiry.expiring_within(hours=0, now=NOW)
+    refused("hours_out_of_range", lambda: expiry.expiring_within(hours=0, now=NOW))
 
 
 def test_expired_sweep_semantics_and_idempotence(store: Store) -> None:
@@ -97,30 +96,29 @@ def test_expired_sweep_semantics_and_idempotence(store: Store) -> None:
     inventory = PlacementStore(store)
     fridge(store, "FRIDGE-SW")
     seed(store, "SW-OLD", expires_at=NOW - timedelta(hours=2))
-    seed(store, "SW-HELD", status=UnitStatus.QUARANTINED, expires_at=NOW - timedelta(hours=5))
+    seed(store, "SW-HELD", status=ComponentStatus.QUARANTINED, expires_at=NOW - timedelta(hours=5))
     seed(store, "SW-FRESH", expires_at=NOW + timedelta(days=3))
-    seed(store, "SW-DISC", status=UnitStatus.DISCARDED, expires_at=NOW - timedelta(days=1))
+    seed(store, "SW-DISC", status=ComponentStatus.DISCARDED, expires_at=NOW - timedelta(days=1))
     place(store, "SW-OLD", "FRIDGE-SW")
     assert sweeper.expired_sweep(actor=ACTOR, now=NOW) == ("SW-HELD", "SW-OLD")  # FEFO order
-    assert inventory.get_unit("SW-OLD").status is UnitStatus.EXPIRED
+    assert inventory.get_unit("SW-OLD").status is ComponentStatus.EXPIRED
     # Location kept, no movement row: nothing physically moved.
     assert inventory.get_unit("SW-OLD").location_id == "FRIDGE-SW"
     assert len(inventory.unit_location_history("SW-OLD")) == 1
-    assert inventory.get_unit("SW-FRESH").status is UnitStatus.AVAILABLE
-    assert inventory.get_unit("SW-DISC").status is UnitStatus.DISCARDED
+    assert inventory.get_unit("SW-FRESH").status is ComponentStatus.AVAILABLE
+    assert inventory.get_unit("SW-DISC").status is ComponentStatus.DISCARDED
     audit = store.audit_trail("component_unit", "SW-OLD")
     assert [row["action"] for row in audit] == ["inventory.place", "inventory.expire"]
     assert sweeper.expired_sweep(actor=ACTOR, now=NOW) == ()
-    with raises_code("blank_actor"):
-        sweeper.expired_sweep(actor=" ", now=NOW)
+    refused("blank_actor", lambda: sweeper.expired_sweep(actor=" ", now=NOW))
 
 
 def test_unit_status_counts_zero_filled(store: Store) -> None:
     counter = StockStore(store)
     seed(store, "CT-1")
-    seed(store, "CT-2", status=UnitStatus.SPLIT)
+    seed(store, "CT-2", status=ComponentStatus.SPLIT)
     counts = counter.unit_status_counts()
-    assert counts[UnitStatus.AVAILABLE] == 1
-    assert counts[UnitStatus.SPLIT] == 1
-    assert counts[UnitStatus.POOLED] == 0
-    assert set(counts) == set(UnitStatus)
+    assert counts[ComponentStatus.AVAILABLE] == 1
+    assert counts[ComponentStatus.SPLIT] == 1
+    assert counts[ComponentStatus.POOLED] == 0
+    assert set(counts) == set(ComponentStatus)

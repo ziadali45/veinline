@@ -9,11 +9,9 @@ path in this round.
 from __future__ import annotations
 
 import json
-import sqlite3
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
-from veinline.blood import BloodGroup
 from veinline.donations import (
     DONATION_TYPE_POLICIES,
     Donation,
@@ -29,6 +27,7 @@ from veinline.donations import (
 from veinline.donors import Eligibility, evaluate_eligibility
 from veinline.failures import block
 from veinline.labels import label_check
+from veinline.records import from_row, render_values
 from veinline.repository import (
     audit,
     chosen,
@@ -36,14 +35,13 @@ from veinline.repository import (
     insert,
     mutation,
     page,
-    render_values,
     require_new,
     update,
 )
 from veinline.session_store import donation_count, get_session
 from veinline.sessions import SessionStatus
 from veinline.store import Store
-from veinline.timeutil import stored_datetime, utc_now
+from veinline.timeutil import utc_now
 from veinline.validation import require_identifier
 
 PLATELET_WINDOW_DAYS = 365
@@ -112,26 +110,9 @@ def assess_from_history(
     )
 
 
-def _donation_from_row(row: sqlite3.Row) -> Donation:
-    return Donation(
-        str(row["donation_id"]),
-        str(row["donor_id"]),
-        DonationType.parse(str(row["donation_type"])),
-        BloodGroup.parse(str(row["blood_group"])),
-        stored_datetime(str(row["collected_at"])),
-        int(row["volume_ml"]),
-        int(row["haemoglobin_g_l"]) if row["haemoglobin_g_l"] is not None else None,
-        str(row["session_id"]) if row["session_id"] is not None else None,
-        DonationStatus.parse(str(row["status"])),
-        tuple(json.loads(str(row["eligibility_reason_codes"]))),
-        str(row["label_check"]),
-        str(row["notes"]),
-    )
-
-
 def get_donation(store: Store, donation_id: str) -> Donation:
     row = fetch(store, "donations", donation_id, "donation_not_found")
-    return _donation_from_row(row)
+    return from_row(Donation, row)
 
 
 def _check_session_for_collection(store: Store, session_id: str, collected_at: datetime) -> None:
@@ -234,7 +215,7 @@ def list_donations(
     donation_rows = page(
         store, "donations", chosen(candidates), "collected_at, donation_id", (limit, offset)
     )
-    return tuple(map(_donation_from_row, donation_rows))
+    return tuple(from_row(Donation, row) for row in donation_rows)
 
 
 @mutation

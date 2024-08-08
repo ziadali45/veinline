@@ -3,20 +3,14 @@
 from __future__ import annotations
 
 import argparse
-from typing import TYPE_CHECKING, TextIO
+from typing import TextIO
 
 from veinline.blood import BloodGroup, ComponentType, compatible, compatible_donor_groups
-from veinline.cli.common import emit
-
-if TYPE_CHECKING:
-    from veinline.store import Store
-
-COMMAND = "compat"
-NEEDS_DB = False
+from veinline.cli.common import PureArea, SubParsers, emit
 
 
-def register(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    compat = sub.add_parser(COMMAND, help="blood compatibility questions")
+def register(sub: SubParsers) -> None:
+    compat = sub.add_parser("compat", help="blood compatibility questions")
     compat_sub = compat.add_subparsers(dest="compat_command", required=True)
     check = compat_sub.add_parser("check", help="can this donor supply this recipient?")
     check.add_argument("--donor", required=True, help="donor blood group, for example O-")
@@ -27,7 +21,7 @@ def register(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     donors_for.add_argument("--component", required=True, help="component type")
 
 
-def run(args: argparse.Namespace, _store: Store | None, out: TextIO) -> int:
+def run(args: argparse.Namespace, out: TextIO) -> int:
     recipient = BloodGroup.parse(args.recipient)
     component = ComponentType.parse(args.component)
     if args.compat_command == "check":
@@ -59,3 +53,6 @@ def run(args: argparse.Namespace, _store: Store | None, out: TextIO) -> int:
         out=out,
     )
     return 0
+
+
+AREA = PureArea("compat", register, run)

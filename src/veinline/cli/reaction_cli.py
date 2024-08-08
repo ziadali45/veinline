@@ -5,8 +5,15 @@ from __future__ import annotations
 import argparse
 from typing import TextIO
 
-from veinline.cli.common import emit, log, require_store
-from veinline.cli.shared import DATETIME_HELP, add_page_arguments, emit_listing
+from veinline.cli.common import (
+    DATETIME_HELP,
+    DbArea,
+    SubParsers,
+    add_page_arguments,
+    emit,
+    emit_listing,
+    log,
+)
 from veinline.reaction_store import (
     list_reactions,
     open_follow_ups,
@@ -14,12 +21,9 @@ from veinline.reaction_store import (
     resolve_reaction,
 )
 from veinline.reactions import DonorReaction, ReactionSeverity, ReactionType
-from veinline.repository import render_values
+from veinline.records import render_values
 from veinline.store import Store
 from veinline.timeutil import format_datetime, parse_datetime, utc_now
-
-COMMAND = "reaction"
-NEEDS_DB = True
 
 
 def reaction_payload(reaction: DonorReaction) -> dict[str, object]:
@@ -38,8 +42,8 @@ def _reaction_line(reaction: DonorReaction) -> str:
     )
 
 
-def register(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    reaction = sub.add_parser(COMMAND, help="adverse donor reactions")
+def register(sub: SubParsers) -> None:
+    reaction = sub.add_parser("reaction", help="adverse donor reactions")
     reaction_sub = reaction.add_subparsers(dest="reaction_command", required=True)
     add = reaction_sub.add_parser("add", help="record a donor reaction")
     add.add_argument("--id", required=True, help="unique reaction identifier")
@@ -68,8 +72,7 @@ def register(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     follow_ups.add_argument("--limit", type=int, default=100)
 
 
-def run(args: argparse.Namespace, store_or_none: Store | None, out: TextIO) -> int:
-    store = require_store(store_or_none)
+def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     if args.reaction_command == "add":
         reaction = DonorReaction(
             args.id,
@@ -123,3 +126,6 @@ def run(args: argparse.Namespace, store_or_none: Store | None, out: TextIO) -> i
         out,
     )
     return 1 if overdue else 0
+
+
+AREA = DbArea("reaction", register, run)

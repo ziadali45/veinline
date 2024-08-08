@@ -19,11 +19,10 @@ from veinline.assessment_store import (
     record_assessment,
     record_deferral,
 )
-from veinline.cli.common import emit, iso_or_none
-from veinline.cli.shared import add_page_arguments, emit_listing
+from veinline.cli.common import SubParsers, add_page_arguments, emit, emit_listing, iso_or_none
 from veinline.deferrals import DeferralKind, DonorAssessment, DonorDeferral
 from veinline.donations import DonationKind
-from veinline.repository import render_values
+from veinline.records import render_values
 from veinline.store import Store
 from veinline.timeutil import parse_date
 
@@ -37,7 +36,7 @@ def _deferral_payload(deferral: DonorDeferral) -> dict[str, object]:
 
 
 def register_assessment_commands(
-    donation_sub: argparse._SubParsersAction[argparse.ArgumentParser],
+    donation_sub: SubParsers,
 ) -> None:
     assess = donation_sub.add_parser("assess", help="record an eligibility assessment")
     assess.add_argument("donor_id")

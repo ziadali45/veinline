@@ -1,16 +1,14 @@
-"""Seeding and shortcuts for laboratory testing tests.
+"""Shortcuts for laboratory testing tests.
 
-Donation and component creators belong to other areas and are not in
-this worktree, so prerequisite rows are seeded through the clearly
-named bound-parameter SQL helpers below. Donors go through
-``Store.add_donor`` and every result through the real repository.
+Prerequisite donation/unit rows come from the shared ``seed_*``
+helpers in conftest; every result goes through the real repository.
 """
 
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from conftest import ACTOR, make_donor, seed_donation_row, seed_unit_row
+from conftest import ACTOR, seed_donation
 from veinline.blood import BloodGroup
 from veinline.donation_release import ReleaseOutcome, release_donation
 from veinline.store import Store
@@ -26,53 +24,6 @@ ANTIBODY = TestCode.ANTIBODY_SCREEN
 MALARIA = TestCode.MALARIA_ANTIBODY
 SYPHILIS = TestCode.SYPHILIS
 HCV = TestCode.HCV_NAT
-
-
-def seed_donor(store: Store, donor_id: str = "D-1", group: BloodGroup = BloodGroup.O_NEG) -> None:
-    store.add_donor(make_donor(donor_id, group), actor=ACTOR, today=COLLECTED.date())
-
-
-def seed_donation_via_sql(
-    store: Store,
-    donation_id: str,
-    *,
-    donor_id: str = "D-1",
-    status: str = "collected",
-    kind: str = "whole_blood",
-    group: str = "O-",
-    collected: datetime = COLLECTED,
-) -> None:
-    seed_donation_row(
-        store,
-        donation_id,
-        donor_id=donor_id,
-        status=status,
-        donation_type=kind,
-        blood_group=group,
-        collected_at=collected,
-    )
-
-
-def seed_unit_via_sql(
-    store: Store,
-    unit_id: str,
-    donation_id: str | None,
-    *,
-    status: str = "quarantined",
-    expires: datetime = EXPIRES,
-    kind: str = "red_cells",
-    group: str = "O-",
-) -> None:
-    seed_unit_row(
-        store,
-        unit_id,
-        donation_id,
-        component_type=kind,
-        blood_group=group,
-        status=status,
-        collected_at=COLLECTED,
-        expires_at=expires,
-    )
 
 
 def record(
@@ -161,6 +112,5 @@ def audit_actions(store: Store, entity_type: str, entity_id: str) -> list[str]:
 
 def seeded_store(store: Store) -> Store:
     """One donor and one collected donation, ready for results."""
-    seed_donor(store)
-    seed_donation_via_sql(store, "DON-1")
+    seed_donation(store, "DON-1", collected_at=COLLECTED)
     return store
