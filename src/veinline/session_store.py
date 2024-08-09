@@ -6,14 +6,14 @@ from dataclasses import dataclass
 from datetime import date
 
 from veinline.failures import block
-from veinline.records import from_row, render_values
+from veinline.records import from_row
 from veinline.repository import (
     audit,
     chosen,
-    fetch,
-    insert,
+    get_record,
+    insert_record,
     mutation,
-    page,
+    page_records,
     require_new,
     sum_by,
     update,
@@ -31,8 +31,9 @@ from veinline.store import Store
 
 
 def get_session(store: Store, session_id: str) -> CollectionSession:
-    row = fetch(store, "collection_sessions", session_id, "session_not_found")
-    return from_row(CollectionSession, row)
+    return get_record(
+        store, "collection_sessions", session_id, "session_not_found", CollectionSession
+    )
 
 
 @mutation
@@ -53,11 +54,7 @@ def create_session(store: Store, session: CollectionSession, *, actor: str) -> C
             f"site {planned.site_name} already hosts session {clashes[0].session_id} then",
             "session_overlap",
         )
-    insert(
-        store,
-        "collection_sessions",
-        render_values(planned, storage=True),
-    )
+    insert_record(store, "collection_sessions", planned)
     audit(store, actor, "session.create", planned.session_id, planned.site_name)
     return planned
 
@@ -78,14 +75,14 @@ def list_sessions(
         ("session_date >= ?", date_from.isoformat() if date_from else None),
         ("session_date <= ?", date_to.isoformat() if date_to else None),
     ]
-    session_rows = page(
+    return page_records(
         store,
         "collection_sessions",
         chosen(candidates),
         "session_date, starts_at, session_id",
         (limit, offset),
+        record_type=CollectionSession,
     )
-    return tuple(from_row(CollectionSession, row) for row in session_rows)
 
 
 def donation_count(store: Store, session_id: str) -> int:

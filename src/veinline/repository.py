@@ -23,6 +23,7 @@ from typing import (
 
 from veinline.errors import NotFoundError, StorageError
 from veinline.failures import block
+from veinline.records import from_row, render_values
 from veinline.store import Store, require_actor
 from veinline.validation import validate_page
 
@@ -151,6 +152,32 @@ def page(
     checked = "*" if columns == "*" else ", ".join(_column(c.strip()) for c in columns.split(","))
     sql = f"SELECT {checked} FROM {_table(table)}{where} ORDER BY {_order(order)} LIMIT ? OFFSET ?"
     return store.query(sql, params)
+
+
+def get_record(
+    store: Store, table: str, value: str, code: str, record_type: type[RecordT]
+) -> RecordT:
+    """Fetch one row by identifier and build its record in one step."""
+    return from_row(record_type, fetch(store, table, value, code))
+
+
+def insert_record(store: Store, table: str, record: object, **extra: object) -> None:
+    """Insert a dataclass record; ``extra`` carries derived columns."""
+    insert(store, table, render_values(record, storage=True, **extra))
+
+
+def page_records(
+    store: Store,
+    table: str,
+    filters: Sequence[tuple[str, object]],
+    order: str,
+    page_range: tuple[int, int],
+    *,
+    record_type: type[RecordT],
+) -> tuple[RecordT, ...]:
+    """Paged select built straight into records; see ``page``."""
+    rows = page(store, table, filters, order, page_range)
+    return tuple(from_row(record_type, row) for row in rows)
 
 
 def chosen(candidates: list[tuple[str, object]]) -> list[tuple[str, object]]:
