@@ -10,7 +10,17 @@ import pytest
 from conftest import refused
 from veinline.blood import BloodGroup
 from veinline.records import from_row, render_values
-from veinline.repository import fetch, insert, page, require_new, update
+from veinline.repository import (
+    fetch,
+    get_record,
+    insert,
+    insert_record,
+    page,
+    page_records,
+    require_new,
+    update,
+)
+from veinline.sessions import CollectionSession, SessionStatus
 from veinline.store import Store
 
 
@@ -63,3 +73,36 @@ def test_from_row_round_trips_render_values(store: Store) -> None:
     assert row is not None
     assert from_row(Sample, row) == sample
     assert from_row(Sample, row, notes="derived").notes == "derived"
+
+
+def test_record_helpers_round_trip_a_session(store: Store) -> None:
+    session = CollectionSession(
+        session_id="SES-1",
+        site_name="North Hall",
+        session_date=date(2026, 12, 24),
+        starts_at=datetime(2026, 12, 24, 9, 0, tzinfo=timezone.utc),
+        ends_at=datetime(2026, 12, 24, 13, 0, tzinfo=timezone.utc),
+        capacity=40,
+        lead_actor="nurse-1",
+        status=SessionStatus.PLANNED,
+    )
+    insert_record(store, "collection_sessions", session)
+    fetched = get_record(
+        store, "collection_sessions", "SES-1", "session_not_found", CollectionSession
+    )
+    assert fetched == session
+    listed = page_records(
+        store,
+        "collection_sessions",
+        [("status = ?", "planned")],
+        "session_id",
+        (10, 0),
+        record_type=CollectionSession,
+    )
+    assert listed == (session,)
+    refused(
+        "session_not_found",
+        lambda: get_record(
+            store, "collection_sessions", "SES-9", "session_not_found", CollectionSession
+        ),
+    )

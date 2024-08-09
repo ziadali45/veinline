@@ -7,14 +7,14 @@ from datetime import datetime
 from veinline.donation_store import get_donation
 from veinline.failures import block, reject
 from veinline.reactions import DonorReaction, validate_reaction
-from veinline.records import from_row, render_values
+from veinline.records import from_row
 from veinline.repository import (
     audit,
     chosen,
-    fetch,
-    insert,
+    get_record,
+    insert_record,
     mutation,
-    page,
+    page_records,
     require_new,
     update,
 )
@@ -24,8 +24,7 @@ from veinline.validation import validate_page
 
 
 def get_reaction(store: Store, reaction_id: str) -> DonorReaction:
-    row = fetch(store, "donor_reactions", reaction_id, "reaction_not_found")
-    return from_row(DonorReaction, row)
+    return get_record(store, "donor_reactions", reaction_id, "reaction_not_found", DonorReaction)
 
 
 @mutation
@@ -42,11 +41,7 @@ def record_reaction(
                 "reaction_donation_mismatch",
             )
     require_new(store, "donor_reactions", cleaned.reaction_id, "duplicate_reaction")
-    insert(
-        store,
-        "donor_reactions",
-        render_values(cleaned, storage=True),
-    )
+    insert_record(store, "donor_reactions", cleaned)
     detail = f"{cleaned.reaction_type.value} {cleaned.severity.value}"
     audit(store, actor, "reaction.record", cleaned.reaction_id, detail)
     return get_reaction(store, cleaned.reaction_id)
@@ -63,10 +58,14 @@ def list_reactions(
         ("donor_id = ?", donor_id),
         ("donation_id = ?", donation_id),
     ]
-    reaction_rows = page(
-        store, "donor_reactions", chosen(candidates), "occurred_at, reaction_id", (limit, offset)
+    return page_records(
+        store,
+        "donor_reactions",
+        chosen(candidates),
+        "occurred_at, reaction_id",
+        (limit, offset),
+        record_type=DonorReaction,
     )
-    return tuple(from_row(DonorReaction, row) for row in reaction_rows)
 
 
 @mutation
