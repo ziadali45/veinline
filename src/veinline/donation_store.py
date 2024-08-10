@@ -27,14 +27,13 @@ from veinline.donations import (
 from veinline.donors import Eligibility, evaluate_eligibility
 from veinline.failures import block
 from veinline.labels import label_check
-from veinline.records import from_row, render_values
 from veinline.repository import (
     audit,
     chosen,
-    fetch,
-    insert,
+    get_record,
+    insert_record,
     mutation,
-    page,
+    page_records,
     require_new,
     update,
 )
@@ -111,8 +110,7 @@ def assess_from_history(
 
 
 def get_donation(store: Store, donation_id: str) -> Donation:
-    row = fetch(store, "donations", donation_id, "donation_not_found")
-    return from_row(Donation, row)
+    return get_record(store, "donations", donation_id, "donation_not_found", Donation)
 
 
 def _check_session_for_collection(store: Store, session_id: str, collected_at: datetime) -> None:
@@ -178,14 +176,11 @@ def collect_donation(
             f"donor {donor_id} is not eligible: {', '.join(eligibility.reason_codes)}",
             "donor_ineligible",
         )
-    insert(
+    insert_record(
         store,
         "donations",
-        render_values(
-            candidate,
-            storage=True,
-            eligibility_reason_codes=json.dumps(list(eligibility.reason_codes)),
-        ),
+        candidate,
+        eligibility_reason_codes=json.dumps(list(eligibility.reason_codes)),
     )
     detail = f"{candidate.donation_type.value} {candidate.volume_ml}ml {candidate.label}"
     audit(store, actor, "donation.collect", candidate.donation_id, detail)
@@ -212,10 +207,14 @@ def list_donations(
         ("substr(collected_at, 1, 10) >= ?", date_from.isoformat() if date_from else None),
         ("substr(collected_at, 1, 10) <= ?", date_to.isoformat() if date_to else None),
     ]
-    donation_rows = page(
-        store, "donations", chosen(candidates), "collected_at, donation_id", (limit, offset)
+    return page_records(
+        store,
+        "donations",
+        chosen(candidates),
+        "collected_at, donation_id",
+        (limit, offset),
+        record_type=Donation,
     )
-    return tuple(from_row(Donation, row) for row in donation_rows)
 
 
 @mutation

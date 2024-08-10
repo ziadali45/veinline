@@ -23,13 +23,12 @@ from veinline.donation_store import assess_from_history
 from veinline.donations import DonationKind
 from veinline.donors import Eligibility
 from veinline.failures import block
-from veinline.records import from_row, render_values
 from veinline.repository import (
     audit,
-    fetch,
-    insert,
+    get_record,
+    insert_record,
     mutation,
-    page,
+    page_records,
     require_new,
     update,
 )
@@ -44,11 +43,7 @@ class AssessmentOutcome:
 
 
 def _insert_deferral_row(store: Store, deferral: DonorDeferral) -> None:
-    insert(
-        store,
-        "donor_deferrals",
-        render_values(deferral, storage=True),
-    )
+    insert_record(store, "donor_deferrals", deferral)
 
 
 def _apply_deferral(
@@ -101,11 +96,7 @@ def record_assessment(
         eligibility.reassess_on,
         actor,
     )
-    insert(
-        store,
-        "donor_assessments",
-        render_values(record, storage=True),
-    )
+    insert_record(store, "donor_assessments", record)
     verdict = "eligible" if eligibility.eligible else ",".join(eligibility.reason_codes)
     audit(store, actor, "assessment.record", assessment_id, verdict)
     deferral_id: str | None = None
@@ -139,16 +130,18 @@ def list_assessments(
     store: Store, donor_id: str, limit: int = 100, offset: int = 0
 ) -> tuple[DonorAssessment, ...]:
     store.get_donor(donor_id)
-    donor_filter = [("donor_id = ?", donor_id)]
-    assessment_rows = page(
-        store, "donor_assessments", donor_filter, "assessed_on, assessment_id", (limit, offset)
+    return page_records(
+        store,
+        "donor_assessments",
+        [("donor_id = ?", donor_id)],
+        "assessed_on, assessment_id",
+        (limit, offset),
+        record_type=DonorAssessment,
     )
-    return tuple(from_row(DonorAssessment, row) for row in assessment_rows)
 
 
 def get_deferral(store: Store, deferral_id: str) -> DonorDeferral:
-    row = fetch(store, "donor_deferrals", deferral_id, "deferral_not_found")
-    return from_row(DonorDeferral, row)
+    return get_record(store, "donor_deferrals", deferral_id, "deferral_not_found", DonorDeferral)
 
 
 @mutation
@@ -213,8 +206,11 @@ def list_deferrals(
     store: Store, donor_id: str, limit: int = 100, offset: int = 0
 ) -> tuple[DonorDeferral, ...]:
     store.get_donor(donor_id)
-    donor_filter = [("donor_id = ?", donor_id)]
-    deferral_rows = page(
-        store, "donor_deferrals", donor_filter, "recorded_on, deferral_id", (limit, offset)
+    return page_records(
+        store,
+        "donor_deferrals",
+        [("donor_id = ?", donor_id)],
+        "recorded_on, deferral_id",
+        (limit, offset),
+        record_type=DonorDeferral,
     )
-    return tuple(from_row(DonorDeferral, row) for row in deferral_rows)
