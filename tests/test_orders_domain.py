@@ -89,3 +89,44 @@ def test_order_status_open_states() -> None:
     assert not OrderStatus.CANCELLED.is_open
     assert OrderStatus.parse("partially_allocated") is OrderStatus.PARTIALLY_ALLOCATED
 
+
+def test_antigen_names_are_case_sensitive() -> None:
+    assert normalise_antigens((" C ", "c", "K")) == ("C", "c", "K")
+    refused("unknown_antigen", lambda: normalise_antigens(("kell",)))
+    refused("duplicate_antigen_requirement", lambda: normalise_antigens(("K", " K ")))
+
+
+def test_order_line_validation_normalises() -> None:
+    line = validate_order_line(
+        make_line(patient_ref=" PAT-77 ", required_antigens=("K",), notes="  theatre 3 "),
+        placed_at=PLACED,
+    )
+    assert line.patient_ref == "PAT-77"
+    assert line.notes == "theatre 3"
+    assert line.required_antigens == ("K",)
+
+
+@pytest.mark.parametrize(
+    ("overrides", "code"),
+    [
+        ({"quantity": 0}, "order_quantity_out_of_range"),
+        ({"quantity": 101}, "order_quantity_out_of_range"),
+        ({"required_by": PLACED}, "required_by_not_future"),
+        ({"patient_ref": "John Smith"}, "invalid_patient_ref"),
+        (
+            {"component_type": ComponentType.PLASMA, "irradiated_required": True},
+            "irradiation_not_applicable",
+        ),
+        (
+            {"component_type": ComponentType.PLATELETS, "washed_required": True},
+            "washing_not_applicable",
+        ),
+    ],
+)
+def test_order_line_refusals(overrides: dict[str, object], code: str) -> None:
+    refused(code, lambda: validate_order_line(make_line(**overrides), placed_at=PLACED))
+
+
+def test_order_line_naive_required_by_refused() -> None:
+    line = replace(make_line(), required_by=datetime(2026, 12, 24, 15, 0))
+    refused("naive_datetime", lambda: validate_order_line(line, placed_at=PLACED))
