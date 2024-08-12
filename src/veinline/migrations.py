@@ -227,4 +227,45 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
         );
         """,
     ),
+    (
+        6,
+        """
+        CREATE TABLE hospitals (
+            hospital_id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'active',
+            contact TEXT NOT NULL DEFAULT '',
+            notes TEXT NOT NULL DEFAULT ''
+        );
+        CREATE TABLE hospital_orders (
+            order_id TEXT PRIMARY KEY,
+            hospital_id TEXT NOT NULL REFERENCES hospitals (hospital_id),
+            status TEXT NOT NULL DEFAULT 'placed',
+            urgency TEXT NOT NULL,
+            placed_at TEXT NOT NULL,
+            required_by TEXT NOT NULL,
+            placed_by TEXT NOT NULL,
+            notes TEXT NOT NULL DEFAULT ''
+        );
+        CREATE INDEX orders_hospital_idx ON hospital_orders (hospital_id, placed_at);
+        CREATE INDEX orders_status_idx ON hospital_orders (status, required_by);
+        CREATE TABLE order_lines (
+            line_id TEXT PRIMARY KEY,
+            order_id TEXT NOT NULL REFERENCES hospital_orders (order_id),
+            component_type TEXT NOT NULL,
+            patient_group TEXT NOT NULL,
+            patient_ref TEXT NOT NULL,
+            quantity INTEGER NOT NULL CHECK (quantity > 0),
+            required_by TEXT NOT NULL,
+            antibody_screen_negative INTEGER NOT NULL DEFAULT 0,
+            patient_group_confirmed INTEGER NOT NULL DEFAULT 0,
+            required_antigens TEXT NOT NULL DEFAULT '[]',
+            irradiated_required INTEGER NOT NULL DEFAULT 0,
+            washed_required INTEGER NOT NULL DEFAULT 0,
+            notes TEXT NOT NULL DEFAULT ''
+        );
+        CREATE INDEX order_lines_order_idx ON order_lines (order_id, line_id);
+        CREATE INDEX order_lines_patient_idx ON order_lines (patient_ref, required_by);
+        """,
+    ),
 )
