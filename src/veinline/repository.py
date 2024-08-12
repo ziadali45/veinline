@@ -67,6 +67,9 @@ _KEY_COLUMNS = {
     "donor_deferrals": "deferral_id",
     "donor_reactions": "reaction_id",
     "storage_locations": "location_id",
+    "hospitals": "hospital_id",
+    "hospital_orders": "order_id",
+    "order_lines": "line_id",
 }
 
 _IDENTIFIER = re.compile(r"[a-z][a-z0-9_]*")
