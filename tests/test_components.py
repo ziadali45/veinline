@@ -19,6 +19,14 @@ from veinline.components import (
 )
 from veinline.donations import DonationStatus, DonationType
 
+TERMINAL_FOR_TEST = frozenset(
+    {
+        ComponentStatus.DISCARDED,
+        ComponentStatus.EXPIRED,
+        ComponentStatus.POOLED,
+        ComponentStatus.SPLIT,
+    }
+)
 PLASMA = {"component_type": ComponentType.PLASMA, "volume_ml": 250}
 FROZEN_PLASMA = {**PLASMA, "frozen_at": COLLECTED + 6 * HOUR}
 
@@ -56,15 +64,22 @@ def test_initial_expiry(component_type: ComponentType, days: int) -> None:
         (ComponentStatus.EXPIRED, ComponentStatus.DISCARDED, False),
         (ComponentStatus.POOLED, ComponentStatus.AVAILABLE, False),
         (ComponentStatus.SPLIT, ComponentStatus.DISCARDED, False),
+        (ComponentStatus.AVAILABLE, ComponentStatus.RESERVED, True),
+        (ComponentStatus.AVAILABLE, ComponentStatus.ISSUED, False),
+        (ComponentStatus.RESERVED, ComponentStatus.ISSUED, True),
+        (ComponentStatus.RESERVED, ComponentStatus.AVAILABLE, True),
+        (ComponentStatus.RESERVED, ComponentStatus.SPLIT, False),
+        (ComponentStatus.ISSUED, ComponentStatus.RETURN_QUARANTINE, True),
+        (ComponentStatus.ISSUED, ComponentStatus.AVAILABLE, False),
+        (ComponentStatus.RETURN_QUARANTINE, ComponentStatus.AVAILABLE, True),
+        (ComponentStatus.RETURN_QUARANTINE, ComponentStatus.RESERVED, False),
     ],
 )
 def test_status_transitions(start: ComponentStatus, target: ComponentStatus, allowed: bool) -> None:
     extra = {"discard_reason": DiscardReason.CLOTTED} if start is ComponentStatus.DISCARDED else {}
     unit = make_unit(status=start, **extra)
     assert unit.can_transition_to(target) is allowed
-    assert unit.is_terminal is (
-        start not in (ComponentStatus.QUARANTINED, ComponentStatus.AVAILABLE)
-    )
+    assert unit.is_terminal is (start in TERMINAL_FOR_TEST)
     if allowed:
         reason = DiscardReason.CLOTTED if target is ComponentStatus.DISCARDED else None
         moved = unit.transition_to(target, discard_reason=reason)
@@ -106,7 +121,8 @@ def test_enum_parsing_and_discard_notes() -> None:
     assert DonationStatus.parse("released") is DonationStatus.RELEASED
     assert ProcessingAction.parse("irradiate") is ProcessingAction.IRRADIATE
     refused("unknown_discard_reason", lambda: DiscardReason.parse("dropped_it"))
-    refused("unknown_component_status", lambda: ComponentStatus.parse("issued"))
+    assert ComponentStatus.parse("return_quarantine") is ComponentStatus.RETURN_QUARANTINE
+    refused("unknown_component_status", lambda: ComponentStatus.parse("transfused"))
     assert validate_discard(DiscardReason.CLOTTED, "  ") == ""
     assert validate_discard(DiscardReason.OTHER, " label torn ") == "label torn"
     refused("discard_notes_required", lambda: validate_discard(DiscardReason.OTHER, "   "))
