@@ -1,0 +1,79 @@
+"""Factories for hospital/order tests, shared across areas."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+from conftest import ACTOR
+from veinline.blood import BloodGroup, ComponentType
+from veinline.hospital_store import HospitalStore
+from veinline.order_store import OrderDetail, OrderStore
+from veinline.orders import Hospital, HospitalOrder, OrderLine, OrderStatus, Urgency
+from veinline.store import Store
+
+PLACED_AT = datetime(2026, 12, 24, 9, 0, tzinfo=timezone.utc)
+
+
+def make_hospital(store: Store, hospital_id: str = "H-1") -> Hospital:
+    return HospitalStore(store).create_hospital(
+        Hospital(hospital_id, f"Hospital {hospital_id}"), actor=ACTOR
+    )
+
+
+def order_line(
+    line_id: str = "ORD-1-L1",
+    *,
+    order_id: str = "ORD-1",
+    component: ComponentType = ComponentType.RED_CELLS,
+    patient_group: BloodGroup = BloodGroup.A_POS,
+    patient_ref: str = "PAT-77",
+    quantity: int = 2,
+    required_by: datetime | None = None,
+    **flags: object,
+) -> OrderLine:
+    return OrderLine(
+        line_id=line_id,
+        order_id=order_id,
+        component_type=component,
+        patient_group=patient_group,
+        patient_ref=patient_ref,
+        quantity=quantity,
+        required_by=required_by or PLACED_AT + timedelta(hours=6),
+        **flags,  # type: ignore[arg-type]
+    )
+
+
+def hospital_order(
+    order_id: str = "ORD-1",
+    *,
+    hospital_id: str = "H-1",
+    urgency: Urgency = Urgency.URGENT,
+    placed_at: datetime = PLACED_AT,
+    required_by: datetime | None = None,
+) -> HospitalOrder:
+    return HospitalOrder(
+        order_id=order_id,
+        hospital_id=hospital_id,
+        status=OrderStatus.PLACED,
+        urgency=urgency,
+        placed_at=placed_at,
+        required_by=required_by or placed_at + timedelta(hours=12),
+        placed_by="lab-north",
+    )
+
+
+def place_order(
+    store: Store,
+    lines: tuple[OrderLine, ...] | None = None,
+    *,
+    order_id: str = "ORD-1",
+    urgency: Urgency = Urgency.URGENT,
+) -> OrderDetail:
+    """Place an order for H-1, creating the hospital on first use."""
+    if store.scalar("SELECT COUNT(*) FROM hospitals WHERE hospital_id = 'H-1'") == 0:
+        make_hospital(store)
+    return OrderStore(store).place_order(
+        hospital_order(order_id, urgency=urgency),
+        lines if lines is not None else (order_line(order_id=order_id),),
+        actor=ACTOR,
+    )
