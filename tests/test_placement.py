@@ -59,6 +59,12 @@ BOX_WIDE = make_location(K.TRANSPORT_BOX, (0.0, 10.0))
         (S.POOLED, C.RED_CELLS, QUAR_FRIDGE, "unit_not_movable"),
         (S.SPLIT, C.RED_CELLS, FRIDGE, "unit_not_movable"),
         (S.SPLIT, C.PLASMA, QUAR_FROZEN, "unit_not_movable"),
+        # Reserved/issued units move only through issue and transport.
+        (S.RESERVED, C.RED_CELLS, FRIDGE, "unit_not_movable"),
+        (S.ISSUED, C.RED_CELLS, QUAR_FRIDGE, "unit_not_movable"),
+        # Returned units sit in quarantine until re-released.
+        (S.RETURN_QUARANTINE, C.RED_CELLS, QUAR_FRIDGE, None),
+        (S.RETURN_QUARANTINE, C.RED_CELLS, FRIDGE, "quarantined_requires_quarantine_store"),
     ],
 )
 def test_placement_matrix(

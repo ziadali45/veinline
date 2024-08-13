@@ -36,6 +36,13 @@ class _ComponentEnum(Enum):
 class ComponentStatus(_ComponentEnum):
     QUARANTINED = "quarantined"
     AVAILABLE = "available"
+    # Reserved units are allocated to a hospital order and held off the
+    # available shelf until issued or the reservation lapses.
+    RESERVED = "reserved"
+    # Issued units have left the service with a hospital; they return
+    # only through the returns path into return quarantine.
+    ISSUED = "issued"
+    RETURN_QUARANTINE = "return_quarantine"
     DISCARDED = "discarded"
     EXPIRED = "expired"
     # Pooled and split are consumption states: the physical material
@@ -45,12 +52,18 @@ class ComponentStatus(_ComponentEnum):
 
     @property
     def physically_stored(self) -> bool:
-        """Pooled/split units were consumed into other units.
+        """Units occupying shelf space in a storage location.
 
-        They keep their row for traceability but occupy no shelf
-        space, so capacity and occupancy counts exclude them.
+        Pooled/split units were consumed into other units and issued
+        units are with a hospital; both keep their row for
+        traceability but occupy no shelf, so capacity and occupancy
+        counts exclude them.
         """
-        return self not in (ComponentStatus.POOLED, ComponentStatus.SPLIT)
+        return self not in (
+            ComponentStatus.POOLED,
+            ComponentStatus.SPLIT,
+            ComponentStatus.ISSUED,
+        )
 
 
 _ALLOWED_TRANSITIONS: dict[ComponentStatus, frozenset[ComponentStatus]] = {
@@ -64,11 +77,36 @@ _ALLOWED_TRANSITIONS: dict[ComponentStatus, frozenset[ComponentStatus]] = {
         }
     ),
     # Available units are released to stock; pooling is a preparation
-    # step, so an available unit cannot go back into a pool. Statuses
-    # absent here are terminal: discarded, expired, pooled, split.
+    # step, so an available unit cannot go back into a pool.
     ComponentStatus.AVAILABLE: frozenset(
-        {ComponentStatus.DISCARDED, ComponentStatus.EXPIRED, ComponentStatus.SPLIT}
+        {
+            ComponentStatus.RESERVED,
+            ComponentStatus.DISCARDED,
+            ComponentStatus.EXPIRED,
+            ComponentStatus.SPLIT,
+        }
     ),
+    # A reservation ends three ways: issued to the hospital, released
+    # back to available stock, or discarded/expired while held.
+    ComponentStatus.RESERVED: frozenset(
+        {
+            ComponentStatus.ISSUED,
+            ComponentStatus.AVAILABLE,
+            ComponentStatus.DISCARDED,
+            ComponentStatus.EXPIRED,
+        }
+    ),
+    ComponentStatus.ISSUED: frozenset({ComponentStatus.RETURN_QUARANTINE}),
+    # Returned units are re-released only after the return assessment;
+    # otherwise they are discarded or expire in quarantine.
+    ComponentStatus.RETURN_QUARANTINE: frozenset(
+        {
+            ComponentStatus.AVAILABLE,
+            ComponentStatus.DISCARDED,
+            ComponentStatus.EXPIRED,
+        }
+    ),
+    # Statuses absent here are terminal: discarded, expired, pooled, split.
 }
 
 TERMINAL_STATUSES = frozenset(set(ComponentStatus) - set(_ALLOWED_TRANSITIONS))

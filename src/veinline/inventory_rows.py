@@ -14,7 +14,14 @@ LOCATION_COLUMNS = (
 )
 UNIT_COLUMNS = "unit_id, component_type, blood_group, status, volume_ml, expires_at, location_id"
 # Statuses that physically occupy shelf space (ComponentStatus.physically_stored).
-STORED_STATUSES = ("quarantined", "available", "discarded", "expired")
+STORED_STATUSES = (
+    "quarantined",
+    "available",
+    "reserved",
+    "return_quarantine",
+    "discarded",
+    "expired",
+)
 # Placeholder list only; the status values themselves stay bound parameters.
 STORED_PLACEHOLDERS = ", ".join("?" for _ in STORED_STATUSES)
 
