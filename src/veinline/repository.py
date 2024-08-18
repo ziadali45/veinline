@@ -70,6 +70,8 @@ _KEY_COLUMNS = {
     "hospitals": "hospital_id",
     "hospital_orders": "order_id",
     "order_lines": "line_id",
+    "allocations": "allocation_id",
+    "crossmatches": "crossmatch_id",
 }
 
 _IDENTIFIER = re.compile(r"[a-z][a-z0-9_]*")
