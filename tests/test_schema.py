@@ -79,3 +79,8 @@ def test_order_schema_tables_exist(store: Store) -> None:
     assert {"hospitals", "hospital_orders", "order_lines"} <= table_names(store)
     columns = {str(row[1]) for row in store.query("PRAGMA table_info(order_lines)")}
     assert {"patient_ref", "required_antigens", "antibody_screen_negative"} <= columns
+
+
+def test_allocation_schema_tables_exist(store: Store) -> None:
+    assert store.schema_version >= 7
+    assert {"allocations", "unit_antigen_results", "crossmatches"} <= table_names(store)

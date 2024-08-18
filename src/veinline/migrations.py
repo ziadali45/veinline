@@ -268,4 +268,49 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
         CREATE INDEX order_lines_patient_idx ON order_lines (patient_ref, required_by);
         """,
     ),
+    (
+        7,
+        """
+        CREATE TABLE allocations (
+            allocation_id TEXT PRIMARY KEY,
+            line_id TEXT NOT NULL REFERENCES order_lines (line_id),
+            order_id TEXT NOT NULL REFERENCES hospital_orders (order_id),
+            unit_id TEXT NOT NULL REFERENCES component_units (unit_id),
+            status TEXT NOT NULL DEFAULT 'reserved',
+            exact_group INTEGER NOT NULL,
+            allocated_at TEXT NOT NULL,
+            reservation_expires_at TEXT NOT NULL,
+            allocated_by TEXT NOT NULL,
+            released_at TEXT,
+            release_reason TEXT NOT NULL DEFAULT '',
+            notes TEXT NOT NULL DEFAULT ''
+        );
+        CREATE INDEX allocations_line_idx ON allocations (line_id, status);
+        CREATE INDEX allocations_unit_idx ON allocations (unit_id, status);
+        CREATE INDEX allocations_expiry_idx
+            ON allocations (status, reservation_expires_at);
+        CREATE TABLE unit_antigen_results (
+            unit_id TEXT NOT NULL REFERENCES component_units (unit_id),
+            antigen TEXT NOT NULL,
+            negative INTEGER NOT NULL,
+            tested_at TEXT NOT NULL,
+            tested_by TEXT NOT NULL,
+            PRIMARY KEY (unit_id, antigen)
+        );
+        CREATE TABLE crossmatches (
+            crossmatch_id TEXT PRIMARY KEY,
+            allocation_id TEXT NOT NULL REFERENCES allocations (allocation_id),
+            unit_id TEXT NOT NULL REFERENCES component_units (unit_id),
+            patient_ref TEXT NOT NULL,
+            method TEXT NOT NULL,
+            result TEXT NOT NULL,
+            performed_at TEXT NOT NULL,
+            expires_at TEXT NOT NULL,
+            performed_by TEXT NOT NULL,
+            notes TEXT NOT NULL DEFAULT ''
+        );
+        CREATE INDEX crossmatches_allocation_idx
+            ON crossmatches (allocation_id, performed_at);
+        """,
+    ),
 )
