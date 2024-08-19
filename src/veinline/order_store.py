@@ -9,6 +9,7 @@ every allocation/issue change through ``refresh_status``.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 
 from veinline.failures import block
 from veinline.hospital_store import HospitalStore
@@ -24,6 +25,7 @@ from veinline.orders import (
 )
 from veinline.repository import chosen, get_record, insert_record, page_records, require_new
 from veinline.store import Repository, Store
+from veinline.timeutil import format_datetime, utc_now
 
 
 @dataclass(frozen=True)
@@ -81,10 +83,25 @@ class OrderStore(Repository):
         return get_record(self._store, "order_lines", line_id, "order_line_not_found", OrderLine)
 
     def _progress(self, lines: tuple[OrderLine, ...]) -> tuple[LineProgress, ...]:
-        # Allocation/issue tables arrive with the allocation schema;
-        # until then every line is honestly unfulfilled. The query that
-        # replaces this counts active reservations and issued units.
-        return tuple(LineProgress(line.line_id, line.quantity, 0, 0) for line in lines)
+        if not lines:
+            return ()
+        # One grouped query for every line: reserved allocations are
+        # coverage held, issued allocations are coverage delivered.
+        rows = self._store.query(
+            "SELECT line_id,"
+            " SUM(CASE WHEN status = 'reserved' THEN 1 ELSE 0 END) AS reserved,"
+            " SUM(CASE WHEN status = 'issued' THEN 1 ELSE 0 END) AS issued"
+            " FROM allocations WHERE order_id = ? GROUP BY line_id",
+            (lines[0].order_id,),
+        )
+        counts = {
+            str(row["line_id"]): (int(row["reserved"] or 0), int(row["issued"] or 0))
+            for row in rows
+        }
+        return tuple(
+            LineProgress(line.line_id, line.quantity, *counts.get(line.line_id, (0, 0)))
+            for line in lines
+        )
 
     def list_orders(
         self,
@@ -125,17 +142,38 @@ class OrderStore(Repository):
                 self._audit(refresher, "order.status", "hospital_order", order_id, change)
         return self.get_order(order_id)
 
-    def cancel_order(self, order_id: str, *, actor: str, reason: str) -> OrderDetail:
+    def cancel_order(
+        self, order_id: str, *, actor: str, reason: str, at: datetime | None = None
+    ) -> OrderDetail:
+        """Cancel and return every reserved unit to available stock."""
         if not reason.strip():
             block("cancelling an order requires a reason", "cancel_reason_required")
-        with self._write(actor) as canceller:
+        moment = at or utc_now()
+        with self._write(actor, at=moment) as canceller:
             detail = self.get_order(order_id)
             refusal = order_cancel_refusal(detail.order.status, detail.progress)
             if refusal is not None:
                 block(f"order {order_id} cannot be cancelled", refusal)
+            held = self._store.query(
+                "SELECT allocation_id, unit_id FROM allocations"
+                " WHERE order_id = ? AND status = 'reserved'",
+                (order_id,),
+            )
+            for row in held:
+                self._store.execute(
+                    "UPDATE component_units SET status = 'available'"
+                    " WHERE unit_id = ? AND status = 'reserved'",
+                    (str(row["unit_id"]),),
+                )
+                self._store.execute(
+                    "UPDATE allocations SET status = 'cancelled', released_at = ?,"
+                    " release_reason = ? WHERE allocation_id = ?",
+                    (format_datetime(moment), reason.strip(), str(row["allocation_id"])),
+                )
             self._store.execute(
                 "UPDATE hospital_orders SET status = 'cancelled' WHERE order_id = ?",
                 (order_id,),
             )
-            self._audit(canceller, "order.cancel", "hospital_order", order_id, reason.strip())
+            detail_text = f"{reason.strip()} ({len(held)} reservations released)"
+            self._audit(canceller, "order.cancel", "hospital_order", order_id, detail_text)
         return self.get_order(order_id)
