@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from conftest import ACTOR
+from conftest import ACTOR, seed_donation, seed_unit
 from veinline.blood import BloodGroup, ComponentType
 from veinline.hospital_store import HospitalStore
 from veinline.order_store import OrderDetail, OrderStore
@@ -60,6 +60,32 @@ def hospital_order(
         required_by=required_by or placed_at + timedelta(hours=12),
         placed_by="lab-north",
     )
+
+
+def seed_available_unit(
+    store: Store,
+    unit_id: str,
+    *,
+    group: str = "A+",
+    component: str = "red_cells",
+    expires_at: datetime | None = None,
+    collected_at: datetime | None = None,
+) -> str:
+    """An available unit in stock, ready for allocation tests."""
+    donation_id = f"DON-{unit_id}"
+    if store.scalar("SELECT COUNT(*) FROM donations WHERE donation_id = ?", (donation_id,)) == 0:
+        seed_donation(store, donation_id, blood_group=group)
+    seed_unit(
+        store,
+        unit_id,
+        donation_id,
+        component_type=component,
+        blood_group=group,
+        status="available",
+        collected_at=collected_at or PLACED_AT - timedelta(days=4),
+        expires_at=expires_at or PLACED_AT + timedelta(days=20),
+    )
+    return unit_id
 
 
 def place_order(
