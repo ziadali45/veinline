@@ -313,4 +313,80 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
             ON crossmatches (allocation_id, performed_at);
         """,
     ),
+    (
+        8,
+        """
+        CREATE TABLE issues (
+            issue_id TEXT PRIMARY KEY,
+            order_id TEXT NOT NULL REFERENCES hospital_orders (order_id),
+            hospital_id TEXT NOT NULL REFERENCES hospitals (hospital_id),
+            issued_at TEXT NOT NULL,
+            issued_by TEXT NOT NULL,
+            notes TEXT NOT NULL DEFAULT ''
+        );
+        CREATE INDEX issues_order_idx ON issues (order_id, issued_at);
+        CREATE TABLE issue_units (
+            issue_id TEXT NOT NULL REFERENCES issues (issue_id),
+            allocation_id TEXT NOT NULL UNIQUE REFERENCES allocations (allocation_id),
+            unit_id TEXT NOT NULL REFERENCES component_units (unit_id),
+            line_id TEXT NOT NULL REFERENCES order_lines (line_id),
+            PRIMARY KEY (issue_id, allocation_id)
+        );
+        CREATE TABLE shipments (
+            shipment_id TEXT PRIMARY KEY,
+            issue_id TEXT NOT NULL REFERENCES issues (issue_id),
+            hospital_id TEXT NOT NULL REFERENCES hospitals (hospital_id),
+            box_location_id TEXT NOT NULL REFERENCES storage_locations (location_id),
+            status TEXT NOT NULL DEFAULT 'packed',
+            packed_at TEXT NOT NULL,
+            dispatched_at TEXT,
+            delivered_at TEXT,
+            received_by TEXT NOT NULL DEFAULT '',
+            notes TEXT NOT NULL DEFAULT ''
+        );
+        CREATE INDEX shipments_issue_idx ON shipments (issue_id, status);
+        CREATE TABLE shipment_units (
+            shipment_id TEXT NOT NULL REFERENCES shipments (shipment_id),
+            unit_id TEXT NOT NULL REFERENCES component_units (unit_id),
+            PRIMARY KEY (shipment_id, unit_id)
+        );
+        CREATE TABLE custody_events (
+            event_id TEXT PRIMARY KEY,
+            shipment_id TEXT NOT NULL REFERENCES shipments (shipment_id),
+            kind TEXT NOT NULL,
+            occurred_at TEXT NOT NULL,
+            actor TEXT NOT NULL,
+            handed_to TEXT NOT NULL DEFAULT '',
+            notes TEXT NOT NULL DEFAULT ''
+        );
+        CREATE INDEX custody_shipment_idx ON custody_events (shipment_id, occurred_at);
+        CREATE TABLE shipment_temperatures (
+            reading_id TEXT PRIMARY KEY,
+            shipment_id TEXT NOT NULL REFERENCES shipments (shipment_id),
+            observed_at TEXT NOT NULL,
+            celsius REAL NOT NULL,
+            actor TEXT NOT NULL
+        );
+        CREATE INDEX shipment_temperatures_idx
+            ON shipment_temperatures (shipment_id, observed_at);
+        CREATE TABLE unit_returns (
+            return_id TEXT PRIMARY KEY,
+            unit_id TEXT NOT NULL REFERENCES component_units (unit_id),
+            allocation_id TEXT NOT NULL REFERENCES allocations (allocation_id),
+            hospital_id TEXT NOT NULL REFERENCES hospitals (hospital_id),
+            issued_at TEXT NOT NULL,
+            returned_at TEXT NOT NULL,
+            seal_intact INTEGER NOT NULL,
+            minimum_celsius REAL,
+            maximum_celsius REAL,
+            outcome TEXT NOT NULL,
+            reason_code TEXT NOT NULL,
+            detail TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending_release',
+            received_by TEXT NOT NULL,
+            notes TEXT NOT NULL DEFAULT ''
+        );
+        CREATE INDEX unit_returns_unit_idx ON unit_returns (unit_id, returned_at);
+        """,
+    ),
 )

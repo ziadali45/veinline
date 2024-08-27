@@ -72,6 +72,9 @@ _KEY_COLUMNS = {
     "order_lines": "line_id",
     "allocations": "allocation_id",
     "crossmatches": "crossmatch_id",
+    "issues": "issue_id",
+    "shipments": "shipment_id",
+    "unit_returns": "return_id",
 }
 
 _IDENTIFIER = re.compile(r"[a-z][a-z0-9_]*")
