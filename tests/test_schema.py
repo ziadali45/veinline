@@ -84,3 +84,16 @@ def test_order_schema_tables_exist(store: Store) -> None:
 def test_allocation_schema_tables_exist(store: Store) -> None:
     assert store.schema_version >= 7
     assert {"allocations", "unit_antigen_results", "crossmatches"} <= table_names(store)
+
+
+def test_dispatch_schema_tables_exist(store: Store) -> None:
+    assert store.schema_version >= 8
+    assert {
+        "issues",
+        "issue_units",
+        "shipments",
+        "shipment_units",
+        "custody_events",
+        "shipment_temperatures",
+        "unit_returns",
+    } <= table_names(store)
