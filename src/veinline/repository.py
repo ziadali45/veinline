@@ -74,6 +74,7 @@ _KEY_COLUMNS = {
     "crossmatches": "crossmatch_id",
     "issues": "issue_id",
     "shipments": "shipment_id",
+    "custody_events": "event_id",
     "unit_returns": "return_id",
 }
 
