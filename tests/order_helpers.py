@@ -5,8 +5,14 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 from conftest import ACTOR, seed_donation, seed_unit
+from veinline.allocation_store import AllocationStore
 from veinline.blood import BloodGroup, ComponentType
+from veinline.crossmatch import CrossmatchResult
+from veinline.crossmatch_store import CrossmatchStore
 from veinline.hospital_store import HospitalStore
+from veinline.issue_store import IssueStore
+from veinline.location_store import LocationStore
+from veinline.locations import LocationKind, StorageLocation
 from veinline.order_store import OrderDetail, OrderStore
 from veinline.orders import Hospital, HospitalOrder, OrderLine, OrderStatus, Urgency
 from veinline.store import Store
@@ -86,6 +92,41 @@ def seed_available_unit(
         expires_at=expires_at or PLACED_AT + timedelta(days=20),
     )
     return unit_id
+
+
+def issued_order(store: Store, quantity: int = 2) -> str:
+    """An issued order ISS-1 with crossmatched red cells; returns issue id."""
+    at = PLACED_AT + timedelta(hours=2)
+    for index in range(quantity):
+        seed_available_unit(store, f"U-{index + 1}", group="A+")
+    place_order(store, (order_line(quantity=quantity),))
+    outcome = AllocationStore(store).allocate_order("ORD-1", actor=ACTOR, at=at)
+    for allocation in outcome.allocations:
+        CrossmatchStore(store).record_crossmatch(
+            allocation.allocation_id,
+            result=CrossmatchResult.COMPATIBLE,
+            performed_at=at,
+            performed_by="tech-1",
+            actor=ACTOR,
+            now=at,
+        )
+    IssueStore(store).issue_order("ORD-1", actor=ACTOR, at=at, issue_id="ISS-1")
+    return "ISS-1"
+
+
+def make_transport_box(store: Store, box_id: str = "BOX-1", capacity: int = 10) -> str:
+    LocationStore(store).create_location(
+        StorageLocation(
+            location_id=box_id,
+            name=f"Box {box_id}",
+            kind=LocationKind.TRANSPORT_BOX,
+            temp_min_celsius=2.0,
+            temp_max_celsius=6.0,
+            capacity_units=capacity,
+        ),
+        actor=ACTOR,
+    )
+    return box_id
 
 
 def place_order(
