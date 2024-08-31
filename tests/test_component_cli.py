@@ -88,7 +88,7 @@ def test_derive_text_and_json(db: Path) -> None:
             "unknown_processing_action",
         ),
         ((CMD, "discard", "DON-1-RC1", "--reason", "dropped"), 2, "unknown_discard_reason"),
-        ((CMD, "list", "--status", "issued"), 2, "unknown_component_status"),
+        ((CMD, "list", "--status", "transfused"), 2, "unknown_component_status"),
         ((CMD, "list", "--group", "Z+"), 2, "unknown_blood_group"),
         (
             (CMD, "derive", "DON-1", "--yield", "plasma:250", "--at", "not-a-time"),

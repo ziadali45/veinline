@@ -29,7 +29,14 @@ def test_location_add_defaults_band_and_json(db: Path) -> None:
     assert location["status"] == "active"
     assert "FRIDGE-1\trefrigerator\tactive" in expect(db, 0, "location-list", actor=None)
     shown = json.loads(expect(db, 0, "location-show", "FRIDGE-1", actor=None, json=True))
-    assert shown["occupancy"] == {"quarantined": 0, "available": 0, "discarded": 0, "expired": 0}
+    assert shown["occupancy"] == {
+        "quarantined": 0,
+        "available": 0,
+        "reserved": 0,
+        "return_quarantine": 0,
+        "discarded": 0,
+        "expired": 0,
+    }
 
 
 def test_location_add_operator_set_band_required(db: Path) -> None:
