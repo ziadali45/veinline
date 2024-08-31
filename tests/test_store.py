@@ -112,14 +112,18 @@ def test_store_refuses_cross_thread_use(store: Store) -> None:
     failures: list[BaseException] = []
 
     def misuse() -> None:
-        try:
-            with store.transaction():
-                pass
-        except BaseException as exc:
-            failures.append(exc)
+        for call in (
+            lambda: store.transaction().__enter__(),
+            lambda: store.query_one("SELECT 1"),
+            lambda: store.scalar("SELECT 1"),
+        ):
+            try:
+                call()
+            except BaseException as exc:
+                failures.append(exc)
 
     thread = threading.Thread(target=misuse)
     thread.start()
     thread.join()
-    assert len(failures) == 1
-    assert getattr(failures[0], "code", None) == "storage_error"
+    assert len(failures) == 3
+    assert all(getattr(failure, "code", None) == "storage_error" for failure in failures)
