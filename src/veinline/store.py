@@ -184,6 +184,7 @@ class Store:
         return self._conn.execute(sql, params).fetchall()
 
     def query_one(self, sql: str, params: tuple[object, ...] = ()) -> sqlite3.Row | None:
+        self._check_thread()
         row: sqlite3.Row | None = self._conn.execute(sql, params).fetchone()
         return row
 
