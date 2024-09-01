@@ -93,3 +93,10 @@ def test_help_exits_zero() -> None:
     with pytest.raises(SystemExit) as caught:
         main(["--help"], out=io.StringIO())
     assert caught.value.code == 0
+
+
+def test_corrupt_database_is_exit_2_not_traceback(db: Path) -> None:
+    db.write_bytes(b"this is not a sqlite database" * 64)
+    code, text = run_cli(db, "--json", "donor", "list")
+    assert code == 2
+    assert json.loads(text)["error"] == "storage_error"

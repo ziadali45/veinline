@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sqlite3
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -28,7 +29,7 @@ from veinline.cli import (
     testing_cli,
 )
 from veinline.cli.common import Area, PureArea, emit
-from veinline.errors import VeinlineError
+from veinline.errors import StorageError, VeinlineError
 from veinline.store import Store
 
 # Command areas register here; adding an area is one module plus one
@@ -89,13 +90,20 @@ def main(argv: Sequence[str] | None = None, *, out: TextIO | None = None) -> int
         with Store(Path(args.db)) as store:
             return area.run(args, store, stream)
     except VeinlineError as exc:
-        if args.json:
-            stream.write(
-                json.dumps({"error": exc.code, "message": exc.message}, sort_keys=True) + "\n"
-            )
-        else:
-            sys.stderr.write(f"error [{exc.code}]: {exc.message}\n")
-        return exc.exit_status
+        return _report_error(args, exc, stream)
+    except sqlite3.Error as exc:
+        # A raw database failure is an environment problem (exit 2),
+        # never a traceback: the operator gets the stable code and the
+        # database's own message.
+        return _report_error(args, StorageError(f"database error: {exc}"), stream)
+
+
+def _report_error(args: argparse.Namespace, exc: VeinlineError, stream: TextIO) -> int:
+    if args.json:
+        stream.write(json.dumps({"error": exc.code, "message": exc.message}, sort_keys=True) + "\n")
+    else:
+        sys.stderr.write(f"error [{exc.code}]: {exc.message}\n")
+    return exc.exit_status
 
 
 if __name__ == "__main__":
