@@ -69,6 +69,13 @@ class DeliveryStore(TransportStore):
                     logger,
                 ),
             )
+            self._audit(
+                logger,
+                "shipment.temperature",
+                "shipment",
+                shipment_id,
+                f"{celsius} C at {format_datetime(observed_at)}",
+            )
         return observation
 
     def temperatures(self, shipment_id: str) -> tuple[TemperatureObservation, ...]:

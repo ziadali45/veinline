@@ -22,6 +22,8 @@ from veinline.allocation import (
     reservation_expiry,
 )
 from veinline.blood import BloodGroup, compatible_donor_groups
+from veinline.component_records import fetch_unit
+from veinline.components import ComponentStatus
 from veinline.failures import block
 from veinline.order_store import OrderDetail, OrderStore
 from veinline.orders import OrderLine, OrderStatus
@@ -213,11 +215,22 @@ class AllocationStore(Repository):
         at: datetime,
         reason: str,
     ) -> Allocation:
-        self._store.execute(
+        freed = self._store.execute(
             "UPDATE component_units SET status = 'available'"
             " WHERE unit_id = ? AND status = 'reserved'",
             (allocation.unit_id,),
         )
+        if freed != 1:
+            # The unit left the reserved state by another path (discard
+            # or expiry while held). Ending the reservation is still
+            # right, but only for a terminal unit; anything else means
+            # the records disagree and must not be papered over.
+            unit = fetch_unit(self._store, allocation.unit_id)
+            if unit.status not in (ComponentStatus.DISCARDED, ComponentStatus.EXPIRED):
+                block(
+                    f"unit {unit.unit_id} is {unit.status.value}, not reserved",
+                    "unit_not_reserved",
+                )
         self._store.execute(
             "UPDATE allocations SET status = ?, released_at = ?, release_reason = ?"
             " WHERE allocation_id = ?",
