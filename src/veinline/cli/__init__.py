@@ -21,9 +21,12 @@ from veinline import __version__
 from veinline.cli import (
     compat_cli,
     component_cli,
+    dispatch_cli,
     donation_cli,
     donor_cli,
+    hospital_cli,
     inventory_cli,
+    order_cli,
     reaction_cli,
     session_cli,
     testing_cli,
@@ -43,6 +46,9 @@ AREAS: tuple[Area, ...] = (
     reaction_cli.AREA,
     inventory_cli.AREA,
     testing_cli.AREA,
+    hospital_cli.AREA,
+    order_cli.AREA,
+    dispatch_cli.AREA,
 )
 
 
