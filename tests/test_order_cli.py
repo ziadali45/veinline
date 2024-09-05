@@ -138,7 +138,7 @@ def test_allocation_shortage_exits_one_with_payload(db: Path) -> None:
     assert allocated["shortages"][0]["shortfall"] == 2  # type: ignore[index]
 
 
-def test_bad_line_spec_and_unknown_hospital_exit_two(db: Path) -> None:
+def test_bad_line_spec_exit_two_unknown_hospital_exit_one(db: Path) -> None:
     payload = cli_json(
         db,
         2,
@@ -160,7 +160,7 @@ def test_bad_line_spec_and_unknown_hospital_exit_two(db: Path) -> None:
     assert payload["error"] == "bad_order_line"
     payload = cli_json(
         db,
-        2,
+        1,
         "--actor",
         ACTOR,
         "order",
