@@ -20,7 +20,8 @@ from veinline.errors import NotFoundError
 from veinline.failures import block, reject
 from veinline.records import from_row
 from veinline.release_rules import PriorDonation
-from veinline.store import Repository, Store
+from veinline.repository import Repository
+from veinline.store import Store
 from veinline.testing import TestCode
 from veinline.timeutil import format_datetime, utc_now
 from veinline.validation import validate_page

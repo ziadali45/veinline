@@ -11,6 +11,7 @@ from conftest import refused
 from veinline.blood import BloodGroup
 from veinline.records import from_row, render_values
 from veinline.repository import (
+    Repository,
     fetch,
     get_record,
     insert,
@@ -106,3 +107,32 @@ def test_record_helpers_round_trip_a_session(store: Store) -> None:
             store, "collection_sessions", "SES-9", "session_not_found", CollectionSession
         ),
     )
+
+
+def test_repository_helpers_page_and_count(store: Store) -> None:
+    repository = Repository(store)
+    session = CollectionSession(
+        session_id="SES-2",
+        site_name="South Hall",
+        session_date=date(2026, 12, 25),
+        starts_at=datetime(2026, 12, 25, 9, 0, tzinfo=timezone.utc),
+        ends_at=datetime(2026, 12, 25, 13, 0, tzinfo=timezone.utc),
+        capacity=25,
+        lead_actor="nurse-2",
+        status=SessionStatus.OPEN,
+    )
+    repository._insert("collection_sessions", session)
+    assert repository._count("SELECT COUNT(*) FROM collection_sessions") == 1
+    assert repository._exists("SELECT 1 FROM collection_sessions WHERE session_id = ?", ("SES-2",))
+    open_sessions = repository._page(
+        "collection_sessions",
+        {"status": SessionStatus.OPEN, "site_name": None},
+        "session_id",
+        CollectionSession,
+        limit=10,
+    )
+    assert open_sessions == (session,)
+    fetched = repository._get(
+        "collection_sessions", "SES-2", "session_not_found", CollectionSession
+    )
+    assert fetched.site_name == "South Hall"

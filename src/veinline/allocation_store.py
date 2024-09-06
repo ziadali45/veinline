@@ -27,8 +27,8 @@ from veinline.components import ComponentStatus
 from veinline.failures import block
 from veinline.order_store import OrderDetail, OrderStore
 from veinline.orders import OrderLine, OrderStatus
-from veinline.repository import chosen, get_record, insert_record, page_records
-from veinline.store import Repository, Store
+from veinline.repository import Repository, chosen, get_record, insert_record, page_records
+from veinline.store import Store
 from veinline.timeutil import format_datetime, stored_datetime, utc_now
 
 

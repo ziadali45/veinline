@@ -19,7 +19,8 @@ from datetime import datetime
 from veinline.failures import block
 from veinline.location_store import LocationStore
 from veinline.locations import LocationStatus
-from veinline.store import Repository, Store
+from veinline.repository import Repository
+from veinline.store import Store
 from veinline.temperature import Excursion, TemperatureReading, find_excursions, validate_celsius
 from veinline.timeutil import format_datetime, stored_datetime
 from veinline.validation import validate_page
