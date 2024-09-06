@@ -23,8 +23,8 @@ from veinline.location_store import LocationStore
 from veinline.locations import LocationStatus
 from veinline.placement import StockUnit, require_placement
 from veinline.records import from_row
-from veinline.repository import page
-from veinline.store import Repository, Store
+from veinline.repository import Repository, page
+from veinline.store import Store
 from veinline.timeutil import format_datetime
 from veinline.validation import require_text
 

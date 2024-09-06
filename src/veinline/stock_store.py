@@ -17,7 +17,7 @@ from veinline.components import ComponentStatus
 from veinline.inventory_rows import UNIT_COLUMNS
 from veinline.placement import StockUnit
 from veinline.records import from_row
-from veinline.store import Repository
+from veinline.repository import Repository
 from veinline.timeutil import format_datetime
 from veinline.validation import require_int_range, validate_page
 

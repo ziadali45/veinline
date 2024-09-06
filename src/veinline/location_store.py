@@ -23,8 +23,7 @@ from veinline.locations import (
     validate_location,
 )
 from veinline.records import from_row
-from veinline.repository import chosen, page
-from veinline.store import Repository
+from veinline.repository import Repository, chosen, page
 
 _INSERT_LOCATION = (
     "INSERT INTO storage_locations (location_id, name, kind, temp_min_celsius,"
