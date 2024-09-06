@@ -19,8 +19,15 @@ from veinline.components import ComponentStatus
 from veinline.crossmatch_store import CrossmatchStore
 from veinline.failures import block
 from veinline.order_store import OrderDetail, OrderStore
-from veinline.repository import chosen, get_record, insert_record, page_records, require_new
-from veinline.store import Repository, Store
+from veinline.repository import (
+    Repository,
+    chosen,
+    get_record,
+    insert_record,
+    page_records,
+    require_new,
+)
+from veinline.store import Store
 from veinline.timeutil import utc_now
 from veinline.validation import require_identifier
 

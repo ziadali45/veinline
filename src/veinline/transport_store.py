@@ -18,9 +18,16 @@ from veinline.failures import block
 from veinline.issue_store import IssueStore
 from veinline.location_store import LocationStore
 from veinline.locations import LocationKind, LocationStatus, band_within_spec
-from veinline.repository import chosen, get_record, insert_record, page_records, require_new
+from veinline.repository import (
+    Repository,
+    chosen,
+    get_record,
+    insert_record,
+    page_records,
+    require_new,
+)
 from veinline.shipment_records import CustodyEvent, Shipment
-from veinline.store import Repository, Store
+from veinline.store import Store
 from veinline.timeutil import format_datetime, utc_now
 from veinline.transport import (
     CustodyEventKind,

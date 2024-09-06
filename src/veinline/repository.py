@@ -1,18 +1,21 @@
 """Shared plumbing for the repository modules.
 
-Every mutation in this area follows the same contract: a non-blank
-actor for the audit trail, and one transaction covering the write and
-its audit rows. The ``mutation`` decorator is that contract in one
-place. ``fetch`` and ``require_new`` cover the two identifier lookups
-every repository repeats; table and column names are internal
-literals, values are always bound parameters.
+Every mutation follows the same contract: a non-blank actor for the
+audit trail, and one transaction covering the write and its audit
+rows. ``Repository._write`` is that contract in one place; the
+``mutation`` decorator is the older spelling of it for the donation
+area. Table and column names are internal literals checked against a
+closed allowlist; values are always bound parameters.
 """
 
 from __future__ import annotations
 
 import re
 import sqlite3
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
+from datetime import datetime
+from enum import Enum
 from functools import wraps
 from typing import (
     Concatenate,
@@ -25,6 +28,7 @@ from veinline.errors import NotFoundError, StorageError
 from veinline.failures import block
 from veinline.records import from_row, render_values
 from veinline.store import Store, require_actor
+from veinline.timeutil import require_aware
 from veinline.validation import validate_page
 
 P = ParamSpec("P")
@@ -209,3 +213,89 @@ def sum_by(rows: Sequence[sqlite3.Row], key: str, value: str = "n") -> dict[str,
     for row in rows:
         totals[str(row[key])] = totals.get(str(row[key]), 0) + int(row[value])
     return totals
+
+
+class Repository:
+    """Base for area repositories sharing one :class:`Store`.
+
+    Repositories own SQL for their tables and compose each other over
+    the same connection, so a multi-area write still happens inside
+    one transaction boundary opened on the shared store. The short
+    helpers below are the one spelling of the calls every area makes;
+    area code should not reach through ``self._store`` for them.
+    """
+
+    def __init__(self, store: Store) -> None:
+        self._store = store
+
+    @contextmanager
+    def _write(self, actor: str, at: datetime | None = None) -> Iterator[str]:
+        """One audited mutation: cleaned actor, aware instant, one transaction.
+
+        Yields the cleaned actor for audit rows; every write inside,
+        audit included, commits or rolls back together. Nested calls
+        join the outer transaction.
+        """
+        cleaned = require_actor(actor)
+        if at is not None:
+            require_aware(at)
+        with self._store.transaction():
+            yield cleaned
+
+    def _audit(
+        self, actor: str, action: str, entity_type: str, entity_id: str, detail: str
+    ) -> None:
+        self._store.audit(actor, action, entity_type, entity_id, detail)
+
+    def _execute(self, sql: str, params: tuple[object, ...] = ()) -> int:
+        return self._store.execute(sql, params)
+
+    def _query(self, sql: str, params: tuple[object, ...] = ()) -> list[sqlite3.Row]:
+        return self._store.query(sql, params)
+
+    def _query_one(self, sql: str, params: tuple[object, ...] = ()) -> sqlite3.Row | None:
+        return self._store.query_one(sql, params)
+
+    def _exists(self, sql: str, params: tuple[object, ...] = ()) -> bool:
+        return self._store.exists(sql, params)
+
+    def _count(self, sql: str, params: tuple[object, ...] = ()) -> int:
+        counted = self._store.scalar(sql, params)
+        return int(counted) if isinstance(counted, int) else 0
+
+    def _insert(self, table: str, record: object, **extra: object) -> None:
+        insert_record(self._store, table, record, **extra)
+
+    def _get(self, table: str, value: str, code: str, record_type: type[RecordT]) -> RecordT:
+        return get_record(self._store, table, value, code, record_type)
+
+    def _require_new(self, table: str, value: str, code: str) -> None:
+        require_new(self._store, table, value, code)
+
+    def _update(self, table: str, value: str, changes: dict[str, object]) -> None:
+        update(self._store, table, value, changes)
+
+    def _page(
+        self,
+        table: str,
+        filters: dict[str, object],
+        order: str,
+        record_type: type[RecordT],
+        *,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> tuple[RecordT, ...]:
+        """Paged records filtered by equality on the given columns.
+
+        ``None`` filter values are dropped (the caller did not supply
+        that filter); enum values are stored by their value. Column
+        names are internal literals validated by ``page``.
+        """
+        conditions = [
+            (f"{column} = ?", value.value if isinstance(value, Enum) else value)
+            for column, value in filters.items()
+            if value is not None
+        ]
+        return page_records(
+            self._store, table, conditions, order, (limit, offset), record_type=record_type
+        )

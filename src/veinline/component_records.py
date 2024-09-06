@@ -15,8 +15,8 @@ from veinline.blood import BloodGroup, ComponentType
 from veinline.components import ComponentStatus, ComponentUnit, DiscardReason, Units
 from veinline.failures import block, missing
 from veinline.records import from_row, render_values
-from veinline.repository import chosen, page
-from veinline.store import Repository, Store
+from veinline.repository import Repository, chosen, page
+from veinline.store import Store
 from veinline.timeutil import format_datetime, require_aware
 
 UNIT_COLUMNS = (

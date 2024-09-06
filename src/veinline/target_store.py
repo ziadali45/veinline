@@ -14,8 +14,8 @@ from datetime import datetime
 from veinline.blood import BloodGroup, ComponentType
 from veinline.failures import reject
 from veinline.records import from_row
+from veinline.repository import Repository
 from veinline.stock import StockAssessment, assess_stock
-from veinline.store import Repository
 from veinline.timeutil import format_datetime
 from veinline.validation import require_int_range
 

@@ -17,8 +17,15 @@ from veinline.components import ComponentStatus, DiscardReason, validate_discard
 from veinline.failures import block
 from veinline.location_store import LocationStore
 from veinline.placement import require_placement
-from veinline.repository import chosen, get_record, insert_record, page_records, require_new
-from veinline.store import Repository, Store
+from veinline.repository import (
+    Repository,
+    chosen,
+    get_record,
+    insert_record,
+    page_records,
+    require_new,
+)
+from veinline.store import Store
 from veinline.timeutil import stored_datetime, utc_now
 from veinline.transport import ReturnFacts, assess_return
 from veinline.validation import require_identifier

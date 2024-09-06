@@ -12,7 +12,7 @@ from veinline.allocation import UnitAntigenResult, validate_antigen_result
 from veinline.component_records import fetch_unit
 from veinline.failures import block
 from veinline.records import from_row
-from veinline.store import Repository
+from veinline.repository import Repository
 from veinline.timeutil import format_datetime
 
 

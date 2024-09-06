@@ -15,8 +15,14 @@ from veinline.orders import (
     hospital_transition_refusal,
     validate_hospital,
 )
-from veinline.repository import chosen, get_record, insert_record, page_records, require_new
-from veinline.store import Repository
+from veinline.repository import (
+    Repository,
+    chosen,
+    get_record,
+    insert_record,
+    page_records,
+    require_new,
+)
 
 
 class HospitalStore(Repository):

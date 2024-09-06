@@ -33,8 +33,8 @@ from veinline.crossmatch import (
 from veinline.failures import block
 from veinline.order_store import OrderStore
 from veinline.orders import OrderLine
-from veinline.repository import get_record, insert_record, page_records, require_new
-from veinline.store import Repository, Store
+from veinline.repository import Repository, get_record, insert_record, page_records, require_new
+from veinline.store import Store
 from veinline.timeutil import utc_now
 
 
