@@ -125,7 +125,7 @@ class ComponentStore(ComponentRepository):
                 initial_expiry(item.component_type, collected_at),
                 at,
             )
-            self._insert(unit)
+            self._insert_unit(unit)
             self._audit_unit(
                 auditor,
                 "component.derive",
@@ -158,7 +158,7 @@ class ComponentStore(ComponentRepository):
                 location_id=locations.pop() if len(locations) == 1 else None,
                 notes=f"pool of {len(parents)} platelet units",
             )
-            self._insert(pool)
+            self._insert_unit(pool)
             for parent in parents:
                 self._move(parent, ComponentStatus.POOLED)
                 self._link(pool_id, parent.unit_id, "pooled")
@@ -196,7 +196,7 @@ class ComponentStore(ComponentRepository):
                     created_at=at,
                     discard_reason=None,
                 )
-                self._insert(child)
+                self._insert_unit(child)
                 self._link(child_id, unit_id, "split")
                 self._audit_unit(
                     who, "component.split_child", child_id, f"{volume}ml from {unit_id}"
@@ -234,7 +234,7 @@ class ComponentStore(ComponentRepository):
                 location_id=parent.location_id,
                 frozen_at=at,
             )
-            self._insert(child)
+            self._insert_unit(child)
             self._link(child_id, plasma_unit_id, "cryo_from_plasma")
             # The plasma is consumed by processing; ``split`` is the
             # documented consumption state, the relation says why.
