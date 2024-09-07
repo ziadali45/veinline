@@ -10,7 +10,12 @@ database and the database can be tested without a terminal:
    `reactions.py`, `components.py` and `preparation.py` (derivation,
    pooling, splitting, processing expiry caps), `testing.py` (the
    three-stage result algorithm and panel rules), `locations.py`,
-   `placement.py`, `stock.py`, and `temperature.py` (excursion runs).
+   `placement.py`, `stock.py`, `temperature.py` (excursion runs),
+   `orders.py` (hospital orders and derived fulfilment status),
+   `allocation.py` (exact-first FEFO selection and substitution),
+   `crossmatch.py` (sample validity and electronic issue), and
+   `transport.py` (shipment lifecycle, transport temperature
+   assessment, and return decisions).
 2. **Persistence** — `store.py` owns the SQLite connection,
    append-only migrations (`migrations.py`), one transaction boundary
    per multi-row write (`BEGIN IMMEDIATE`, nested calls join the
