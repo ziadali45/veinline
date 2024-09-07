@@ -86,7 +86,7 @@ class ComponentRepository(Repository):
     def _fetch(self, unit_id: str) -> ComponentUnit:
         return fetch_unit(self._store, unit_id)
 
-    def _insert(self, unit: ComponentUnit) -> None:
+    def _insert_unit(self, unit: ComponentUnit) -> None:
         insert_unit(self._store, unit)
 
     def _link(self, child_id: str, parent_id: str, relation: str) -> None:
