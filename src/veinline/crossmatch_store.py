@@ -33,7 +33,7 @@ from veinline.crossmatch import (
 from veinline.failures import block
 from veinline.order_store import OrderStore
 from veinline.orders import OrderLine
-from veinline.repository import Repository, get_record, insert_record, page_records, require_new
+from veinline.repository import Repository
 from veinline.store import Store
 from veinline.timeutil import utc_now
 
@@ -56,10 +56,8 @@ class CrossmatchStore(Repository):
         return allocation, self._orders.get_line(allocation.line_id)
 
     def _next_crossmatch_id(self, allocation_id: str) -> str:
-        count = self._store.scalar(
-            "SELECT COUNT(*) FROM crossmatches WHERE allocation_id = ?", (allocation_id,)
-        )
-        sequence = int(count) + 1 if isinstance(count, int) else 1
+        sequence = self._count(
+            "SELECT COUNT(*) FROM crossmatches WHERE allocation_id = ?", (allocation_id,)) + 1
         return f"XM-{allocation_id}-{sequence}"
 
     def record_crossmatch(
@@ -98,30 +96,22 @@ class CrossmatchStore(Repository):
                 ),
                 now=now or utc_now(),
             )
-            require_new(self._store, "crossmatches", record.crossmatch_id, "duplicate_crossmatch")
-            insert_record(self._store, "crossmatches", record)
-            self._audit(
-                recorder,
-                "crossmatch.record",
-                "crossmatch",
-                record.crossmatch_id,
-                f"{record.unit_id} for {record.patient_ref}: {result.value}",
-            )
+            self._require_new("crossmatches", record.crossmatch_id, "duplicate_crossmatch")
+            self._insert("crossmatches", record)
+            self._audit(recorder, "crossmatch.record", "crossmatch", record.crossmatch_id,
+                        f"{record.unit_id} for {record.patient_ref}: {result.value}")
             if result is CrossmatchResult.INCOMPATIBLE:
                 self._allocations.release_allocation(
-                    allocation_id,
-                    actor=recorder,
-                    reason="crossmatch incompatible",
-                    at=performed_at,
-                )
+                    allocation_id, actor=recorder, reason="crossmatch incompatible",
+                    at=performed_at)
         return self.get_crossmatch(record.crossmatch_id)
 
     def electronic_issue(
         self, allocation_id: str, *, actor: str, at: datetime | None = None
     ) -> CrossmatchRecord:
         """Compute and record an electronic-issue decision."""
-        moment = at or utc_now()
-        with self._write(actor, at=moment) as decider:
+        decided_at = at or utc_now()
+        with self._write(actor, at=decided_at) as decider:
             allocation, line = self._reserved_allocation(allocation_id)
             unit = fetch_unit(self._store, allocation.unit_id)
             refusal = electronic_issue_refusal(
@@ -133,7 +123,7 @@ class CrossmatchStore(Repository):
                     patient_group_confirmed=line.patient_group_confirmed,
                     unit_expires_at=unit.expires_at,
                 ),
-                at=moment,
+                at=decided_at,
             )
             if refusal is not None:
                 block(f"electronic issue refused for {allocation.unit_id}", refusal)
@@ -145,37 +135,24 @@ class CrossmatchStore(Repository):
                     patient_ref=line.patient_ref,
                     method=CrossmatchMethod.ELECTRONIC,
                     result=CrossmatchResult.COMPATIBLE,
-                    performed_at=moment,
-                    expires_at=crossmatch_expiry(moment),
+                    performed_at=decided_at,
+                    expires_at=crossmatch_expiry(decided_at),
                     performed_by=decider,
                 ),
-                now=moment,
+                now=decided_at,
             )
-            insert_record(self._store, "crossmatches", record)
-            self._audit(
-                decider,
-                "crossmatch.electronic_issue",
-                "crossmatch",
-                record.crossmatch_id,
-                f"{record.unit_id} for {record.patient_ref}",
-            )
+            self._insert("crossmatches", record)
+            self._audit(decider, "crossmatch.electronic_issue", "crossmatch",
+                        record.crossmatch_id, f"{record.unit_id} for {record.patient_ref}")
         return record
 
     def get_crossmatch(self, crossmatch_id: str) -> CrossmatchRecord:
-        return get_record(
-            self._store, "crossmatches", crossmatch_id, "crossmatch_not_found", CrossmatchRecord
-        )
+        return self._get("crossmatches", crossmatch_id, "crossmatch_not_found", CrossmatchRecord)
 
     def list_crossmatches(self, allocation_id: str) -> tuple[CrossmatchRecord, ...]:
         self._allocations.get_allocation(allocation_id)
-        return page_records(
-            self._store,
-            "crossmatches",
-            [("allocation_id = ?", allocation_id)],
-            "performed_at, crossmatch_id",
-            (1000, 0),
-            record_type=CrossmatchRecord,
-        )
+        return self._page("crossmatches", {"allocation_id": allocation_id},
+                          "performed_at, crossmatch_id", CrossmatchRecord, limit=1000)
 
     def latest_crossmatch(self, allocation_id: str) -> CrossmatchRecord | None:
         records = self.list_crossmatches(allocation_id)
