@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, TextIO, TypeAlias, TypeVar
 import structlog
 
 from veinline.records import render_values
+from veinline.timeutil import parse_datetime, utc_now
 
 if TYPE_CHECKING:
     from veinline.store import Store
@@ -73,6 +74,24 @@ DATETIME_HELP = "ISO datetime, YYYY-MM-DDTHH:MM; naive values are read as UTC"
 def add_page_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--limit", type=int, default=100)
     parser.add_argument("--offset", type=int, default=0)
+
+
+def add_at_argument(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--at", default=None, help=DATETIME_HELP)
+
+
+def add_notes_argument(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--notes", default="")
+
+
+def moment_or_now(text: str | None, field: str) -> datetime:
+    """Parse an optional datetime flag, defaulting to now."""
+    return parse_datetime(text, field) if text else utc_now()
+
+
+def at_moment(args: argparse.Namespace) -> datetime:
+    """The ``--at`` moment of a mutating command, defaulting to now."""
+    return moment_or_now(args.at, "at")
 
 
 def emit_listing(
