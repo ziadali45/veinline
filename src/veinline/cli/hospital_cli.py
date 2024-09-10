@@ -8,6 +8,7 @@ from typing import TextIO
 from veinline.cli.common import (
     DbArea,
     SubParsers,
+    add_notes_argument,
     add_page_arguments,
     emit_record,
     emit_records,
@@ -29,7 +30,7 @@ def register(sub: SubParsers) -> None:
     add.add_argument("--id", required=True, help="unique hospital identifier")
     add.add_argument("--name", required=True, help="hospital name")
     add.add_argument("--contact", default="", help="ordering contact")
-    add.add_argument("--notes", default="")
+    add_notes_argument(add)
     listing = commands.add_parser("list", help="list hospitals")
     listing.add_argument("--status", default=None, help="active, suspended, or closed")
     add_page_arguments(listing)
