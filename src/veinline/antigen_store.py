@@ -23,50 +23,40 @@ class AntigenStore(Repository):
         checked = validate_antigen_result(result)
         with self._write(actor, at=checked.tested_at) as recorder:
             fetch_unit(self._store, checked.unit_id)
-            existing = self._store.query_one(
+            existing = self._query_one(
                 "SELECT negative FROM unit_antigen_results WHERE unit_id = ? AND antigen = ?",
                 (checked.unit_id, checked.antigen),
             )
             if existing is not None and bool(existing["negative"]) is not checked.negative:
-                held = self._store.exists(
+                reservation_held = self._exists(
                     "SELECT 1 FROM allocations WHERE unit_id = ? AND status = 'reserved'",
                     (checked.unit_id,),
                 )
-                if held:
+                if reservation_held:
                     block(
                         f"unit {checked.unit_id} is reserved; antigen result is locked",
                         "antigen_result_locked",
                     )
-            self._store.execute(
+            self._execute(
                 "INSERT INTO unit_antigen_results"
                 " (unit_id, antigen, negative, tested_at, tested_by)"
                 " VALUES (?, ?, ?, ?, ?)"
                 " ON CONFLICT (unit_id, antigen) DO UPDATE SET"
                 " negative = excluded.negative, tested_at = excluded.tested_at,"
                 " tested_by = excluded.tested_by",
-                (
-                    checked.unit_id,
-                    checked.antigen,
-                    int(checked.negative),
-                    format_datetime(checked.tested_at),
-                    checked.tested_by,
-                ),
+                (checked.unit_id, checked.antigen, int(checked.negative),
+                 format_datetime(checked.tested_at), checked.tested_by),
             )
             verdict = "negative" if checked.negative else "positive"
-            self._audit(
-                recorder,
-                "unit.antigen_typed",
-                "component_unit",
-                checked.unit_id,
-                f"{checked.antigen} {verdict}",
-            )
+            self._audit(recorder, "unit.antigen_typed", "component_unit",
+                        checked.unit_id, f"{checked.antigen} {verdict}")
         return checked
 
     def antigen_results(self, unit_id: str) -> tuple[UnitAntigenResult, ...]:
         fetch_unit(self._store, unit_id)
-        rows = self._store.query(
+        typing_rows = self._query(
             "SELECT unit_id, antigen, negative, tested_at, tested_by"
             " FROM unit_antigen_results WHERE unit_id = ? ORDER BY antigen",
             (unit_id,),
         )
-        return tuple(from_row(UnitAntigenResult, row) for row in rows)
+        return tuple(from_row(UnitAntigenResult, typing_row) for typing_row in typing_rows)
