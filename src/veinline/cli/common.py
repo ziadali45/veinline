@@ -13,12 +13,15 @@ from __future__ import annotations
 
 import argparse
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
-from typing import TYPE_CHECKING, TextIO, TypeAlias
+from typing import TYPE_CHECKING, TextIO, TypeAlias, TypeVar
 
 import structlog
+
+from veinline.records import render_values
+from veinline.timeutil import parse_datetime, utc_now
 
 if TYPE_CHECKING:
     from veinline.store import Store
@@ -73,6 +76,24 @@ def add_page_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--offset", type=int, default=0)
 
 
+def add_at_argument(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--at", default=None, help=DATETIME_HELP)
+
+
+def add_notes_argument(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--notes", default="")
+
+
+def moment_or_now(text: str | None, field: str) -> datetime:
+    """Parse an optional datetime flag, defaulting to now."""
+    return parse_datetime(text, field) if text else utc_now()
+
+
+def at_moment(args: argparse.Namespace) -> datetime:
+    """The ``--at`` moment of a mutating command, defaulting to now."""
+    return moment_or_now(args.at, "at")
+
+
 def emit_listing(
     args: argparse.Namespace,
     key: str,
@@ -83,3 +104,27 @@ def emit_listing(
     out: TextIO,
 ) -> None:
     emit(args, {key: entries, "count": len(entries)}, "\n".join(lines) or empty_text, out)
+
+
+RecordT = TypeVar("RecordT")
+
+
+def emit_record(
+    args: argparse.Namespace, key: str, record: object, text: str, out: TextIO
+) -> None:
+    """Emit one record under ``key`` with its human-readable line."""
+    emit(args, {key: render_values(record)}, text, out)
+
+
+def emit_records(
+    args: argparse.Namespace,
+    key: str,
+    records: Sequence[RecordT],
+    line: Callable[[RecordT], str],
+    empty_text: str,
+    *,
+    out: TextIO,
+) -> None:
+    """Emit a listing of records, one rendered entry and line each."""
+    entries = [render_values(record) for record in records]
+    emit_listing(args, key, entries, [line(record) for record in records], empty_text, out=out)

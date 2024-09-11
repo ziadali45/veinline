@@ -8,10 +8,20 @@ for re-entry (the return itself is still recorded).
 from __future__ import annotations
 
 import argparse
-from datetime import datetime
 from typing import TextIO
 
-from veinline.cli.common import DATETIME_HELP, DbArea, SubParsers, add_page_arguments, emit, log
+from veinline.cli.common import (
+    DbArea,
+    SubParsers,
+    add_at_argument,
+    add_notes_argument,
+    add_page_arguments,
+    at_moment,
+    emit,
+    emit_record,
+    emit_records,
+    log,
+)
 from veinline.components import DiscardReason
 from veinline.delivery_store import DeliveryStore
 from veinline.issue_store import IssueNote, IssueStore
@@ -19,13 +29,8 @@ from veinline.records import render_values
 from veinline.return_store import ReturnStore, UnitReturn
 from veinline.shipment_records import Shipment
 from veinline.store import Store
-from veinline.timeutil import parse_datetime, utc_now
 from veinline.transport import ShipmentStatus
 from veinline.transport_store import TransportStore
-
-
-def _moment(args: argparse.Namespace) -> datetime:
-    return parse_datetime(args.at, "at") if args.at else utc_now()
 
 
 def _issue_line(issue: IssueNote) -> str:
@@ -58,8 +63,8 @@ def register(sub: SubParsers) -> None:
         default=None,
         help="issue only this allocation (repeatable)",
     )
-    issue.add_argument("--at", default=None, help=DATETIME_HELP)
-    issue.add_argument("--notes", default="")
+    add_at_argument(issue)
+    add_notes_argument(issue)
     issues = commands.add_parser("issues", help="list issue notes")
     issues.add_argument("--order", default=None)
     issues.add_argument("--hospital", default=None)
@@ -67,36 +72,34 @@ def register(sub: SubParsers) -> None:
     _register_shipment(commands)
 
 
-def _register_shipment(
-    commands: argparse._SubParsersAction[argparse.ArgumentParser],
-) -> None:
+def _register_shipment(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     pack = commands.add_parser("shipment-pack", help="pack issued units into a transport box")
     pack.add_argument("issue_id")
     pack.add_argument("--box", required=True, help="transport box location identifier")
     pack.add_argument("--id", default=None, help="shipment identifier")
     pack.add_argument("--unit", action="append", default=None, help="pack only this unit")
-    pack.add_argument("--at", default=None, help=DATETIME_HELP)
-    pack.add_argument("--notes", default="")
+    add_at_argument(pack)
+    add_notes_argument(pack)
     send = commands.add_parser("shipment-dispatch", help="dispatch a packed shipment")
     send.add_argument("shipment_id")
     send.add_argument("--handed-to", required=True, help="courier taking custody")
-    send.add_argument("--at", default=None, help=DATETIME_HELP)
+    add_at_argument(send)
     handover = commands.add_parser("shipment-handover", help="record a custody handover")
     handover.add_argument("shipment_id")
     handover.add_argument("--handed-to", required=True)
-    handover.add_argument("--at", default=None, help=DATETIME_HELP)
+    add_at_argument(handover)
     temperature = commands.add_parser("shipment-temperature", help="record a logger reading")
     temperature.add_argument("shipment_id")
     temperature.add_argument("--celsius", type=float, required=True)
-    temperature.add_argument("--at", default=None, help=DATETIME_HELP)
+    add_at_argument(temperature)
     deliver = commands.add_parser("shipment-deliver", help="confirm delivery at the hospital")
     deliver.add_argument("shipment_id")
     deliver.add_argument("--received-by", required=True)
-    deliver.add_argument("--at", default=None, help=DATETIME_HELP)
+    add_at_argument(deliver)
     cancel = commands.add_parser("shipment-cancel", help="cancel a packed shipment")
     cancel.add_argument("shipment_id")
     cancel.add_argument("--reason", required=True)
-    cancel.add_argument("--at", default=None, help=DATETIME_HELP)
+    add_at_argument(cancel)
     show = commands.add_parser("shipment-show", help="show a shipment and custody trail")
     show.add_argument("shipment_id")
     shipments = commands.add_parser("shipments", help="list shipments")
@@ -106,26 +109,24 @@ def _register_shipment(
     _register_returns(commands)
 
 
-def _register_returns(
-    commands: argparse._SubParsersAction[argparse.ArgumentParser],
-) -> None:
+def _register_returns(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     record = commands.add_parser("return-record", help="record a unit returned from a hospital")
     record.add_argument("unit_id")
     record.add_argument("--seal-intact", action="store_true", help="seal was intact on return")
     record.add_argument("--min-celsius", type=float, default=None)
     record.add_argument("--max-celsius", type=float, default=None)
     record.add_argument("--id", default=None, help="return identifier")
-    record.add_argument("--at", default=None, help=DATETIME_HELP)
-    record.add_argument("--notes", default="")
+    add_at_argument(record)
+    add_notes_argument(record)
     release = commands.add_parser("return-release", help="re-release an accepted return to stock")
     release.add_argument("return_id")
     release.add_argument("--location", required=True, help="storage location identifier")
-    release.add_argument("--at", default=None, help=DATETIME_HELP)
+    add_at_argument(release)
     discard = commands.add_parser("return-discard", help="discard a returned unit")
     discard.add_argument("return_id")
     discard.add_argument("--reason", required=True, help="discard reason code")
-    discard.add_argument("--notes", default="")
-    discard.add_argument("--at", default=None, help=DATETIME_HELP)
+    add_notes_argument(discard)
+    add_at_argument(discard)
     returns = commands.add_parser("returns", help="list unit returns")
     returns.add_argument("--hospital", default=None)
     returns.add_argument("--status", default=None, help="pending_release, released, discarded")
@@ -136,7 +137,7 @@ def _issue(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     outcome = IssueStore(store).issue_order(
         args.order_id,
         actor=args.actor,
-        at=_moment(args),
+        at=at_moment(args),
         allocation_ids=tuple(args.allocation) if args.allocation else None,
         issue_id=args.id,
         notes=args.notes,
@@ -155,8 +156,7 @@ def _issues(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     found = IssueStore(store).list_issues(
         order_id=args.order, hospital_id=args.hospital, limit=args.limit, offset=args.offset
     )
-    payload = {"issues": [render_values(item) for item in found], "count": len(found)}
-    emit(args, payload, "\n".join(_issue_line(item) for item in found) or "no issues found", out)
+    emit_records(args, "issues", found, _issue_line, "no issues found", out=out)
     return 0
 
 
@@ -165,34 +165,34 @@ def _pack(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         args.issue_id,
         args.box,
         actor=args.actor,
-        at=_moment(args),
+        at=at_moment(args),
         shipment_id=args.id,
         unit_ids=tuple(args.unit) if args.unit else None,
         notes=args.notes,
     )
-    emit(args, {"shipment": render_values(shipment)}, _shipment_line(shipment), out)
+    emit_record(args, "shipment", shipment, _shipment_line(shipment), out)
     return 0
 
 
 def _dispatch(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     shipment = TransportStore(store).dispatch_shipment(
-        args.shipment_id, actor=args.actor, handed_to=args.handed_to, at=_moment(args)
+        args.shipment_id, actor=args.actor, handed_to=args.handed_to, at=at_moment(args)
     )
-    emit(args, {"shipment": render_values(shipment)}, _shipment_line(shipment), out)
+    emit_record(args, "shipment", shipment, _shipment_line(shipment), out)
     return 0
 
 
 def _handover(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     shipment = TransportStore(store).handover_shipment(
-        args.shipment_id, actor=args.actor, handed_to=args.handed_to, at=_moment(args)
+        args.shipment_id, actor=args.actor, handed_to=args.handed_to, at=at_moment(args)
     )
-    emit(args, {"shipment": render_values(shipment)}, _shipment_line(shipment), out)
+    emit_record(args, "shipment", shipment, _shipment_line(shipment), out)
     return 0
 
 
 def _temperature(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     observation = DeliveryStore(store).record_temperature(
-        args.shipment_id, observed_at=_moment(args), celsius=args.celsius, actor=args.actor
+        args.shipment_id, observed_at=at_moment(args), celsius=args.celsius, actor=args.actor
     )
     payload = {
         "shipment_id": args.shipment_id,
@@ -205,7 +205,7 @@ def _temperature(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 
 def _deliver(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     outcome = DeliveryStore(store).deliver_shipment(
-        args.shipment_id, actor=args.actor, received_by=args.received_by, at=_moment(args)
+        args.shipment_id, actor=args.actor, received_by=args.received_by, at=at_moment(args)
     )
     payload = {
         "shipment": render_values(outcome.shipment),
@@ -222,9 +222,9 @@ def _deliver(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 
 def _cancel(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     shipment = TransportStore(store).cancel_shipment(
-        args.shipment_id, actor=args.actor, reason=args.reason, at=_moment(args)
+        args.shipment_id, actor=args.actor, reason=args.reason, at=at_moment(args)
     )
-    emit(args, {"shipment": render_values(shipment)}, _shipment_line(shipment), out)
+    emit_record(args, "shipment", shipment, _shipment_line(shipment), out)
     return 0
 
 
@@ -249,9 +249,7 @@ def _shipments(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     found = TransportStore(store).list_shipments(
         hospital_id=args.hospital, status=status, limit=args.limit, offset=args.offset
     )
-    payload = {"shipments": [render_values(item) for item in found], "count": len(found)}
-    text = "\n".join(_shipment_line(item) for item in found)
-    emit(args, payload, text or "no shipments found", out)
+    emit_records(args, "shipments", found, _shipment_line, "no shipments found", out=out)
     return 0
 
 
@@ -259,22 +257,22 @@ def _return_record(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     record = ReturnStore(store).record_return(
         args.unit_id,
         actor=args.actor,
-        returned_at=_moment(args),
+        returned_at=at_moment(args),
         seal_intact=args.seal_intact,
         minimum_celsius=args.min_celsius,
         maximum_celsius=args.max_celsius,
         return_id=args.id,
         notes=args.notes,
     )
-    emit(args, {"return": render_values(record)}, _return_line(record), out)
+    emit_record(args, "return", record, _return_line(record), out)
     return 0 if record.accepted else 1
 
 
 def _return_release(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     record = ReturnStore(store).release_return(
-        args.return_id, args.location, actor=args.actor, at=_moment(args)
+        args.return_id, args.location, actor=args.actor, at=at_moment(args)
     )
-    emit(args, {"return": render_values(record)}, _return_line(record), out)
+    emit_record(args, "return", record, _return_line(record), out)
     return 0
 
 
@@ -284,9 +282,9 @@ def _return_discard(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         actor=args.actor,
         reason=DiscardReason.parse(args.reason),
         notes=args.notes,
-        at=_moment(args),
+        at=at_moment(args),
     )
-    emit(args, {"return": render_values(record)}, _return_line(record), out)
+    emit_record(args, "return", record, _return_line(record), out)
     return 0
 
 
@@ -294,8 +292,7 @@ def _returns(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     found = ReturnStore(store).list_returns(
         hospital_id=args.hospital, status=args.status, limit=args.limit, offset=args.offset
     )
-    payload = {"returns": [render_values(item) for item in found], "count": len(found)}
-    emit(args, payload, "\n".join(_return_line(item) for item in found) or "no returns found", out)
+    emit_records(args, "returns", found, _return_line, "no returns found", out=out)
     return 0
 
 
