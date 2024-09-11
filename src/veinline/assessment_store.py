@@ -19,7 +19,7 @@ from veinline.deferrals import (
     validate_assessment_inputs,
     validate_deferral,
 )
-from veinline.donation_store import assess_from_history
+from veinline.donation_store import DonationStore
 from veinline.donations import DonationKind
 from veinline.donors import Eligibility
 from veinline.failures import block
@@ -78,8 +78,7 @@ def record_assessment(
     validate_assessment_inputs(assessment_id, donor_id, haemoglobin_g_l)
     donor = store.get_donor(donor_id)
     require_new(store, "donor_assessments", assessment_id, "duplicate_assessment")
-    eligibility = assess_from_history(
-        store,
+    eligibility = DonationStore(store).assess_from_history(
         donor_id,
         on=on,
         haemoglobin_g_l=haemoglobin_g_l,
