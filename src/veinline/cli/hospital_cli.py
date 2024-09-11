@@ -5,10 +5,17 @@ from __future__ import annotations
 import argparse
 from typing import TextIO
 
-from veinline.cli.common import DbArea, SubParsers, add_page_arguments, emit, emit_listing, log
+from veinline.cli.common import (
+    DbArea,
+    SubParsers,
+    add_notes_argument,
+    add_page_arguments,
+    emit_record,
+    emit_records,
+    log,
+)
 from veinline.hospital_store import HospitalStore
 from veinline.orders import Hospital, HospitalStatus
-from veinline.records import render_values
 from veinline.store import Store
 
 
@@ -23,7 +30,7 @@ def register(sub: SubParsers) -> None:
     add.add_argument("--id", required=True, help="unique hospital identifier")
     add.add_argument("--name", required=True, help="hospital name")
     add.add_argument("--contact", default="", help="ordering contact")
-    add.add_argument("--notes", default="")
+    add_notes_argument(add)
     listing = commands.add_parser("list", help="list hospitals")
     listing.add_argument("--status", default=None, help="active, suspended, or closed")
     add_page_arguments(listing)
@@ -40,7 +47,7 @@ def _add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         actor=args.actor,
     )
     log.info("hospital.registered", hospital_id=created.hospital_id, actor=args.actor)
-    emit(args, {"hospital": render_values(created)}, _line(created), out)
+    emit_record(args, "hospital", created, _line(created), out)
     return 0
 
 
@@ -49,16 +56,13 @@ def _list(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     hospitals = HospitalStore(store).list_hospitals(
         status=status, limit=args.limit, offset=args.offset
     )
-    entries = [render_values(hospital) for hospital in hospitals]
-    emit_listing(
-        args, "hospitals", entries, [_line(h) for h in hospitals], "no hospitals found", out=out
-    )
+    emit_records(args, "hospitals", hospitals, _line, "no hospitals found", out=out)
     return 0
 
 
 def _show(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     hospital = HospitalStore(store).get_hospital(args.hospital_id)
-    emit(args, {"hospital": render_values(hospital)}, _line(hospital), out)
+    emit_record(args, "hospital", hospital, _line(hospital), out)
     return 0
 
 
@@ -66,7 +70,7 @@ def _status(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     changed = HospitalStore(store).transition_hospital(
         args.hospital_id, HospitalStatus.parse(args.status), actor=args.actor
     )
-    emit(args, {"hospital": render_values(changed)}, _line(changed), out)
+    emit_record(args, "hospital", changed, _line(changed), out)
     return 0
 
 

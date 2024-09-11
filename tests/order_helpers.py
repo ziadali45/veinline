@@ -20,10 +20,18 @@ from veinline.store import Store
 PLACED_AT = datetime(2026, 12, 24, 9, 0, tzinfo=timezone.utc)
 
 
+def _row_missing(store: Store, table: str, column: str, value: str) -> bool:
+    query = f"SELECT COUNT(*) FROM {table} WHERE {column} = ?"
+    return store.scalar(query, (value,)) == 0
+
+
+def _deadline_or(required_by: datetime | None, start: datetime, hours: int) -> datetime:
+    return required_by or start + timedelta(hours=hours)
+
+
 def make_hospital(store: Store, hospital_id: str = "H-1") -> Hospital:
-    return HospitalStore(store).create_hospital(
-        Hospital(hospital_id, f"Hospital {hospital_id}"), actor=ACTOR
-    )
+    hospital = Hospital(hospital_id, f"Hospital {hospital_id}")
+    return HospitalStore(store).create_hospital(hospital, actor=ACTOR)
 
 
 def order_line(
@@ -38,13 +46,9 @@ def order_line(
     **flags: object,
 ) -> OrderLine:
     return OrderLine(
-        line_id=line_id,
-        order_id=order_id,
-        component_type=component,
-        patient_group=patient_group,
-        patient_ref=patient_ref,
-        quantity=quantity,
-        required_by=required_by or PLACED_AT + timedelta(hours=6),
+        line_id=line_id, order_id=order_id, component_type=component,
+        patient_group=patient_group, patient_ref=patient_ref, quantity=quantity,
+        required_by=_deadline_or(required_by, PLACED_AT, 6),
         **flags,  # type: ignore[arg-type]
     )
 
@@ -58,13 +62,9 @@ def hospital_order(
     required_by: datetime | None = None,
 ) -> HospitalOrder:
     return HospitalOrder(
-        order_id=order_id,
-        hospital_id=hospital_id,
-        status=OrderStatus.PLACED,
-        urgency=urgency,
-        placed_at=placed_at,
-        required_by=required_by or placed_at + timedelta(hours=12),
-        placed_by="lab-north",
+        order_id=order_id, hospital_id=hospital_id, status=OrderStatus.PLACED,
+        urgency=urgency, placed_at=placed_at, placed_by="lab-north",
+        required_by=_deadline_or(required_by, placed_at, 12),
     )
 
 
@@ -79,16 +79,11 @@ def seed_available_unit(
 ) -> str:
     """An available unit in stock, ready for allocation tests."""
     donation_id = f"DON-{unit_id}"
-    if store.scalar("SELECT COUNT(*) FROM donations WHERE donation_id = ?", (donation_id,)) == 0:
+    if _row_missing(store, "donations", "donation_id", donation_id):
         seed_donation(store, donation_id, blood_group=group)
     seed_unit(
-        store,
-        unit_id,
-        donation_id,
-        component_type=component,
-        blood_group=group,
-        status="available",
-        collected_at=collected_at or PLACED_AT - timedelta(days=4),
+        store, unit_id, donation_id, component_type=component, blood_group=group,
+        status="available", collected_at=collected_at or PLACED_AT - timedelta(days=4),
         expires_at=expires_at or PLACED_AT + timedelta(days=20),
     )
     return unit_id
@@ -103,29 +98,19 @@ def issued_order(store: Store, quantity: int = 2) -> str:
     outcome = AllocationStore(store).allocate_order("ORD-1", actor=ACTOR, at=at)
     for allocation in outcome.allocations:
         CrossmatchStore(store).record_crossmatch(
-            allocation.allocation_id,
-            result=CrossmatchResult.COMPATIBLE,
-            performed_at=at,
-            performed_by="tech-1",
-            actor=ACTOR,
-            now=at,
+            allocation.allocation_id, result=CrossmatchResult.COMPATIBLE,
+            performed_at=at, performed_by="tech-1", actor=ACTOR, now=at,
         )
     IssueStore(store).issue_order("ORD-1", actor=ACTOR, at=at, issue_id="ISS-1")
     return "ISS-1"
 
 
 def make_transport_box(store: Store, box_id: str = "BOX-1", capacity: int = 10) -> str:
-    LocationStore(store).create_location(
-        StorageLocation(
-            location_id=box_id,
-            name=f"Box {box_id}",
-            kind=LocationKind.TRANSPORT_BOX,
-            temp_min_celsius=2.0,
-            temp_max_celsius=6.0,
-            capacity_units=capacity,
-        ),
-        actor=ACTOR,
+    box = StorageLocation(
+        location_id=box_id, name=f"Box {box_id}", kind=LocationKind.TRANSPORT_BOX,
+        temp_min_celsius=2.0, temp_max_celsius=6.0, capacity_units=capacity,
     )
+    LocationStore(store).create_location(box, actor=ACTOR)
     return box_id
 
 
@@ -137,7 +122,7 @@ def place_order(
     urgency: Urgency = Urgency.URGENT,
 ) -> OrderDetail:
     """Place an order for H-1, creating the hospital on first use."""
-    if store.scalar("SELECT COUNT(*) FROM hospitals WHERE hospital_id = 'H-1'") == 0:
+    if _row_missing(store, "hospitals", "hospital_id", "H-1"):
         make_hospital(store)
     return OrderStore(store).place_order(
         hospital_order(order_id, urgency=urgency),

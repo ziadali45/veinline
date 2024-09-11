@@ -18,7 +18,20 @@ from veinline.allocation import Allocation, AllocationStatus, UnitAntigenResult
 from veinline.allocation_store import AllocationStore
 from veinline.antigen_store import AntigenStore
 from veinline.blood import BloodGroup, ComponentType
-from veinline.cli.common import DATETIME_HELP, DbArea, SubParsers, add_page_arguments, emit, log
+from veinline.cli.common import (
+    DATETIME_HELP,
+    DbArea,
+    SubParsers,
+    add_at_argument,
+    add_notes_argument,
+    add_page_arguments,
+    at_moment,
+    emit,
+    emit_record,
+    emit_records,
+    log,
+    moment_or_now,
+)
 from veinline.crossmatch import CrossmatchResult
 from veinline.crossmatch_store import CrossmatchStore
 from veinline.failures import reject
@@ -26,7 +39,7 @@ from veinline.order_store import OrderDetail, OrderStore
 from veinline.orders import HospitalOrder, OrderLine, OrderStatus, Urgency
 from veinline.records import render_values
 from veinline.store import Store
-from veinline.timeutil import parse_datetime, utc_now
+from veinline.timeutil import parse_datetime
 
 LINE_HELP = "component:group:patient_ref:quantity[:antigen=K][:irradiated][:washed]"
 _LINE_FIELDS = 4
@@ -67,18 +80,18 @@ def parse_line_spec(spec: str, *, order_id: str, index: int, required_by: dateti
 
 
 def _order_payload(detail: OrderDetail) -> dict[str, object]:
-    return {
-        "order": render_values(detail.order),
-        "lines": [
+    lines: list[dict[str, object]] = []
+    for line in detail.lines:
+        progress = detail.progress_for(line.line_id)
+        lines.append(
             render_values(
                 line,
-                allocated=detail.progress_for(line.line_id).allocated,
-                issued=detail.progress_for(line.line_id).issued,
-                shortfall=detail.progress_for(line.line_id).shortfall,
+                allocated=progress.allocated,
+                issued=progress.issued,
+                shortfall=progress.shortfall,
             )
-            for line in detail.lines
-        ],
-    }
+        )
+    return {"order": render_values(detail.order), "lines": lines}
 
 
 def _order_line(detail: OrderDetail) -> str:
@@ -90,8 +103,8 @@ def _order_line(detail: OrderDetail) -> str:
     )
 
 
-def _allocation_payload(allocation: Allocation) -> dict[str, object]:
-    return render_values(allocation)
+def _order_summary_line(order: HospitalOrder) -> str:
+    return f"{order.order_id}\t{order.hospital_id}\t{order.status.value}\t{order.urgency.value}"
 
 
 def _allocation_line(allocation: Allocation) -> str:
@@ -100,10 +113,6 @@ def _allocation_line(allocation: Allocation) -> str:
         f"{allocation.allocation_id}\t{allocation.unit_id}\t{allocation.status.value}"
         f"\t{kind}\tfor {allocation.line_id}"
     )
-
-
-def _moment(args: argparse.Namespace) -> datetime:
-    return parse_datetime(args.at, "at") if args.at else utc_now()
 
 
 def register(sub: SubParsers) -> None:
@@ -117,7 +126,7 @@ def register(sub: SubParsers) -> None:
     place.add_argument("--required-by", required=True, help=DATETIME_HELP)
     place.add_argument("--placed-by", required=True, help="who placed the order at the hospital")
     place.add_argument("--line", action="append", required=True, help=LINE_HELP)
-    place.add_argument("--notes", default="")
+    add_notes_argument(place)
     listing = commands.add_parser("list", help="list orders")
     listing.add_argument("--hospital", default=None)
     listing.add_argument("--status", default=None)
@@ -128,16 +137,14 @@ def register(sub: SubParsers) -> None:
     cancel = commands.add_parser("cancel", help="cancel an order, releasing reservations")
     cancel.add_argument("order_id")
     cancel.add_argument("--reason", required=True)
-    cancel.add_argument("--at", default=None, help=DATETIME_HELP)
+    add_at_argument(cancel)
     _register_allocation(commands)
 
 
-def _register_allocation(
-    commands: argparse._SubParsersAction[argparse.ArgumentParser],
-) -> None:
+def _register_allocation(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     allocate = commands.add_parser("allocate", help="reserve units for an order")
     allocate.add_argument("order_id")
-    allocate.add_argument("--at", default=None, help=DATETIME_HELP)
+    add_at_argument(allocate)
     allocations = commands.add_parser("allocations", help="list allocations")
     allocations.add_argument("--order", default=None)
     allocations.add_argument("--status", default=None)
@@ -145,9 +152,9 @@ def _register_allocation(
     release = commands.add_parser("release", help="release one reservation")
     release.add_argument("allocation_id")
     release.add_argument("--reason", required=True)
-    release.add_argument("--at", default=None, help=DATETIME_HELP)
+    add_at_argument(release)
     expire = commands.add_parser("expire-reservations", help="release lapsed reservations")
-    expire.add_argument("--at", default=None, help=DATETIME_HELP)
+    add_at_argument(expire)
     crossmatch = commands.add_parser("crossmatch", help="record a serological crossmatch")
     crossmatch.add_argument("allocation_id")
     crossmatch.add_argument(
@@ -159,7 +166,7 @@ def _register_allocation(
         "electronic-issue", help="compute electronic issue eligibility"
     )
     electronic.add_argument("allocation_id")
-    electronic.add_argument("--at", default=None, help=DATETIME_HELP)
+    add_at_argument(electronic)
     antigen = commands.add_parser("antigen", help="record a unit antigen typing result")
     antigen.add_argument("unit_id")
     antigen.add_argument("--antigen", required=True, help="for example K, c, Fya")
@@ -171,7 +178,7 @@ def _register_allocation(
 
 
 def _place(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    placed_at = parse_datetime(args.placed_at, "placed-at") if args.placed_at else utc_now()
+    placed_at = moment_or_now(args.placed_at, "placed-at")
     required_by = parse_datetime(args.required_by, "required-by")
     lines = tuple(
         parse_line_spec(spec, order_id=args.id, index=index + 1, required_by=required_by)
@@ -204,11 +211,7 @@ def _list(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         limit=args.limit,
         offset=args.offset,
     )
-    payload = {"orders": [render_values(order) for order in orders], "count": len(orders)}
-    text = "\n".join(
-        f"{o.order_id}\t{o.hospital_id}\t{o.status.value}\t{o.urgency.value}" for o in orders
-    )
-    emit(args, payload, text or "no orders found", out)
+    emit_records(args, "orders", orders, _order_summary_line, "no orders found", out=out)
     return 0
 
 
@@ -228,7 +231,7 @@ def _show(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 
 def _cancel(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     detail = OrderStore(store).cancel_order(
-        args.order_id, actor=args.actor, reason=args.reason, at=_moment(args)
+        args.order_id, actor=args.actor, reason=args.reason, at=at_moment(args)
     )
     emit(args, _order_payload(detail), _order_line(detail), out)
     return 0
@@ -236,11 +239,11 @@ def _cancel(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 
 def _allocate(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     outcome = AllocationStore(store).allocate_order(
-        args.order_id, actor=args.actor, at=_moment(args)
+        args.order_id, actor=args.actor, at=at_moment(args)
     )
     payload: dict[str, object] = {
         "order": render_values(outcome.order.order),
-        "allocations": [_allocation_payload(item) for item in outcome.allocations],
+        "allocations": [render_values(item) for item in outcome.allocations],
         "shortages": [render_values(item) for item in outcome.shortages],
         "complete": outcome.complete,
     }
@@ -257,38 +260,26 @@ def _allocations(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     found = AllocationStore(store).list_allocations(
         order_id=args.order, status=status, limit=args.limit, offset=args.offset
     )
-    payload = {
-        "allocations": [_allocation_payload(item) for item in found],
-        "count": len(found),
-    }
-    text = "\n".join(_allocation_line(item) for item in found)
-    emit(args, payload, text or "no allocations found", out)
+    emit_records(args, "allocations", found, _allocation_line, "no allocations found", out=out)
     return 0
 
 
 def _release(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     released = AllocationStore(store).release_allocation(
-        args.allocation_id, actor=args.actor, reason=args.reason, at=_moment(args)
+        args.allocation_id, actor=args.actor, reason=args.reason, at=at_moment(args)
     )
-    emit(args, {"allocation": _allocation_payload(released)}, _allocation_line(released), out)
+    emit_record(args, "allocation", released, _allocation_line(released), out)
     return 0
 
 
 def _expire(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    lapsed = AllocationStore(store).expire_reservations(actor=args.actor, at=_moment(args))
-    payload = {
-        "expired": [_allocation_payload(item) for item in lapsed],
-        "count": len(lapsed),
-    }
-    text = "\n".join(_allocation_line(item) for item in lapsed)
-    emit(args, payload, text or "no reservations lapsed", out)
+    lapsed = AllocationStore(store).expire_reservations(actor=args.actor, at=at_moment(args))
+    emit_records(args, "expired", lapsed, _allocation_line, "no reservations lapsed", out=out)
     return 1 if lapsed else 0
 
 
 def _crossmatch(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    performed = (
-        parse_datetime(args.performed_at, "performed-at") if args.performed_at else utc_now()
-    )
+    performed = moment_or_now(args.performed_at, "performed-at")
     record = CrossmatchStore(store).record_crossmatch(
         args.allocation_id,
         result=CrossmatchResult.parse(args.result),
@@ -298,23 +289,23 @@ def _crossmatch(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         now=performed,
     )
     text = f"{record.crossmatch_id}\t{record.unit_id}\t{record.result.value}"
-    emit(args, {"crossmatch": render_values(record)}, text, out)
+    emit_record(args, "crossmatch", record, text, out)
     return 1 if record.result is CrossmatchResult.INCOMPATIBLE else 0
 
 
 def _electronic(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     record = CrossmatchStore(store).electronic_issue(
-        args.allocation_id, actor=args.actor, at=_moment(args)
+        args.allocation_id, actor=args.actor, at=at_moment(args)
     )
     text = f"{record.crossmatch_id}\t{record.unit_id}\telectronic issue approved"
-    emit(args, {"crossmatch": render_values(record)}, text, out)
+    emit_record(args, "crossmatch", record, text, out)
     return 0
 
 
 def _antigen(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     if args.result not in ("negative", "positive"):
         reject("antigen result must be negative or positive", "bad_antigen_result")
-    tested = parse_datetime(args.tested_at, "tested-at") if args.tested_at else utc_now()
+    tested = moment_or_now(args.tested_at, "tested-at")
     result = AntigenStore(store).record_antigen_result(
         UnitAntigenResult(
             unit_id=args.unit_id,
@@ -325,12 +316,8 @@ def _antigen(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         ),
         actor=args.actor,
     )
-    emit(
-        args,
-        {"antigen_result": render_values(result)},
-        f"{result.unit_id}\t{result.antigen}\t{args.result}",
-        out,
-    )
+    line = f"{result.unit_id}\t{result.antigen}\t{args.result}"
+    emit_record(args, "antigen_result", result, line, out)
     return 0
 
 
