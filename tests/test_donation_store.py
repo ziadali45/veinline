@@ -20,7 +20,7 @@ from veinline.donation_store import (
 from veinline.donations import DonationStatus, DonationType, VolumeClass
 from veinline.errors import VeinlineError
 from veinline.labels import format_label, label_check
-from veinline.session_store import create_session
+from veinline.session_store import SessionStore
 from veinline.store import Store
 
 WHOLE = DonationType.WHOLE_BLOOD
@@ -138,7 +138,7 @@ def test_collect_into_session_rules(store_with_donor: Store) -> None:
 
 
 def test_collect_session_must_be_open_and_same_day(store_with_donor: Store) -> None:
-    create_session(store_with_donor, make_session("S-1"), actor=ACTOR)
+    SessionStore(store_with_donor).create_session(make_session("S-1"), actor=ACTOR)
     refused("session_not_open", lambda: collect(store_with_donor, session_id="S-1"))
     open_session(store_with_donor, make_session("S-2", day=date(2026, 12, 19)))
     refused("session_date_mismatch", lambda: collect(store_with_donor, session_id="S-2"))

@@ -37,7 +37,7 @@ from veinline.repository import (
     require_new,
     update,
 )
-from veinline.session_store import donation_count, get_session
+from veinline.session_store import SessionStore
 from veinline.sessions import SessionStatus
 from veinline.store import Store
 from veinline.timeutil import utc_now
@@ -114,7 +114,8 @@ def get_donation(store: Store, donation_id: str) -> Donation:
 
 
 def _check_session_for_collection(store: Store, session_id: str, collected_at: datetime) -> None:
-    session = get_session(store, session_id)
+    sessions = SessionStore(store)
+    session = sessions.get_session(session_id)
     if session.status is not SessionStatus.OPEN:
         block(f"session {session_id} is {session.status.value}, not open", "session_not_open")
     if session.session_date != collected_at.date():
@@ -122,7 +123,7 @@ def _check_session_for_collection(store: Store, session_id: str, collected_at: d
             f"session {session_id} is dated {session.session_date}, not {collected_at.date()}",
             "session_date_mismatch",
         )
-    if donation_count(store, session_id) >= session.capacity:
+    if sessions.donation_count(session_id) >= session.capacity:
         block(f"session {session_id} is at capacity {session.capacity}", "session_full")
 
 
