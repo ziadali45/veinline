@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime
 
-from veinline.donation_store import history_facts
+from veinline.donation_store import DonationStore
 from veinline.donations import DonationStatus, DonationType
 from veinline.failures import reject
 from veinline.repository import sum_by
@@ -37,7 +37,7 @@ def donor_history(store: Store, donor_id: str) -> DonorHistory:
     by_status = sum_by(grouped, "status")
     total_volume = sum(int(row["volume"]) for row in grouped)
     latest = max((stored_datetime(str(row["latest"])) for row in grouped), default=None)
-    facts = history_facts(store, donor_id, date.max)
+    facts = DonationStore(store).history_facts(donor_id, date.max)
     return DonorHistory(
         donor_id,
         sum(by_type.values()),

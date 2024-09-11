@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from veinline.donation_store import get_donation
+from veinline.donation_store import DonationStore
 from veinline.failures import block, reject
 from veinline.reactions import DonorReaction, validate_reaction
 from veinline.records import from_row
@@ -34,7 +34,7 @@ def record_reaction(
     cleaned = validate_reaction(reaction, now=now or utc_now())
     store.get_donor(cleaned.donor_id)
     if cleaned.donation_id is not None:
-        donation = get_donation(store, cleaned.donation_id)
+        donation = DonationStore(store).get_donation(cleaned.donation_id)
         if donation.donor_id != cleaned.donor_id:
             block(
                 f"donation {cleaned.donation_id} belongs to {donation.donor_id}",

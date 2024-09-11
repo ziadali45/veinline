@@ -13,7 +13,7 @@ from veinline.assessment_store import (
     record_deferral,
 )
 from veinline.deferrals import DeferralKind, DonorDeferral
-from veinline.donation_store import collect_donation
+from veinline.donation_store import DonationStore
 from veinline.donations import Donation, DonationKind, DonationType
 from veinline.reaction_store import record_reaction
 from veinline.reactions import DonorReaction, ReactionSeverity, ReactionType
@@ -57,8 +57,7 @@ def collect(
     session_id: str | None = None,
     notes: str = "",
 ) -> Donation:
-    return collect_donation(
-        store,
+    return DonationStore(store).collect_donation(
         donation_id,
         donor_id,
         donation_type,
