@@ -17,7 +17,7 @@ from veinline.donation_store import collect_donation
 from veinline.donations import Donation, DonationKind, DonationType
 from veinline.reaction_store import record_reaction
 from veinline.reactions import DonorReaction, ReactionSeverity, ReactionType
-from veinline.session_store import create_session, transition_session
+from veinline.session_store import SessionStore
 from veinline.sessions import CollectionSession, SessionStatus
 from veinline.store import Store
 
@@ -40,8 +40,9 @@ def make_session(
 
 
 def open_session(store: Store, session: CollectionSession) -> CollectionSession:
-    create_session(store, session, actor=ACTOR)
-    return transition_session(store, session.session_id, SessionStatus.OPEN, actor=ACTOR)
+    sessions = SessionStore(store)
+    sessions.create_session(session, actor=ACTOR)
+    return sessions.transition_session(session.session_id, SessionStatus.OPEN, actor=ACTOR)
 
 
 def collect(
