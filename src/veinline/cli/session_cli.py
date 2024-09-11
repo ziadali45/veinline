@@ -15,14 +15,7 @@ from veinline.cli.common import (
     log,
 )
 from veinline.records import render_values
-from veinline.session_store import (
-    SessionSummary,
-    create_session,
-    get_session,
-    list_sessions,
-    session_summary,
-    transition_session,
-)
+from veinline.session_store import SessionStore, SessionSummary
 from veinline.sessions import CollectionSession, SessionStatus
 from veinline.store import Store
 from veinline.timeutil import parse_date, parse_datetime
@@ -82,6 +75,7 @@ def register(sub: SubParsers) -> None:
 
 
 def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    sessions = SessionStore(store)
     command: str = args.session_command
     if command == "add":
         session = CollectionSession(
@@ -94,7 +88,7 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
             args.lead,
             notes=args.notes,
         )
-        planned = create_session(store, session, actor=args.actor)
+        planned = sessions.create_session(session, actor=args.actor)
         log.info("session.planned", session_id=planned.session_id, actor=args.actor)
         emit(args, {"session": session_payload(planned)}, _session_line(planned), out)
         return 0
@@ -102,31 +96,30 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         status = SessionStatus.parse(args.status) if args.status else None
         date_from = parse_date(args.date_from, "from") if args.date_from else None
         date_to = parse_date(args.date_to, "to") if args.date_to else None
-        sessions = list_sessions(
-            store, status, args.site, date_from, date_to, limit=args.limit, offset=args.offset
+        listed = sessions.list_sessions(
+            status, args.site, date_from, date_to, limit=args.limit, offset=args.offset
         )
-        entries = [session_payload(item) for item in sessions]
-        lines = [_session_line(item) for item in sessions]
+        entries = [session_payload(item) for item in listed]
+        lines = [_session_line(item) for item in listed]
         emit_listing(args, "sessions", entries, lines, "no sessions found", out=out)
         return 0
     if command == "show":
-        found = get_session(store, args.session_id)
+        found = sessions.get_session(args.session_id)
         emit(args, {"session": session_payload(found)}, _session_line(found), out)
         return 0
     if command == "summary":
-        summary = session_summary(store, args.session_id)
+        summary = sessions.session_summary(args.session_id)
         text = (
             f"{_session_line(summary.session)}\tcollected {summary.donations_collected}"
             f"\tplaces remaining {summary.capacity.places_remaining}"
         )
         emit(args, {"summary": summary_payload(summary)}, text, out)
         return 0
-    moved = transition_session(
-        store, args.session_id, _TRANSITION_COMMANDS[command], actor=args.actor
-    )
+    target = _TRANSITION_COMMANDS[command]
+    moved = sessions.transition_session(args.session_id, target, actor=args.actor)
     payload: dict[str, object] = {"session": session_payload(moved)}
     if command == "close":
-        payload["summary"] = summary_payload(session_summary(store, moved.session_id))
+        payload["summary"] = summary_payload(sessions.session_summary(moved.session_id))
     emit(args, payload, _session_line(moved), out)
     return 0
 
