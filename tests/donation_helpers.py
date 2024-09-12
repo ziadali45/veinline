@@ -6,12 +6,7 @@ from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 
 from conftest import ACTOR, NOW, TODAY
-from veinline.assessment_store import (
-    AssessmentOutcome,
-    lift_deferral,
-    record_assessment,
-    record_deferral,
-)
+from veinline.assessment_store import AssessmentOutcome, AssessmentStore
 from veinline.deferrals import DeferralKind, DonorDeferral
 from veinline.donation_store import DonationStore
 from veinline.donations import Donation, DonationKind, DonationType
@@ -133,8 +128,7 @@ def assess(
     haemoglobin_g_l: int = 140,
     actor: str = ACTOR,
 ) -> AssessmentOutcome:
-    return record_assessment(
-        store,
+    return AssessmentStore(store).record_assessment(
         assessment_id,
         donor_id,
         on,
@@ -145,11 +139,11 @@ def assess(
 
 
 def defer(store: Store, deferral: DonorDeferral, *, actor: str = ACTOR) -> DonorDeferral:
-    return record_deferral(store, deferral, actor=actor)
+    return AssessmentStore(store).record_deferral(deferral, actor=actor)
 
 
 def lift(store: Store, deferral_id: str, *, on: date = TODAY, actor: str = ACTOR) -> DonorDeferral:
-    return lift_deferral(store, deferral_id, on=on, actor=actor)
+    return AssessmentStore(store).lift_deferral(deferral_id, on=on, actor=actor)
 
 
 def react(store: Store, reaction: DonorReaction, *, actor: str = ACTOR) -> DonorReaction:
