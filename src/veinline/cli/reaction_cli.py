@@ -14,12 +14,7 @@ from veinline.cli.common import (
     emit_listing,
     log,
 )
-from veinline.reaction_store import (
-    list_reactions,
-    open_follow_ups,
-    record_reaction,
-    resolve_reaction,
-)
+from veinline.reaction_store import ReactionStore
 from veinline.reactions import DonorReaction, ReactionSeverity, ReactionType
 from veinline.records import render_values
 from veinline.store import Store
@@ -73,6 +68,7 @@ def register(sub: SubParsers) -> None:
 
 
 def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    reactions = ReactionStore(store)
     if args.reaction_command == "add":
         reaction = DonorReaction(
             args.id,
@@ -86,22 +82,21 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
             follow_up_required=args.follow_up,
             follow_up_notes=args.follow_up_notes,
         )
-        recorded = record_reaction(store, reaction, actor=args.actor)
+        recorded = reactions.record_reaction(reaction, actor=args.actor)
         log.info("reaction.recorded", reaction_id=recorded.reaction_id, actor=args.actor)
         emit(args, {"reaction": reaction_payload(recorded)}, _reaction_line(recorded), out)
         return 0
     if args.reaction_command == "list":
-        reactions = list_reactions(store, args.donor, args.donation, args.limit, args.offset)
-        entries = [reaction_payload(item) for item in reactions]
-        lines = [_reaction_line(item) for item in reactions]
+        listed = reactions.list_reactions(args.donor, args.donation, args.limit, args.offset)
+        entries = [reaction_payload(item) for item in listed]
+        lines = [_reaction_line(item) for item in listed]
         emit_listing(args, "reactions", entries, lines, "no reactions found", out=out)
         return 0
     if args.reaction_command == "resolve":
         resolved_at = (
             parse_datetime(args.resolved_at, "resolved-at") if args.resolved_at else utc_now()
         )
-        resolved = resolve_reaction(
-            store,
+        resolved = reactions.resolve_reaction(
             args.reaction_id,
             resolved_at=resolved_at,
             actor=args.actor,
@@ -111,7 +106,7 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         return 0
     # follow-ups: overdue items make this a negative answer (exit 1).
     now = utc_now()
-    pending = open_follow_ups(store, limit=args.limit)
+    pending = reactions.open_follow_ups(limit=args.limit)
     payloads = []
     for item in pending:
         entry = reaction_payload(item)
