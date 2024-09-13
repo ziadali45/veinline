@@ -6,18 +6,13 @@ from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 
 from conftest import ACTOR, NOW, TODAY
-from veinline.assessment_store import (
-    AssessmentOutcome,
-    lift_deferral,
-    record_assessment,
-    record_deferral,
-)
+from veinline.assessment_store import AssessmentOutcome, AssessmentStore
 from veinline.deferrals import DeferralKind, DonorDeferral
-from veinline.donation_store import collect_donation
+from veinline.donation_store import DonationStore
 from veinline.donations import Donation, DonationKind, DonationType
-from veinline.reaction_store import record_reaction
+from veinline.reaction_store import ReactionStore
 from veinline.reactions import DonorReaction, ReactionSeverity, ReactionType
-from veinline.session_store import create_session, transition_session
+from veinline.session_store import SessionStore
 from veinline.sessions import CollectionSession, SessionStatus
 from veinline.store import Store
 
@@ -40,8 +35,9 @@ def make_session(
 
 
 def open_session(store: Store, session: CollectionSession) -> CollectionSession:
-    create_session(store, session, actor=ACTOR)
-    return transition_session(store, session.session_id, SessionStatus.OPEN, actor=ACTOR)
+    sessions = SessionStore(store)
+    sessions.create_session(session, actor=ACTOR)
+    return sessions.transition_session(session.session_id, SessionStatus.OPEN, actor=ACTOR)
 
 
 def collect(
@@ -56,8 +52,7 @@ def collect(
     session_id: str | None = None,
     notes: str = "",
 ) -> Donation:
-    return collect_donation(
-        store,
+    return DonationStore(store).collect_donation(
         donation_id,
         donor_id,
         donation_type,
@@ -133,8 +128,7 @@ def assess(
     haemoglobin_g_l: int = 140,
     actor: str = ACTOR,
 ) -> AssessmentOutcome:
-    return record_assessment(
-        store,
+    return AssessmentStore(store).record_assessment(
         assessment_id,
         donor_id,
         on,
@@ -145,12 +139,12 @@ def assess(
 
 
 def defer(store: Store, deferral: DonorDeferral, *, actor: str = ACTOR) -> DonorDeferral:
-    return record_deferral(store, deferral, actor=actor)
+    return AssessmentStore(store).record_deferral(deferral, actor=actor)
 
 
 def lift(store: Store, deferral_id: str, *, on: date = TODAY, actor: str = ACTOR) -> DonorDeferral:
-    return lift_deferral(store, deferral_id, on=on, actor=actor)
+    return AssessmentStore(store).lift_deferral(deferral_id, on=on, actor=actor)
 
 
 def react(store: Store, reaction: DonorReaction, *, actor: str = ACTOR) -> DonorReaction:
-    return record_reaction(store, reaction, actor=actor, now=NOW)
+    return ReactionStore(store).record_reaction(reaction, actor=actor, now=NOW)

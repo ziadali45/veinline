@@ -6,25 +6,26 @@ from datetime import date, timedelta
 
 from conftest import TODAY, refused
 from donation_helpers import assess, collect_on, defer, lift, make_deferral
-from veinline.assessment_store import get_deferral, list_assessments, list_deferrals
+from veinline.assessment_store import AssessmentStore
 from veinline.deferrals import DeferralKind
 from veinline.donations import DonationKind
 from veinline.store import Store
 
 
 def test_record_eligible_assessment(store_with_donor: Store) -> None:
+    assessments = AssessmentStore(store_with_donor)
     outcome = assess(store_with_donor, haemoglobin_g_l=142)
     assert outcome.assessment_id == "A-1"
     assert outcome.eligibility.eligible
     assert outcome.eligibility.reason_codes == ()
     assert outcome.deferral_id is None
-    (record,) = list_assessments(store_with_donor, "D-1")
+    (record,) = assessments.list_assessments("D-1")
     assert record.eligible and record.haemoglobin_g_l == 142
     assert record.donation_kind is DonationKind.WHOLE_BLOOD
     assert record.assessed_on == TODAY and record.reassess_on is None
     trail = store_with_donor.audit_trail("assessment", "A-1")
     assert [(row["action"], row["detail"]) for row in trail] == [("assessment.record", "eligible")]
-    assert list_deferrals(store_with_donor, "D-1") == ()
+    assert assessments.list_deferrals("D-1") == ()
 
 
 def test_ineligible_assessment_records_temporary_deferral(store_with_donor: Store) -> None:
@@ -34,7 +35,7 @@ def test_ineligible_assessment_records_temporary_deferral(store_with_donor: Stor
     expected_reassess = date(2026, 12, 1) + timedelta(days=84)
     assert outcome.eligibility.reassess_on == expected_reassess
     assert outcome.deferral_id == "A-2-deferral"
-    deferral = get_deferral(store_with_donor, "A-2-deferral")
+    deferral = AssessmentStore(store_with_donor).get_deferral("A-2-deferral")
     assert deferral.kind is DeferralKind.TEMPORARY
     assert deferral.deferred_until == expected_reassess
     assert deferral.reason == "assessment A-2: whole_blood_interval_not_met"
@@ -46,13 +47,14 @@ def test_ineligible_assessment_records_temporary_deferral(store_with_donor: Stor
 
 
 def test_reassessing_deferred_donor_does_not_stack(store_with_donor: Store) -> None:
+    assessments = AssessmentStore(store_with_donor)
     collect_on(store_with_donor, "DON-1", date(2026, 12, 1))
     assert assess(store_with_donor).deferral_id == "A-1-deferral"
     second = assess(store_with_donor, "A-2")
     assert second.deferral_id is None
     assert "temporarily_deferred" in second.eligibility.reason_codes
-    assert len(list_deferrals(store_with_donor, "D-1")) == 1
-    assert [item.assessment_id for item in list_assessments(store_with_donor, "D-1")] == [
+    assert len(assessments.list_deferrals("D-1")) == 1
+    assert [item.assessment_id for item in assessments.list_assessments("D-1")] == [
         "A-1",
         "A-2",
     ]
@@ -70,7 +72,7 @@ def test_platelet_assessment_uses_platelet_history(store_with_donor: Store) -> N
     collect_on(store_with_donor, "DON-1", date(2026, 12, 20))
     outcome = assess(store_with_donor, "A-4", kind=DonationKind.PLATELETS)
     assert outcome.eligibility.eligible
-    (record,) = list_assessments(store_with_donor, "D-1")
+    (record,) = AssessmentStore(store_with_donor).list_assessments("D-1")
     assert record.donation_kind is DonationKind.PLATELETS
 
 
@@ -79,7 +81,7 @@ def test_assessment_refuses_duplicate_and_unknown(store_with_donor: Store) -> No
     refused("duplicate_assessment", lambda: assess(store_with_donor))
     refused("donor_not_found", lambda: assess(store_with_donor, "A-9", donor_id="D-404"))
     refused("blank_actor", lambda: assess(store_with_donor, "A-8", actor="  "))
-    assert len(list_assessments(store_with_donor, "D-1")) == 1
+    assert len(AssessmentStore(store_with_donor).list_assessments("D-1")) == 1
 
 
 def test_record_temporary_deferral_updates_donor(store_with_donor: Store) -> None:
@@ -128,7 +130,8 @@ def test_lift_expired_or_unknown_deferral(store_with_donor: Store) -> None:
         lambda: lift(store_with_donor, "DEF-1", on=TODAY + timedelta(days=30)),
     )
     refused("deferral_not_found", lambda: lift(store_with_donor, "DEF-404"))
-    refused("deferral_not_found", lambda: get_deferral(store_with_donor, "DEF-404"))
+    assessments = AssessmentStore(store_with_donor)
+    refused("deferral_not_found", lambda: assessments.get_deferral("DEF-404"))
 
 
 def test_lifting_older_deferral_keeps_newer_state(store_with_donor: Store) -> None:
@@ -141,7 +144,7 @@ def test_lifting_older_deferral_keeps_newer_state(store_with_donor: Store) -> No
     donor = store_with_donor.get_donor("D-1")
     assert donor.deferred_until == TODAY + timedelta(days=90)
     assert donor.deferral_reason == "extended"
-    records = list_deferrals(store_with_donor, "D-1")
+    records = AssessmentStore(store_with_donor).list_deferrals("D-1")
     assert [item.deferral_id for item in records] == ["DEF-1", "DEF-2"]
     assert records[0].lifted_on == TODAY + timedelta(days=1)
     assert records[1].lifted_on is None
@@ -149,5 +152,5 @@ def test_lifting_older_deferral_keeps_newer_state(store_with_donor: Store) -> No
 
 def test_deferral_for_unknown_donor_rolls_back(store: Store) -> None:
     refused("donor_not_found", lambda: defer(store, make_deferral(donor_id="D-404")))
-    refused("deferral_not_found", lambda: get_deferral(store, "DEF-1"))
+    refused("deferral_not_found", lambda: AssessmentStore(store).get_deferral("DEF-1"))
     assert store.audit_trail("deferral", "DEF-1") == ()

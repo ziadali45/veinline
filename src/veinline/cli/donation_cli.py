@@ -22,12 +22,7 @@ from veinline.cli.common import (
     log,
 )
 from veinline.donation_reports import collection_totals, donor_history
-from veinline.donation_store import (
-    collect_donation,
-    get_donation,
-    list_donations,
-    transition_donation,
-)
+from veinline.donation_store import DonationStore
 from veinline.donations import Donation, DonationStatus, DonationType
 from veinline.labels import format_label, parse_label
 from veinline.records import render_values
@@ -106,8 +101,7 @@ def _run_collect(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     collected_at = (
         parse_datetime(args.collected_at, "collected-at") if args.collected_at else utc_now()
     )
-    collected = collect_donation(
-        store,
+    collected = DonationStore(store).collect_donation(
         args.id,
         args.donor,
         DonationType.parse(args.type),
@@ -129,17 +123,17 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         return _run_collect(args, store, out)
     if command in ASSESSMENT_COMMANDS:
         return ASSESSMENT_COMMANDS[command](args, store, out)
+    donations = DonationStore(store)
     result = 0
     if command == "show":
-        found = get_donation(store, args.donation_id)
+        found = donations.get_donation(args.donation_id)
         emit(args, {"donation": donation_payload(found)}, _donation_line(found), out)
     elif command == "list":
         status = DonationStatus.parse(args.status) if args.status else None
         donation_type = DonationType.parse(args.type) if args.type else None
         date_from = parse_date(args.date_from, "from") if args.date_from else None
         date_to = parse_date(args.date_to, "to") if args.date_to else None
-        donations = list_donations(
-            store,
+        listed = donations.list_donations(
             args.donor,
             args.session,
             status,
@@ -149,13 +143,13 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
             limit=args.limit,
             offset=args.offset,
         )
-        entries = [donation_payload(item) for item in donations]
-        lines = [_donation_line(item) for item in donations]
+        entries = [donation_payload(item) for item in listed]
+        lines = [_donation_line(item) for item in listed]
         emit_listing(args, "donations", entries, lines, "no donations found", out=out)
     elif command in _LIFECYCLE:
         reason = getattr(args, "reason", "")
-        moved = transition_donation(
-            store, args.donation_id, _LIFECYCLE[command], actor=args.actor, reason=reason
+        moved = donations.transition_donation(
+            args.donation_id, _LIFECYCLE[command], actor=args.actor, reason=reason
         )
         emit(args, {"donation": donation_payload(moved)}, _donation_line(moved), out)
     elif command == "history":
