@@ -10,7 +10,7 @@ from veinline.assessment_store import AssessmentOutcome, AssessmentStore
 from veinline.deferrals import DeferralKind, DonorDeferral
 from veinline.donation_store import DonationStore
 from veinline.donations import Donation, DonationKind, DonationType
-from veinline.reaction_store import record_reaction
+from veinline.reaction_store import ReactionStore
 from veinline.reactions import DonorReaction, ReactionSeverity, ReactionType
 from veinline.session_store import SessionStore
 from veinline.sessions import CollectionSession, SessionStatus
@@ -147,4 +147,4 @@ def lift(store: Store, deferral_id: str, *, on: date = TODAY, actor: str = ACTOR
 
 
 def react(store: Store, reaction: DonorReaction, *, actor: str = ACTOR) -> DonorReaction:
-    return record_reaction(store, reaction, actor=actor, now=NOW)
+    return ReactionStore(store).record_reaction(reaction, actor=actor, now=NOW)
