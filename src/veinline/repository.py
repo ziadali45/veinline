@@ -2,27 +2,20 @@
 
 Every mutation follows the same contract: a non-blank actor for the
 audit trail, and one transaction covering the write and its audit
-rows. ``Repository._write`` is that contract in one place; the
-``mutation`` decorator is the older spelling of it for the donation
-area. Table and column names are internal literals checked against a
-closed allowlist; values are always bound parameters.
+rows. ``Repository._write`` is that contract in one place. Table and
+column names are internal literals checked against a closed
+allowlist; values are always bound parameters.
 """
 
 from __future__ import annotations
 
 import re
 import sqlite3
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from datetime import datetime
 from enum import Enum
-from functools import wraps
-from typing import (
-    Concatenate,
-    ParamSpec,
-    TypeVar,
-    cast,
-)
+from typing import TypeVar
 
 from veinline.errors import NotFoundError, StorageError
 from veinline.failures import block
@@ -31,31 +24,7 @@ from veinline.store import Store, require_actor
 from veinline.timeutil import require_aware
 from veinline.validation import validate_page
 
-P = ParamSpec("P")
-R = TypeVar("R")
 RecordT = TypeVar("RecordT")
-
-
-def mutation(
-    function: Callable[Concatenate[Store, P], R],
-) -> Callable[Concatenate[Store, P], R]:
-    """Run a repository mutation in one audited transaction.
-
-    The wrapped function takes ``actor`` as a keyword argument; it is
-    validated (and stripped) before the transaction opens, and every
-    write inside, audit rows included, commits or rolls back together.
-    """
-
-    @wraps(function)
-    def wrapper(store: Store, *args: P.args, **kwargs: P.kwargs) -> R:
-        raw_actor = kwargs.get("actor")
-        if not isinstance(raw_actor, str):
-            raise TypeError("mutation requires an actor keyword argument")
-        kwargs["actor"] = require_actor(raw_actor)
-        with store.transaction():
-            return function(store, *args, **kwargs)
-
-    return cast(Callable[Concatenate[Store, P], R], wrapper)
 
 
 # Primary-key column per table this area looks up by identifier.
