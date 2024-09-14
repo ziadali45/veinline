@@ -40,53 +40,41 @@ class TargetStore(Repository):
         *,
         actor: str,
     ) -> StockTarget:
-        checked = require_int_range(
-            target_units, "target_units", minimum=0, maximum=MAX_TARGET_UNITS
-        )
+        checked = require_int_range(target_units, "target_units", minimum=0,
+                                    maximum=MAX_TARGET_UNITS)
         with self._write(actor) as setter:
-            target_sql = (
+            self._execute(
                 "INSERT INTO stock_targets (component_type, blood_group, target_units)"
                 " VALUES (?, ?, ?) ON CONFLICT (component_type, blood_group)"
-                " DO UPDATE SET target_units = excluded.target_units"
-            )
-            self._store.execute(target_sql, (component_type.value, blood_group.value, checked))
+                " DO UPDATE SET target_units = excluded.target_units",
+                (component_type.value, blood_group.value, checked))
             target_key = f"{component_type.value}:{blood_group.value}"
-            self._audit(
-                setter, "inventory.target_set", "stock_target", target_key, f"target {checked}"
-            )
+            self._audit(setter, "inventory.target_set", "stock_target", target_key,
+                        f"target {checked}")
         return StockTarget(component_type, blood_group, checked)
 
     def list_targets(self) -> tuple[StockTarget, ...]:
-        target_rows = self._store.query(
+        target_rows = self._query(
             "SELECT component_type, blood_group, target_units FROM stock_targets"
-            " ORDER BY component_type, blood_group"
-        )
-        return tuple(from_row(StockTarget, r) for r in target_rows)
+            " ORDER BY component_type, blood_group")
+        return tuple(from_row(StockTarget, target_row) for target_row in target_rows)
 
     def shortage_report(self, *, now: datetime) -> StockAssessment:
         """Targets joined with issuable counts in one grouped query."""
-        shortage_rows = self._store.query(
+        shortage_rows = self._query(
             "SELECT t.component_type, t.blood_group, t.target_units,"
             " COUNT(u.unit_id) AS issuable FROM stock_targets t"
             " LEFT JOIN component_units u ON u.component_type = t.component_type"
             " AND u.blood_group = t.blood_group AND u.status = 'available'"
             " AND u.expires_at > ? GROUP BY t.component_type, t.blood_group, t.target_units",
-            (format_datetime(now),),
-        )
+            (format_datetime(now),))
         if not shortage_rows:
             reject("no stock targets set", "no_stock_targets")
-        available = {
-            (
-                ComponentType.parse(str(r["component_type"])),
-                BloodGroup.parse(str(r["blood_group"])),
-            ): int(r["issuable"])
-            for r in shortage_rows
-        }
-        targets = {
-            (
-                ComponentType.parse(str(r["component_type"])),
-                BloodGroup.parse(str(r["blood_group"])),
-            ): int(r["target_units"])
-            for r in shortage_rows
-        }
+        available: dict[tuple[ComponentType, BloodGroup], int] = {}
+        targets: dict[tuple[ComponentType, BloodGroup], int] = {}
+        for shortage_row in shortage_rows:
+            cell = (ComponentType.parse(str(shortage_row["component_type"])),
+                    BloodGroup.parse(str(shortage_row["blood_group"])))
+            available[cell] = int(shortage_row["issuable"])
+            targets[cell] = int(shortage_row["target_units"])
         return assess_stock(available, targets)
