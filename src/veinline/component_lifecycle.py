@@ -41,13 +41,11 @@ class ComponentLifecycle(ComponentRepository):
     ) -> ComponentUnit:
         with self._write(actor, at) as who:
             processed = apply_processing(self._fetch(unit_id), action, at)
-            self._store.execute(
-                f"UPDATE component_units SET {_STAMP_COLUMNS[action]} = ?,"
-                " expires_at = ? WHERE unit_id = ?",
-                (format_datetime(at), format_datetime(processed.expires_at), unit_id),
-            )
-            detail = f"expires {format_datetime(processed.expires_at)}"
-            self._audit_unit(who, f"component.{action.value}", unit_id, detail)
+            self._update("component_units", unit_id,
+                         {_STAMP_COLUMNS[action]: format_datetime(at),
+                          "expires_at": format_datetime(processed.expires_at)})
+            self._audit_unit(who, f"component.{action.value}", unit_id,
+                             f"expires {format_datetime(processed.expires_at)}")
             return processed
 
     def discard_unit(
@@ -58,17 +56,11 @@ class ComponentLifecycle(ComponentRepository):
             unit = self._fetch(unit_id)
             moved = unit.transition_to(ComponentStatus.DISCARDED, discard_reason=reason)
             final_notes = cleaned or unit.notes
-            self._store.execute(
-                "UPDATE component_units SET status = 'discarded', discard_reason = ?,"
-                " notes = ? WHERE unit_id = ?",
-                (reason.value, final_notes, unit_id),
-            )
-            self._audit_unit(
-                who,
-                "component.discard",
-                unit_id,
-                reason.value + (f": {cleaned}" if cleaned else ""),
-            )
+            self._update("component_units", unit_id,
+                         {"status": "discarded", "discard_reason": reason.value,
+                          "notes": final_notes})
+            self._audit_unit(who, "component.discard", unit_id,
+                             reason.value + (f": {cleaned}" if cleaned else ""))
             return replace(moved, notes=final_notes)
 
     def expire_unit(self, unit_id: str, *, actor: str, at: datetime) -> ComponentUnit:
@@ -80,9 +72,8 @@ class ComponentLifecycle(ComponentRepository):
             self._audit_unit(who, "component.expire", unit_id, format_datetime(unit.expires_at))
             return moved
 
-    def release_unit(
-        self, unit_id: str, *, actor: str, at: datetime | None = None
-    ) -> ComponentUnit:
+    def release_unit(self, unit_id: str, *, actor: str,
+                     at: datetime | None = None) -> ComponentUnit:
         with self._write(actor, at) as who:
             unit = self._fetch(unit_id)
             if unit.status is not ComponentStatus.QUARANTINED:
@@ -96,18 +87,14 @@ class ComponentLifecycle(ComponentRepository):
             return moved
 
     def _ensure_donations_released(self, unit: ComponentUnit) -> None:
-        rows = self._store.query(
+        source_rows = self._query(
             f"{ANCESTOR_CTE} SELECT DISTINCT d.donation_id, d.status FROM lineage"
             " JOIN component_units u ON u.unit_id = lineage.unit_id"
-            " JOIN donations d ON d.donation_id = u.donation_id",
-            (unit.unit_id,),
-        )
-        if not rows:
+            " JOIN donations d ON d.donation_id = u.donation_id", (unit.unit_id,))
+        if not source_rows:
             block(f"{unit.unit_id} has no source donation", "no_source_donation")
-        unreleased = [
-            f"{row['donation_id']} ({row['status']})"
-            for row in rows
-            if str(row["status"]) != DonationStatus.RELEASED.value
-        ]
+        unreleased = [f"{source_row['donation_id']} ({source_row['status']})"
+                      for source_row in source_rows
+                      if str(source_row["status"]) != DonationStatus.RELEASED.value]
         if unreleased:
             block("unreleased source: " + ", ".join(sorted(unreleased)), "donation_not_released")
