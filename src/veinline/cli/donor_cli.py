@@ -7,17 +7,24 @@ from datetime import date
 from typing import TYPE_CHECKING, TextIO
 
 from veinline.blood import BloodGroup
-from veinline.cli.common import DbArea, SubParsers, emit, log
+from veinline.cli.common import (
+    DbArea,
+    SubParsers,
+    add_page_arguments,
+    emit,
+    emit_record,
+    emit_records,
+    log,
+)
 from veinline.donors import Donor, Sex, evaluate_eligibility
-from veinline.records import render_values
 from veinline.timeutil import parse_date
 
 if TYPE_CHECKING:
     from veinline.store import Store
 
 
-def donor_payload(donor: Donor) -> dict[str, object]:
-    return render_values(donor)
+def _donor_line(donor: Donor) -> str:
+    return f"{donor.donor_id}\t{donor.blood_group.value}\t{donor.full_name}"
 
 
 def register(sub: SubParsers) -> None:
@@ -33,8 +40,7 @@ def register(sub: SubParsers) -> None:
     add.add_argument("--contact", default="")
     listing = donor_sub.add_parser("list", help="list registered donors")
     listing.add_argument("--blood-group", default=None)
-    listing.add_argument("--limit", type=int, default=100)
-    listing.add_argument("--offset", type=int, default=0)
+    add_page_arguments(listing)
     show = donor_sub.add_parser("show", help="show one donor")
     show.add_argument("donor_id")
     assess = donor_sub.add_parser("assess", help="assess donation eligibility")
@@ -57,34 +63,17 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         )
         store.add_donor(donor, actor=args.actor)
         log.info("donor.registered", donor_id=donor.donor_id, actor=args.actor)
-        emit(
-            args,
-            {"donor": donor_payload(donor)},
-            text=f"registered donor {donor.donor_id} ({donor.blood_group.value})",
-            out=out,
-        )
+        registered = f"registered donor {donor.donor_id} ({donor.blood_group.value})"
+        emit_record(args, "donor", donor, registered, out)
         return 0
     if args.donor_command == "list":
         group = BloodGroup.parse(args.blood_group) if args.blood_group else None
         donors = store.list_donors(blood_group=group, limit=args.limit, offset=args.offset)
-        lines = [f"{d.donor_id}\t{d.blood_group.value}\t{d.full_name}" for d in donors] or [
-            "no donors registered"
-        ]
-        emit(
-            args,
-            {"donors": [donor_payload(d) for d in donors], "count": len(donors)},
-            text="\n".join(lines),
-            out=out,
-        )
+        emit_records(args, "donors", donors, _donor_line, "no donors registered", out=out)
         return 0
     if args.donor_command == "show":
         donor = store.get_donor(args.donor_id)
-        emit(
-            args,
-            {"donor": donor_payload(donor)},
-            text=f"{donor.donor_id}\t{donor.blood_group.value}\t{donor.full_name}",
-            out=out,
-        )
+        emit_record(args, "donor", donor, _donor_line(donor), out)
         return 0
     # assess
     donor = store.get_donor(args.donor_id)
