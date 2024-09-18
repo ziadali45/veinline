@@ -15,11 +15,13 @@ from veinline.cli.common import (
     DATETIME_HELP,
     DbArea,
     SubParsers,
+    add_notes_argument,
     add_page_arguments,
     emit,
     emit_listing,
     iso_or_none,
     log,
+    moment_or_now,
 )
 from veinline.donation_reports import collection_totals, donor_history
 from veinline.donation_store import (
@@ -32,7 +34,7 @@ from veinline.donations import Donation, DonationStatus, DonationType
 from veinline.labels import format_label, parse_label
 from veinline.records import render_values
 from veinline.store import Store
-from veinline.timeutil import format_datetime, parse_date, parse_datetime, utc_now
+from veinline.timeutil import format_datetime, parse_date
 
 _LIFECYCLE = {
     "quarantine": DonationStatus.QUARANTINED,
@@ -72,7 +74,7 @@ def register(sub: SubParsers) -> None:
     collect.add_argument("--haemoglobin", type=int, required=True, help="haemoglobin in g/L")
     collect.add_argument("--collected-at", default=None, help=DATETIME_HELP)
     collect.add_argument("--session", default=None, help="open session identifier")
-    collect.add_argument("--notes", default="")
+    add_notes_argument(collect)
     show = donation_sub.add_parser("show", help="show one donation")
     show.add_argument("donation_id")
     listing = donation_sub.add_parser("list", help="list donations")
@@ -103,15 +105,12 @@ def register(sub: SubParsers) -> None:
 
 
 def _run_collect(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    collected_at = (
-        parse_datetime(args.collected_at, "collected-at") if args.collected_at else utc_now()
-    )
     collected = collect_donation(
         store,
         args.id,
         args.donor,
         DonationType.parse(args.type),
-        collected_at,
+        moment_or_now(args.collected_at, "collected-at"),
         volume_ml=args.volume_ml,
         haemoglobin_g_l=args.haemoglobin,
         actor=args.actor,
@@ -199,17 +198,13 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         lines = [
             f"{row.donation_type.value}\t{row.status.value}\t{row.donations}\t{row.volume_ml}ml"
             for row in rows
-        ] or ["no donations in range"]
-        emit(
-            args,
-            {
-                "totals": entries,
-                "total_donations": sum(row.donations for row in rows),
-                "total_volume_ml": sum(row.volume_ml for row in rows),
-            },
-            "\n".join(lines),
-            out,
-        )
+        ]
+        totals: dict[str, object] = {
+            "totals": entries,
+            "total_donations": sum(row.donations for row in rows),
+            "total_volume_ml": sum(row.volume_ml for row in rows),
+        }
+        emit(args, totals, "\n".join(lines) or "no donations in range", out)
     elif command == "label-check":
         parsed = parse_label(args.label)  # malformed input exits 2 via the error handler
         payload = {
