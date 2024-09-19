@@ -3,11 +3,22 @@
 from __future__ import annotations
 
 import argparse
-from datetime import datetime
 from typing import TextIO
 
 from veinline.blood import BloodGroup, ComponentType
-from veinline.cli.common import DATETIME_HELP, DbArea, SubParsers, add_page_arguments, emit, log
+from veinline.cli.common import (
+    DATETIME_HELP,
+    DbArea,
+    SubParsers,
+    add_at_argument,
+    add_notes_argument,
+    add_page_arguments,
+    at_moment,
+    emit,
+    emit_record,
+    emit_records,
+    log,
+)
 from veinline.component_lifecycle import ComponentLifecycle
 from veinline.component_records import list_units, trace_unit, yield_summary
 from veinline.component_store import ComponentStore
@@ -22,11 +33,7 @@ from veinline.failures import reject
 from veinline.preparation import ComponentYield, Yields
 from veinline.records import render_values
 from veinline.store import Store
-from veinline.timeutil import parse_datetime, utc_now
-
-
-def unit_payload(unit: ComponentUnit) -> dict[str, object]:
-    return render_values(unit)
+from veinline.timeutil import parse_datetime
 
 
 def _unit_line(unit: ComponentUnit) -> str:
@@ -54,10 +61,6 @@ def _parse_volumes(raw: str) -> tuple[int, ...]:
     return tuple(int(part) for part in parts)
 
 
-def _at(args: argparse.Namespace) -> datetime:
-    return parse_datetime(args.at, "at") if args.at else utc_now()
-
-
 def _command(
     commands: SubParsers,
     name: str,
@@ -70,7 +73,7 @@ def _command(
     if unit:
         parser.add_argument("unit_id")
     if at:
-        parser.add_argument("--at", default=None, help=DATETIME_HELP)
+        add_at_argument(parser)
     return parser
 
 
@@ -99,7 +102,7 @@ def register(sub: SubParsers) -> None:
     process.add_argument("--action", required=True, help="irradiate, wash, freeze, or thaw")
     discard = _command(commands, "discard", "discard a unit with a recorded reason", unit=True)
     discard.add_argument("--reason", required=True, help="for example clotted or reactive_test")
-    discard.add_argument("--notes", default="")
+    add_notes_argument(discard)
     _command(commands, "release", "release a unit whose donation is released", unit=True, at=True)
     _command(commands, "expire", "mark a unit expired at/after its expiry", unit=True, at=True)
     _command(commands, "show", "show one component unit", unit=True)
@@ -118,18 +121,12 @@ def register(sub: SubParsers) -> None:
 
 
 def _emit_units(args: argparse.Namespace, units: Units, verb: str, out: TextIO) -> int:
-    lines = [_unit_line(unit) for unit in units] or [f"no units {verb}"]
-    emit(
-        args,
-        {"units": [unit_payload(unit) for unit in units], "count": len(units)},
-        text="\n".join(lines),
-        out=out,
-    )
+    emit_records(args, "units", units, _unit_line, f"no units {verb}", out=out)
     return 0
 
 
 def _emit_unit(args: argparse.Namespace, unit: ComponentUnit, text: str, out: TextIO) -> int:
-    emit(args, {"unit": unit_payload(unit)}, text=text, out=out)
+    emit_record(args, "unit", unit, text, out)
     return 0
 
 
@@ -139,21 +136,22 @@ def _run_preparation(
     preparation = ComponentStore(store)
     if command == "derive":
         units = preparation.derive_components(
-            args.donation_id, _parse_yields(args.yields), actor=args.actor, at=_at(args)
+            args.donation_id, _parse_yields(args.yields), actor=args.actor, at=at_moment(args)
         )
         log.info("component.derived", donation_id=args.donation_id, units=len(units))
         return _emit_units(args, units, "derived", out)
     if command == "pool":
-        pool = preparation.pool_platelets(tuple(args.unit_ids), actor=args.actor, at=_at(args))
+        pooled_ids = tuple(args.unit_ids)
+        pool = preparation.pool_platelets(pooled_ids, actor=args.actor, at=at_moment(args))
         return _emit_unit(args, pool, f"pooled into {_unit_line(pool)}", out)
     if command == "split":
         children = preparation.split_unit(
-            args.unit_id, _parse_volumes(args.volumes), actor=args.actor, at=_at(args)
+            args.unit_id, _parse_volumes(args.volumes), actor=args.actor, at=at_moment(args)
         )
         return _emit_units(args, children, "split", out)
     if command == "cryo":
         child = preparation.make_cryoprecipitate(
-            args.unit_id, actor=args.actor, at=_at(args), volume_ml=args.volume
+            args.unit_id, actor=args.actor, at=at_moment(args), volume_ml=args.volume
         )
         return _emit_unit(args, child, f"made {_unit_line(child)}", out)
     return None
@@ -163,7 +161,7 @@ def _run_lifecycle(command: str, args: argparse.Namespace, store: Store, out: Te
     lifecycle = ComponentLifecycle(store)
     if command == "process":
         unit = lifecycle.process_unit(
-            args.unit_id, ProcessingAction.parse(args.action), actor=args.actor, at=_at(args)
+            args.unit_id, ProcessingAction.parse(args.action), actor=args.actor, at=at_moment(args)
         )
         return _emit_unit(args, unit, f"{args.action} applied: {_unit_line(unit)}", out)
     if command == "discard":
@@ -173,7 +171,7 @@ def _run_lifecycle(command: str, args: argparse.Namespace, store: Store, out: Te
         return _emit_unit(args, unit, f"discarded {_unit_line(unit)}", out)
     if command in ("release", "expire"):
         move = lifecycle.release_unit if command == "release" else lifecycle.expire_unit
-        unit = move(args.unit_id, actor=args.actor, at=_at(args))
+        unit = move(args.unit_id, actor=args.actor, at=at_moment(args))
         return _emit_unit(args, unit, f"{command}d {_unit_line(unit)}", out)
     return None
 
@@ -201,9 +199,9 @@ def _run_queries(command: str, args: argparse.Namespace, store: Store, out: Text
     if command == "trace":
         trace = trace_unit(store, args.unit_id)
         payload: dict[str, object] = {
-            "unit": unit_payload(trace.unit),
-            "ancestors": [unit_payload(unit) for unit in trace.ancestors],
-            "descendants": [unit_payload(unit) for unit in trace.descendants],
+            "unit": render_values(trace.unit),
+            "ancestors": [render_values(unit) for unit in trace.ancestors],
+            "descendants": [render_values(unit) for unit in trace.descendants],
             "source_donation_ids": list(trace.source_donation_ids),
         }
         lines = [_unit_line(trace.unit)]

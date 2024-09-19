@@ -13,6 +13,7 @@ from veinline.cli.common import (
     emit,
     emit_listing,
     log,
+    moment_or_now,
 )
 from veinline.reaction_store import (
     list_reactions,
@@ -97,13 +98,10 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         emit_listing(args, "reactions", entries, lines, "no reactions found", out=out)
         return 0
     if args.reaction_command == "resolve":
-        resolved_at = (
-            parse_datetime(args.resolved_at, "resolved-at") if args.resolved_at else utc_now()
-        )
         resolved = resolve_reaction(
             store,
             args.reaction_id,
-            resolved_at=resolved_at,
+            resolved_at=moment_or_now(args.resolved_at, "resolved-at"),
             actor=args.actor,
             follow_up_notes=args.follow_up_notes,
         )
@@ -118,13 +116,9 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         entry["follow_up_due"] = item.is_follow_up_due(now)
         payloads.append(entry)
     overdue = sum(1 for item in pending if item.is_follow_up_due(now))
-    lines = [_reaction_line(item) for item in pending] or ["no open follow-ups"]
-    emit(
-        args,
-        {"follow_ups": payloads, "count": len(pending), "overdue": overdue},
-        "\n".join(lines),
-        out,
-    )
+    lines = [_reaction_line(item) for item in pending]
+    payload: dict[str, object] = {"follow_ups": payloads, "count": len(pending), "overdue": overdue}
+    emit(args, payload, "\n".join(lines) or "no open follow-ups", out)
     return 1 if overdue else 0
 
 
