@@ -14,11 +14,11 @@ def register(sub: SubParsers) -> None:
     compat_sub = compat.add_subparsers(dest="compat_command", required=True)
     check = compat_sub.add_parser("check", help="can this donor supply this recipient?")
     check.add_argument("--donor", required=True, help="donor blood group, for example O-")
-    check.add_argument("--recipient", required=True, help="recipient blood group")
-    check.add_argument("--component", required=True, help="component type, for example red_cells")
     donors_for = compat_sub.add_parser("donors-for", help="groups that may supply a recipient")
-    donors_for.add_argument("--recipient", required=True, help="recipient blood group")
-    donors_for.add_argument("--component", required=True, help="component type")
+    component_help = "component type, for example red_cells"
+    for parser in (check, donors_for):
+        parser.add_argument("--recipient", required=True, help="recipient blood group")
+        parser.add_argument("--component", required=True, help=component_help)
 
 
 def run(args: argparse.Namespace, out: TextIO) -> int:
@@ -34,24 +34,16 @@ def run(args: argparse.Namespace, out: TextIO) -> int:
             "compatible": answer,
         }
         verdict = "compatible" if answer else "not compatible"
-        emit(
-            args,
-            payload,
-            text=f"{donor.value} {component.value} for {recipient.value}: {verdict}",
-            out=out,
-        )
+        check_text = f"{donor.value} {component.value} for {recipient.value}: {verdict}"
+        emit(args, payload, check_text, out)
         return 0 if answer else 1
     groups = compatible_donor_groups(recipient, component)
-    emit(
-        args,
-        {
-            "recipient": recipient.value,
-            "component": component.value,
-            "donor_groups": [group.value for group in groups],
-        },
-        text=", ".join(group.value for group in groups),
-        out=out,
-    )
+    groups_payload: dict[str, object] = {
+        "recipient": recipient.value,
+        "component": component.value,
+        "donor_groups": [group.value for group in groups],
+    }
+    emit(args, groups_payload, ", ".join(group.value for group in groups), out)
     return 0
 
 
