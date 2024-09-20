@@ -6,7 +6,17 @@ import argparse
 from typing import TYPE_CHECKING, TextIO
 
 from veinline.blood import BloodGroup
-from veinline.cli.common import DbArea, SubParsers, emit, log
+from veinline.cli.common import (
+    DATETIME_HELP,
+    DbArea,
+    SubParsers,
+    add_at_argument,
+    add_notes_argument,
+    add_page_arguments,
+    emit,
+    log,
+    moment_or_now,
+)
 from veinline.cli.lookback_cli import (
     antibodies_command,
     lookback_command,
@@ -18,12 +28,10 @@ from veinline.release_rules import ReleaseEvaluation
 from veinline.test_algorithm import Interpretation
 from veinline.testing import Result, Stage, TestCode
 from veinline.testing_store import PanelStatus, TestingStore
-from veinline.timeutil import parse_datetime, utc_now
+from veinline.timeutil import parse_datetime
 
 if TYPE_CHECKING:
     from veinline.store import Store
-
-_DATETIME_HELP = "ISO datetime, for example 2026-12-24T09:30; naive values are read as UTC"
 
 
 def _blocking_payload(evaluation: ReleaseEvaluation) -> list[dict[str, object]]:
@@ -76,38 +84,34 @@ def register(sub: SubParsers) -> None:
     record.add_argument(
         "--result", required=True, help="negative, reactive, indeterminate, invalid"
     )
-    record.add_argument("--performed-at", default=None, help=_DATETIME_HELP)
+    record.add_argument("--performed-at", default=None, help=DATETIME_HELP)
     record.add_argument("--confirmed-group", default=None, help="laboratory group, for example O-")
     record.add_argument("--detail", default="", help="antibody specificity on identification")
-    record.add_argument("--notes", default="")
+    add_notes_argument(record)
     panel = test_sub.add_parser("panel", help="show panel status and release blocking reasons")
     panel.add_argument("donation_id")
     release = test_sub.add_parser("release", help="release a donation whose panel is complete")
     release.add_argument("donation_id")
-    release.add_argument("--at", default=None, help=_DATETIME_HELP)
+    add_at_argument(release)
     lookback = test_sub.add_parser("lookback", help="lookback cases from confirmed positives")
     lookback_sub = lookback.add_subparsers(dest="lookback_command", required=True)
     listing = lookback_sub.add_parser("list", help="list lookback cases, released priors first")
     listing.add_argument("--status", default=None, help="open, cleared, confirmed, or closed")
     listing.add_argument("--donor", default=None)
-    listing.add_argument("--limit", type=int, default=100)
-    listing.add_argument("--offset", type=int, default=0)
+    add_page_arguments(listing)
     resolve = lookback_sub.add_parser("resolve", help="clear, confirm, or close a lookback case")
     resolve.add_argument("case_id")
     resolve.add_argument("--outcome", required=True, help="cleared, confirmed, or closed")
     resolve.add_argument("--notes", required=True)
-    resolve.add_argument("--at", default=None, help=_DATETIME_HELP)
+    add_at_argument(resolve)
     antibodies = test_sub.add_parser("antibodies", help="identified antibodies for a donor")
     antibodies.add_argument("donor_id")
     summary = test_sub.add_parser("summary", help="grouped result and lookback counts")
-    summary.add_argument("--from", dest="from_at", default=None, help=_DATETIME_HELP)
-    summary.add_argument("--to", dest="to_at", default=None, help=_DATETIME_HELP)
+    summary.add_argument("--from", dest="from_at", default=None, help=DATETIME_HELP)
+    summary.add_argument("--to", dest="to_at", default=None, help=DATETIME_HELP)
 
 
 def _record(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    performed = (
-        parse_datetime(args.performed_at, "performed-at") if args.performed_at else utc_now()
-    )
     group = BloodGroup.parse(args.confirmed_group) if args.confirmed_group else None
     outcome = TestingStore(store).record_result(
         args.donation_id,
@@ -115,7 +119,7 @@ def _record(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         Stage.parse(args.stage),
         Result.parse(args.result),
         actor=args.actor,
-        performed_at=performed,
+        performed_at=moment_or_now(args.performed_at, "performed-at"),
         confirmed_group=group,
         detail=args.detail,
         notes=args.notes,
