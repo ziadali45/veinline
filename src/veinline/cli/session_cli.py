@@ -59,24 +59,26 @@ def _session_line(session: CollectionSession) -> str:
 def register(sub: SubParsers) -> None:
     session = sub.add_parser("session", help="collection session planning")
     session_sub = session.add_subparsers(dest="session_command", required=True)
-    add = session_sub.add_parser("add", help="plan a collection session")
-    add.add_argument("--id", required=True, help="unique session identifier")
-    add.add_argument("--site", required=True, help="site name")
-    add.add_argument("--date", required=True, help="session date, YYYY-MM-DD")
-    add.add_argument("--starts-at", required=True, help=DATETIME_HELP)
-    add.add_argument("--ends-at", required=True, help=DATETIME_HELP)
-    add.add_argument("--capacity", type=int, required=True, help="donor places, 1..500")
-    add.add_argument("--lead", required=True, help="actor leading the session")
-    add_notes_argument(add)
-    listing = session_sub.add_parser("list", help="list collection sessions")
-    listing.add_argument("--status", default=None, help="planned, open, closed, or cancelled")
-    listing.add_argument("--site", default=None)
-    listing.add_argument("--from", dest="date_from", default=None, help="earliest date, YYYY-MM-DD")
-    listing.add_argument("--to", dest="date_to", default=None, help="latest date, YYYY-MM-DD")
-    add_page_arguments(listing)
+    session_add = session_sub.add_parser("add", help="plan a collection session")
+    session_add.add_argument("--id", required=True, help="unique session identifier")
+    session_add.add_argument("--site", required=True, help="site name")
+    session_add.add_argument("--date", required=True, help="session date, YYYY-MM-DD")
+    session_add.add_argument("--starts-at", required=True, help=DATETIME_HELP)
+    session_add.add_argument("--ends-at", required=True, help=DATETIME_HELP)
+    session_add.add_argument("--capacity", type=int, required=True, help="donor places, 1..500")
+    session_add.add_argument("--lead", required=True, help="actor leading the session")
+    add_notes_argument(session_add)
+    session_listing = session_sub.add_parser("list", help="list collection sessions")
+    status_help = "planned, open, closed, or cancelled"
+    session_listing.add_argument("--status", default=None, help=status_help)
+    session_listing.add_argument("--site", default=None)
+    for flag, dest, bound in (("--from", "date_from", "earliest"), ("--to", "date_to", "latest")):
+        bound_help = f"{bound} date, YYYY-MM-DD"
+        session_listing.add_argument(flag, dest=dest, default=None, help=bound_help)
+    add_page_arguments(session_listing)
     for name in ("show", "summary", *_TRANSITION_COMMANDS):
-        parser = session_sub.add_parser(name, help=f"{name} a collection session")
-        parser.add_argument("session_id")
+        session_parser = session_sub.add_parser(name, help=f"{name} a collection session")
+        session_parser.add_argument("session_id")
 
 
 def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
