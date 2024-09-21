@@ -75,32 +75,33 @@ def register(sub: SubParsers) -> None:
     collect.add_argument("--collected-at", default=None, help=DATETIME_HELP)
     collect.add_argument("--session", default=None, help="open session identifier")
     add_notes_argument(collect)
-    show = donation_sub.add_parser("show", help="show one donation")
-    show.add_argument("donation_id")
-    listing = donation_sub.add_parser("list", help="list donations")
-    listing.add_argument("--donor", default=None)
-    listing.add_argument("--session", default=None)
-    listing.add_argument(
-        "--status", default=None, help="collected, quarantined, released, or discarded"
-    )
-    listing.add_argument("--type", default=None)
-    listing.add_argument("--from", dest="date_from", default=None, help="earliest date, YYYY-MM-DD")
-    listing.add_argument("--to", dest="date_to", default=None, help="latest date, YYYY-MM-DD")
-    add_page_arguments(listing)
+    donation_show = donation_sub.add_parser("show", help="show one donation")
+    donation_show.add_argument("donation_id")
+    donation_listing = donation_sub.add_parser("list", help="list donations")
+    donation_listing.add_argument("--donor", default=None)
+    donation_listing.add_argument("--session", default=None)
+    donation_status_help = "collected, quarantined, released, or discarded"
+    donation_listing.add_argument("--status", default=None, help=donation_status_help)
+    donation_listing.add_argument("--type", default=None)
+    for flag, dest, bound in (("--from", "date_from", "earliest"), ("--to", "date_to", "latest")):
+        donation_bound_help = f"{bound} date, YYYY-MM-DD"
+        donation_listing.add_argument(flag, dest=dest, default=None, help=donation_bound_help)
+    add_page_arguments(donation_listing)
     for name in _LIFECYCLE:
-        parser = donation_sub.add_parser(name, help=f"{name} a donation")
-        parser.add_argument("donation_id")
+        lifecycle_parser = donation_sub.add_parser(name, help=f"{name} a donation")
+        lifecycle_parser.add_argument("donation_id")
         if name == "discard":
-            parser.add_argument("--reason", default="", help="discard reason (required)")
-    history = donation_sub.add_parser("history", help="donation history for a donor")
-    history.add_argument("donor_id")
-    totals = donation_sub.add_parser("totals", help="collection totals by type and status")
-    totals.add_argument("--from", dest="date_from", required=True, help="start date, YYYY-MM-DD")
-    totals.add_argument("--to", dest="date_to", required=True, help="end date, YYYY-MM-DD")
-    totals.add_argument("--type", default=None)
-    totals.add_argument("--status", default=None)
-    label = donation_sub.add_parser("label-check", help="validate a bag label")
-    label.add_argument("label", help="label of the form <donation_id>-<check>")
+            lifecycle_parser.add_argument("--reason", default="", help="discard reason (required)")
+    donation_history = donation_sub.add_parser("history", help="donation history for a donor")
+    donation_history.add_argument("donor_id")
+    donation_totals = donation_sub.add_parser("totals", help="collection totals by type and status")
+    for flag, dest, bound in (("--from", "date_from", "start"), ("--to", "date_to", "end")):
+        totals_bound_help = f"{bound} date, YYYY-MM-DD"
+        donation_totals.add_argument(flag, dest=dest, required=True, help=totals_bound_help)
+    donation_totals.add_argument("--type", default=None)
+    donation_totals.add_argument("--status", default=None)
+    label_check = donation_sub.add_parser("label-check", help="validate a bag label")
+    label_check.add_argument("label", help="label of the form <donation_id>-<check>")
     register_assessment_commands(donation_sub)
 
 
