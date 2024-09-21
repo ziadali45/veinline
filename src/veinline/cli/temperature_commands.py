@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from datetime import datetime
 from typing import TextIO
 
 from veinline.cli.common import (
@@ -19,31 +20,36 @@ from veinline.cli.inventory_payloads import excursion_line, excursion_payload
 from veinline.records import render_values
 
 
+def _add_window_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--since", default=None, help=DATETIME_HELP)
+    parser.add_argument("--until", default=None, help=DATETIME_HELP)
+
+
+def _window(args: argparse.Namespace) -> tuple[datetime | None, datetime | None]:
+    return optional_moment(args.since, "since"), optional_moment(args.until, "until")
+
+
 def register_temperature_commands(
     commands: SubParsers,
 ) -> None:
-    record = commands.add_parser("temperature-record", help="record a temperature reading")
-    record.add_argument("location_id")
-    record.add_argument("--celsius", type=float, required=True)
-    add_at_argument(record)
-    add_notes_argument(record)
-    listing = commands.add_parser("temperature-list", help="list temperature readings")
-    listing.add_argument("location_id")
-    listing.add_argument("--since", default=None, help=DATETIME_HELP)
-    listing.add_argument("--until", default=None, help=DATETIME_HELP)
-    listing.add_argument("--limit", type=int, default=500)
-    excursions = commands.add_parser(
-        "excursions", help="out-of-band runs for a location; exits 1 when any are found"
-    )
-    excursions.add_argument("location_id")
-    excursions.add_argument("--since", default=None, help=DATETIME_HELP)
-    excursions.add_argument("--until", default=None, help=DATETIME_HELP)
-    flag = commands.add_parser(
-        "flag-excursion", help="hold available units present during an excursion"
-    )
-    flag.add_argument("location_id")
-    add_at_argument(flag)
-    flag.add_argument("--since", default=None, help=DATETIME_HELP)
+    reading_record = commands.add_parser("temperature-record", help="record a temperature reading")
+    reading_record.add_argument("location_id")
+    reading_record.add_argument("--celsius", type=float, required=True)
+    add_at_argument(reading_record)
+    add_notes_argument(reading_record)
+    reading_listing = commands.add_parser("temperature-list", help="list temperature readings")
+    reading_listing.add_argument("location_id")
+    _add_window_arguments(reading_listing)
+    reading_listing.add_argument("--limit", type=int, default=500)
+    excursion_help = "out-of-band runs for a location; exits 1 when any are found"
+    excursion_listing = commands.add_parser("excursions", help=excursion_help)
+    excursion_listing.add_argument("location_id")
+    _add_window_arguments(excursion_listing)
+    flag_help = "hold available units present during an excursion"
+    excursion_flag = commands.add_parser("flag-excursion", help=flag_help)
+    excursion_flag.add_argument("location_id")
+    add_at_argument(excursion_flag)
+    excursion_flag.add_argument("--since", default=None, help=DATETIME_HELP)
 
 
 def temperature_record(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
@@ -57,11 +63,9 @@ def temperature_record(args: argparse.Namespace, stores: Stores, out: TextIO) ->
 
 
 def temperature_list(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
+    since, until = _window(args)
     readings = stores.temperature.list_readings(
-        args.location_id,
-        since=optional_moment(args.since, "since"),
-        until=optional_moment(args.until, "until"),
-        limit=args.limit,
+        args.location_id, since=since, until=until, limit=args.limit
     )
     reading_lines = [f"{r.recorded_at.isoformat()}\t{r.celsius} C\t{r.actor}" for r in readings]
     readings_payload: dict[str, object] = {
@@ -75,11 +79,8 @@ def temperature_list(args: argparse.Namespace, stores: Stores, out: TextIO) -> i
 
 
 def excursions(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
-    found = stores.temperature.excursions(
-        args.location_id,
-        since=optional_moment(args.since, "since"),
-        until=optional_moment(args.until, "until"),
-    )
+    since, until = _window(args)
+    found = stores.temperature.excursions(args.location_id, since=since, until=until)
     excursion_lines = [excursion_line(item) for item in found]
     excursions_payload: dict[str, object] = {
         "location_id": args.location_id,
