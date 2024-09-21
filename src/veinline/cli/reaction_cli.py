@@ -46,31 +46,28 @@ def _reaction_line(reaction: DonorReaction) -> str:
 def register(sub: SubParsers) -> None:
     reaction = sub.add_parser("reaction", help="adverse donor reactions")
     reaction_sub = reaction.add_subparsers(dest="reaction_command", required=True)
-    add = reaction_sub.add_parser("add", help="record a donor reaction")
-    add.add_argument("--id", required=True, help="unique reaction identifier")
-    add.add_argument("--donor", required=True, help="donor identifier")
-    add.add_argument("--donation", default=None, help="donation identifier, if linked")
-    add.add_argument(
-        "--type",
-        required=True,
-        help="vasovagal, haematoma, citrate_reaction, nerve_injury, allergic, or other",
-    )
-    add.add_argument("--severity", required=True, help="mild, moderate, or severe")
-    add.add_argument("--occurred-at", required=True, help=DATETIME_HELP)
-    add.add_argument("--symptoms", required=True)
-    add.add_argument("--treatment", default="")
-    add.add_argument("--follow-up", action="store_true", help="follow-up contact required")
-    add.add_argument("--follow-up-notes", default="")
-    listing = reaction_sub.add_parser("list", help="list donor reactions")
-    listing.add_argument("--donor", default=None)
-    listing.add_argument("--donation", default=None)
-    add_page_arguments(listing)
-    resolve = reaction_sub.add_parser("resolve", help="mark a reaction resolved")
-    resolve.add_argument("reaction_id")
-    resolve.add_argument("--resolved-at", default=None, help=DATETIME_HELP)
-    resolve.add_argument("--follow-up-notes", default="")
-    follow_ups = reaction_sub.add_parser("follow-ups", help="open follow-up list")
-    follow_ups.add_argument("--limit", type=int, default=100)
+    reaction_add = reaction_sub.add_parser("add", help="record a donor reaction")
+    reaction_add.add_argument("--id", required=True, help="unique reaction identifier")
+    reaction_add.add_argument("--donor", required=True, help="donor identifier")
+    reaction_add.add_argument("--donation", default=None, help="donation identifier, if linked")
+    reaction_type_help = "vasovagal, haematoma, citrate_reaction, nerve_injury, allergic, or other"
+    reaction_add.add_argument("--type", required=True, help=reaction_type_help)
+    reaction_add.add_argument("--severity", required=True, help="mild, moderate, or severe")
+    reaction_add.add_argument("--occurred-at", required=True, help=DATETIME_HELP)
+    reaction_add.add_argument("--symptoms", required=True)
+    reaction_add.add_argument("--treatment", default="")
+    reaction_add.add_argument("--follow-up", action="store_true", help="follow-up contact required")
+    reaction_add.add_argument("--follow-up-notes", default="")
+    reaction_listing = reaction_sub.add_parser("list", help="list donor reactions")
+    reaction_listing.add_argument("--donor", default=None)
+    reaction_listing.add_argument("--donation", default=None)
+    add_page_arguments(reaction_listing)
+    reaction_resolve = reaction_sub.add_parser("resolve", help="mark a reaction resolved")
+    reaction_resolve.add_argument("reaction_id")
+    reaction_resolve.add_argument("--resolved-at", default=None, help=DATETIME_HELP)
+    reaction_resolve.add_argument("--follow-up-notes", default="")
+    reaction_follow_ups = reaction_sub.add_parser("follow-ups", help="open follow-up list")
+    reaction_follow_ups.add_argument("--limit", type=int, default=100)
 
 
 def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
