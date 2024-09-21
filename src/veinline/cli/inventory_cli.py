@@ -53,28 +53,27 @@ def register(sub: SubParsers) -> None:
 
 
 def _register_locations(commands: SubParsers) -> None:
-    add = commands.add_parser("location-add", help="register a storage location")
-    add.add_argument("--id", required=True, help="unique location identifier")
-    add.add_argument("--name", required=True, help="human-readable name")
-    add.add_argument(
-        "--kind",
-        required=True,
-        help="refrigerator, freezer, "
-        "platelet_incubator, quarantine_store, room_store, or transport_box",
+    location_add = commands.add_parser("location-add", help="register a storage location")
+    location_add.add_argument("--id", required=True, help="unique location identifier")
+    location_add.add_argument("--name", required=True, help="human-readable name")
+    location_kind_help = (
+        "refrigerator, freezer, platelet_incubator, quarantine_store, room_store, or transport_box"
     )
-    add.add_argument("--temp-min", type=float, default=None, help="band minimum, Celsius")
-    add.add_argument("--temp-max", type=float, default=None, help="band maximum, Celsius")
-    add.add_argument("--capacity", type=int, required=True, help="capacity in units")
-    add_notes_argument(add)
-    listing = commands.add_parser("location-list", help="list storage locations")
-    listing.add_argument("--kind", default=None)
-    listing.add_argument("--status", default=None, help="active, maintenance, decommissioned")
-    add_page_arguments(listing)
-    show = commands.add_parser("location-show", help="show a location and its occupancy")
-    show.add_argument("location_id")
-    status = commands.add_parser("location-status", help="change a location's status")
-    status.add_argument("location_id")
-    status.add_argument("status", help="active, maintenance, or decommissioned")
+    location_add.add_argument("--kind", required=True, help=location_kind_help)
+    location_add.add_argument("--temp-min", type=float, default=None, help="band minimum, Celsius")
+    location_add.add_argument("--temp-max", type=float, default=None, help="band maximum, Celsius")
+    location_add.add_argument("--capacity", type=int, required=True, help="capacity in units")
+    add_notes_argument(location_add)
+    location_listing = commands.add_parser("location-list", help="list storage locations")
+    location_listing.add_argument("--kind", default=None)
+    location_status_help = "active, maintenance, decommissioned"
+    location_listing.add_argument("--status", default=None, help=location_status_help)
+    add_page_arguments(location_listing)
+    location_show = commands.add_parser("location-show", help="show a location and its occupancy")
+    location_show.add_argument("location_id")
+    location_status = commands.add_parser("location-status", help="change a location's status")
+    location_status.add_argument("location_id")
+    location_status.add_argument("status", help="active, maintenance, or decommissioned")
 
 
 def _register_movements(commands: SubParsers) -> None:
@@ -82,16 +81,16 @@ def _register_movements(commands: SubParsers) -> None:
         ("place", "place an unplaced unit into a location"),
         ("move", "move a placed unit to another location"),
     ):
-        parser = commands.add_parser(name, help=help_text)
-        parser.add_argument("unit_id")
-        parser.add_argument("location_id")
-        parser.add_argument("--reason", required=True, help="why the unit is moving")
-        add_at_argument(parser)
-    history = commands.add_parser("history", help="show a unit's movement history")
-    history.add_argument("unit_id")
-    units = commands.add_parser("units", help="list units in a location, FEFO order")
-    units.add_argument("location_id")
-    add_page_arguments(units)
+        movement_parser = commands.add_parser(name, help=help_text)
+        movement_parser.add_argument("unit_id")
+        movement_parser.add_argument("location_id")
+        movement_parser.add_argument("--reason", required=True, help="why the unit is moving")
+        add_at_argument(movement_parser)
+    movement_history = commands.add_parser("history", help="show a unit's movement history")
+    movement_history.add_argument("unit_id")
+    location_units = commands.add_parser("units", help="list units in a location, FEFO order")
+    location_units.add_argument("location_id")
+    add_page_arguments(location_units)
 
 
 def _location_add(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
