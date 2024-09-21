@@ -69,12 +69,12 @@ def _command(
     unit: bool = False,
     at: bool = False,
 ) -> argparse.ArgumentParser:
-    parser = commands.add_parser(name, help=help_text)
+    command_parser = commands.add_parser(name, help=help_text)
     if unit:
-        parser.add_argument("unit_id")
+        command_parser.add_argument("unit_id")
     if at:
-        add_at_argument(parser)
-    return parser
+        add_at_argument(command_parser)
+    return command_parser
 
 
 def register(sub: SubParsers) -> None:
@@ -106,16 +106,16 @@ def register(sub: SubParsers) -> None:
     _command(commands, "release", "release a unit whose donation is released", unit=True, at=True)
     _command(commands, "expire", "mark a unit expired at/after its expiry", unit=True, at=True)
     _command(commands, "show", "show one component unit", unit=True)
-    listing = _command(commands, "list", "list component units")
+    component_listing = _command(commands, "list", "list component units")
     for flag, dest in (
         ("--type", "component_type"),
         ("--group", "group"),
         ("--status", "status"),
         ("--donation", "donation"),
     ):
-        listing.add_argument(flag, dest=dest, default=None)
-    listing.add_argument("--expiring-before", default=None, help=DATETIME_HELP)
-    add_page_arguments(listing)
+        component_listing.add_argument(flag, dest=dest, default=None)
+    component_listing.add_argument("--expiring-before", default=None, help=DATETIME_HELP)
+    add_page_arguments(component_listing)
     _command(commands, "trace", "trace a unit's lineage and source donations", unit=True)
     _command(commands, "summary", "component counts, volumes, and discard reasons")
 
