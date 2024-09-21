@@ -17,31 +17,33 @@ def _target_line(target: StockTarget) -> str:
     return f"{target.component_type.value}\t{target.blood_group.value}\t{target.target_units}"
 
 
+def _add_now_argument(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--now", default=None, help=NOW_HELP)
+
+
 def register_stock_commands(commands: SubParsers) -> None:
-    stock = commands.add_parser("stock", help="stock summary grid by type and group")
-    stock.add_argument("--now", default=None, help=NOW_HELP)
-    fefo = commands.add_parser(
-        "fefo", help="issuable units earliest-expiry first; exits 1 when none match"
-    )
-    fefo.add_argument("--component-type", required=True)
-    fefo.add_argument("--recipient-group", default=None, help="for example A+")
-    fefo.add_argument("--limit", type=int, default=20)
-    fefo.add_argument("--now", default=None, help=NOW_HELP)
-    expiring = commands.add_parser("expiring", help="units expiring within a window")
-    expiring.add_argument("--hours", type=int, required=True)
-    expiring.add_argument("--limit", type=int, default=100)
-    expiring.add_argument("--now", default=None, help=NOW_HELP)
-    sweep = commands.add_parser("sweep", help="expire units past their expiry instant")
-    sweep.add_argument("--now", default=None, help=NOW_HELP)
-    target = commands.add_parser("target-set", help="set a stock target for one cell")
-    target.add_argument("--component-type", required=True)
-    target.add_argument("--blood-group", required=True)
-    target.add_argument("--target-units", type=int, required=True)
+    stock_grid = commands.add_parser("stock", help="stock summary grid by type and group")
+    _add_now_argument(stock_grid)
+    fefo_help = "issuable units earliest-expiry first; exits 1 when none match"
+    fefo_parser = commands.add_parser("fefo", help=fefo_help)
+    fefo_parser.add_argument("--component-type", required=True)
+    fefo_parser.add_argument("--recipient-group", default=None, help="for example A+")
+    fefo_parser.add_argument("--limit", type=int, default=20)
+    _add_now_argument(fefo_parser)
+    expiring_parser = commands.add_parser("expiring", help="units expiring within a window")
+    expiring_parser.add_argument("--hours", type=int, required=True)
+    expiring_parser.add_argument("--limit", type=int, default=100)
+    _add_now_argument(expiring_parser)
+    sweep_parser = commands.add_parser("sweep", help="expire units past their expiry instant")
+    _add_now_argument(sweep_parser)
+    target_parser = commands.add_parser("target-set", help="set a stock target for one cell")
+    target_parser.add_argument("--component-type", required=True)
+    target_parser.add_argument("--blood-group", required=True)
+    target_parser.add_argument("--target-units", type=int, required=True)
     commands.add_parser("targets", help="list stock targets")
-    shortages = commands.add_parser(
-        "shortages", help="compare stock to targets; exits 1 on any shortage"
-    )
-    shortages.add_argument("--now", default=None, help=NOW_HELP)
+    shortages_help = "compare stock to targets; exits 1 on any shortage"
+    shortages_parser = commands.add_parser("shortages", help=shortages_help)
+    _add_now_argument(shortages_parser)
 
 
 def stock_summary(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
