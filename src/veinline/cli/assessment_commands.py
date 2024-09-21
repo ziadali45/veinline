@@ -38,6 +38,10 @@ def _deferral_payload(deferral: DonorDeferral) -> dict[str, object]:
     return render_values(deferral, active_today=deferral.is_active_on(date.today()))
 
 
+def _on_date(args: argparse.Namespace) -> date:
+    return parse_date(args.on, "on") if args.on else date.today()
+
+
 def register_assessment_commands(
     donation_sub: SubParsers,
 ) -> None:
@@ -66,7 +70,7 @@ def register_assessment_commands(
 
 
 def _assess(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    on = parse_date(args.on, "on") if args.on else date.today()
+    on = _on_date(args)
     kind = DonationKind.parse(args.kind)
     outcome = record_assessment(
         store, args.id, args.donor_id, on, kind, haemoglobin_g_l=args.haemoglobin, actor=args.actor
@@ -108,7 +112,7 @@ def _assessments(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 
 
 def _defer(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    recorded_on = parse_date(args.on, "on") if args.on else date.today()
+    recorded_on = _on_date(args)
     until = parse_date(args.until, "until") if args.until else None
     deferral = DonorDeferral(
         args.id,
@@ -126,7 +130,7 @@ def _defer(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 
 
 def _lift(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    on = parse_date(args.on, "on") if args.on else date.today()
+    on = _on_date(args)
     lifted = lift_deferral(store, args.deferral_id, on=on, actor=args.actor)
     line = f"{lifted.deferral_id}\tlifted on {iso_or_none(lifted.lifted_on)}"
     emit(args, {"deferral": _deferral_payload(lifted)}, line, out)
