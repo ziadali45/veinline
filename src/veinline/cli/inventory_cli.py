@@ -15,20 +15,25 @@ import argparse
 from typing import TYPE_CHECKING, TextIO
 
 from veinline.cli import stock_commands, temperature_commands
-from veinline.cli.common import DbArea, SubParsers, emit, log
-from veinline.cli.inventory_context import AT_HELP, Handler, Stores, at_moment, emit_lines
-from veinline.cli.inventory_payloads import (
-    location_line,
-    location_payload,
-    movement_line,
-    movement_payload,
-    unit_line,
-    unit_payload,
+from veinline.cli.common import (
+    DbArea,
+    SubParsers,
+    add_at_argument,
+    add_notes_argument,
+    add_page_arguments,
+    at_moment,
+    emit,
+    emit_record,
+    emit_records,
+    log,
 )
+from veinline.cli.inventory_context import Handler, Stores
+from veinline.cli.inventory_payloads import location_line, movement_line, unit_line
 from veinline.failures import reject
 from veinline.location_store import LocationStore
 from veinline.locations import LocationKind, LocationStatus, StorageLocation
 from veinline.placement_store import PlacementStore
+from veinline.records import render_values
 from veinline.stock_store import StockStore
 from veinline.target_store import TargetStore
 from veinline.temperature_store import TemperatureStore
@@ -47,48 +52,45 @@ def register(sub: SubParsers) -> None:
     temperature_commands.register_temperature_commands(commands)
 
 
-def _register_locations(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    add = commands.add_parser("location-add", help="register a storage location")
-    add.add_argument("--id", required=True, help="unique location identifier")
-    add.add_argument("--name", required=True, help="human-readable name")
-    add.add_argument(
-        "--kind",
-        required=True,
-        help="refrigerator, freezer, "
-        "platelet_incubator, quarantine_store, room_store, or transport_box",
+def _register_locations(commands: SubParsers) -> None:
+    location_add = commands.add_parser("location-add", help="register a storage location")
+    location_add.add_argument("--id", required=True, help="unique location identifier")
+    location_add.add_argument("--name", required=True, help="human-readable name")
+    location_kind_help = (
+        "refrigerator, freezer, platelet_incubator, quarantine_store, room_store, or transport_box"
     )
-    add.add_argument("--temp-min", type=float, default=None, help="band minimum, Celsius")
-    add.add_argument("--temp-max", type=float, default=None, help="band maximum, Celsius")
-    add.add_argument("--capacity", type=int, required=True, help="capacity in units")
-    add.add_argument("--notes", default="")
-    listing = commands.add_parser("location-list", help="list storage locations")
-    listing.add_argument("--kind", default=None)
-    listing.add_argument("--status", default=None, help="active, maintenance, decommissioned")
-    listing.add_argument("--limit", type=int, default=100)
-    listing.add_argument("--offset", type=int, default=0)
-    show = commands.add_parser("location-show", help="show a location and its occupancy")
-    show.add_argument("location_id")
-    status = commands.add_parser("location-status", help="change a location's status")
-    status.add_argument("location_id")
-    status.add_argument("status", help="active, maintenance, or decommissioned")
+    location_add.add_argument("--kind", required=True, help=location_kind_help)
+    location_add.add_argument("--temp-min", type=float, default=None, help="band minimum, Celsius")
+    location_add.add_argument("--temp-max", type=float, default=None, help="band maximum, Celsius")
+    location_add.add_argument("--capacity", type=int, required=True, help="capacity in units")
+    add_notes_argument(location_add)
+    location_listing = commands.add_parser("location-list", help="list storage locations")
+    location_listing.add_argument("--kind", default=None)
+    location_status_help = "active, maintenance, decommissioned"
+    location_listing.add_argument("--status", default=None, help=location_status_help)
+    add_page_arguments(location_listing)
+    location_show = commands.add_parser("location-show", help="show a location and its occupancy")
+    location_show.add_argument("location_id")
+    location_status = commands.add_parser("location-status", help="change a location's status")
+    location_status.add_argument("location_id")
+    location_status.add_argument("status", help="active, maintenance, or decommissioned")
 
 
-def _register_movements(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+def _register_movements(commands: SubParsers) -> None:
     for name, help_text in (
         ("place", "place an unplaced unit into a location"),
         ("move", "move a placed unit to another location"),
     ):
-        parser = commands.add_parser(name, help=help_text)
-        parser.add_argument("unit_id")
-        parser.add_argument("location_id")
-        parser.add_argument("--reason", required=True, help="why the unit is moving")
-        parser.add_argument("--at", default=None, help=AT_HELP)
-    history = commands.add_parser("history", help="show a unit's movement history")
-    history.add_argument("unit_id")
-    units = commands.add_parser("units", help="list units in a location, FEFO order")
-    units.add_argument("location_id")
-    units.add_argument("--limit", type=int, default=100)
-    units.add_argument("--offset", type=int, default=0)
+        movement_parser = commands.add_parser(name, help=help_text)
+        movement_parser.add_argument("unit_id")
+        movement_parser.add_argument("location_id")
+        movement_parser.add_argument("--reason", required=True, help="why the unit is moving")
+        add_at_argument(movement_parser)
+    movement_history = commands.add_parser("history", help="show a unit's movement history")
+    movement_history.add_argument("unit_id")
+    location_units = commands.add_parser("units", help="list units in a location, FEFO order")
+    location_units.add_argument("location_id")
+    add_page_arguments(location_units)
 
 
 def _location_add(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
@@ -111,7 +113,7 @@ def _location_add(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
         actor=args.actor,
     )
     log.info("inventory.location_added", location_id=location.location_id, actor=args.actor)
-    emit(args, {"location": location_payload(location)}, location_line(location), out)
+    emit_record(args, "location", location, location_line(location), out)
     return 0
 
 
@@ -122,21 +124,16 @@ def _location_list(args: argparse.Namespace, stores: Stores, out: TextIO) -> int
         limit=args.limit,
         offset=args.offset,
     )
-    lines = [location_line(item) for item in locations] or ["no locations registered"]
-    emit_lines(
-        args,
-        {"locations": [location_payload(i) for i in locations], "count": len(locations)},
-        lines,
-        out,
-    )
+    emit_records(args, "locations", locations, location_line, "no locations registered", out=out)
     return 0
 
 
 def _location_show(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
     location = stores.locations.get_location(args.location_id)
     occupancy = {s.value: n for s, n in stores.locations.occupancy(args.location_id).items()}
-    lines = [location_line(location)] + [f"{name}\t{n}" for name, n in occupancy.items()]
-    emit_lines(args, {"location": location_payload(location), "occupancy": occupancy}, lines, out)
+    occupancy_lines = [location_line(location)] + [f"{name}\t{n}" for name, n in occupancy.items()]
+    shown: dict[str, object] = {"location": render_values(location), "occupancy": occupancy}
+    emit(args, shown, "\n".join(occupancy_lines), out)
     return 0
 
 
@@ -144,7 +141,7 @@ def _location_status(args: argparse.Namespace, stores: Stores, out: TextIO) -> i
     location = stores.locations.transition_location(
         args.location_id, LocationStatus.parse(args.status), actor=args.actor
     )
-    emit(args, {"location": location_payload(location)}, location_line(location), out)
+    emit_record(args, "location", location, location_line(location), out)
     return 0
 
 
@@ -158,23 +155,19 @@ def _relocate(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
         args.unit_id, args.location_id, actor=args.actor, at=at_moment(args), reason=args.reason
     )
     log.info("inventory.moved", unit_id=args.unit_id, to=args.location_id, actor=args.actor)
-    emit(args, {"movement": movement_payload(movement)}, movement_line(movement), out)
+    emit_record(args, "movement", movement, movement_line(movement), out)
     return 0
 
 
 def _history(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
     movements = stores.placements.unit_location_history(args.unit_id)
-    lines = [movement_line(m) for m in movements] or [f"{args.unit_id} has not moved"]
-    emit_lines(
-        args,
-        {
-            "unit_id": args.unit_id,
-            "count": len(movements),
-            "movements": [movement_payload(m) for m in movements],
-        },
-        lines,
-        out,
-    )
+    movement_lines = [movement_line(movement) for movement in movements]
+    history: dict[str, object] = {
+        "unit_id": args.unit_id,
+        "count": len(movements),
+        "movements": [render_values(movement) for movement in movements],
+    }
+    emit(args, history, "\n".join(movement_lines) or f"{args.unit_id} has not moved", out)
     return 0
 
 
@@ -182,17 +175,13 @@ def _units(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
     units = stores.placements.units_in_location(
         args.location_id, limit=args.limit, offset=args.offset
     )
-    lines = [unit_line(unit) for unit in units] or [f"{args.location_id} holds no units"]
-    emit_lines(
-        args,
-        {
-            "location_id": args.location_id,
-            "count": len(units),
-            "units": [unit_payload(u) for u in units],
-        },
-        lines,
-        out,
-    )
+    held_lines = [unit_line(unit) for unit in units]
+    held: dict[str, object] = {
+        "location_id": args.location_id,
+        "count": len(units),
+        "units": [render_values(unit) for unit in units],
+    }
+    emit(args, held, "\n".join(held_lines) or f"{args.location_id} holds no units", out)
     return 0
 
 

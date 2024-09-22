@@ -13,7 +13,14 @@ from datetime import date
 from typing import TextIO
 
 from veinline.assessment_store import AssessmentStore
-from veinline.cli.common import SubParsers, add_page_arguments, emit, emit_listing, iso_or_none
+from veinline.cli.common import (
+    SubParsers,
+    add_page_arguments,
+    emit,
+    emit_listing,
+    emit_records,
+    iso_or_none,
+)
 from veinline.deferrals import DeferralKind, DonorAssessment, DonorDeferral
 from veinline.donations import DonationKind
 from veinline.records import render_values
@@ -21,12 +28,12 @@ from veinline.store import Store
 from veinline.timeutil import parse_date
 
 
-def _assessment_payload(assessment: DonorAssessment) -> dict[str, object]:
-    return render_values(assessment)
-
-
 def _deferral_payload(deferral: DonorDeferral) -> dict[str, object]:
     return render_values(deferral, active_today=deferral.is_active_on(date.today()))
+
+
+def _on_date(args: argparse.Namespace) -> date:
+    return parse_date(args.on, "on") if args.on else date.today()
 
 
 def register_assessment_commands(
@@ -57,7 +64,7 @@ def register_assessment_commands(
 
 
 def _assess(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    on = parse_date(args.on, "on") if args.on else date.today()
+    on = _on_date(args)
     kind = DonationKind.parse(args.kind)
     outcome = AssessmentStore(store).record_assessment(
         args.id, args.donor_id, on, kind, haemoglobin_g_l=args.haemoglobin, actor=args.actor
@@ -86,20 +93,20 @@ def _assess(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     return 0 if result.eligible else 1
 
 
+def _assessment_line(item: DonorAssessment) -> str:
+    verdict = "eligible" if item.eligible else ",".join(item.reason_codes)
+    assessed = f"{item.assessment_id}\t{item.assessed_on.isoformat()}\t{item.donation_kind.value}"
+    return f"{assessed}\t{verdict}"
+
+
 def _assessments(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     records = AssessmentStore(store).list_assessments(args.donor_id, args.limit, args.offset)
-    lines = [
-        f"{item.assessment_id}\t{item.assessed_on.isoformat()}\t{item.donation_kind.value}"
-        f"\t{'eligible' if item.eligible else ','.join(item.reason_codes)}"
-        for item in records
-    ]
-    entries = [_assessment_payload(item) for item in records]
-    emit_listing(args, "assessments", entries, lines, "no assessments recorded", out=out)
+    emit_records(args, "assessments", records, _assessment_line, "no assessments recorded", out=out)
     return 0
 
 
 def _defer(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    recorded_on = parse_date(args.on, "on") if args.on else date.today()
+    recorded_on = _on_date(args)
     until = parse_date(args.until, "until") if args.until else None
     deferral = DonorDeferral(
         args.id,
@@ -111,24 +118,17 @@ def _defer(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         deferred_until=until,
     )
     recorded = AssessmentStore(store).record_deferral(deferral, actor=args.actor)
-    emit(
-        args,
-        {"deferral": _deferral_payload(recorded)},
-        f"{recorded.deferral_id}\t{recorded.donor_id}\t{recorded.kind.value}",
-        out,
-    )
+    line = f"{recorded.deferral_id}\t{recorded.donor_id}\t{recorded.kind.value}"
+    emit(args, {"deferral": _deferral_payload(recorded)}, line, out)
     return 0
 
 
 def _lift(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    on = parse_date(args.on, "on") if args.on else date.today()
-    lifted = AssessmentStore(store).lift_deferral(args.deferral_id, on=on, actor=args.actor)
-    emit(
-        args,
-        {"deferral": _deferral_payload(lifted)},
-        f"{lifted.deferral_id}\tlifted on {iso_or_none(lifted.lifted_on)}",
-        out,
+    lifted = AssessmentStore(store).lift_deferral(
+        args.deferral_id, on=_on_date(args), actor=args.actor
     )
+    line = f"{lifted.deferral_id}\tlifted on {iso_or_none(lifted.lifted_on)}"
+    emit(args, {"deferral": _deferral_payload(lifted)}, line, out)
     return 0
 
 
