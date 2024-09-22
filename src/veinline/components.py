@@ -7,33 +7,18 @@ unit can never outlive the shelf life its collection date allows.
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
-from enum import Enum
-from typing import TypeVar
 
 from veinline.blood import COMPONENT_SPECS, BloodGroup, ComponentType
 from veinline.failures import block, reject
 from veinline.timeutil import require_aware
-from veinline.validation import parse_enum, require_identifier
+from veinline.validation import ParseableEnum, require_identifier
 
 MAX_UNIT_VOLUME_ML = 2000
 
 
-EnumT = TypeVar("EnumT", bound="_ComponentEnum")
-
-
-class _ComponentEnum(Enum):
-    """Enum whose ``parse`` reports ``unknown_<field>`` error codes."""
-
-    @classmethod
-    def parse(cls: type[EnumT], text: str) -> EnumT:
-        field = re.sub(r"(?<!^)(?=[A-Z])", "_", cls.__name__).lower()
-        return parse_enum(cls, text, field=field)
-
-
-class ComponentStatus(_ComponentEnum):
+class ComponentStatus(ParseableEnum):
     QUARANTINED = "quarantined"
     AVAILABLE = "available"
     # Reserved units are allocated to a hospital order and held off the
@@ -112,7 +97,7 @@ _ALLOWED_TRANSITIONS: dict[ComponentStatus, frozenset[ComponentStatus]] = {
 TERMINAL_STATUSES = frozenset(set(ComponentStatus) - set(_ALLOWED_TRANSITIONS))
 
 
-class DiscardReason(_ComponentEnum):
+class DiscardReason(ParseableEnum):
     REACTIVE_TEST = "reactive_test"
     GROUPING_DISCREPANCY = "grouping_discrepancy"
     UNDER_VOLUME = "under_volume"
@@ -235,7 +220,7 @@ THAWED_PLASMA_DAYS = 5
 THAWED_CRYOPRECIPITATE_HOURS = 6
 
 
-class ProcessingAction(_ComponentEnum):
+class ProcessingAction(ParseableEnum):
     IRRADIATE = "irradiate"
     WASH = "wash"
     FREEZE = "freeze"
