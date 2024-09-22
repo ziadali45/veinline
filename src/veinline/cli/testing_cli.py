@@ -6,7 +6,17 @@ import argparse
 from typing import TYPE_CHECKING, TextIO
 
 from veinline.blood import BloodGroup
-from veinline.cli.common import DbArea, SubParsers, emit, log
+from veinline.cli.common import (
+    DATETIME_HELP,
+    DbArea,
+    SubParsers,
+    add_at_argument,
+    add_notes_argument,
+    add_page_arguments,
+    emit,
+    log,
+    moment_or_now,
+)
 from veinline.cli.lookback_cli import (
     antibodies_command,
     lookback_command,
@@ -18,12 +28,10 @@ from veinline.release_rules import ReleaseEvaluation
 from veinline.test_algorithm import Interpretation
 from veinline.testing import Result, Stage, TestCode
 from veinline.testing_store import PanelStatus, TestingStore
-from veinline.timeutil import parse_datetime, utc_now
+from veinline.timeutil import parse_datetime
 
 if TYPE_CHECKING:
     from veinline.store import Store
-
-_DATETIME_HELP = "ISO datetime, for example 2026-12-24T09:30; naive values are read as UTC"
 
 
 def _blocking_payload(evaluation: ReleaseEvaluation) -> list[dict[str, object]]:
@@ -69,45 +77,45 @@ def _panel_payload(panel: PanelStatus) -> dict[str, object]:
 def register(sub: SubParsers) -> None:
     test = sub.add_parser("test", help="laboratory testing, release, and lookback")
     test_sub = test.add_subparsers(dest="test_command", required=True)
-    record = test_sub.add_parser("record", help="record one test result")
-    record.add_argument("donation_id")
-    record.add_argument("--code", required=True, help="test code, for example hiv_nat")
-    record.add_argument("--stage", required=True, help="initial, repeat, or confirmatory")
-    record.add_argument(
-        "--result", required=True, help="negative, reactive, indeterminate, invalid"
-    )
-    record.add_argument("--performed-at", default=None, help=_DATETIME_HELP)
-    record.add_argument("--confirmed-group", default=None, help="laboratory group, for example O-")
-    record.add_argument("--detail", default="", help="antibody specificity on identification")
-    record.add_argument("--notes", default="")
-    panel = test_sub.add_parser("panel", help="show panel status and release blocking reasons")
-    panel.add_argument("donation_id")
-    release = test_sub.add_parser("release", help="release a donation whose panel is complete")
-    release.add_argument("donation_id")
-    release.add_argument("--at", default=None, help=_DATETIME_HELP)
+    test_record = test_sub.add_parser("record", help="record one test result")
+    test_record.add_argument("donation_id")
+    test_record.add_argument("--code", required=True, help="test code, for example hiv_nat")
+    test_record.add_argument("--stage", required=True, help="initial, repeat, or confirmatory")
+    result_help = "negative, reactive, indeterminate, invalid"
+    test_record.add_argument("--result", required=True, help=result_help)
+    test_record.add_argument("--performed-at", default=None, help=DATETIME_HELP)
+    group_help = "laboratory group, for example O-"
+    test_record.add_argument("--confirmed-group", default=None, help=group_help)
+    detail_help = "antibody specificity on identification"
+    test_record.add_argument("--detail", default="", help=detail_help)
+    add_notes_argument(test_record)
+    test_panel = test_sub.add_parser("panel", help="show panel status and release blocking reasons")
+    test_panel.add_argument("donation_id")
+    test_release = test_sub.add_parser("release", help="release a donation whose panel is complete")
+    test_release.add_argument("donation_id")
+    add_at_argument(test_release)
     lookback = test_sub.add_parser("lookback", help="lookback cases from confirmed positives")
     lookback_sub = lookback.add_subparsers(dest="lookback_command", required=True)
-    listing = lookback_sub.add_parser("list", help="list lookback cases, released priors first")
-    listing.add_argument("--status", default=None, help="open, cleared, confirmed, or closed")
-    listing.add_argument("--donor", default=None)
-    listing.add_argument("--limit", type=int, default=100)
-    listing.add_argument("--offset", type=int, default=0)
-    resolve = lookback_sub.add_parser("resolve", help="clear, confirm, or close a lookback case")
-    resolve.add_argument("case_id")
-    resolve.add_argument("--outcome", required=True, help="cleared, confirmed, or closed")
-    resolve.add_argument("--notes", required=True)
-    resolve.add_argument("--at", default=None, help=_DATETIME_HELP)
-    antibodies = test_sub.add_parser("antibodies", help="identified antibodies for a donor")
-    antibodies.add_argument("donor_id")
-    summary = test_sub.add_parser("summary", help="grouped result and lookback counts")
-    summary.add_argument("--from", dest="from_at", default=None, help=_DATETIME_HELP)
-    summary.add_argument("--to", dest="to_at", default=None, help=_DATETIME_HELP)
+    lookback_list_help = "list lookback cases, released priors first"
+    lookback_listing = lookback_sub.add_parser("list", help=lookback_list_help)
+    lookback_status_help = "open, cleared, confirmed, or closed"
+    lookback_listing.add_argument("--status", default=None, help=lookback_status_help)
+    lookback_listing.add_argument("--donor", default=None)
+    add_page_arguments(lookback_listing)
+    lookback_resolve_help = "clear, confirm, or close a lookback case"
+    lookback_resolve = lookback_sub.add_parser("resolve", help=lookback_resolve_help)
+    lookback_resolve.add_argument("case_id")
+    lookback_resolve.add_argument("--outcome", required=True, help="cleared, confirmed, or closed")
+    lookback_resolve.add_argument("--notes", required=True)
+    add_at_argument(lookback_resolve)
+    donor_antibodies = test_sub.add_parser("antibodies", help="identified antibodies for a donor")
+    donor_antibodies.add_argument("donor_id")
+    testing_summary = test_sub.add_parser("summary", help="grouped result and lookback counts")
+    testing_summary.add_argument("--from", dest="from_at", default=None, help=DATETIME_HELP)
+    testing_summary.add_argument("--to", dest="to_at", default=None, help=DATETIME_HELP)
 
 
 def _record(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    performed = (
-        parse_datetime(args.performed_at, "performed-at") if args.performed_at else utc_now()
-    )
     group = BloodGroup.parse(args.confirmed_group) if args.confirmed_group else None
     outcome = TestingStore(store).record_result(
         args.donation_id,
@@ -115,7 +123,7 @@ def _record(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         Stage.parse(args.stage),
         Result.parse(args.result),
         actor=args.actor,
-        performed_at=performed,
+        performed_at=moment_or_now(args.performed_at, "performed-at"),
         confirmed_group=group,
         detail=args.detail,
         notes=args.notes,

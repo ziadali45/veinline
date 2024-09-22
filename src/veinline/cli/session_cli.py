@@ -9,9 +9,11 @@ from veinline.cli.common import (
     DATETIME_HELP,
     DbArea,
     SubParsers,
+    add_notes_argument,
     add_page_arguments,
     emit,
-    emit_listing,
+    emit_record,
+    emit_records,
     log,
 )
 from veinline.records import render_values
@@ -27,12 +29,8 @@ _TRANSITION_COMMANDS = {
 }
 
 
-def session_payload(session: CollectionSession) -> dict[str, object]:
-    return render_values(session)
-
-
 def summary_payload(summary: SessionSummary) -> dict[str, object]:
-    payload = session_payload(summary.session)
+    payload = render_values(summary.session)
     payload.update(
         donations_collected=summary.donations_collected,
         by_status=summary.by_status,
@@ -54,24 +52,26 @@ def _session_line(session: CollectionSession) -> str:
 def register(sub: SubParsers) -> None:
     session = sub.add_parser("session", help="collection session planning")
     session_sub = session.add_subparsers(dest="session_command", required=True)
-    add = session_sub.add_parser("add", help="plan a collection session")
-    add.add_argument("--id", required=True, help="unique session identifier")
-    add.add_argument("--site", required=True, help="site name")
-    add.add_argument("--date", required=True, help="session date, YYYY-MM-DD")
-    add.add_argument("--starts-at", required=True, help=DATETIME_HELP)
-    add.add_argument("--ends-at", required=True, help=DATETIME_HELP)
-    add.add_argument("--capacity", type=int, required=True, help="donor places, 1..500")
-    add.add_argument("--lead", required=True, help="actor leading the session")
-    add.add_argument("--notes", default="")
-    listing = session_sub.add_parser("list", help="list collection sessions")
-    listing.add_argument("--status", default=None, help="planned, open, closed, or cancelled")
-    listing.add_argument("--site", default=None)
-    listing.add_argument("--from", dest="date_from", default=None, help="earliest date, YYYY-MM-DD")
-    listing.add_argument("--to", dest="date_to", default=None, help="latest date, YYYY-MM-DD")
-    add_page_arguments(listing)
+    session_add = session_sub.add_parser("add", help="plan a collection session")
+    session_add.add_argument("--id", required=True, help="unique session identifier")
+    session_add.add_argument("--site", required=True, help="site name")
+    session_add.add_argument("--date", required=True, help="session date, YYYY-MM-DD")
+    session_add.add_argument("--starts-at", required=True, help=DATETIME_HELP)
+    session_add.add_argument("--ends-at", required=True, help=DATETIME_HELP)
+    session_add.add_argument("--capacity", type=int, required=True, help="donor places, 1..500")
+    session_add.add_argument("--lead", required=True, help="actor leading the session")
+    add_notes_argument(session_add)
+    session_listing = session_sub.add_parser("list", help="list collection sessions")
+    status_help = "planned, open, closed, or cancelled"
+    session_listing.add_argument("--status", default=None, help=status_help)
+    session_listing.add_argument("--site", default=None)
+    for flag, dest, bound in (("--from", "date_from", "earliest"), ("--to", "date_to", "latest")):
+        bound_help = f"{bound} date, YYYY-MM-DD"
+        session_listing.add_argument(flag, dest=dest, default=None, help=bound_help)
+    add_page_arguments(session_listing)
     for name in ("show", "summary", *_TRANSITION_COMMANDS):
-        parser = session_sub.add_parser(name, help=f"{name} a collection session")
-        parser.add_argument("session_id")
+        session_parser = session_sub.add_parser(name, help=f"{name} a collection session")
+        session_parser.add_argument("session_id")
 
 
 def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -90,7 +90,7 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         )
         planned = sessions.create_session(session, actor=args.actor)
         log.info("session.planned", session_id=planned.session_id, actor=args.actor)
-        emit(args, {"session": session_payload(planned)}, _session_line(planned), out)
+        emit_record(args, "session", planned, _session_line(planned), out)
         return 0
     if command == "list":
         status = SessionStatus.parse(args.status) if args.status else None
@@ -99,13 +99,11 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         listed = sessions.list_sessions(
             status, args.site, date_from, date_to, limit=args.limit, offset=args.offset
         )
-        entries = [session_payload(item) for item in listed]
-        lines = [_session_line(item) for item in listed]
-        emit_listing(args, "sessions", entries, lines, "no sessions found", out=out)
+        emit_records(args, "sessions", listed, _session_line, "no sessions found", out=out)
         return 0
     if command == "show":
         found = sessions.get_session(args.session_id)
-        emit(args, {"session": session_payload(found)}, _session_line(found), out)
+        emit_record(args, "session", found, _session_line(found), out)
         return 0
     if command == "summary":
         summary = sessions.session_summary(args.session_id)
@@ -115,9 +113,10 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         )
         emit(args, {"summary": summary_payload(summary)}, text, out)
         return 0
-    target = _TRANSITION_COMMANDS[command]
-    moved = sessions.transition_session(args.session_id, target, actor=args.actor)
-    payload: dict[str, object] = {"session": session_payload(moved)}
+    moved = sessions.transition_session(
+        args.session_id, _TRANSITION_COMMANDS[command], actor=args.actor
+    )
+    payload: dict[str, object] = {"session": render_values(moved)}
     if command == "close":
         payload["summary"] = summary_payload(sessions.session_summary(moved.session_id))
     emit(args, payload, _session_line(moved), out)
