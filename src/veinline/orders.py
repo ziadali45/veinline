@@ -13,12 +13,17 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from datetime import datetime
-from enum import Enum
 
 from veinline.blood import BloodGroup, ComponentType
 from veinline.failures import reject
-from veinline.timeutil import require_aware
-from veinline.validation import parse_enum, require_identifier, require_text
+from veinline.timeutil import require_all_aware
+from veinline.validation import (
+    ParseableEnum,
+    require_identifier,
+    require_int_range,
+    require_text,
+    transition_refusal,
+)
 
 MAX_ORDER_LINE_QUANTITY = 100
 MAX_ORDER_LINES = 50
@@ -30,14 +35,10 @@ KNOWN_ANTIGENS = frozenset(
 )
 
 
-class HospitalStatus(Enum):
+class HospitalStatus(ParseableEnum):
     ACTIVE = "active"
     SUSPENDED = "suspended"
     CLOSED = "closed"
-
-    @classmethod
-    def parse(cls, text: str) -> HospitalStatus:
-        return parse_enum(cls, text, field="hospital_status")
 
 
 # Closed is terminal: a hospital that left the service never reopens
@@ -50,11 +51,7 @@ _HOSPITAL_TRANSITIONS: dict[HospitalStatus, frozenset[HospitalStatus]] = {
 
 
 def hospital_transition_refusal(current: HospitalStatus, target: HospitalStatus) -> str | None:
-    if target is current:
-        return "hospital_status_unchanged"
-    if target not in _HOSPITAL_TRANSITIONS[current]:
-        return "hospital_transition_forbidden"
-    return None
+    return transition_refusal(current, target, _HOSPITAL_TRANSITIONS, entity="hospital")
 
 
 @dataclass(frozen=True)
@@ -68,22 +65,16 @@ class Hospital:
 
 def validate_hospital(hospital: Hospital) -> Hospital:
     return replace(
-        hospital,
-        hospital_id=require_identifier(hospital.hospital_id, "hospital_id"),
+        hospital, hospital_id=require_identifier(hospital.hospital_id, "hospital_id"),
         name=require_text(hospital.name, "hospital_name"),
-        contact=hospital.contact.strip(),
-        notes=hospital.notes.strip(),
+        contact=hospital.contact.strip(), notes=hospital.notes.strip(),
     )
 
 
-class Urgency(Enum):
+class Urgency(ParseableEnum):
     ROUTINE = "routine"
     URGENT = "urgent"
     EMERGENCY = "emergency"
-
-    @classmethod
-    def parse(cls, text: str) -> Urgency:
-        return parse_enum(cls, text, field="urgency")
 
     @property
     def reservation_hours(self) -> int:
@@ -100,7 +91,7 @@ class Urgency(Enum):
 _RESERVATION_HOURS = {Urgency.EMERGENCY: 4, Urgency.URGENT: 24, Urgency.ROUTINE: 72}
 
 
-class OrderStatus(Enum):
+class OrderStatus(ParseableEnum):
     PLACED = "placed"
     PARTIALLY_ALLOCATED = "partially_allocated"
     ALLOCATED = "allocated"
@@ -108,10 +99,6 @@ class OrderStatus(Enum):
     ISSUED = "issued"
     COMPLETED = "completed"
     CANCELLED = "cancelled"
-
-    @classmethod
-    def parse(cls, text: str) -> OrderStatus:
-        return parse_enum(cls, text, field="order_status")
 
     @property
     def is_open(self) -> bool:
@@ -173,13 +160,11 @@ def normalise_antigens(required: tuple[str, ...]) -> tuple[str, ...]:
 
 
 def validate_order_line(line: OrderLine, *, placed_at: datetime) -> OrderLine:
-    require_aware(placed_at)
-    require_aware(line.required_by)
-    if not 1 <= line.quantity <= MAX_ORDER_LINE_QUANTITY:
-        reject(
-            f"line quantity {line.quantity} outside 1..{MAX_ORDER_LINE_QUANTITY}",
-            "order_quantity_out_of_range",
-        )
+    require_all_aware(placed_at, line.required_by)
+    require_int_range(
+        line.quantity, "order_quantity", minimum=1, maximum=MAX_ORDER_LINE_QUANTITY,
+        message=f"line quantity {line.quantity} outside 1..{MAX_ORDER_LINE_QUANTITY}",
+    )
     if line.required_by <= placed_at:
         reject("line required_by must be after the order was placed", "required_by_not_future")
     if line.irradiated_required and line.component_type is not ComponentType.RED_CELLS:
@@ -206,8 +191,7 @@ def validate_order(
     stagger) but never later, because the order deadline is the promise
     the hospital plans around.
     """
-    require_aware(order.placed_at)
-    require_aware(order.required_by)
+    require_all_aware(order.placed_at, order.required_by)
     if order.status is not OrderStatus.PLACED:
         reject("a new order starts placed; allocation moves it on", "order_must_start_placed")
     if order.required_by <= order.placed_at:
