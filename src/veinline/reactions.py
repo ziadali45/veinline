@@ -2,15 +2,22 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from enum import Enum
 
 from veinline.failures import reject
-from veinline.validation import parse_enum, require_identifier, require_text
+from veinline.timeutil import require_aware
+from veinline.validation import (
+    ParseableEnum,
+    parse_enum,
+    require_identifier,
+    require_optional_identifier,
+    require_text,
+)
 
 
-class ReactionType(Enum):
+class ReactionType(ParseableEnum):
     VASOVAGAL = "vasovagal"
     HAEMATOMA = "haematoma"
     CITRATE_REACTION = "citrate_reaction"
@@ -18,11 +25,9 @@ class ReactionType(Enum):
     ALLERGIC = "allergic"
     OTHER = "other"
 
-    @classmethod
-    def parse(cls, text: str) -> ReactionType:
-        return parse_enum(cls, text, field="reaction_type")
 
-
+# Not a ParseableEnum: its established parse field is "severity",
+# not the class-derived "reaction_severity".
 class ReactionSeverity(Enum):
     MILD = "mild"
     MODERATE = "moderate"
@@ -78,11 +83,9 @@ def validate_reaction(reaction: DonorReaction, *, now: datetime) -> DonorReactio
     """Return a normalised reaction, refusing inconsistent records."""
     require_identifier(reaction.reaction_id, "reaction_id")
     require_identifier(reaction.donor_id, "donor_id")
-    if reaction.donation_id is not None:
-        require_identifier(reaction.donation_id, "donation_id")
+    require_optional_identifier(reaction.donation_id, "donation_id")
     require_text(reaction.symptoms, "symptoms")
-    if reaction.occurred_at.tzinfo is None:
-        reject("occurred_at must carry a timezone", "naive_datetime")
+    require_aware(reaction.occurred_at, message="occurred_at must carry a timezone")
     if reaction.occurred_at > now:
         reject(
             f"occurred_at {reaction.occurred_at.isoformat()} is in the future", "future_occurred_at"
@@ -93,16 +96,9 @@ def validate_reaction(reaction: DonorReaction, *, now: datetime) -> DonorReactio
     # every chase list, so the flag is mandatory at that severity.
     if reaction.severity is ReactionSeverity.SEVERE and not reaction.follow_up_required:
         reject("a severe reaction requires follow-up", "severe_reaction_needs_follow_up")
-    return DonorReaction(
-        reaction_id=reaction.reaction_id.strip(),
-        donor_id=reaction.donor_id.strip(),
-        reaction_type=reaction.reaction_type,
-        severity=reaction.severity,
-        occurred_at=reaction.occurred_at,
-        symptoms=reaction.symptoms.strip(),
+    return replace(
+        reaction, reaction_id=reaction.reaction_id.strip(), donor_id=reaction.donor_id.strip(),
+        symptoms=reaction.symptoms.strip(), treatment=reaction.treatment.strip(),
         donation_id=reaction.donation_id.strip() if reaction.donation_id else None,
-        treatment=reaction.treatment.strip(),
-        resolved_at=reaction.resolved_at,
-        follow_up_required=reaction.follow_up_required,
         follow_up_notes=reaction.follow_up_notes.strip(),
     )
