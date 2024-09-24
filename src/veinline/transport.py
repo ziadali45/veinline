@@ -25,13 +25,12 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from enum import Enum
 from itertools import pairwise
 
 from veinline.blood import COMPONENT_SPECS, ComponentSpec, ComponentType
 from veinline.failures import reject
-from veinline.timeutil import require_aware
-from veinline.validation import parse_enum
+from veinline.timeutil import require_all_aware, require_aware
+from veinline.validation import ParseableEnum, require_float_range, transition_refusal
 
 # Wider than every component band, so genuine excursions are recorded
 # rather than refused, while sensor garbage (including a Fahrenheit
@@ -40,15 +39,11 @@ MIN_PLAUSIBLE_CELSIUS = -60.0
 MAX_PLAUSIBLE_CELSIUS = 60.0
 
 
-class ShipmentStatus(Enum):
+class ShipmentStatus(ParseableEnum):
     PACKED = "packed"
     IN_TRANSIT = "in_transit"
     DELIVERED = "delivered"
     CANCELLED = "cancelled"
-
-    @classmethod
-    def parse(cls, text: str) -> ShipmentStatus:
-        return parse_enum(cls, text, field="shipment_status")
 
 
 # Delivered and cancelled are terminal: a delivered shipment's history
@@ -66,11 +61,7 @@ _SHIPMENT_TRANSITIONS: dict[ShipmentStatus, frozenset[ShipmentStatus]] = {
 
 def shipment_transition_refusal(current: ShipmentStatus, target: ShipmentStatus) -> str | None:
     """Stable refusal code for a status change, or None when allowed."""
-    if target is current:
-        return "shipment_status_unchanged"
-    if target not in _SHIPMENT_TRANSITIONS[current]:
-        return "shipment_transition_forbidden"
-    return None
+    return transition_refusal(current, target, _SHIPMENT_TRANSITIONS, entity="shipment")
 
 
 @dataclass(frozen=True)
@@ -84,12 +75,12 @@ class TemperatureObservation:
         # before the plausible-range check below.
         if math.isnan(self.celsius):
             reject("temperature reading is not numeric", "temperature_not_numeric")
-        if not MIN_PLAUSIBLE_CELSIUS <= self.celsius <= MAX_PLAUSIBLE_CELSIUS:
-            reject(
-                f"temperature {self.celsius} C outside plausible range "
-                f"{MIN_PLAUSIBLE_CELSIUS}..{MAX_PLAUSIBLE_CELSIUS}",
-                "temperature_out_of_range",
-            )
+        require_float_range(
+            self.celsius, "temperature",
+            minimum=MIN_PLAUSIBLE_CELSIUS, maximum=MAX_PLAUSIBLE_CELSIUS,
+            message=f"temperature {self.celsius} C outside plausible range "
+            f"{MIN_PLAUSIBLE_CELSIUS}..{MAX_PLAUSIBLE_CELSIUS}",
+        )
 
 
 @dataclass(frozen=True)
@@ -134,15 +125,12 @@ def assess_transport(
         for (earlier, later), deviation in zip(pairwise(ordered), deviations, strict=False)
         if deviation > 0.0
     )
-    values = [reading.celsius for reading in ordered]
+    readings_celsius = [reading.celsius for reading in ordered]
     return TransportAssessment(
-        component_type=component,
-        readings=len(ordered),
-        minimum_celsius=min(values),
-        maximum_celsius=max(values),
+        component_type=component, readings=len(ordered),
+        minimum_celsius=min(readings_celsius), maximum_celsius=max(readings_celsius),
         excursion=any(deviation > 0.0 for deviation in deviations),
-        worst_deviation_celsius=max(deviations),
-        minutes_outside_band=minutes_outside,
+        worst_deviation_celsius=max(deviations), minutes_outside_band=minutes_outside,
     )
 
 
@@ -203,21 +191,18 @@ def _temperature_evidence_refusal(
     """
     if facts.minimum_celsius is None or facts.maximum_celsius is None:
         return _refuse_return(
-            "temperature_not_recorded",
-            f"no complete temperature record for {away_hours:.1f}h away "
-            f"(band {band}); compliance cannot be shown",
+            "temperature_not_recorded", f"no complete temperature record for "
+            f"{away_hours:.1f}h away (band {band}); compliance cannot be shown",
         )
     extremes = (facts.minimum_celsius, facts.maximum_celsius)
     if any(math.isnan(extreme) for extreme in extremes):
         reject("temperature extreme is not numeric", "temperature_not_numeric")
-    if any(
-        _deviation(extreme, spec.storage_min_celsius, spec.storage_max_celsius) > 0.0
-        for extreme in extremes
-    ):
+    band_min, band_max = spec.storage_min_celsius, spec.storage_max_celsius
+    if any(_deviation(extreme, band_min, band_max) > 0.0 for extreme in extremes):
         return _refuse_return(
-            "temperature_excursion",
-            f"observed {facts.minimum_celsius}..{facts.maximum_celsius} C while away, "
-            f"outside the {band} band for {facts.component_type.value}",
+            "temperature_excursion", f"observed {facts.minimum_celsius}.."
+            f"{facts.maximum_celsius} C while away, outside the {band} band "
+            f"for {facts.component_type.value}",
         )
     return None
 
@@ -234,21 +219,19 @@ def assess_return(facts: ReturnFacts) -> ReturnDecision:
     producing a decision, once the earlier clinical checks have had
     their say.
     """
-    for moment in (facts.issued_at, facts.returned_at, facts.unit_expires_at):
-        require_aware(moment)
+    require_all_aware(facts.issued_at, facts.returned_at, facts.unit_expires_at)
     component = facts.component_type
     spec = COMPONENT_SPECS[component]
     band = f"{spec.storage_min_celsius}..{spec.storage_max_celsius} C"
     away_hours = _hours_between(facts.issued_at, facts.returned_at)
     if facts.returned_at < facts.issued_at:
         return _refuse_return(
-            "return_before_issue",
-            f"returned {-away_hours:.1f}h before it was issued",
+            "return_before_issue", f"returned {-away_hours:.1f}h before it was issued"
         )
     if not facts.seal_intact:
         return _refuse_return(
-            "seal_broken",
-            f"seal not intact after {away_hours:.1f}h away; unit cannot re-enter stock",
+            "seal_broken", f"seal not intact after {away_hours:.1f}h away; "
+            "unit cannot re-enter stock",
         )
     temperature_refusal = _temperature_evidence_refusal(facts, away_hours, spec, band)
     if temperature_refusal is not None:
@@ -257,20 +240,17 @@ def assess_return(facts: ReturnFacts) -> ReturnDecision:
     deadline = facts.issued_at + timedelta(hours=window_hours)
     if facts.returned_at > deadline:
         return _refuse_return(
-            "return_window_exceeded",
-            f"returned {away_hours:.1f}h after issue, beyond the {window_hours}h "
-            f"window for {component.value}",
+            "return_window_exceeded", f"returned {away_hours:.1f}h after issue, "
+            f"beyond the {window_hours}h window for {component.value}",
         )
     shelf_hours = _hours_between(facts.returned_at, facts.unit_expires_at)
     if facts.unit_expires_at <= facts.returned_at + timedelta(hours=MIN_REMAINING_SHELF_HOURS):
         return _refuse_return(
-            "insufficient_shelf_life",
-            f"only {shelf_hours:.1f}h of shelf life remains; more than "
-            f"{MIN_REMAINING_SHELF_HOURS}h is required to re-enter stock",
+            "insufficient_shelf_life", f"only {shelf_hours:.1f}h of shelf life remains; "
+            f"more than {MIN_REMAINING_SHELF_HOURS}h is required to re-enter stock",
         )
     return ReturnDecision(
-        reenter_stock=True,
-        reason_code="return_accepted",
+        reenter_stock=True, reason_code="return_accepted",
         detail=(
             f"returned {away_hours:.1f}h after issue within the {window_hours}h window, "
             f"seal intact, observed {facts.minimum_celsius}..{facts.maximum_celsius} C "
@@ -279,13 +259,9 @@ def assess_return(facts: ReturnFacts) -> ReturnDecision:
     )
 
 
-class CustodyEventKind(Enum):
+class CustodyEventKind(ParseableEnum):
     PACKED = "packed"
     DISPATCHED = "dispatched"
     HANDED_OVER = "handed_over"
     DELIVERED = "delivered"
     RETURNED = "returned"
-
-    @classmethod
-    def parse(cls, text: str) -> CustodyEventKind:
-        return parse_enum(cls, text, field="custody_event_kind")
