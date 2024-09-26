@@ -12,24 +12,19 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
-from enum import Enum
 
 from veinline.blood import BloodGroup, ComponentType, compatible
 from veinline.orders import OrderLine, Urgency, normalise_antigens
 from veinline.timeutil import require_aware
-from veinline.validation import parse_enum, require_identifier, require_text
+from veinline.validation import ParseableEnum, require_identifier, require_text
 
 
-class AllocationStatus(Enum):
+class AllocationStatus(ParseableEnum):
     RESERVED = "reserved"
     ISSUED = "issued"
     RELEASED = "released"
     EXPIRED = "expired"
     CANCELLED = "cancelled"
-
-    @classmethod
-    def parse(cls, text: str) -> AllocationStatus:
-        return parse_enum(cls, text, field="allocation_status")
 
     @property
     def is_active_reservation(self) -> bool:
@@ -67,9 +62,7 @@ def validate_antigen_result(result: UnitAntigenResult) -> UnitAntigenResult:
     require_aware(result.tested_at)
     (antigen,) = normalise_antigens((result.antigen,))
     return replace(
-        result,
-        unit_id=require_identifier(result.unit_id, "unit_id"),
-        antigen=antigen,
+        result, unit_id=require_identifier(result.unit_id, "unit_id"), antigen=antigen,
         tested_by=require_text(result.tested_by, "tested_by"),
     )
 
@@ -93,17 +86,13 @@ class CandidateUnit:
 def candidate_refusal(candidate: CandidateUnit, line: OrderLine, *, at: datetime) -> str | None:
     """Why this unit cannot serve this line, or None when it can."""
     require_aware(at)
+    group_ok = compatible(candidate.blood_group, line.patient_group, line.component_type)
+    antigens_ok = set(line.required_antigens) <= candidate.antigen_negative
     checks = (
         (candidate.component_type is not line.component_type, "component_mismatch"),
         (candidate.expires_at <= at, "component_expired"),
-        (
-            not compatible(candidate.blood_group, line.patient_group, line.component_type),
-            "group_incompatible",
-        ),
-        (
-            not set(line.required_antigens) <= candidate.antigen_negative,
-            "antigen_requirement_unmet",
-        ),
+        (not group_ok, "group_incompatible"),
+        (not antigens_ok, "antigen_requirement_unmet"),
         (line.irradiated_required and not candidate.irradiated, "irradiation_requirement_unmet"),
         (line.washed_required and not candidate.washed, "washing_requirement_unmet"),
     )
@@ -119,7 +108,9 @@ def rank_candidates(
         exact_tier = 0 if candidate.blood_group is line.patient_group else 1
         return (exact_tier, candidate.expires_at, candidate.unit_id)
 
-    eligible = [c for c in candidates if candidate_refusal(c, line, at=at) is None]
+    eligible = [
+        candidate for candidate in candidates if candidate_refusal(candidate, line, at=at) is None
+    ]
     return tuple(sorted(eligible, key=taking_order))
 
 
@@ -142,11 +133,7 @@ class Selection:
 
 
 def choose_units(
-    candidates: tuple[CandidateUnit, ...],
-    line: OrderLine,
-    *,
-    quantity: int,
-    at: datetime,
+    candidates: tuple[CandidateUnit, ...], line: OrderLine, *, quantity: int, at: datetime
 ) -> Selection:
     """Take up to ``quantity`` units; a shortfall is reported, not hidden."""
     ranked = rank_candidates(candidates, line, at=at)
