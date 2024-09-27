@@ -36,25 +36,22 @@ def render_values(record: object, *, storage: bool = False, **extra: object) -> 
 
 
 def _render(value: object, storage: bool) -> object:
+    rendered: object = value
     if isinstance(value, Enum):
-        return value.value
-    if isinstance(value, datetime):
-        return format_datetime(value)
-    if isinstance(value, date):
-        return value.isoformat()
-    if isinstance(value, bool):
-        return int(value) if storage else value
-    if isinstance(value, tuple) or (is_dataclass(value) and not isinstance(value, type)):
-        return _render_compound(value, storage)
-    return value
-
-
-def _render_compound(value: object, storage: bool) -> object:
-    if isinstance(value, tuple):
-        if storage:
-            return json.dumps(list(value))
-        return [_render(item, storage) for item in value]
-    return render_values(value, storage=storage)
+        rendered = value.value
+    elif isinstance(value, datetime):
+        rendered = format_datetime(value)
+    elif isinstance(value, date):
+        rendered = value.isoformat()
+    elif isinstance(value, bool):
+        rendered = int(value) if storage else value
+    elif isinstance(value, tuple):
+        rendered = (
+            json.dumps(list(value)) if storage else [_render(item, storage) for item in value]
+        )
+    elif is_dataclass(value) and not isinstance(value, type):
+        rendered = render_values(value, storage=storage)
+    return rendered
 
 
 def from_row(record_type: type[RecordT], row: sqlite3.Row, **overrides: object) -> RecordT:
