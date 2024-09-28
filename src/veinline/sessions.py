@@ -110,10 +110,8 @@ def conflicting_sessions(
 ) -> tuple[CollectionSession, ...]:
     """Active sessions at the candidate's site that clash with it."""
     return tuple(
-        other
-        for other in existing
-        if other.session_id != candidate.session_id
-        and other.status.blocks_site
+        other for other in existing
+        if other.session_id != candidate.session_id and other.status.blocks_site
         and sessions_overlap(candidate, other)
     )
 

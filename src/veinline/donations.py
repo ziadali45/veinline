@@ -77,20 +77,16 @@ class DonationType(ParseableEnum):
 
 DONATION_TYPE_POLICIES: dict[DonationType, DonationTypePolicy] = {
     DonationType.WHOLE_BLOOD: DonationTypePolicy(
-        450, 405, 495, 100, 650, DonationKind.WHOLE_BLOOD, IntervalKind.WHOLE_BLOOD
-    ),
+        450, 405, 495, 100, 650, DonationKind.WHOLE_BLOOD, IntervalKind.WHOLE_BLOOD),
     DonationType.PLATELET_APHERESIS: DonationTypePolicy(
-        300, 200, 400, 50, 500, DonationKind.PLATELETS, IntervalKind.PLATELET
-    ),
+        300, 200, 400, 50, 500, DonationKind.PLATELETS, IntervalKind.PLATELET),
     DonationType.PLASMA_APHERESIS: DonationTypePolicy(
-        650, 500, 800, 100, 1000, DonationKind.WHOLE_BLOOD, IntervalKind.NONE
-    ),
+        650, 500, 800, 100, 1000, DonationKind.WHOLE_BLOOD, IntervalKind.NONE),
     # Two red-cell units in one sitting: assessed and interval-tracked
     # as whole blood, since the red-cell loss is what the interval
     # protects against.
     DonationType.DOUBLE_RED_CELLS: DonationTypePolicy(
-        400, 360, 440, 100, 550, DonationKind.WHOLE_BLOOD, IntervalKind.WHOLE_BLOOD
-    ),
+        400, 360, 440, 100, 550, DonationKind.WHOLE_BLOOD, IntervalKind.WHOLE_BLOOD),
 }
 
 
