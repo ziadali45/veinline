@@ -139,11 +139,8 @@ def assess_transport(
 # window: their bands are the hardest to hold outside a freezer or
 # incubator, so a long absence is not trusted even with a logger trace.
 RETURN_WINDOW_HOURS: dict[ComponentType, int] = {
-    ComponentType.WHOLE_BLOOD: 72,
-    ComponentType.RED_CELLS: 72,
-    ComponentType.PLASMA: 24,
-    ComponentType.PLATELETS: 24,
-    ComponentType.CRYOPRECIPITATE: 24,
+    ComponentType.WHOLE_BLOOD: 72, ComponentType.RED_CELLS: 72,
+    ComponentType.PLASMA: 24, ComponentType.PLATELETS: 24, ComponentType.CRYOPRECIPITATE: 24,
 }
 
 # A returned unit must still have strictly more than this much shelf

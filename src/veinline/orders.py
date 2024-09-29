@@ -172,12 +172,10 @@ def validate_order_line(line: OrderLine, *, placed_at: datetime) -> OrderLine:
     if line.washed_required and line.component_type is not ComponentType.RED_CELLS:
         reject("only red cells can be required washed", "washing_not_applicable")
     return replace(
-        line,
-        line_id=require_identifier(line.line_id, "line_id"),
+        line, line_id=require_identifier(line.line_id, "line_id"),
         order_id=require_identifier(line.order_id, "order_id"),
         patient_ref=require_identifier(line.patient_ref, "patient_ref"),
-        required_antigens=normalise_antigens(line.required_antigens),
-        notes=line.notes.strip(),
+        required_antigens=normalise_antigens(line.required_antigens), notes=line.notes.strip(),
     )
 
 
@@ -201,11 +199,9 @@ def validate_order(
     if len(lines) > MAX_ORDER_LINES:
         reject(f"an order may have at most {MAX_ORDER_LINES} lines", "too_many_order_lines")
     cleaned_order = replace(
-        order,
-        order_id=require_identifier(order.order_id, "order_id"),
+        order, order_id=require_identifier(order.order_id, "order_id"),
         hospital_id=require_identifier(order.hospital_id, "hospital_id"),
-        placed_by=require_text(order.placed_by, "placed_by"),
-        notes=order.notes.strip(),
+        placed_by=require_text(order.placed_by, "placed_by"), notes=order.notes.strip(),
     )
     cleaned_lines = tuple(validate_order_line(line, placed_at=order.placed_at) for line in lines)
     if len({line.line_id for line in cleaned_lines}) != len(cleaned_lines):
