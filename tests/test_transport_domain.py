@@ -34,24 +34,21 @@ def reading(minutes: int, celsius: float) -> TemperatureObservation:
 
 
 def facts(**overrides: object) -> ReturnFacts:
-    defaults: dict[str, object] = {
-        "component_type": ComponentType.RED_CELLS,
-        "issued_at": BASE,
-        "returned_at": BASE + 10 * HOUR,
-        "unit_expires_at": BASE + timedelta(days=10),
-        "seal_intact": True,
-        "minimum_celsius": 3.0,
-        "maximum_celsius": 5.0,
-    }
+    defaults: dict[str, object] = {"component_type": ComponentType.RED_CELLS, "issued_at": BASE,
+        "returned_at": BASE + 10 * HOUR, "unit_expires_at": BASE + timedelta(days=10),
+        "seal_intact": True, "minimum_celsius": 3.0, "maximum_celsius": 5.0}
     return ReturnFacts(**{**defaults, **overrides})  # type: ignore[arg-type]
 
 
+def expected(component: ComponentType, values: tuple[object, ...]) -> TransportAssessment:
+    """values: readings, minimum, maximum, excursion, worst deviation, minutes outside."""
+    return TransportAssessment(component, *values)  # type: ignore[arg-type]
+
+
 def test_shipment_transition_matrix() -> None:
-    allowed = {
-        (ShipmentStatus.PACKED, ShipmentStatus.IN_TRANSIT),
-        (ShipmentStatus.PACKED, ShipmentStatus.CANCELLED),
-        (ShipmentStatus.IN_TRANSIT, ShipmentStatus.DELIVERED),
-    }
+    allowed = {(ShipmentStatus.PACKED, ShipmentStatus.IN_TRANSIT),
+               (ShipmentStatus.PACKED, ShipmentStatus.CANCELLED),
+               (ShipmentStatus.IN_TRANSIT, ShipmentStatus.DELIVERED)}
     for current in ShipmentStatus:
         for target in ShipmentStatus:
             if target is current:
@@ -96,88 +93,40 @@ def test_assessment_in_band_bounds_inclusive_and_unsorted() -> None:
     assessment = assess_transport(
         ComponentType.RED_CELLS, (reading(60, 4.5), reading(0, 2.0), reading(30, 6.0))
     )
-    assert assessment == TransportAssessment(
-        component_type=ComponentType.RED_CELLS,
-        readings=3,
-        minimum_celsius=2.0,
-        maximum_celsius=6.0,
-        excursion=False,
-        worst_deviation_celsius=0.0,
-        minutes_outside_band=0.0,
-    )
+    assert assessment == expected(ComponentType.RED_CELLS, (3, 2.0, 6.0, False, 0.0, 0.0))
 
 
 def test_assessment_excursion_step_hold_minutes() -> None:
     # Step-hold: 8.0 C holds for the 30 minutes until the next sample
     # and 1.0 C for 15 minutes; the in-band samples and the final
     # out-of-band sample contribute no duration.
-    assessment = assess_transport(
-        ComponentType.RED_CELLS,
-        (
-            reading(0, 4.0),
-            reading(10, 8.0),
-            reading(40, 1.0),
-            reading(55, 4.0),
-            reading(70, 9.5),
-        ),
-    )
-    assert assessment == TransportAssessment(
-        component_type=ComponentType.RED_CELLS,
-        readings=5,
-        minimum_celsius=1.0,
-        maximum_celsius=9.5,
-        excursion=True,
-        worst_deviation_celsius=3.5,
-        minutes_outside_band=45.0,
-    )
+    readings = (reading(0, 4.0), reading(10, 8.0), reading(40, 1.0), reading(55, 4.0))
+    assessment = assess_transport(ComponentType.RED_CELLS, (*readings, reading(70, 9.5)))
+    assert assessment == expected(ComponentType.RED_CELLS, (5, 1.0, 9.5, True, 3.5, 45.0))
 
 
 def test_assessment_single_frozen_reading_has_no_duration() -> None:
     # Plasma band is -40..-25 C, so -20 C deviates by exactly 5 C.
     assessment = assess_transport(ComponentType.PLASMA, (reading(0, -20.0),))
-    assert assessment == TransportAssessment(
-        component_type=ComponentType.PLASMA,
-        readings=1,
-        minimum_celsius=-20.0,
-        maximum_celsius=-20.0,
-        excursion=True,
-        worst_deviation_celsius=5.0,
-        minutes_outside_band=0.0,
-    )
+    assert assessment == expected(ComponentType.PLASMA, (1, -20.0, -20.0, True, 5.0, 0.0))
 
 
 def test_assessment_empty_readings() -> None:
     assessment = assess_transport(ComponentType.PLATELETS, ())
-    assert assessment == TransportAssessment(
-        component_type=ComponentType.PLATELETS,
-        readings=0,
-        minimum_celsius=None,
-        maximum_celsius=None,
-        excursion=False,
-        worst_deviation_celsius=0.0,
-        minutes_outside_band=0.0,
-    )
+    assert assessment == expected(ComponentType.PLATELETS, (0, None, None, False, 0.0, 0.0))
 
 
 def test_assessment_duplicate_instant_refused() -> None:
     same_instant = BASE.astimezone(timezone(timedelta(hours=2)))
-    refused(
-        "duplicate_temperature_observation",
-        lambda: assess_transport(
-            ComponentType.RED_CELLS,
-            (TemperatureObservation(BASE, 4.0), TemperatureObservation(same_instant, 5.0)),
-        ),
-    )
+    pair = (TemperatureObservation(BASE, 4.0), TemperatureObservation(same_instant, 5.0))
+    refused("duplicate_temperature_observation",
+            lambda: assess_transport(ComponentType.RED_CELLS, pair))
 
 
 def test_return_policy_constants() -> None:
-    assert RETURN_WINDOW_HOURS == {
-        ComponentType.WHOLE_BLOOD: 72,
-        ComponentType.RED_CELLS: 72,
-        ComponentType.PLASMA: 24,
-        ComponentType.PLATELETS: 24,
-        ComponentType.CRYOPRECIPITATE: 24,
-    }
+    windows = {ComponentType.WHOLE_BLOOD: 72, ComponentType.RED_CELLS: 72, ComponentType.PLASMA: 24}
+    windows |= {ComponentType.PLATELETS: 24, ComponentType.CRYOPRECIPITATE: 24}
+    assert windows == RETURN_WINDOW_HOURS
     assert (MIN_REMAINING_SHELF_HOURS,) == (24,)
 
 
@@ -198,40 +147,17 @@ def test_return_accepted_detail_mentions_numbers() -> None:
         ({"maximum_celsius": None}, "temperature_not_recorded", "10.0h away"),
         ({"maximum_celsius": 6.1}, "temperature_excursion", "3.0..6.1 C"),
         ({"minimum_celsius": 1.9}, "temperature_excursion", "1.9..5.0 C"),
-        (
-            {
-                "component_type": ComponentType.PLASMA,
-                "minimum_celsius": -30.0,
-                "maximum_celsius": -20.0,
-            },
-            "temperature_excursion",
-            "-40.0..-25.0 C",
-        ),
-        (
-            {"returned_at": BASE + 72 * HOUR + SECOND},
-            "return_window_exceeded",
-            "beyond the 72h window",
-        ),
-        (
-            {
-                "component_type": ComponentType.PLATELETS,
-                "returned_at": BASE + 24 * HOUR + SECOND,
-                "minimum_celsius": 21.0,
-                "maximum_celsius": 23.0,
-            },
-            "return_window_exceeded",
-            "beyond the 24h window",
-        ),
-        (
-            {"unit_expires_at": BASE + 34 * HOUR},
-            "insufficient_shelf_life",
-            "only 24.0h of shelf life",
-        ),
-        (
-            {"unit_expires_at": BASE + 9 * HOUR},
-            "insufficient_shelf_life",
-            "more than 24h is required",
-        ),
+        ({"component_type": ComponentType.PLASMA, "minimum_celsius": -30.0,
+          "maximum_celsius": -20.0}, "temperature_excursion", "-40.0..-25.0 C"),
+        ({"returned_at": BASE + 72 * HOUR + SECOND}, "return_window_exceeded",
+         "beyond the 72h window"),
+        ({"component_type": ComponentType.PLATELETS, "returned_at": BASE + 24 * HOUR + SECOND,
+          "minimum_celsius": 21.0, "maximum_celsius": 23.0},
+         "return_window_exceeded", "beyond the 24h window"),
+        ({"unit_expires_at": BASE + 34 * HOUR}, "insufficient_shelf_life",
+         "only 24.0h of shelf life"),
+        ({"unit_expires_at": BASE + 9 * HOUR}, "insufficient_shelf_life",
+         "more than 24h is required"),
     ],
 )
 def test_return_refusals(overrides: dict[str, object], code: str, fragment: str) -> None:
@@ -251,14 +177,9 @@ def test_return_boundary_instants_accepted() -> None:
     shelf_edge = assess_return(facts(unit_expires_at=BASE + 34 * HOUR + SECOND))
     assert (shelf_edge.reenter_stock, shelf_edge.reason_code) == (True, "return_accepted")
     # Frozen component at its 24h deadline with band edges inclusive.
-    plasma = assess_return(
-        facts(
-            component_type=ComponentType.PLASMA,
-            returned_at=BASE + 24 * HOUR,
-            minimum_celsius=-40.0,
-            maximum_celsius=-25.0,
-        )
-    )
+    plasma_facts = facts(component_type=ComponentType.PLASMA, returned_at=BASE + 24 * HOUR,
+                         minimum_celsius=-40.0, maximum_celsius=-25.0)
+    plasma = assess_return(plasma_facts)
     assert (plasma.reenter_stock, plasma.reason_code) == (True, "return_accepted")
 
 
@@ -276,7 +197,4 @@ def test_return_check_order_is_stable() -> None:
 def test_return_malformed_input_raises() -> None:
     refused("temperature_not_numeric", lambda: assess_return(facts(minimum_celsius=math.nan)))
     refused("temperature_not_numeric", lambda: assess_return(facts(maximum_celsius=math.nan)))
-    refused(
-        "naive_datetime",
-        lambda: assess_return(facts(returned_at=datetime(2026, 12, 24, 18, 0))),
-    )
+    refused("naive_datetime", lambda: assess_return(facts(returned_at=datetime(2026, 12, 24, 18))))
