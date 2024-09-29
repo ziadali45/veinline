@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum
 
-from veinline.validation import parse_enum
+from veinline.validation import ParseableEnum, parse_enum
 
 
 class AboGroup(Enum):
@@ -35,7 +35,7 @@ class AboGroup(Enum):
         return frozenset({"A", "B"}) - self.antigens
 
 
-class BloodGroup(Enum):
+class BloodGroup(ParseableEnum):
     O_NEG = "O-"
     O_POS = "O+"
     A_NEG = "A-"
@@ -55,19 +55,18 @@ class BloodGroup(Enum):
 
     @classmethod
     def parse(cls, text: str) -> BloodGroup:
+        # Operators write "O -" style labels with spaces; group
+        # values themselves never contain one, so spaces are dropped
+        # rather than normalised to underscores.
         return parse_enum(cls, text.replace(" ", ""), field="blood_group")
 
 
-class ComponentType(Enum):
+class ComponentType(ParseableEnum):
     WHOLE_BLOOD = "whole_blood"
     RED_CELLS = "red_cells"
     PLASMA = "plasma"
     PLATELETS = "platelets"
     CRYOPRECIPITATE = "cryoprecipitate"
-
-    @classmethod
-    def parse(cls, text: str) -> ComponentType:
-        return parse_enum(cls, text, field="component_type")
 
 
 @dataclass(frozen=True)
