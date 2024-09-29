@@ -8,27 +8,28 @@ exactly one definition of both rules.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
-from enum import Enum
 
-from veinline.failures import block, reject
-from veinline.timeutil import require_ordered
-from veinline.validation import parse_enum, require_identifier, require_int_range, require_text
+from veinline.failures import reject
+from veinline.timeutil import require_all_aware, require_ordered
+from veinline.validation import (
+    ParseableEnum,
+    ensure_transition,
+    require_identifier,
+    require_int_range,
+    require_text,
+)
 
 MIN_SESSION_CAPACITY = 1
 MAX_SESSION_CAPACITY = 500
 
 
-class SessionStatus(Enum):
+class SessionStatus(ParseableEnum):
     PLANNED = "planned"
     OPEN = "open"
     CLOSED = "closed"
     CANCELLED = "cancelled"
-
-    @classmethod
-    def parse(cls, text: str) -> SessionStatus:
-        return parse_enum(cls, text, field="session_status")
 
     @property
     def is_terminal(self) -> bool:
@@ -69,8 +70,9 @@ def validate_session(session: CollectionSession) -> CollectionSession:
     require_int_range(
         session.capacity, "capacity", minimum=MIN_SESSION_CAPACITY, maximum=MAX_SESSION_CAPACITY
     )
-    if session.starts_at.tzinfo is None or session.ends_at.tzinfo is None:
-        reject("session times must carry a timezone", "naive_datetime")
+    require_all_aware(
+        session.starts_at, session.ends_at, message="session times must carry a timezone"
+    )
     require_ordered(
         session.starts_at, session.ends_at, start_field="starts_at", end_field="ends_at"
     )
@@ -81,25 +83,14 @@ def validate_session(session: CollectionSession) -> CollectionSession:
             f"session_date {session.session_date} != starts_at date {session.starts_at.date()}",
             "session_date_mismatch",
         )
-    return CollectionSession(
-        session_id,
-        site_name,
-        session.session_date,
-        session.starts_at,
-        session.ends_at,
-        session.capacity,
-        lead_actor,
-        session.status,
-        session.notes.strip(),
+    return replace(
+        session, session_id=session_id, site_name=site_name, lead_actor=lead_actor,
+        notes=session.notes.strip(),
     )
 
 
 def ensure_session_transition(current: SessionStatus, target: SessionStatus) -> None:
-    if target not in SESSION_TRANSITIONS[current]:
-        block(
-            f"session cannot move from {current.value} to {target.value}",
-            "invalid_session_transition",
-        )
+    ensure_transition(current, target, SESSION_TRANSITIONS, entity="session")
 
 
 def sessions_overlap(first: CollectionSession, second: CollectionSession) -> bool:
@@ -119,10 +110,8 @@ def conflicting_sessions(
 ) -> tuple[CollectionSession, ...]:
     """Active sessions at the candidate's site that clash with it."""
     return tuple(
-        other
-        for other in existing
-        if other.session_id != candidate.session_id
-        and other.status.blocks_site
+        other for other in existing
+        if other.session_id != candidate.session_id and other.status.blocks_site
         and sessions_overlap(candidate, other)
     )
 
@@ -141,9 +130,7 @@ def capacity_state(session: CollectionSession, collected: int) -> CapacityState:
     if collected < 0:
         reject("collected count cannot be negative", "negative_count")
     return CapacityState(
-        capacity=session.capacity,
-        collected=collected,
+        capacity=session.capacity, collected=collected,
         places_remaining=max(session.capacity - collected, 0),
-        is_full=collected >= session.capacity,
-        over_by=max(collected - session.capacity, 0),
+        is_full=collected >= session.capacity, over_by=max(collected - session.capacity, 0),
     )

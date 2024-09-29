@@ -102,13 +102,11 @@ def assess_stock(
     """
     cells = tuple(
         StockCell(
-            component_type=component,
-            blood_group=group,
-            available=available.get((component, group), 0),
-            target=target,
+            component_type=component, blood_group=group,
+            available=available.get((component, group), 0), target=target,
         )
         for (component, group), target in sorted(
-            targets.items(), key=lambda item: (item[0][0].value, item[0][1].value)
+            targets.items(), key=lambda cell_key: (cell_key[0][0].value, cell_key[0][1].value)
         )
     )
     return StockAssessment(cells=cells)

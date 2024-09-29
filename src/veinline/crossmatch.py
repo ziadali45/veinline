@@ -18,12 +18,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
-from enum import Enum
 
 from veinline.blood import BloodGroup, ComponentType, compatible
 from veinline.failures import reject
-from veinline.timeutil import require_aware
-from veinline.validation import parse_enum, require_identifier, require_text
+from veinline.timeutil import require_all_aware, require_aware
+from veinline.validation import ParseableEnum, require_identifier, require_text
 
 # Sample validity window shared by serological and electronic issue.
 CROSSMATCH_VALIDITY_HOURS = 72
@@ -32,23 +31,15 @@ CROSSMATCH_VALIDITY_HOURS = 72
 _CROSSMATCHED_COMPONENTS = frozenset({ComponentType.RED_CELLS, ComponentType.WHOLE_BLOOD})
 
 
-class CrossmatchMethod(Enum):
+class CrossmatchMethod(ParseableEnum):
     SEROLOGICAL = "serological"
     ELECTRONIC = "electronic"
 
-    @classmethod
-    def parse(cls, text: str) -> CrossmatchMethod:
-        return parse_enum(cls, text, field="crossmatch_method")
 
-
-class CrossmatchResult(Enum):
+class CrossmatchResult(ParseableEnum):
     COMPATIBLE = "compatible"
     INCOMPATIBLE = "incompatible"
     INCONCLUSIVE = "inconclusive"
-
-    @classmethod
-    def parse(cls, text: str) -> CrossmatchResult:
-        return parse_enum(cls, text, field="crossmatch_result")
 
 
 @dataclass(frozen=True)
@@ -86,12 +77,9 @@ def validate_crossmatch(record: CrossmatchRecord, *, now: datetime) -> Crossmatc
     by something that did not know the validity rule, so it is refused
     rather than quietly recomputed over.
     """
-    require_aware(now)
-    require_aware(record.performed_at)
-    require_aware(record.expires_at)
+    require_all_aware(now, record.performed_at, record.expires_at)
     cleaned = replace(
-        record,
-        crossmatch_id=require_identifier(record.crossmatch_id, "crossmatch_id"),
+        record, crossmatch_id=require_identifier(record.crossmatch_id, "crossmatch_id"),
         allocation_id=require_identifier(record.allocation_id, "allocation_id"),
         unit_id=require_identifier(record.unit_id, "unit_id"),
         patient_ref=require_text(record.patient_ref, "patient_ref"),
@@ -179,8 +167,7 @@ def electronic_issue_refusal(facts: ElectronicIssueFacts, *, at: datetime) -> st
     unit is refused on its own merits before the patient's screen and
     grouping history are even considered.
     """
-    require_aware(at)
-    require_aware(facts.unit_expires_at)
+    require_all_aware(at, facts.unit_expires_at)
     if facts.component_type not in _CROSSMATCHED_COMPONENTS:
         return "electronic_issue_component"
     if at >= facts.unit_expires_at:

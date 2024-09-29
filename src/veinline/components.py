@@ -7,33 +7,18 @@ unit can never outlive the shelf life its collection date allows.
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
-from enum import Enum
-from typing import TypeVar
 
 from veinline.blood import COMPONENT_SPECS, BloodGroup, ComponentType
 from veinline.failures import block, reject
-from veinline.timeutil import require_aware
-from veinline.validation import parse_enum, require_identifier
+from veinline.timeutil import require_all_aware, require_aware
+from veinline.validation import ParseableEnum, require_identifier, require_int_range
 
 MAX_UNIT_VOLUME_ML = 2000
 
 
-EnumT = TypeVar("EnumT", bound="_ComponentEnum")
-
-
-class _ComponentEnum(Enum):
-    """Enum whose ``parse`` reports ``unknown_<field>`` error codes."""
-
-    @classmethod
-    def parse(cls: type[EnumT], text: str) -> EnumT:
-        field = re.sub(r"(?<!^)(?=[A-Z])", "_", cls.__name__).lower()
-        return parse_enum(cls, text, field=field)
-
-
-class ComponentStatus(_ComponentEnum):
+class ComponentStatus(ParseableEnum):
     QUARANTINED = "quarantined"
     AVAILABLE = "available"
     # Reserved units are allocated to a hospital order and held off the
@@ -59,60 +44,40 @@ class ComponentStatus(_ComponentEnum):
         traceability but occupy no shelf, so capacity and occupancy
         counts exclude them.
         """
-        return self not in (
-            ComponentStatus.POOLED,
-            ComponentStatus.SPLIT,
-            ComponentStatus.ISSUED,
-        )
+        consumed_or_issued = (ComponentStatus.POOLED, ComponentStatus.SPLIT, ComponentStatus.ISSUED)
+        return self not in consumed_or_issued
 
 
 _ALLOWED_TRANSITIONS: dict[ComponentStatus, frozenset[ComponentStatus]] = {
-    ComponentStatus.QUARANTINED: frozenset(
-        {
-            ComponentStatus.AVAILABLE,
-            ComponentStatus.DISCARDED,
-            ComponentStatus.EXPIRED,
-            ComponentStatus.POOLED,
-            ComponentStatus.SPLIT,
-        }
-    ),
+    ComponentStatus.QUARANTINED: frozenset({
+        ComponentStatus.AVAILABLE, ComponentStatus.DISCARDED, ComponentStatus.EXPIRED,
+        ComponentStatus.POOLED, ComponentStatus.SPLIT,
+    }),
     # Available units are released to stock; pooling is a preparation
     # step, so an available unit cannot go back into a pool.
-    ComponentStatus.AVAILABLE: frozenset(
-        {
-            ComponentStatus.RESERVED,
-            ComponentStatus.DISCARDED,
-            ComponentStatus.EXPIRED,
-            ComponentStatus.SPLIT,
-        }
-    ),
+    ComponentStatus.AVAILABLE: frozenset({
+        ComponentStatus.RESERVED, ComponentStatus.DISCARDED, ComponentStatus.EXPIRED,
+        ComponentStatus.SPLIT,
+    }),
     # A reservation ends three ways: issued to the hospital, released
     # back to available stock, or discarded/expired while held.
-    ComponentStatus.RESERVED: frozenset(
-        {
-            ComponentStatus.ISSUED,
-            ComponentStatus.AVAILABLE,
-            ComponentStatus.DISCARDED,
-            ComponentStatus.EXPIRED,
-        }
-    ),
+    ComponentStatus.RESERVED: frozenset({
+        ComponentStatus.ISSUED, ComponentStatus.AVAILABLE, ComponentStatus.DISCARDED,
+        ComponentStatus.EXPIRED,
+    }),
     ComponentStatus.ISSUED: frozenset({ComponentStatus.RETURN_QUARANTINE}),
     # Returned units are re-released only after the return assessment;
     # otherwise they are discarded or expire in quarantine.
-    ComponentStatus.RETURN_QUARANTINE: frozenset(
-        {
-            ComponentStatus.AVAILABLE,
-            ComponentStatus.DISCARDED,
-            ComponentStatus.EXPIRED,
-        }
-    ),
+    ComponentStatus.RETURN_QUARANTINE: frozenset({
+        ComponentStatus.AVAILABLE, ComponentStatus.DISCARDED, ComponentStatus.EXPIRED,
+    }),
     # Statuses absent here are terminal: discarded, expired, pooled, split.
 }
 
 TERMINAL_STATUSES = frozenset(set(ComponentStatus) - set(_ALLOWED_TRANSITIONS))
 
 
-class DiscardReason(_ComponentEnum):
+class DiscardReason(ParseableEnum):
     REACTIVE_TEST = "reactive_test"
     GROUPING_DISCREPANCY = "grouping_discrepancy"
     UNDER_VOLUME = "under_volume"
@@ -150,13 +115,11 @@ class ComponentUnit:
 
     def __post_init__(self) -> None:
         require_identifier(self.unit_id, "unit_id")
-        if not 0 < self.volume_ml <= MAX_UNIT_VOLUME_ML:
-            reject(
-                f"volume {self.volume_ml}ml outside 1..{MAX_UNIT_VOLUME_ML}",
-                "volume_ml_out_of_range",
-            )
-        for moment in (self.collected_at, self.expires_at, self.created_at):
-            require_aware(moment)
+        require_int_range(
+            self.volume_ml, "volume_ml", minimum=1, maximum=MAX_UNIT_VOLUME_ML,
+            message=f"volume {self.volume_ml}ml outside 1..{MAX_UNIT_VOLUME_ML}",
+        )
+        require_all_aware(self.collected_at, self.expires_at, self.created_at)
         if self.expires_at <= self.collected_at:
             reject("unit expiry must be after collection", "expiry_not_after_collection")
         if self.created_at < self.collected_at:
@@ -165,11 +128,11 @@ class ComponentUnit:
             reject("a discarded unit must record its discard reason", "discard_reason_required")
         if self.status is not ComponentStatus.DISCARDED and self.discard_reason is not None:
             reject("discard reason on a live unit", "discard_reason_on_live_unit")
-        stamps = (self.irradiated_at, self.washed_at, self.frozen_at, self.thawed_at)
-        for stamp in stamps:
-            if stamp is not None:
-                require_aware(stamp)
-                if stamp < self.collected_at:
+        processing_stamps = (self.irradiated_at, self.washed_at, self.frozen_at, self.thawed_at)
+        for processing_stamp in processing_stamps:
+            if processing_stamp is not None:
+                require_aware(processing_stamp)
+                if processing_stamp < self.collected_at:
                     reject("processing cannot precede collection", "processing_before_collection")
         if self.thawed_at is not None and (
             self.frozen_at is None or self.thawed_at < self.frozen_at
@@ -235,7 +198,7 @@ THAWED_PLASMA_DAYS = 5
 THAWED_CRYOPRECIPITATE_HOURS = 6
 
 
-class ProcessingAction(_ComponentEnum):
+class ProcessingAction(ParseableEnum):
     IRRADIATE = "irradiate"
     WASH = "wash"
     FREEZE = "freeze"
@@ -248,36 +211,44 @@ def initial_expiry(component_type: ComponentType, collected_at: datetime) -> dat
     return collected_at + timedelta(days=COMPONENT_SPECS[component_type].shelf_life_days)
 
 
-def _ensure_processable(unit: ComponentUnit, at: datetime) -> None:
-    unit.ensure_live("component_not_processable")
-    unit.ensure_ready_at(at)
+def _require_red_cells(unit: ComponentUnit, verb: str, code: str) -> None:
+    if unit.component_type is not ComponentType.RED_CELLS:
+        block(f"only red cells may be {verb}", code)
+
+
+def _require_plasma_or_cryoprecipitate(unit: ComponentUnit, verb: str, code: str) -> None:
+    if unit.component_type not in (ComponentType.PLASMA, ComponentType.CRYOPRECIPITATE):
+        block(f"only plasma and cryoprecipitate may be {verb}", code)
+
+
+def _require_unstamped(processing_stamp: datetime | None, message: str, code: str) -> None:
+    """Refuse repeating a processing step the unit already carries."""
+    if processing_stamp is not None:
+        block(message, code)
 
 
 def _irradiate(unit: ComponentUnit, at: datetime) -> ComponentUnit:
-    if unit.component_type is not ComponentType.RED_CELLS:
-        block("only red cells may be irradiated", "irradiation_not_applicable")
-    if unit.irradiated_at is not None:
-        block(f"unit {unit.unit_id} is already irradiated", "already_irradiated")
-    cap = at + timedelta(days=IRRADIATED_RED_CELL_DAYS)
-    return replace(unit, irradiated_at=at, expires_at=min(unit.expires_at, cap))
+    _require_red_cells(unit, "irradiated", "irradiation_not_applicable")
+    _require_unstamped(
+        unit.irradiated_at, f"unit {unit.unit_id} is already irradiated", "already_irradiated"
+    )
+    irradiation_cap = at + timedelta(days=IRRADIATED_RED_CELL_DAYS)
+    return replace(unit, irradiated_at=at, expires_at=min(unit.expires_at, irradiation_cap))
 
 
 def _wash(unit: ComponentUnit, at: datetime) -> ComponentUnit:
-    if unit.component_type is not ComponentType.RED_CELLS:
-        block("only red cells may be washed", "washing_not_applicable")
-    if unit.washed_at is not None:
-        block(f"unit {unit.unit_id} is already washed", "already_washed")
-    cap = at + timedelta(hours=WASHED_RED_CELL_HOURS)
-    return replace(unit, washed_at=at, expires_at=min(unit.expires_at, cap))
+    _require_red_cells(unit, "washed", "washing_not_applicable")
+    _require_unstamped(unit.washed_at, f"unit {unit.unit_id} is already washed", "already_washed")
+    wash_cap = at + timedelta(hours=WASHED_RED_CELL_HOURS)
+    return replace(unit, washed_at=at, expires_at=min(unit.expires_at, wash_cap))
 
 
 def _freeze(unit: ComponentUnit, at: datetime) -> ComponentUnit:
-    if unit.component_type not in (ComponentType.PLASMA, ComponentType.CRYOPRECIPITATE):
-        block("only plasma and cryoprecipitate may be frozen", "freezing_not_applicable")
-    if unit.thawed_at is not None:
-        block(f"unit {unit.unit_id} was thawed and cannot be refrozen", "already_thawed")
-    if unit.frozen_at is not None:
-        block(f"unit {unit.unit_id} is already frozen", "already_frozen")
+    _require_plasma_or_cryoprecipitate(unit, "frozen", "freezing_not_applicable")
+    _require_unstamped(
+        unit.thawed_at, f"unit {unit.unit_id} was thawed and cannot be refrozen", "already_thawed"
+    )
+    _require_unstamped(unit.frozen_at, f"unit {unit.unit_id} is already frozen", "already_frozen")
     # Plasma frozen later than 24 hours after collection cannot be
     # claimed as fresh frozen plasma, so the freeze is refused rather
     # than silently producing a mislabelled unit.
@@ -289,19 +260,17 @@ def _freeze(unit: ComponentUnit, at: datetime) -> ComponentUnit:
 
 
 def _thaw(unit: ComponentUnit, at: datetime) -> ComponentUnit:
-    if unit.component_type not in (ComponentType.PLASMA, ComponentType.CRYOPRECIPITATE):
-        block("only plasma and cryoprecipitate may be thawed", "thawing_not_applicable")
-    if unit.thawed_at is not None:
-        block(f"unit {unit.unit_id} is already thawed", "already_thawed")
+    _require_plasma_or_cryoprecipitate(unit, "thawed", "thawing_not_applicable")
+    _require_unstamped(unit.thawed_at, f"unit {unit.unit_id} is already thawed", "already_thawed")
     if unit.frozen_at is None:
         block(f"unit {unit.unit_id} is not frozen", "not_frozen")
     if at < unit.frozen_at:
         block("a unit cannot thaw before it was frozen", "thaw_before_freeze")
     if unit.component_type is ComponentType.PLASMA:
-        cap = at + timedelta(days=THAWED_PLASMA_DAYS)
+        thaw_cap = at + timedelta(days=THAWED_PLASMA_DAYS)
     else:
-        cap = at + timedelta(hours=THAWED_CRYOPRECIPITATE_HOURS)
-    return replace(unit, thawed_at=at, expires_at=min(unit.expires_at, cap))
+        thaw_cap = at + timedelta(hours=THAWED_CRYOPRECIPITATE_HOURS)
+    return replace(unit, thawed_at=at, expires_at=min(unit.expires_at, thaw_cap))
 
 
 _PROCESSORS = {
@@ -321,5 +290,6 @@ def apply_processing(unit: ComponentUnit, action: ProcessingAction, at: datetime
     happen within 24 hours of collection and leaves expiry unchanged;
     thawing caps plasma at 5 days and cryoprecipitate at 6 hours.
     """
-    _ensure_processable(unit, at)
+    unit.ensure_live("component_not_processable")
+    unit.ensure_ready_at(at)
     return _PROCESSORS[action](unit, at)
