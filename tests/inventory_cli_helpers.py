@@ -27,19 +27,8 @@ def expect(db: Path, code: int, *argv: str, **kwargs: object) -> str:
 
 
 def add_fridge(db: Path, location_id: str = "FRIDGE-1", capacity: str = "10") -> None:
-    expect(
-        db,
-        0,
-        "location-add",
-        "--id",
-        location_id,
-        "--name",
-        "Main fridge",
-        "--kind",
-        "refrigerator",
-        "--capacity",
-        capacity,
-    )
+    expect(db, 0, "location-add", "--id", location_id, "--name", "Main fridge",
+           "--kind", "refrigerator", "--capacity", capacity)
 
 
 def seed(db: Path, unit_id: str, **kwargs: object) -> None:
