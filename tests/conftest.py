@@ -45,23 +45,11 @@ def raises_code(code: str) -> Iterator[None]:
     assert caught.value.code == code
 
 
-def make_donor(
-    donor_id: str = "D-1",
-    group: BloodGroup = BloodGroup.O_NEG,
-    *,
-    sex: Sex = Sex.FEMALE,
-    weight_kg: float | None = 68.0,
-    date_of_birth: date = date(1990, 4, 2),
-    full_name: str = "Ada Example",
-) -> Donor:
-    return Donor(
-        donor_id=donor_id,
-        full_name=full_name,
-        blood_group=group,
-        date_of_birth=date_of_birth,
-        sex=sex,
-        weight_kg=weight_kg,
-    )
+def make_donor(donor_id: str = "D-1", group: BloodGroup = BloodGroup.O_NEG, *,
+               sex: Sex = Sex.FEMALE, weight_kg: float | None = 68.0,
+               date_of_birth: date = date(1990, 4, 2), full_name: str = "Ada Example") -> Donor:
+    return Donor(donor_id=donor_id, full_name=full_name, blood_group=group,
+                 date_of_birth=date_of_birth, sex=sex, weight_kg=weight_kg)
 
 
 @pytest.fixture()
@@ -103,38 +91,15 @@ def cli_text(db_path: Path, expect: int, *argv: str) -> str:
 
 
 def register_donor(db_path: Path, donor_id: str = "D-1", group: str = "O-") -> tuple[int, str]:
-    return run_cli(
-        db_path,
-        "--actor",
-        ACTOR,
-        "donor",
-        "add",
-        "--id",
-        donor_id,
-        "--name",
-        "Ada Example",
-        "--blood-group",
-        group,
-        "--date-of-birth",
-        "1990-04-02",
-        "--sex",
-        "female",
-        "--weight-kg",
-        "68",
-    )
+    return run_cli(db_path, "--actor", ACTOR, "donor", "add", "--id", donor_id,
+                   "--name", "Ada Example", "--blood-group", group,
+                   "--date-of-birth", "1990-04-02", "--sex", "female", "--weight-kg", "68")
 
 
-def seed_donation(
-    store: Store,
-    donation_id: str = "DON-1",
-    *,
-    donor_id: str = "D-1",
-    status: str = "collected",
-    donation_type: str = "whole_blood",
-    blood_group: str | BloodGroup = "O-",
-    collected_at: datetime | None = None,
-    volume_ml: int = 450,
-) -> str:
+def seed_donation(store: Store, donation_id: str = "DON-1", *, donor_id: str = "D-1",
+                  status: str = "collected", donation_type: str = "whole_blood",
+                  blood_group: str | BloodGroup = "O-", collected_at: datetime | None = None,
+                  volume_ml: int = 450) -> str:
     """Insert one donation row directly.
 
     For tests whose subject is a later stage (testing, inventory)
@@ -149,32 +114,16 @@ def seed_donation(
     store.execute(
         "INSERT INTO donations (donation_id, donor_id, donation_type, status,"
         " blood_group, collected_at, volume_ml) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        (
-            donation_id,
-            donor_id,
-            donation_type,
-            status,
-            group,
-            format_datetime(collected),
-            volume_ml,
-        ),
-    )
+        (donation_id, donor_id, donation_type, status, group, format_datetime(collected),
+         volume_ml))
     return donation_id
 
 
-def seed_unit(
-    store: Store,
-    unit_id: str,
-    donation_id: str | None,
-    *,
-    component_type: str = "red_cells",
-    blood_group: str = "O-",
-    status: str = "quarantined",
-    volume_ml: int = 280,
-    collected_at: datetime | None = None,
-    expires_at: datetime | None = None,
-    location_id: str | None = None,
-) -> None:
+def seed_unit(store: Store, unit_id: str, donation_id: str | None, *,
+              component_type: str = "red_cells", blood_group: str = "O-",
+              status: str = "quarantined", volume_ml: int = 280,
+              collected_at: datetime | None = None, expires_at: datetime | None = None,
+              location_id: str | None = None) -> None:
     """Insert one component-unit row directly; see seed_donation."""
     collected = collected_at or (NOW - timedelta(days=4))
     expires = expires_at or (NOW + timedelta(days=20))
@@ -182,19 +131,9 @@ def seed_unit(
         "INSERT INTO component_units (unit_id, donation_id, component_type,"
         " blood_group, status, volume_ml, collected_at, expires_at, created_at,"
         " location_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (
-            unit_id,
-            donation_id,
-            component_type,
-            blood_group,
-            status,
-            volume_ml,
-            format_datetime(collected),
-            format_datetime(expires),
-            format_datetime(collected),
-            location_id,
-        ),
-    )
+        (unit_id, donation_id, component_type, blood_group, status, volume_ml,
+         format_datetime(collected), format_datetime(expires), format_datetime(collected),
+         location_id))
 
 
 @pytest.fixture()
