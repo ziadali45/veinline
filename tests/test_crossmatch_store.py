@@ -11,7 +11,7 @@ from veinline.allocation_store import AllocationStore
 from veinline.blood import ComponentType
 from veinline.component_records import fetch_unit
 from veinline.components import ComponentStatus
-from veinline.crossmatch import CrossmatchMethod, CrossmatchResult
+from veinline.crossmatch import CrossmatchMethod, CrossmatchRecord, CrossmatchResult
 from veinline.crossmatch_store import CrossmatchStore
 from veinline.order_store import OrderStore
 from veinline.store import Store
@@ -26,33 +26,24 @@ def reserved_allocation(store: Store, **line_flags: object) -> str:
     return outcome.allocations[0].allocation_id
 
 
+def record_xm(store: Store, allocation_id: str,
+              result: CrossmatchResult = CrossmatchResult.COMPATIBLE) -> CrossmatchRecord:
+    return CrossmatchStore(store).record_crossmatch(allocation_id, result=result, performed_at=AT,
+                                                    performed_by="tech-1", actor=ACTOR, now=AT)
+
+
 def test_serological_crossmatch_recorded_against_allocation(store: Store) -> None:
     allocation_id = reserved_allocation(store)
-    crossmatches = CrossmatchStore(store)
-    record = crossmatches.record_crossmatch(
-        allocation_id,
-        result=CrossmatchResult.COMPATIBLE,
-        performed_at=AT,
-        performed_by="tech-1",
-        actor=ACTOR,
-        now=AT,
-    )
+    record = record_xm(store, allocation_id)
     assert record.unit_id == "U-APOS"
     assert record.patient_ref == "PAT-77"
     assert record.expires_at == AT + timedelta(hours=72)
-    assert crossmatches.latest_crossmatch(allocation_id) == record
+    assert CrossmatchStore(store).latest_crossmatch(allocation_id) == record
 
 
 def test_incompatible_crossmatch_releases_unit(store: Store) -> None:
     allocation_id = reserved_allocation(store)
-    CrossmatchStore(store).record_crossmatch(
-        allocation_id,
-        result=CrossmatchResult.INCOMPATIBLE,
-        performed_at=AT,
-        performed_by="tech-1",
-        actor=ACTOR,
-        now=AT,
-    )
+    record_xm(store, allocation_id, CrossmatchResult.INCOMPATIBLE)
     allocation = AllocationStore(store).get_allocation(allocation_id)
     assert allocation.status is AllocationStatus.RELEASED
     assert allocation.release_reason == "crossmatch incompatible"
@@ -61,36 +52,21 @@ def test_incompatible_crossmatch_releases_unit(store: Store) -> None:
 
 def test_crossmatch_plasma_refused(store: Store) -> None:
     seed_available_unit(store, "U-PLASMA", group="AB+", component="plasma")
-    place_order(
-        store,
-        (order_line(quantity=1, component=ComponentType.PLASMA),),
-    )
+    place_order(store, (order_line(quantity=1, component=ComponentType.PLASMA),))
     outcome = AllocationStore(store).allocate_order("ORD-1", actor=ACTOR, at=AT)
-    refused(
-        "crossmatch_not_applicable",
-        lambda: CrossmatchStore(store).record_crossmatch(
-            outcome.allocations[0].allocation_id,
-            result=CrossmatchResult.COMPATIBLE,
-            performed_at=AT,
-            performed_by="tech-1",
-            actor=ACTOR,
-            now=AT,
-        ),
-    )
+    refused("crossmatch_not_applicable",
+            lambda: record_xm(store, outcome.allocations[0].allocation_id))
 
 
 def test_electronic_issue_requires_screen_and_confirmed_group(store: Store) -> None:
     allocation_id = reserved_allocation(store)
-    refused(
-        "antibody_screen_not_negative",
-        lambda: CrossmatchStore(store).electronic_issue(allocation_id, actor=ACTOR, at=AT),
-    )
+    refused("antibody_screen_not_negative",
+            lambda: CrossmatchStore(store).electronic_issue(allocation_id, actor=ACTOR, at=AT))
 
 
 def test_electronic_issue_recorded_when_eligible(store: Store) -> None:
-    allocation_id = reserved_allocation(
-        store, antibody_screen_negative=True, patient_group_confirmed=True
-    )
+    allocation_id = reserved_allocation(store, antibody_screen_negative=True,
+                                        patient_group_confirmed=True)
     record = CrossmatchStore(store).electronic_issue(allocation_id, actor=ACTOR, at=AT)
     assert record.method is CrossmatchMethod.ELECTRONIC
     assert record.result is CrossmatchResult.COMPATIBLE
@@ -98,20 +74,12 @@ def test_electronic_issue_recorded_when_eligible(store: Store) -> None:
 
 def test_issue_refusal_without_crossmatch(store: Store) -> None:
     allocation_id = reserved_allocation(store)
-    allocations = AllocationStore(store)
-    allocation = allocations.get_allocation(allocation_id)
+    allocation = AllocationStore(store).get_allocation(allocation_id)
     line = OrderStore(store).get_line(allocation.line_id)
     unit = fetch_unit(store, allocation.unit_id)
     crossmatches = CrossmatchStore(store)
     assert crossmatches.issue_refusal(allocation, line, unit, at=AT) == "crossmatch_required"
-    crossmatches.record_crossmatch(
-        allocation_id,
-        result=CrossmatchResult.COMPATIBLE,
-        performed_at=AT,
-        performed_by="tech-1",
-        actor=ACTOR,
-        now=AT,
-    )
+    record_xm(store, allocation_id)
     assert crossmatches.issue_refusal(allocation, line, unit, at=AT) is None
     stale = AT + timedelta(hours=72)
     assert crossmatches.issue_refusal(allocation, line, unit, at=stale) == "crossmatch_expired"
