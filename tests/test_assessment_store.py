@@ -14,9 +14,8 @@ from veinline.store import Store
 
 def test_record_eligible_assessment(store_with_donor: Store) -> None:
     outcome = assess(store_with_donor, haemoglobin_g_l=142)
-    assert outcome.assessment_id == "A-1"
+    assert (outcome.assessment_id, outcome.eligibility.reason_codes) == ("A-1", ())
     assert outcome.eligibility.eligible
-    assert outcome.eligibility.reason_codes == ()
     assert outcome.deferral_id is None
     (record,) = list_assessments(store_with_donor, "D-1")
     assert record.eligible and record.haemoglobin_g_l == 142
@@ -52,10 +51,7 @@ def test_reassessing_deferred_donor_does_not_stack(store_with_donor: Store) -> N
     assert second.deferral_id is None
     assert "temporarily_deferred" in second.eligibility.reason_codes
     assert len(list_deferrals(store_with_donor, "D-1")) == 1
-    assert [item.assessment_id for item in list_assessments(store_with_donor, "D-1")] == [
-        "A-1",
-        "A-2",
-    ]
+    assert [i.assessment_id for i in list_assessments(store_with_donor, "D-1")] == ["A-1", "A-2"]
 
 
 def test_low_haemoglobin_assessment_has_no_deferral(store_with_donor: Store) -> None:
@@ -94,9 +90,8 @@ def test_record_temporary_deferral_updates_donor(store_with_donor: Store) -> Non
 
 
 def test_permanent_deferral_blocks_temporary_and_lift(store_with_donor: Store) -> None:
-    permanent = make_deferral(
-        "DEF-P", kind=DeferralKind.PERMANENT, reason="medical exclusion", deferred_until=None
-    )
+    permanent = make_deferral("DEF-P", kind=DeferralKind.PERMANENT, reason="medical exclusion",
+                              deferred_until=None)
     defer(store_with_donor, permanent)
     donor = store_with_donor.get_donor("D-1")
     assert donor.permanently_deferred and donor.deferred_until is None
@@ -115,28 +110,22 @@ def test_lift_active_deferral_clears_donor_state(store_with_donor: Store) -> Non
     assert donor.deferral_reason == "recent travel"
     actions = [row["action"] for row in store_with_donor.audit_trail("deferral", "DEF-1")]
     assert actions == ["deferral.record", "deferral.lift"]
-    refused(
-        "deferral_already_lifted",
-        lambda: lift(store_with_donor, "DEF-1", on=TODAY + timedelta(days=6)),
-    )
+    refused("deferral_already_lifted",
+            lambda: lift(store_with_donor, "DEF-1", on=TODAY + timedelta(days=6)))
 
 
 def test_lift_expired_or_unknown_deferral(store_with_donor: Store) -> None:
     defer(store_with_donor, make_deferral())
-    refused(
-        "deferral_not_active",
-        lambda: lift(store_with_donor, "DEF-1", on=TODAY + timedelta(days=30)),
-    )
+    refused("deferral_not_active",
+            lambda: lift(store_with_donor, "DEF-1", on=TODAY + timedelta(days=30)))
     refused("deferral_not_found", lambda: lift(store_with_donor, "DEF-404"))
     refused("deferral_not_found", lambda: get_deferral(store_with_donor, "DEF-404"))
 
 
 def test_lifting_older_deferral_keeps_newer_state(store_with_donor: Store) -> None:
     defer(store_with_donor, make_deferral("DEF-1"))
-    defer(
-        store_with_donor,
-        make_deferral("DEF-2", reason="extended", deferred_until=TODAY + timedelta(days=90)),
-    )
+    defer(store_with_donor, make_deferral("DEF-2", reason="extended",
+                                          deferred_until=TODAY + timedelta(days=90)))
     lift(store_with_donor, "DEF-1", on=TODAY + timedelta(days=1))
     donor = store_with_donor.get_donor("D-1")
     assert donor.deferred_until == TODAY + timedelta(days=90)
