@@ -12,7 +12,7 @@ from veinline.component_records import fetch_unit
 from veinline.components import ComponentStatus
 from veinline.crossmatch import CrossmatchResult
 from veinline.crossmatch_store import CrossmatchStore
-from veinline.issue_store import IssueStore
+from veinline.issue_store import IssueOutcome, IssueStore
 from veinline.orders import OrderStatus
 from veinline.store import Store
 
@@ -25,20 +25,20 @@ def crossmatched_order(store: Store, quantity: int = 2) -> tuple[str, ...]:
     place_order(store, (order_line(quantity=quantity),))
     outcome = AllocationStore(store).allocate_order("ORD-1", actor=ACTOR, at=AT)
     for allocation in outcome.allocations:
-        CrossmatchStore(store).record_crossmatch(
-            allocation.allocation_id,
-            result=CrossmatchResult.COMPATIBLE,
-            performed_at=AT,
-            performed_by="tech-1",
-            actor=ACTOR,
-            now=AT,
-        )
+        CrossmatchStore(store).record_crossmatch(allocation.allocation_id, performed_at=AT,
+                                                 result=CrossmatchResult.COMPATIBLE,
+                                                 performed_by="tech-1", actor=ACTOR, now=AT)
     return tuple(allocation.allocation_id for allocation in outcome.allocations)
+
+
+def issue(store: Store, issue_id: str, **kwargs: object) -> IssueOutcome:
+    return IssueStore(store).issue_order("ORD-1", actor=ACTOR, at=AT, issue_id=issue_id,
+                                         **kwargs)  # type: ignore[arg-type]
 
 
 def test_issue_moves_units_and_completes_order_status(store: Store) -> None:
     crossmatched_order(store)
-    outcome = IssueStore(store).issue_order("ORD-1", actor=ACTOR, at=AT, issue_id="ISS-1")
+    outcome = issue(store, "ISS-1")
     assert outcome.order.order.status is OrderStatus.ISSUED
     assert [a.status for a in outcome.allocations] == [AllocationStatus.ISSUED] * 2
     assert fetch_unit(store, "U-1").status is ComponentStatus.ISSUED
@@ -49,11 +49,9 @@ def test_issue_moves_units_and_completes_order_status(store: Store) -> None:
 def test_partial_issue_is_explicit(store: Store) -> None:
     allocation_ids = crossmatched_order(store)
     issues = IssueStore(store)
-    first = issues.issue_order(
-        "ORD-1", actor=ACTOR, at=AT, allocation_ids=allocation_ids[:1], issue_id="ISS-1"
-    )
+    first = issue(store, "ISS-1", allocation_ids=allocation_ids[:1])
     assert first.order.order.status is OrderStatus.PARTIALLY_ISSUED
-    second = issues.issue_order("ORD-1", actor=ACTOR, at=AT, issue_id="ISS-2")
+    second = issue(store, "ISS-2")
     assert second.order.order.status is OrderStatus.ISSUED
     assert [note.issue_id for note in issues.list_issues(order_id="ORD-1")] == ["ISS-1", "ISS-2"]
 
@@ -62,28 +60,22 @@ def test_issue_without_crossmatch_blocked_atomically(store: Store) -> None:
     seed_available_unit(store, "U-1", group="A+")
     place_order(store, (order_line(quantity=1),))
     AllocationStore(store).allocate_order("ORD-1", actor=ACTOR, at=AT)
-    refused(
-        "crossmatch_required",
-        lambda: IssueStore(store).issue_order("ORD-1", actor=ACTOR, at=AT),
-    )
+    refused("crossmatch_required",
+            lambda: IssueStore(store).issue_order("ORD-1", actor=ACTOR, at=AT))
     assert fetch_unit(store, "U-1").status is ComponentStatus.RESERVED
     assert IssueStore(store).list_issues() == ()
 
 
 def test_issue_after_reservation_lapse_blocked(store: Store) -> None:
     crossmatched_order(store, quantity=1)
-    refused(
-        "reservation_expired",
-        lambda: IssueStore(store).issue_order("ORD-1", actor=ACTOR, at=AT + timedelta(hours=25)),
-    )
+    refused("reservation_expired", lambda: IssueStore(store).issue_order(
+        "ORD-1", actor=ACTOR, at=AT + timedelta(hours=25)))
 
 
 def test_issue_nothing_reserved_and_unknown_allocation(store: Store) -> None:
     place_order(store, (order_line(quantity=1),))
     issues = IssueStore(store)
     refused("nothing_to_issue", lambda: issues.issue_order("ORD-1", actor=ACTOR, at=AT))
-    refused(
-        "allocation_not_reserved",
-        lambda: issues.issue_order("ORD-1", actor=ACTOR, at=AT, allocation_ids=("AL-nope-1",)),
-    )
+    refused("allocation_not_reserved", lambda: issues.issue_order(
+        "ORD-1", actor=ACTOR, at=AT, allocation_ids=("AL-nope-1",)))
     refused("issue_not_found", lambda: issues.get_issue("ISS-9"))
