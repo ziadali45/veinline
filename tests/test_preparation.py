@@ -26,6 +26,9 @@ PLS = ComponentType.PLASMA
 PLT = ComponentType.PLATELETS
 CRY = ComponentType.CRYOPRECIPITATE
 WB = DonationType.WHOLE_BLOOD
+PLT_APH = DonationType.PLATELET_APHERESIS
+PLS_APH = DonationType.PLASMA_APHERESIS
+DRC = DonationType.DOUBLE_RED_CELLS
 Given = tuple[tuple[ComponentType, int], ...]
 NEXT_DAY = PREPARED + timedelta(days=1)
 
@@ -43,10 +46,8 @@ def test_whole_blood_plan_arithmetic() -> None:
 def test_processing_loss_boundary_is_exactly_75() -> None:
     plan = plan_derivation(WB, 450, BloodGroup.B_POS, yields((RC, 280), (PLS, 195)))
     assert plan.unaccounted_ml == 75
-    refused(
-        "processing_loss_too_high",
-        lambda: plan_derivation(WB, 450, BloodGroup.B_POS, yields((RC, 280), (PLS, 194))),
-    )
+    refused("processing_loss_too_high",
+            lambda: plan_derivation(WB, 450, BloodGroup.B_POS, yields((RC, 280), (PLS, 194))))
 
 
 def test_zero_unaccounted_is_allowed() -> None:
@@ -63,59 +64,39 @@ def test_under_volume_whole_blood_yields_plasma_only(volume: int) -> None:
 
 def test_under_volume_plasma_ceiling() -> None:
     plan_derivation(WB, 404, BloodGroup.O_POS, yields((PLS, 304)))
-    refused(
-        "yield_exceeds_donation_volume",
-        lambda: plan_derivation(WB, 404, BloodGroup.O_POS, yields((PLS, 305))),
-    )
+    refused("yield_exceeds_donation_volume",
+            lambda: plan_derivation(WB, 404, BloodGroup.O_POS, yields((PLS, 305))))
 
 
 def test_full_volume_threshold_is_405() -> None:
-    refused(
-        "under_volume_donation",
-        lambda: plan_derivation(WB, 404, BloodGroup.O_NEG, yields((RC, 240), (PLS, 200))),
-    )
+    refused("under_volume_donation",
+            lambda: plan_derivation(WB, 404, BloodGroup.O_NEG, yields((RC, 240), (PLS, 200))))
     plan = plan_derivation(WB, 405, BloodGroup.O_NEG, yields((RC, 250), (PLS, 220)))
     assert plan.unaccounted_ml == 35
 
 
-@pytest.mark.parametrize(
-    ("donation_type", "volume", "given", "unaccounted"),
-    [
-        (WB, 450, ((RC, 280), (PLS, 190), (PLT, 60)), 20),
-        (DonationType.PLATELET_APHERESIS, 300, ((PLT, 280),), 20),
-        (DonationType.PLATELET_APHERESIS, 620, ((PLT, 300), (PLT, 300)), 20),
-        (DonationType.PLATELET_APHERESIS, 900, ((PLT, 300),) * 3, 0),
-        (DonationType.PLASMA_APHERESIS, 600, ((PLS, 280), (PLS, 280)), 40),
-        (DonationType.PLASMA_APHERESIS, 300, ((PLS, 280),), 20),
-        (DonationType.DOUBLE_RED_CELLS, 380, ((RC, 280), (RC, 280)), 20),
-        (DonationType.DOUBLE_RED_CELLS, 400, ((RC, 300), (RC, 280)), 20),
-    ],
-)
-def test_derivation_plans(
-    donation_type: DonationType, volume: int, given: Given, unaccounted: int
-) -> None:
+@pytest.mark.parametrize(("donation_type", "volume", "given", "unaccounted"), [
+    (WB, 450, ((RC, 280), (PLS, 190), (PLT, 60)), 20), (PLT_APH, 300, ((PLT, 280),), 20),
+    (PLT_APH, 620, ((PLT, 300), (PLT, 300)), 20), (PLT_APH, 900, ((PLT, 300),) * 3, 0),
+    (PLS_APH, 600, ((PLS, 280), (PLS, 280)), 40), (PLS_APH, 300, ((PLS, 280),), 20),
+    (DRC, 380, ((RC, 280), (RC, 280)), 20), (DRC, 400, ((RC, 300), (RC, 280)), 20)])
+def test_derivation_plans(donation_type: DonationType, volume: int, given: Given,
+                          unaccounted: int) -> None:
     plan = plan_derivation(donation_type, volume, BloodGroup.A_NEG, yields(*given))
     assert plan.unaccounted_ml == unaccounted
 
 
-@pytest.mark.parametrize(
-    ("donation_type", "volume", "given", "code"),
-    [
-        (DonationType.PLATELET_APHERESIS, 900, ((PLT, 250),) * 4, "missing_required_yield"),
-        (DonationType.PLATELET_APHERESIS, 400, ((PLT, 300), (PLS, 250)), "missing_required_yield"),
-        (DonationType.PLATELET_APHERESIS, 300, ((PLT, 149),), "yield_volume_out_of_range"),
-        (DonationType.PLATELET_APHERESIS, 500, ((PLT, 401),), "yield_volume_out_of_range"),
-        (DonationType.PLASMA_APHERESIS, 600, ((PLS, 199), (PLS, 280)), "yield_volume_out_of_range"),
-        (DonationType.PLASMA_APHERESIS, 900, ((PLS, 250),) * 4, "missing_required_yield"),
-        (DonationType.DOUBLE_RED_CELLS, 380, ((RC, 280),), "missing_required_yield"),
-        (DonationType.DOUBLE_RED_CELLS, 380, ((RC, 280),) * 3, "missing_required_yield"),
-        (
-            DonationType.DOUBLE_RED_CELLS,
-            299,
-            ((RC, 250), (RC, 250)),
-            "donation_volume_out_of_range",
-        ),
-        (DonationType.PLASMA_APHERESIS, 199, ((PLS, 200),), "donation_volume_out_of_range"),
+@pytest.mark.parametrize(("donation_type", "volume", "given", "code"), [
+        (PLT_APH, 900, ((PLT, 250),) * 4, "missing_required_yield"),
+        (PLT_APH, 400, ((PLT, 300), (PLS, 250)), "missing_required_yield"),
+        (PLT_APH, 300, ((PLT, 149),), "yield_volume_out_of_range"),
+        (PLT_APH, 500, ((PLT, 401),), "yield_volume_out_of_range"),
+        (PLS_APH, 600, ((PLS, 199), (PLS, 280)), "yield_volume_out_of_range"),
+        (PLS_APH, 900, ((PLS, 250),) * 4, "missing_required_yield"),
+        (DRC, 380, ((RC, 280),), "missing_required_yield"),
+        (DRC, 380, ((RC, 280),) * 3, "missing_required_yield"),
+        (DRC, 299, ((RC, 250), (RC, 250)), "donation_volume_out_of_range"),
+        (PLS_APH, 199, ((PLS, 200),), "donation_volume_out_of_range"),
         (WB, 450, (), "empty_yields"),
         (WB, 299, ((PLS, 180),), "donation_volume_out_of_range"),
         (WB, 551, ((RC, 300), (PLS, 300)), "donation_volume_out_of_range"),
@@ -133,12 +114,9 @@ def test_derivation_plans(
         (WB, 450, ((RC, 240), (PLS, 180)), "processing_loss_too_high"),
         (WB, 404, ((RC, 250), (PLS, 180)), "under_volume_donation"),
         (WB, 404, ((PLS, 180), (PLT, 50)), "under_volume_donation"),
-        (WB, 404, ((RC, 250),), "under_volume_donation"),
-    ],
-)
-def test_derivation_refusals(
-    donation_type: DonationType, volume: int, given: Given, code: str
-) -> None:
+        (WB, 404, ((RC, 250),), "under_volume_donation")])
+def test_derivation_refusals(donation_type: DonationType, volume: int, given: Given,
+                             code: str) -> None:
     refused(code, lambda: plan_derivation(donation_type, volume, BloodGroup.A_NEG, yields(*given)))
 
 
@@ -159,26 +137,19 @@ def _pool_variant(**changes: object) -> Units:
     return (*units[:3], replace(units[3], **changes))  # type: ignore[arg-type]
 
 
-@pytest.mark.parametrize(
-    ("units", "at", "code"),
-    [
-        (platelet_units(3), PREPARED, "pool_parent_count"),
-        (platelet_units(7), PREPARED, "pool_parent_count"),
-        ((*platelet_units(4)[:3], platelet_units(4)[0]), NEXT_DAY, "duplicate_pool_unit"),
-        (
-            _pool_variant(component_type=RC, volume_ml=60, donation_id="DON-9"),
-            NEXT_DAY,
-            "pool_not_platelets",
-        ),
-        (_pool_variant(status=ComponentStatus.AVAILABLE), NEXT_DAY, "pool_unit_not_quarantined"),
-        (_pool_variant(volume_ml=101), NEXT_DAY, "pool_unit_too_large"),
-        (_pool_variant(donation_id="DON-1"), NEXT_DAY, "pool_duplicate_donation"),
-        (_pool_variant(blood_group=BloodGroup.B_POS), NEXT_DAY, "pool_abo_mismatch"),
-        (_pool_variant(blood_group=BloodGroup.A_NEG), NEXT_DAY, "pool_rh_mismatch"),
-        (platelet_units(4), COLLECTED, "processing_before_creation"),
-        (platelet_units(4), COLLECTED + timedelta(days=8), "component_expired"),
-    ],
-)
+@pytest.mark.parametrize(("units", "at", "code"), [
+    (platelet_units(3), PREPARED, "pool_parent_count"),
+    (platelet_units(7), PREPARED, "pool_parent_count"),
+    ((*platelet_units(4)[:3], platelet_units(4)[0]), NEXT_DAY, "duplicate_pool_unit"),
+    (_pool_variant(component_type=RC, volume_ml=60, donation_id="DON-9"), NEXT_DAY,
+     "pool_not_platelets"),
+    (_pool_variant(status=ComponentStatus.AVAILABLE), NEXT_DAY, "pool_unit_not_quarantined"),
+    (_pool_variant(volume_ml=101), NEXT_DAY, "pool_unit_too_large"),
+    (_pool_variant(donation_id="DON-1"), NEXT_DAY, "pool_duplicate_donation"),
+    (_pool_variant(blood_group=BloodGroup.B_POS), NEXT_DAY, "pool_abo_mismatch"),
+    (_pool_variant(blood_group=BloodGroup.A_NEG), NEXT_DAY, "pool_rh_mismatch"),
+    (platelet_units(4), COLLECTED, "processing_before_creation"),
+    (platelet_units(4), COLLECTED + timedelta(days=8), "component_expired")])
 def test_pool_refusals(units: Units, at: object, code: str) -> None:
     refused(code, lambda: plan_pool(units, at))  # type: ignore[arg-type]
 
@@ -195,36 +166,28 @@ def test_split_plan_inherits_status_and_expiry() -> None:
     assert plan_split(platelets, (35, 40), PREPARED).volumes_ml == (35, 40)
 
 
-@pytest.mark.parametrize(
-    ("overrides", "volumes", "at", "code"),
-    [
-        ({}, (270,), PREPARED, "split_aliquot_count"),
-        ({}, (60, 60, 60, 60, 30), PREPARED, "split_aliquot_count"),
-        ({}, (49, 220), PREPARED, "aliquot_under_volume"),
-        ({}, (140, 140), PREPARED, "split_exceeds_parent_volume"),
-        ({}, (140, 136), PREPARED, "split_exceeds_parent_volume"),
-        ({}, (100, 100), PREPARED, "split_volume_unaccounted"),
-        ({}, (124, 125), PREPARED, "split_volume_unaccounted"),
-        ({"component_type": PLS, "volume_ml": 250}, (49, 190), PREPARED, "aliquot_under_volume"),
-        ({"component_type": PLT, "volume_ml": 80}, (29, 45), PREPARED, "aliquot_under_volume"),
-        ({"component_type": CRY, "volume_ml": 15}, (7, 7), PREPARED, "split_not_supported"),
-        ({"status": ComponentStatus.POOLED}, (135, 140), PREPARED, "invalid_component_transition"),
-        ({}, (135, 140), COLLECTED, "processing_before_creation"),
-        ({}, (135, 140), COLLECTED + timedelta(days=42), "component_expired"),
-    ],
-)
-def test_split_refusals(
-    overrides: dict[str, object], volumes: tuple[int, ...], at: object, code: str
-) -> None:
+@pytest.mark.parametrize(("overrides", "volumes", "at", "code"), [
+    ({}, (270,), PREPARED, "split_aliquot_count"),
+    ({}, (60, 60, 60, 60, 30), PREPARED, "split_aliquot_count"),
+    ({}, (49, 220), PREPARED, "aliquot_under_volume"),
+    ({}, (140, 140), PREPARED, "split_exceeds_parent_volume"),
+    ({}, (140, 136), PREPARED, "split_exceeds_parent_volume"),
+    ({}, (100, 100), PREPARED, "split_volume_unaccounted"),
+    ({}, (124, 125), PREPARED, "split_volume_unaccounted"),
+    ({"component_type": PLS, "volume_ml": 250}, (49, 190), PREPARED, "aliquot_under_volume"),
+    ({"component_type": PLT, "volume_ml": 80}, (29, 45), PREPARED, "aliquot_under_volume"),
+    ({"component_type": CRY, "volume_ml": 15}, (7, 7), PREPARED, "split_not_supported"),
+    ({"status": ComponentStatus.POOLED}, (135, 140), PREPARED, "invalid_component_transition"),
+    ({}, (135, 140), COLLECTED, "processing_before_creation"),
+    ({}, (135, 140), COLLECTED + timedelta(days=42), "component_expired")])
+def test_split_refusals(overrides: dict[str, object], volumes: tuple[int, ...], at: object,
+                        code: str) -> None:
     refused(code, lambda: plan_split(make_unit(**overrides), volumes, at))  # type: ignore[arg-type]
 
 
 def frozen_plasma(**overrides: object) -> ComponentUnit:
-    fields: dict[str, object] = {
-        "component_type": PLS,
-        "volume_ml": 250,
-        "frozen_at": COLLECTED + timedelta(hours=6),
-    }
+    fields: dict[str, object] = {"component_type": PLS, "volume_ml": 250,
+                                 "frozen_at": COLLECTED + timedelta(hours=6)}
     fields.update(overrides)
     return make_unit(**fields)
 
@@ -234,34 +197,20 @@ def test_cryo_plan_expiry_is_parent_capped() -> None:
     assert plan.expires_at == COLLECTED + timedelta(days=365)
 
 
-@pytest.mark.parametrize(
-    ("unit", "volume", "at", "code"),
-    [
-        (make_unit(), 15, COLLECTED + timedelta(days=2), "cryo_parent_not_plasma"),
-        (frozen_plasma(), 9, COLLECTED + timedelta(days=2), "cryo_volume_out_of_range"),
-        (frozen_plasma(), 21, COLLECTED + timedelta(days=2), "cryo_volume_out_of_range"),
-        (frozen_plasma(volume_ml=199), 15, COLLECTED + timedelta(days=2), "cryo_parent_too_small"),
-        (
-            make_unit(component_type=PLS, volume_ml=250),
-            15,
-            COLLECTED + timedelta(days=2),
-            "cryo_parent_not_frozen",
-        ),
-        (
-            frozen_plasma(thawed_at=COLLECTED + timedelta(days=1)),
-            15,
-            COLLECTED + timedelta(days=2),
-            "cryo_parent_not_frozen",
-        ),
-        (
-            frozen_plasma(status=ComponentStatus.DISCARDED, discard_reason=DiscardReason.CLOTTED),
-            15,
-            COLLECTED + timedelta(days=2),
-            "invalid_component_transition",
-        ),
-        (frozen_plasma(), 15, COLLECTED + timedelta(hours=5), "processing_before_creation"),
-        (frozen_plasma(), 15, COLLECTED + timedelta(days=365), "component_expired"),
-    ],
-)
+DAY2 = COLLECTED + timedelta(days=2)
+DISCARDED_PLASMA = frozen_plasma(status=ComponentStatus.DISCARDED,
+                                discard_reason=DiscardReason.CLOTTED)
+
+
+@pytest.mark.parametrize(("unit", "volume", "at", "code"), [
+    (make_unit(), 15, DAY2, "cryo_parent_not_plasma"),
+    (frozen_plasma(), 9, DAY2, "cryo_volume_out_of_range"),
+    (frozen_plasma(), 21, DAY2, "cryo_volume_out_of_range"),
+    (frozen_plasma(volume_ml=199), 15, DAY2, "cryo_parent_too_small"),
+    (make_unit(component_type=PLS, volume_ml=250), 15, DAY2, "cryo_parent_not_frozen"),
+    (frozen_plasma(thawed_at=COLLECTED + timedelta(days=1)), 15, DAY2, "cryo_parent_not_frozen"),
+    (DISCARDED_PLASMA, 15, DAY2, "invalid_component_transition"),
+    (frozen_plasma(), 15, COLLECTED + timedelta(hours=5), "processing_before_creation"),
+    (frozen_plasma(), 15, COLLECTED + timedelta(days=365), "component_expired")])
 def test_cryo_refusals(unit: ComponentUnit, volume: int, at: object, code: str) -> None:
     refused(code, lambda: plan_cryoprecipitate(unit, volume, at))  # type: ignore[arg-type]
