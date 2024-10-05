@@ -68,35 +68,24 @@ def test_derive_text_and_json(db: Path) -> None:
     assert units_of(payload)[0]["discard_reason"] is None
 
 
-@pytest.mark.parametrize(
-    ("argv", "code", "error"),
-    [
-        ((CMD, "derive", "DON-1", "--yield", "red_cells", "--at", AT), 2, "bad_yield"),
-        ((CMD, "derive", "DON-1", "--yield", "red_cells:abc", "--at", AT), 2, "bad_yield"),
-        ((CMD, "derive", "DON-1", "--yield", "serum:100", "--at", AT), 2, "unknown_component_type"),
-        ((CMD, "derive", "GHOST", "--yield", "plasma:250", "--at", AT), 1, "donation_not_found"),
-        (
-            (CMD, "derive", "DON-2", "--yield", "plasma:250", "--at", AT),
-            1,
-            "missing_required_yield",
-        ),
-        ((CMD, "show", "GHOST"), 1, "unit_not_found"),
-        ((CMD, "split", "DON-1-RC1", "--volumes", "abc", "--at", AT), 2, "bad_volumes"),
-        (
-            (CMD, "process", "DON-1-RC1", "--action", "zap", "--at", AT),
-            2,
-            "unknown_processing_action",
-        ),
-        ((CMD, "discard", "DON-1-RC1", "--reason", "dropped"), 2, "unknown_discard_reason"),
-        ((CMD, "list", "--status", "transfused"), 2, "unknown_component_status"),
-        ((CMD, "list", "--group", "Z+"), 2, "unknown_blood_group"),
-        (
-            (CMD, "derive", "DON-1", "--yield", "plasma:250", "--at", "not-a-time"),
-            2,
-            "bad_datetime",
-        ),
-    ],
-)
+def derive_argv(donation_id: str, yield_spec: str, at: str = AT) -> tuple[str, ...]:
+    return (CMD, "derive", donation_id, "--yield", yield_spec, "--at", at)
+
+
+@pytest.mark.parametrize(("argv", "code", "error"), [
+    (derive_argv("DON-1", "red_cells"), 2, "bad_yield"),
+    (derive_argv("DON-1", "red_cells:abc"), 2, "bad_yield"),
+    (derive_argv("DON-1", "serum:100"), 2, "unknown_component_type"),
+    (derive_argv("GHOST", "plasma:250"), 1, "donation_not_found"),
+    (derive_argv("DON-2", "plasma:250"), 1, "missing_required_yield"),
+    ((CMD, "show", "GHOST"), 1, "unit_not_found"),
+    ((CMD, "split", "DON-1-RC1", "--volumes", "abc", "--at", AT), 2, "bad_volumes"),
+    ((CMD, "process", "DON-1-RC1", "--action", "zap", "--at", AT), 2,
+     "unknown_processing_action"),
+    ((CMD, "discard", "DON-1-RC1", "--reason", "dropped"), 2, "unknown_discard_reason"),
+    ((CMD, "list", "--status", "transfused"), 2, "unknown_component_status"),
+    ((CMD, "list", "--group", "Z+"), 2, "unknown_blood_group"),
+    (derive_argv("DON-1", "plasma:250", "not-a-time"), 2, "bad_datetime")])
 def test_cli_error_codes(derived_db: Path, argv: tuple[str, ...], code: int, error: str) -> None:
     seed(derived_db, donation_id="DON-2", donor_id="D-2")
     payload = cli_json(derived_db, code, "--actor", ACTOR, *argv)
@@ -109,13 +98,11 @@ def test_derive_without_actor_is_bad_input(db: Path) -> None:
 
 
 def test_process_discard_and_show_flow(derived_db: Path) -> None:
-    frozen = cli_json_actor(
-        derived_db, CMD, "process", "DON-1-PLS1", "--action", "freeze", "--at", "2026-12-24T14:00"
-    )
+    frozen = cli_json_actor(derived_db, CMD, "process", "DON-1-PLS1", "--action", "freeze",
+                            "--at", "2026-12-24T14:00")
     assert unit_of(frozen)["frozen_at"] == "2026-12-24T14:00:00+00:00"
-    output = cli_text_actor(
-        derived_db, CMD, "process", "DON-1-RC1", "--action", "irradiate", "--at", "2027-01-03T08:00"
-    )
+    output = cli_text_actor(derived_db, CMD, "process", "DON-1-RC1", "--action", "irradiate",
+                            "--at", "2027-01-03T08:00")
     assert "irradiate applied: DON-1-RC1" in output
     assert "expires 2027-01-31T08:00:00+00:00" in output
     discarded = cli_text_actor(derived_db, CMD, "discard", "DON-1-RC1", "--reason", "haemolysed")
@@ -135,13 +122,11 @@ def test_release_blocked_then_allowed(derived_db: Path) -> None:
 
 
 def test_split_cryo_and_expire_commands(derived_db: Path) -> None:
-    split = cli_json_actor(
-        derived_db, CMD, "split", "DON-1-RC1", "--volumes", "135,140", "--at", AT
-    )
+    split = cli_json_actor(derived_db, CMD, "split", "DON-1-RC1", "--volumes", "135,140",
+                           "--at", AT)
     assert [u["unit_id"] for u in units_of(split)] == ["DON-1-RC1-S1", "DON-1-RC1-S2"]
-    cli_text_actor(
-        derived_db, CMD, "process", "DON-1-PLS1", "--action", "freeze", "--at", "2026-12-24T14:00"
-    )
+    cli_text_actor(derived_db, CMD, "process", "DON-1-PLS1", "--action", "freeze",
+                   "--at", "2026-12-24T14:00")
     cryo = cli_text_actor(derived_db, CMD, "cryo", "DON-1-PLS1", "--at", "2027-01-23T08:00")
     assert "made DON-1-PLS1-CRY1\tcryoprecipitate" in cryo
     expired = cli_json_actor(derived_db, CMD, "expire", "DON-1-RC1-S1", "--at", "2027-02-04T08:00")
@@ -166,9 +151,8 @@ def test_list_and_summary_commands(db: Path) -> None:
     seed(db, derived=True, platelet_ml=60)
     cli_text_actor(db, CMD, "discard", "DON-1-PLT1", "--reason", "clotted")
     assert cli_json_actor(db, CMD, "list", "--type", "plasma")["count"] == 1
-    output = cli_text_actor(
-        db, CMD, "list", "--status", "quarantined", "--expiring-before", "2027-03-01T00:00"
-    )
+    output = cli_text_actor(db, CMD, "list", "--status", "quarantined",
+                            "--expiring-before", "2027-03-01T00:00")
     assert "DON-1-RC1" in output and "DON-1-PLS1" not in output
     summary = cli_json_actor(db, CMD, "summary")
     assert (summary["total_units"], summary["total_volume_ml"]) == (3, 530)
