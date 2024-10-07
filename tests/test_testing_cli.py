@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from conftest import ACTOR, cli_json, cli_text
-from testing_cli_helpers import lab_json, make_cli_db, seed_cli
+from testing_cli_helpers import lab_json, make_cli_db, record_argv, seed_cli
 
 
 @pytest.fixture()
@@ -16,82 +16,29 @@ def cli_db(db: Path) -> Path:
 
 
 def test_record_text_and_json(cli_db: Path) -> None:
-    out = cli_text(
-        cli_db,
-        0,
-        "--actor",
-        ACTOR,
-        "test",
-        "record",
-        "DON-1",
-        "--code",
-        "abo_rh_confirmation",
-        "--stage",
-        "initial",
-        "--result",
-        "negative",
-        "--confirmed-group",
-        "O-",
-        "--performed-at",
-        "2026-12-20T15:00",
-    )
+    argv = record_argv("abo_rh_confirmation", "initial", "negative", "--confirmed-group", "O-",
+                       "--performed-at", "2026-12-20T15:00")
+    out = cli_text(cli_db, 0, "--actor", ACTOR, "test", *argv)
     assert "abo_rh_confirmation: confirmed_negative" in out
     assert "donation quarantined" in out
-    recorded = lab_json(
-        cli_db,
-        0,
-        "record",
-        "DON-1",
-        "--code",
-        "hiv_nat",
-        "--stage",
-        "initial",
-        "--result",
-        "reactive",
-        "--performed-at",
-        "2026-12-20T16:00Z",
-    )
+    recorded = lab_json(cli_db, 0, *record_argv("hiv_nat", "initial", "reactive",
+                                                "--performed-at", "2026-12-20T16:00Z"))
     assert recorded["donation_status"] == "quarantined"
     assert recorded["interpretation"]["status"] == "pending_repeat"
     assert recorded["interpretation"]["next_stages"] == ["repeat"]
     assert recorded["result_id"].startswith("TR-")
 
 
-@pytest.mark.parametrize(
-    ("argv", "expected", "error"),
-    [
-        (
-            ("record", "DON-1", "--code", "ebv", "--stage", "initial", "--result", "negative"),
-            2,
-            "unknown_test_code",
-        ),
-        (
-            ("record", "DON-1", "--code", "hiv_nat", "--stage", "repeat", "--result", "negative"),
-            2,
-            "invalid_result_sequence",
-        ),
-    ],
-)
-def test_record_errors_exit_codes(
-    cli_db: Path, argv: tuple[str, ...], expected: int, error: str
-) -> None:
+@pytest.mark.parametrize(("argv", "expected", "error"), [
+    (record_argv("ebv", "initial", "negative"), 2, "unknown_test_code"),
+    (record_argv("hiv_nat", "repeat", "negative"), 2, "invalid_result_sequence")])
+def test_record_errors_exit_codes(cli_db: Path, argv: tuple[str, ...], expected: int,
+                                  error: str) -> None:
     assert lab_json(cli_db, expected, *argv)["error"] == error
 
 
 def test_missing_actor_and_unknown_donation(cli_db: Path) -> None:
-    no_actor = cli_json(
-        cli_db,
-        2,
-        "test",
-        "record",
-        "DON-1",
-        "--code",
-        "hiv_nat",
-        "--stage",
-        "initial",
-        "--result",
-        "negative",
-    )
+    no_actor = cli_json(cli_db, 2, "test", *record_argv("hiv_nat", "initial", "negative"))
     assert no_actor["error"] == "blank_actor"
     assert cli_json(cli_db, 1, "test", "panel", "DON-X")["error"] == "donation_not_found"
 
@@ -118,12 +65,7 @@ def test_release_blocked_payload_and_success(cli_db: Path) -> None:
     assert len(blocked["blocking_reasons"]) == 9
     seed_cli(cli_db, "complete_panel")
     released = lab_json(cli_db, 0, "release", "DON-1", "--at", "2026-12-21T09:00")
-    assert released == {
-        "blocking_reasons": [],
-        "donation_id": "DON-1",
-        "released": True,
-        "units_held_expired": [],
-        "units_released": ["U-1"],
-    }
+    assert released == {"blocking_reasons": [], "donation_id": "DON-1", "released": True,
+                        "units_held_expired": [], "units_released": ["U-1"]}
     again = lab_json(cli_db, 1, "release", "DON-1")
     assert again["error"] == "already_released"
