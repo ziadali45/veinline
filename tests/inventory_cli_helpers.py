@@ -31,6 +31,10 @@ def add_fridge(db: Path, location_id: str = "FRIDGE-1", capacity: str = "10") ->
            "--kind", "refrigerator", "--capacity", capacity)
 
 
+def fefo_argv(component: str, *extra: str) -> tuple[str, ...]:
+    return ("fefo", "--component-type", component, *extra)
+
+
 def seed(db: Path, unit_id: str, **kwargs: object) -> None:
     with Store(db) as store:
         seed_stock_unit(store, unit_id, **kwargs)  # type: ignore[arg-type]
