@@ -31,74 +31,49 @@ from veinline.store import Store
 pytest_plugins = ["component_fixtures"]
 
 
+def derive(preparation: ComponentStore, donation_id: str = "DON-1", yields: object = None,
+           actor: str = ACTOR, at: object = PREPARED) -> Units:
+    return preparation.derive_components(donation_id, yields or whole_blood_yields(),
+                                         actor=actor, at=at)  # type: ignore[arg-type]
+
+
 def test_derive_whole_blood(store: Store, preparation: ComponentStore, derived: Units) -> None:
     red, plasma = derived
     assert [unit.unit_id for unit in derived] == ["DON-1-RC1", "DON-1-PLS1"]
-    assert (red.status, red.blood_group, red.created_at) == (
-        ComponentStatus.QUARANTINED,
-        BloodGroup.O_NEG,
-        PREPARED,
-    )
+    assert (red.status, red.blood_group, red.created_at) == (ComponentStatus.QUARANTINED,
+                                                             BloodGroup.O_NEG, PREPARED)
     assert (red.expires_at, plasma.expires_at) == (COLLECTED + 42 * DAY, COLLECTED + 365 * DAY)
     assert preparation.get_unit("DON-1-RC1") == red
     assert audit_actions(store, "DON-1-RC1") == ["component.derive"]
     donation_audit = store.audit_trail("donation", "DON-1")[-1]
-    assert (donation_audit["action"], donation_audit["detail"]) == (
-        "donation.processed",
-        "DON-1-RC1,DON-1-PLS1",
-    )
-    refused(
-        "donation_already_processed",
-        lambda: preparation.derive_components(
-            "DON-1", whole_blood_yields(), actor=ACTOR, at=PREPARED
-        ),
-    )
+    assert (donation_audit["action"], donation_audit["detail"]) == ("donation.processed",
+                                                                     "DON-1-RC1,DON-1-PLS1")
+    refused("donation_already_processed", lambda: derive(preparation))
     assert len(units_for_donation(store, "DON-1")) == 2
 
 
 def test_derive_apheresis_ids_indexed(store: Store, preparation: ComponentStore) -> None:
-    seed_donation(
-        store,
-        "DON-7",
-        donation_type="plasma_apheresis",
-        volume_ml=600,
-        blood_group=BloodGroup.AB_POS,
-        collected_at=COLLECTED,
-    )
+    seed_donation(store, "DON-7", donation_type="plasma_apheresis", volume_ml=600,
+                  blood_group=BloodGroup.AB_POS, collected_at=COLLECTED)
     yields = (ComponentYield(ComponentType.PLASMA, 280), ComponentYield(ComponentType.PLASMA, 280))
-    units = preparation.derive_components("DON-7", yields, actor=ACTOR, at=PREPARED)
+    units = derive(preparation, "DON-7", yields)
     assert [unit.unit_id for unit in units] == ["DON-7-PLS1", "DON-7-PLS2"]
     assert all(unit.blood_group is BloodGroup.AB_POS for unit in units)
 
 
-@pytest.mark.parametrize(
-    "case",
-    [
-        (None, "NOPE", ACTOR, PREPARED, "donation_not_found"),
-        ("discarded", "DON-1", ACTOR, PREPARED, "donation_discarded"),
-        ("collected", "DON-1", "  ", PREPARED, "blank_actor"),
-        ("collected", "DON-1", ACTOR, COLLECTED - HOUR, "processing_before_collection"),
-        (
-            "collected",
-            "DON-1",
-            ACTOR,
-            COLLECTED + 24 * HOUR + timedelta(seconds=1),
-            "preparation_window_missed",
-        ),
-    ],
-)
-def test_derive_refusals(
-    store: Store, preparation: ComponentStore, case: tuple[str | None, str, str, object, str]
-) -> None:
+@pytest.mark.parametrize("case", [
+    (None, "NOPE", ACTOR, PREPARED, "donation_not_found"),
+    ("discarded", "DON-1", ACTOR, PREPARED, "donation_discarded"),
+    ("collected", "DON-1", "  ", PREPARED, "blank_actor"),
+    ("collected", "DON-1", ACTOR, COLLECTED - HOUR, "processing_before_collection"),
+    ("collected", "DON-1", ACTOR, COLLECTED + 24 * HOUR + timedelta(seconds=1),
+     "preparation_window_missed")])
+def test_derive_refusals(store: Store, preparation: ComponentStore,
+                         case: tuple[str | None, str, str, object, str]) -> None:
     seed_status, donation_id, actor, at, code = case
     if seed_status is not None:
         seed_donation(store, status=seed_status, collected_at=COLLECTED)
-    refused(
-        code,
-        lambda: preparation.derive_components(
-            donation_id, whole_blood_yields(), actor=actor, at=at
-        ),
-    )
+    refused(code, lambda: derive(preparation, donation_id, actor=actor, at=at))
     if seed_status is not None:
         assert units_for_donation(store, "DON-1") == ()
 
@@ -106,15 +81,10 @@ def test_derive_refusals(
 def test_derive_at_window_boundary_and_rollback(store: Store, preparation: ComponentStore) -> None:
     seed_donation(store, collected_at=COLLECTED)
     bad = (ComponentYield(ComponentType.RED_CELLS, 300), ComponentYield(ComponentType.PLASMA, 260))
-    refused(
-        "yield_exceeds_donation_volume",
-        lambda: preparation.derive_components("DON-1", bad, actor=ACTOR, at=PREPARED),
-    )
+    refused("yield_exceeds_donation_volume", lambda: derive(preparation, yields=bad))
     assert units_for_donation(store, "DON-1") == ()
     assert store.audit_trail("donation", "DON-1") == ()
-    units = preparation.derive_components(
-        "DON-1", whole_blood_yields(), actor=ACTOR, at=COLLECTED + 24 * HOUR
-    )
+    units = derive(preparation, at=COLLECTED + 24 * HOUR)
     assert len(units) == 2
 
 
@@ -138,18 +108,14 @@ def test_pool_consumes_parents_and_traces(store: Store, preparation: ComponentSt
 
 def test_pool_unknown_unit_rolls_back(store: Store, preparation: ComponentStore) -> None:
     parent_ids = seed_platelet_parents(store, 3)
-    refused(
-        "unit_not_found",
-        lambda: preparation.pool_platelets((*parent_ids, "GHOST"), actor=ACTOR, at=PREPARED + DAY),
-    )
-    assert all(
-        preparation.get_unit(pid).status is ComponentStatus.QUARANTINED for pid in parent_ids
-    )
+    refused("unit_not_found", lambda: preparation.pool_platelets(
+        (*parent_ids, "GHOST"), actor=ACTOR, at=PREPARED + DAY))
+    assert all(preparation.get_unit(pid).status is ComponentStatus.QUARANTINED
+               for pid in parent_ids)
 
 
-def test_split_inherits_state_and_lineage(
-    store: Store, preparation: ComponentStore, lifecycle: ComponentLifecycle
-) -> None:
+def test_split_inherits_state_and_lineage(store: Store, preparation: ComponentStore,
+                                          lifecycle: ComponentLifecycle) -> None:
     derive_whole_blood(store, status="released")
     lifecycle.release_unit("DON-1-RC1", actor=ACTOR, at=PREPARED)
     children = preparation.split_unit("DON-1-RC1", (135, 140), actor=ACTOR, at=PREPARED + HOUR)
@@ -164,45 +130,31 @@ def test_split_inherits_state_and_lineage(
     assert audit_actions(store, "DON-1-RC1")[-1] == "component.split"
 
 
-def test_split_of_split_traces_recursively(
-    store: Store, preparation: ComponentStore, derived: Units
-) -> None:
+def test_split_of_split_traces_recursively(store: Store, preparation: ComponentStore,
+                                           derived: Units) -> None:
     preparation.split_unit("DON-1-RC1", (135, 140), actor=ACTOR, at=PREPARED)
-    grandchildren = preparation.split_unit(
-        "DON-1-RC1-S2", (65, 70), actor=ACTOR, at=PREPARED + HOUR
-    )
+    grandchildren = preparation.split_unit("DON-1-RC1-S2", (65, 70), actor=ACTOR,
+                                           at=PREPARED + HOUR)
     assert grandchildren[0].unit_id == "DON-1-RC1-S2-S1"
     trace = trace_unit(store, "DON-1-RC1-S2-S1")
     assert {unit.unit_id for unit in trace.ancestors} == {"DON-1-RC1", "DON-1-RC1-S2"}
     forward = trace_unit(store, "DON-1-RC1")
     assert {unit.unit_id for unit in forward.descendants} == {
-        "DON-1-RC1-S1",
-        "DON-1-RC1-S2",
-        "DON-1-RC1-S2-S1",
-        "DON-1-RC1-S2-S2",
-    }
+        "DON-1-RC1-S1", "DON-1-RC1-S2", "DON-1-RC1-S2-S1", "DON-1-RC1-S2-S2"}
 
 
-def test_cryoprecipitate_consumes_plasma_as_split(
-    store: Store, preparation: ComponentStore, lifecycle: ComponentLifecycle, derived: Units
-) -> None:
-    lifecycle.process_unit(
-        "DON-1-PLS1", ProcessingAction.FREEZE, actor=ACTOR, at=COLLECTED + 6 * HOUR
-    )
+def test_cryoprecipitate_consumes_plasma_as_split(store: Store, preparation: ComponentStore,
+                                                  lifecycle: ComponentLifecycle,
+                                                  derived: Units) -> None:
+    lifecycle.process_unit("DON-1-PLS1", ProcessingAction.FREEZE, actor=ACTOR,
+                           at=COLLECTED + 6 * HOUR)
     cryo = preparation.make_cryoprecipitate("DON-1-PLS1", actor=ACTOR, at=COLLECTED + 30 * DAY)
     assert (cryo.unit_id, cryo.component_type, cryo.volume_ml) == (
-        "DON-1-PLS1-CRY1",
-        ComponentType.CRYOPRECIPITATE,
-        15,
-    )
-    assert (cryo.frozen_at, cryo.expires_at, cryo.donation_id) == (
-        COLLECTED + 30 * DAY,
-        COLLECTED + 365 * DAY,
-        "DON-1",
-    )
+        "DON-1-PLS1-CRY1", ComponentType.CRYOPRECIPITATE, 15)
+    assert (cryo.frozen_at, cryo.expires_at, cryo.donation_id) == (COLLECTED + 30 * DAY,
+                                                                   COLLECTED + 365 * DAY, "DON-1")
     assert preparation.get_unit("DON-1-PLS1").status is ComponentStatus.SPLIT
-    relation = store.scalar(
-        "SELECT relation FROM component_parents WHERE child_unit_id = ?", (cryo.unit_id,)
-    )
+    relation = store.scalar("SELECT relation FROM component_parents WHERE child_unit_id = ?",
+                            (cryo.unit_id,))
     assert relation == "cryo_from_plasma"
     assert audit_actions(store, "DON-1-PLS1")[-1] == "component.consumed_for_cryo"

@@ -25,36 +25,23 @@ def write_tree(root: Path, files: dict[str, str]) -> None:
         target.write_text(text, encoding="utf-8")
 
 
+def measure_tree(tmp_path: Path, first: str, second: str) -> dict[str, object]:
+    write_tree(tmp_path, {"src/a.py": first, "src/b.py": second,
+                          "tests/test_a.py": "assert True\n", "scripts/tool.py": "print('tool')\n"})
+    return load_script().measure(tmp_path)
+
+
 def test_measure_counts_duplicate_lines_and_blocks(tmp_path: Path) -> None:
-    script = load_script()
     block = "\n".join(f"value_{index} = compute_{index}(argument)" for index in range(6))
-    write_tree(
-        tmp_path,
-        {
-            "src/a.py": block + "\nunique_a = 1\n",
-            "src/b.py": block + "\nunique_b = 2\n",
-            "tests/test_a.py": "assert True\n",
-            "scripts/tool.py": "print('tool')\n",
-        },
-    )
-    result = script.measure(tmp_path)
+    result = measure_tree(tmp_path, block + "\nunique_a = 1\n", block + "\nunique_b = 2\n")
     assert result["files"] == 4
     assert result["repeated_blocks"] == 1
     assert result["filtered_duplicate_percent"] == 40.0
 
 
 def test_trivial_lines_are_filtered_not_raw(tmp_path: Path) -> None:
-    script = load_script()
-    write_tree(
-        tmp_path,
-        {
-            "src/a.py": "import os\n\n\ndef first():\n    return None\n",
-            "src/b.py": "import os\n\n\ndef second():\n    return None\n",
-            "tests/test_a.py": "assert True\n",
-            "scripts/tool.py": "print('tool')\n",
-        },
-    )
-    result = script.measure(tmp_path)
+    result = measure_tree(tmp_path, "import os\n\n\ndef first():\n    return None\n",
+                          "import os\n\n\ndef second():\n    return None\n")
     assert result["duplicate_percent"] > result["filtered_duplicate_percent"]
 
 
