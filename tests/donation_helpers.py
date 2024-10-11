@@ -35,9 +35,10 @@ def make_session(
 
 
 def open_session(store: Store, session: CollectionSession) -> CollectionSession:
-    sessions = SessionStore(store)
-    sessions.create_session(session, actor=ACTOR)
-    return sessions.transition_session(session.session_id, SessionStatus.OPEN, actor=ACTOR)
+    SessionStore(store).create_session(session, actor=ACTOR)
+    return SessionStore(store).transition_session(
+        session.session_id, SessionStatus.OPEN, actor=ACTOR
+    )
 
 
 def collect(
@@ -129,12 +130,7 @@ def assess(
     actor: str = ACTOR,
 ) -> AssessmentOutcome:
     return AssessmentStore(store).record_assessment(
-        assessment_id,
-        donor_id,
-        on,
-        kind,
-        haemoglobin_g_l=haemoglobin_g_l,
-        actor=actor,
+        assessment_id, donor_id, on, kind, haemoglobin_g_l=haemoglobin_g_l, actor=actor
     )
 
 

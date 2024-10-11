@@ -17,29 +17,16 @@ DAY = timedelta(days=1)
 HOUR = timedelta(hours=1)
 
 
-def make_unit(
-    unit_id: str = "U-1",
-    *,
-    component_type: ComponentType = ComponentType.RED_CELLS,
-    group: BloodGroup = BloodGroup.O_NEG,
-    status: ComponentStatus = ComponentStatus.QUARANTINED,
-    volume_ml: int = 280,
-    collected_at: datetime = COLLECTED,
-    donation_id: str | None = "DON-1",
-    **overrides: object,
-) -> ComponentUnit:
-    fields: dict[str, object] = {
-        "unit_id": unit_id,
-        "donation_id": donation_id,
-        "parent_unit_id": None,
-        "component_type": component_type,
-        "blood_group": group,
-        "status": status,
-        "volume_ml": volume_ml,
-        "collected_at": collected_at,
+def make_unit(unit_id: str = "U-1", *, component_type: ComponentType = ComponentType.RED_CELLS,
+              group: BloodGroup = BloodGroup.O_NEG,
+              status: ComponentStatus = ComponentStatus.QUARANTINED, volume_ml: int = 280,
+              collected_at: datetime = COLLECTED, donation_id: str | None = "DON-1",
+              **overrides: object) -> ComponentUnit:
+    fields: dict[str, object] = {"unit_id": unit_id, "donation_id": donation_id,
+        "parent_unit_id": None, "component_type": component_type, "blood_group": group,
+        "status": status, "volume_ml": volume_ml, "collected_at": collected_at,
         "expires_at": initial_expiry(component_type, collected_at),
-        "created_at": collected_at + timedelta(hours=4),
-    }
+        "created_at": collected_at + timedelta(hours=4)}
     fields.update(overrides)
     return ComponentUnit(**fields)  # type: ignore[arg-type]
 
@@ -47,17 +34,10 @@ def make_unit(
 def platelet_units(
     count: int = 4, *, group: BloodGroup = BloodGroup.A_POS, volume_ml: int = 60
 ) -> Units:
-    return tuple(
-        make_unit(
-            f"PLT-{index}",
-            component_type=ComponentType.PLATELETS,
-            group=group,
-            volume_ml=volume_ml,
-            donation_id=f"DON-{index}",
-            collected_at=COLLECTED + timedelta(hours=index),
-        )
-        for index in range(1, count + 1)
-    )
+    return tuple(make_unit(f"PLT-{index}", component_type=ComponentType.PLATELETS, group=group,
+                           volume_ml=volume_ml, donation_id=f"DON-{index}",
+                           collected_at=COLLECTED + timedelta(hours=index))
+                 for index in range(1, count + 1))
 
 
 def set_donation_status(store: Store, donation_id: str, status: str) -> None:
@@ -76,24 +56,12 @@ def whole_blood_yields(
     return tuple(yields)
 
 
-def derive_whole_blood(
-    store: Store,
-    donation_id: str = "DON-1",
-    *,
-    group: BloodGroup = BloodGroup.O_NEG,
-    platelet_ml: int | None = None,
-    status: str = "collected",
-    collected_at: datetime = COLLECTED,
-    donor_id: str = "D-1",
-) -> Units:
-    seed_donation(
-        store,
-        donation_id,
-        donor_id=donor_id,
-        blood_group=group,
-        status=status,
-        collected_at=collected_at,
-    )
+def derive_whole_blood(store: Store, donation_id: str = "DON-1", *,
+                       group: BloodGroup = BloodGroup.O_NEG, platelet_ml: int | None = None,
+                       status: str = "collected", collected_at: datetime = COLLECTED,
+                       donor_id: str = "D-1") -> Units:
+    seed_donation(store, donation_id, donor_id=donor_id, blood_group=group, status=status,
+                  collected_at=collected_at)
     if platelet_ml is None:
         yields = whole_blood_yields()
     else:
@@ -108,14 +76,9 @@ def seed_platelet_parents(store: Store, count: int = 4) -> tuple[str, ...]:
     """Buffy-coat platelet units from distinct A+ donations, for pooling."""
     ids: list[str] = []
     for index in range(1, count + 1):
-        units = derive_whole_blood(
-            store,
-            f"DON-{index}",
-            group=BloodGroup.A_POS,
-            platelet_ml=60,
-            donor_id=f"D-{index}",
-            collected_at=COLLECTED + timedelta(hours=index),
-        )
+        units = derive_whole_blood(store, f"DON-{index}", group=BloodGroup.A_POS, platelet_ml=60,
+                                   donor_id=f"D-{index}",
+                                   collected_at=COLLECTED + timedelta(hours=index))
         ids.append(units[-1].unit_id)
     return tuple(ids)
 

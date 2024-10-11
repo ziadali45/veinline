@@ -7,7 +7,7 @@ from datetime import timedelta
 from pathlib import Path
 
 from conftest import NOW
-from inventory_cli_helpers import NOW_ISO, add_fridge, expect, seed
+from inventory_cli_helpers import NOW_ISO, add_fridge, expect, fefo_argv, seed
 from veinline.blood import BloodGroup, ComponentType
 
 
@@ -26,9 +26,8 @@ def test_temperature_record_excursions_and_flag(db: Path) -> None:
     assert (only["direction"], only["reading_count"]) == ("above", 2)
     assert only["max_deviation_celsius"] == 2.5
     flag_at = (NOW + timedelta(hours=4)).isoformat()
-    held = expect(
-        db, 0, "flag-excursion", "FRIDGE-1", "--at", flag_at, actor="quality-1", json=True
-    )
+    held = expect(db, 0, "flag-excursion", "FRIDGE-1", "--at", flag_at, actor="quality-1",
+                  json=True)
     assert json.loads(held)["held_unit_ids"] == ["U-1"]
     stock = json.loads(expect(db, 0, "stock", "--now", NOW_ISO, actor=None, json=True))
     assert stock["total_quarantined"] == 1
@@ -40,18 +39,8 @@ def test_excursions_none_exit_zero_and_bad_input(db: Path) -> None:
     assert "no excursions" in expect(db, 0, "excursions", "FRIDGE-1", actor=None)
     out = expect(db, 2, "temperature-record", "FRIDGE-1", "--celsius", "98.6", json=True)
     assert json.loads(out)["error"] == "celsius_out_of_range"
-    out = expect(
-        db,
-        2,
-        "fefo",
-        "--component-type",
-        "red_cells",
-        "--recipient-group",
-        "X+",
-        actor=None,
-        json=True,
-    )
+    out = expect(db, 2, *fefo_argv("red_cells", "--recipient-group", "X+"), actor=None, json=True)
     assert json.loads(out)["error"] == "unknown_blood_group"
     seed(db, "P-1", component_type=ComponentType.PLASMA, blood_group=BloodGroup.AB_POS)
-    fefo = expect(db, 0, "fefo", "--component-type", "plasma", "--now", NOW_ISO, actor=None)
+    fefo = expect(db, 0, *fefo_argv("plasma", "--now", NOW_ISO), actor=None)
     assert "P-1" in fefo
