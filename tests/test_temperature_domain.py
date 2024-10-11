@@ -18,16 +18,10 @@ BAND = (2.0, 6.0)
 
 
 def readings(*values: float, location_id: str = "FRIDGE-1") -> tuple[TemperatureReading, ...]:
-    return tuple(
-        TemperatureReading(
-            reading_id=f"R-{index}",
-            location_id=location_id,
-            recorded_at=NOW + timedelta(minutes=30 * index),
-            celsius=value,
-            actor="nurse-1",
-        )
-        for index, value in enumerate(values)
-    )
+    return tuple(TemperatureReading(reading_id=f"R-{index}", location_id=location_id,
+                                    recorded_at=NOW + timedelta(minutes=30 * index),
+                                    celsius=value, actor="nurse-1")
+                 for index, value in enumerate(values))
 
 
 def test_deviation_boundaries_are_in_band() -> None:
@@ -59,11 +53,9 @@ def test_single_excursion_run_exact_shape() -> None:
 def test_two_runs_separated_by_boundary_reading() -> None:
     found = find_excursions(readings(7.0, 6.0, 1.0, 0.5, 4.0), band=BAND)
     assert len(found) == 2
-    assert found[0].direction == "above"
-    assert found[0].reading_count == 1
-    assert found[0].duration_seconds == 0.0
-    assert found[1].direction == "below"
-    assert found[1].reading_count == 2
+    first = (found[0].direction, found[0].reading_count, found[0].duration_seconds)
+    assert first == ("above", 1, 0.0)
+    assert (found[1].direction, found[1].reading_count) == ("below", 2)
     assert found[1].max_deviation_celsius == pytest.approx(1.5)
 
 

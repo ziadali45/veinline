@@ -19,62 +19,34 @@ from veinline.components import (
 )
 from veinline.donations import DonationStatus, DonationType
 
-TERMINAL_FOR_TEST = frozenset(
-    {
-        ComponentStatus.DISCARDED,
-        ComponentStatus.EXPIRED,
-        ComponentStatus.POOLED,
-        ComponentStatus.SPLIT,
-    }
-)
+CS = ComponentStatus
+PA = ProcessingAction
+TERMINAL_FOR_TEST = frozenset({CS.DISCARDED, CS.EXPIRED, CS.POOLED, CS.SPLIT})
 PLASMA = {"component_type": ComponentType.PLASMA, "volume_ml": 250}
 FROZEN_PLASMA = {**PLASMA, "frozen_at": COLLECTED + 6 * HOUR}
 
 
-@pytest.mark.parametrize(
-    ("component_type", "days"),
-    [
-        (ComponentType.WHOLE_BLOOD, 35),
-        (ComponentType.RED_CELLS, 42),
-        (ComponentType.PLASMA, 365),
-        (ComponentType.PLATELETS, 7),
-        (ComponentType.CRYOPRECIPITATE, 365),
-    ],
-)
+@pytest.mark.parametrize(("component_type", "days"), [
+    (ComponentType.WHOLE_BLOOD, 35), (ComponentType.RED_CELLS, 42), (ComponentType.PLASMA, 365),
+    (ComponentType.PLATELETS, 7), (ComponentType.CRYOPRECIPITATE, 365)])
 def test_initial_expiry(component_type: ComponentType, days: int) -> None:
     assert initial_expiry(component_type, COLLECTED) == COLLECTED + days * DAY
 
 
-@pytest.mark.parametrize(
-    ("start", "target", "allowed"),
-    [
-        (ComponentStatus.QUARANTINED, ComponentStatus.AVAILABLE, True),
-        (ComponentStatus.QUARANTINED, ComponentStatus.POOLED, True),
-        (ComponentStatus.QUARANTINED, ComponentStatus.SPLIT, True),
-        (ComponentStatus.QUARANTINED, ComponentStatus.DISCARDED, True),
-        (ComponentStatus.QUARANTINED, ComponentStatus.EXPIRED, True),
-        (ComponentStatus.QUARANTINED, ComponentStatus.QUARANTINED, False),
-        (ComponentStatus.AVAILABLE, ComponentStatus.DISCARDED, True),
-        (ComponentStatus.AVAILABLE, ComponentStatus.EXPIRED, True),
-        (ComponentStatus.AVAILABLE, ComponentStatus.SPLIT, True),
-        (ComponentStatus.AVAILABLE, ComponentStatus.POOLED, False),
-        (ComponentStatus.AVAILABLE, ComponentStatus.AVAILABLE, False),
-        (ComponentStatus.AVAILABLE, ComponentStatus.QUARANTINED, False),
-        (ComponentStatus.DISCARDED, ComponentStatus.AVAILABLE, False),
-        (ComponentStatus.EXPIRED, ComponentStatus.DISCARDED, False),
-        (ComponentStatus.POOLED, ComponentStatus.AVAILABLE, False),
-        (ComponentStatus.SPLIT, ComponentStatus.DISCARDED, False),
-        (ComponentStatus.AVAILABLE, ComponentStatus.RESERVED, True),
-        (ComponentStatus.AVAILABLE, ComponentStatus.ISSUED, False),
-        (ComponentStatus.RESERVED, ComponentStatus.ISSUED, True),
-        (ComponentStatus.RESERVED, ComponentStatus.AVAILABLE, True),
-        (ComponentStatus.RESERVED, ComponentStatus.SPLIT, False),
-        (ComponentStatus.ISSUED, ComponentStatus.RETURN_QUARANTINE, True),
-        (ComponentStatus.ISSUED, ComponentStatus.AVAILABLE, False),
-        (ComponentStatus.RETURN_QUARANTINE, ComponentStatus.AVAILABLE, True),
-        (ComponentStatus.RETURN_QUARANTINE, ComponentStatus.RESERVED, False),
-    ],
-)
+@pytest.mark.parametrize(("start", "target", "allowed"), [
+    (CS.QUARANTINED, CS.AVAILABLE, True), (CS.QUARANTINED, CS.POOLED, True),
+    (CS.QUARANTINED, CS.SPLIT, True), (CS.QUARANTINED, CS.DISCARDED, True),
+    (CS.QUARANTINED, CS.EXPIRED, True), (CS.QUARANTINED, CS.QUARANTINED, False),
+    (CS.AVAILABLE, CS.DISCARDED, True), (CS.AVAILABLE, CS.EXPIRED, True),
+    (CS.AVAILABLE, CS.SPLIT, True), (CS.AVAILABLE, CS.POOLED, False),
+    (CS.AVAILABLE, CS.AVAILABLE, False), (CS.AVAILABLE, CS.QUARANTINED, False),
+    (CS.DISCARDED, CS.AVAILABLE, False), (CS.EXPIRED, CS.DISCARDED, False),
+    (CS.POOLED, CS.AVAILABLE, False), (CS.SPLIT, CS.DISCARDED, False),
+    (CS.AVAILABLE, CS.RESERVED, True), (CS.AVAILABLE, CS.ISSUED, False),
+    (CS.RESERVED, CS.ISSUED, True), (CS.RESERVED, CS.AVAILABLE, True),
+    (CS.RESERVED, CS.SPLIT, False), (CS.ISSUED, CS.RETURN_QUARANTINE, True),
+    (CS.ISSUED, CS.AVAILABLE, False), (CS.RETURN_QUARANTINE, CS.AVAILABLE, True),
+    (CS.RETURN_QUARANTINE, CS.RESERVED, False)])
 def test_status_transitions(start: ComponentStatus, target: ComponentStatus, allowed: bool) -> None:
     extra = {"discard_reason": DiscardReason.CLOTTED} if start is ComponentStatus.DISCARDED else {}
     unit = make_unit(status=start, **extra)
@@ -128,28 +100,19 @@ def test_enum_parsing_and_discard_notes() -> None:
     refused("discard_notes_required", lambda: validate_discard(DiscardReason.OTHER, "   "))
 
 
-@pytest.mark.parametrize(
-    ("overrides", "action", "at", "expires"),
-    [
-        ({}, ProcessingAction.IRRADIATE, 10 * DAY, 38 * DAY),
-        ({}, ProcessingAction.IRRADIATE, 30 * DAY, 42 * DAY),  # cap never extends expiry
-        ({"status": ComponentStatus.AVAILABLE}, ProcessingAction.IRRADIATE, 2 * DAY, 30 * DAY),
-        ({}, ProcessingAction.WASH, 20 * DAY, 21 * DAY),
-        (PLASMA, ProcessingAction.FREEZE, 24 * HOUR, 365 * DAY),  # freeze window boundary
-        (FROZEN_PLASMA, ProcessingAction.THAW, 30 * DAY, 35 * DAY),
-        (FROZEN_PLASMA, ProcessingAction.THAW, 363 * DAY, 365 * DAY),
-        (
-            {
-                "component_type": ComponentType.CRYOPRECIPITATE,
-                "volume_ml": 15,
-                "frozen_at": COLLECTED + 6 * HOUR,
-            },
-            ProcessingAction.THAW,
-            90 * DAY,
-            90 * DAY + 6 * HOUR,
-        ),
-    ],
-)
+CRYO = {"component_type": ComponentType.CRYOPRECIPITATE, "volume_ml": 15,
+        "frozen_at": COLLECTED + 6 * HOUR}
+
+
+@pytest.mark.parametrize(("overrides", "action", "at", "expires"), [
+    ({}, PA.IRRADIATE, 10 * DAY, 38 * DAY),
+    ({}, PA.IRRADIATE, 30 * DAY, 42 * DAY),  # cap never extends expiry
+    ({"status": CS.AVAILABLE}, PA.IRRADIATE, 2 * DAY, 30 * DAY),
+    ({}, PA.WASH, 20 * DAY, 21 * DAY),
+    (PLASMA, PA.FREEZE, 24 * HOUR, 365 * DAY),  # freeze window boundary
+    (FROZEN_PLASMA, PA.THAW, 30 * DAY, 35 * DAY),
+    (FROZEN_PLASMA, PA.THAW, 363 * DAY, 365 * DAY),
+    (CRYO, PA.THAW, 90 * DAY, 90 * DAY + 6 * HOUR)])
 def test_processing_expiry_caps(
     overrides: dict[str, object], action: ProcessingAction, at: timedelta, expires: timedelta
 ) -> None:
@@ -166,76 +129,35 @@ def test_processing_stamps_and_sequences() -> None:
     thawed = apply_processing(frozen, ProcessingAction.THAW, COLLECTED + 30 * DAY)
     assert (frozen.frozen_at, thawed.thawed_at) == (COLLECTED + 6 * HOUR, COLLECTED + 30 * DAY)
     plus_two = timezone(timedelta(hours=2))
-    done = apply_processing(
-        make_unit(), ProcessingAction.IRRADIATE, (COLLECTED + 10 * DAY).astimezone(plus_two)
-    )
+    done = apply_processing(make_unit(), PA.IRRADIATE, (COLLECTED + 10 * DAY).astimezone(plus_two))
     assert done.expires_at == COLLECTED + 38 * DAY
 
 
-@pytest.mark.parametrize(
-    ("overrides", "action", "at", "code"),
-    [
-        (PLASMA, ProcessingAction.IRRADIATE, DAY, "irradiation_not_applicable"),
-        (
-            {"component_type": ComponentType.PLATELETS, "volume_ml": 60},
-            ProcessingAction.IRRADIATE,
-            DAY,
-            "irradiation_not_applicable",
-        ),
-        (
-            {"irradiated_at": COLLECTED + DAY},
-            ProcessingAction.IRRADIATE,
-            2 * DAY,
-            "already_irradiated",
-        ),
-        (PLASMA, ProcessingAction.WASH, DAY, "washing_not_applicable"),
-        ({"washed_at": COLLECTED + DAY}, ProcessingAction.WASH, DAY + HOUR, "already_washed"),
-        ({}, ProcessingAction.FREEZE, DAY, "freezing_not_applicable"),
-        ({}, ProcessingAction.THAW, DAY, "thawing_not_applicable"),
-        (PLASMA, ProcessingAction.FREEZE, 24 * HOUR + timedelta(seconds=1), "freeze_window_missed"),
-        (PLASMA, ProcessingAction.THAW, DAY, "not_frozen"),
-        (FROZEN_PLASMA, ProcessingAction.FREEZE, 7 * HOUR, "already_frozen"),
-        (FROZEN_PLASMA, ProcessingAction.THAW, 5 * HOUR, "thaw_before_freeze"),
-        (
-            {**FROZEN_PLASMA, "thawed_at": COLLECTED + DAY},
-            ProcessingAction.THAW,
-            2 * DAY,
-            "already_thawed",
-        ),
-        (
-            {**FROZEN_PLASMA, "thawed_at": COLLECTED + DAY},
-            ProcessingAction.FREEZE,
-            2 * DAY,
-            "already_thawed",
-        ),
-        (
-            {"status": ComponentStatus.DISCARDED, "discard_reason": DiscardReason.CLOTTED},
-            ProcessingAction.IRRADIATE,
-            DAY,
-            "component_not_processable",
-        ),
-        (
-            {"status": ComponentStatus.POOLED},
-            ProcessingAction.IRRADIATE,
-            DAY,
-            "component_not_processable",
-        ),
-        (
-            {"status": ComponentStatus.SPLIT},
-            ProcessingAction.WASH,
-            DAY,
-            "component_not_processable",
-        ),
-        (
-            {"status": ComponentStatus.EXPIRED},
-            ProcessingAction.IRRADIATE,
-            DAY,
-            "component_not_processable",
-        ),
-        ({}, ProcessingAction.IRRADIATE, HOUR, "processing_before_creation"),
-        ({}, ProcessingAction.IRRADIATE, 42 * DAY, "component_expired"),
-    ],
-)
+THAWED = {**FROZEN_PLASMA, "thawed_at": COLLECTED + DAY}
+DISCARDED = {"status": CS.DISCARDED, "discard_reason": DiscardReason.CLOTTED}
+PLATELETS = {"component_type": ComponentType.PLATELETS, "volume_ml": 60}
+
+
+@pytest.mark.parametrize(("overrides", "action", "at", "code"), [
+    (PLASMA, PA.IRRADIATE, DAY, "irradiation_not_applicable"),
+    (PLATELETS, PA.IRRADIATE, DAY, "irradiation_not_applicable"),
+    ({"irradiated_at": COLLECTED + DAY}, PA.IRRADIATE, 2 * DAY, "already_irradiated"),
+    (PLASMA, PA.WASH, DAY, "washing_not_applicable"),
+    ({"washed_at": COLLECTED + DAY}, PA.WASH, DAY + HOUR, "already_washed"),
+    ({}, PA.FREEZE, DAY, "freezing_not_applicable"),
+    ({}, PA.THAW, DAY, "thawing_not_applicable"),
+    (PLASMA, PA.FREEZE, 24 * HOUR + timedelta(seconds=1), "freeze_window_missed"),
+    (PLASMA, PA.THAW, DAY, "not_frozen"),
+    (FROZEN_PLASMA, PA.FREEZE, 7 * HOUR, "already_frozen"),
+    (FROZEN_PLASMA, PA.THAW, 5 * HOUR, "thaw_before_freeze"),
+    (THAWED, PA.THAW, 2 * DAY, "already_thawed"),
+    (THAWED, PA.FREEZE, 2 * DAY, "already_thawed"),
+    (DISCARDED, PA.IRRADIATE, DAY, "component_not_processable"),
+    ({"status": CS.POOLED}, PA.IRRADIATE, DAY, "component_not_processable"),
+    ({"status": CS.SPLIT}, PA.WASH, DAY, "component_not_processable"),
+    ({"status": CS.EXPIRED}, PA.IRRADIATE, DAY, "component_not_processable"),
+    ({}, PA.IRRADIATE, HOUR, "processing_before_creation"),
+    ({}, PA.IRRADIATE, 42 * DAY, "component_expired")])
 def test_processing_refusals(
     overrides: dict[str, object], action: ProcessingAction, at: timedelta, code: str
 ) -> None:
@@ -243,7 +165,5 @@ def test_processing_refusals(
 
 
 def test_processing_naive_timestamp_refused() -> None:
-    refused(
-        "naive_datetime",
-        lambda: apply_processing(make_unit(), ProcessingAction.IRRADIATE, datetime(2026, 12, 25)),
-    )
+    refused("naive_datetime",
+            lambda: apply_processing(make_unit(), PA.IRRADIATE, datetime(2026, 12, 25)))

@@ -29,52 +29,34 @@ SECOND = timedelta(seconds=1)
 UNIT_EXPIRY = datetime(2027, 1, 20, 8, 0, tzinfo=timezone.utc)
 
 
-def make_record(
-    *,
-    crossmatch_id: str = "XM-1",
-    allocation_id: str = "ALLOC-1",
-    unit_id: str = "U-1",
-    patient_ref: str = "PAT-1",
-    method: CrossmatchMethod = CrossmatchMethod.SEROLOGICAL,
-    result: CrossmatchResult = CrossmatchResult.COMPATIBLE,
-    performed_at: datetime = PERFORMED,
-    expires_at: datetime | None = None,
-    performed_by: str = "tech-1",
-    notes: str = "",
-) -> CrossmatchRecord:
+def make_record(*, crossmatch_id: str = "XM-1", allocation_id: str = "ALLOC-1",
+                unit_id: str = "U-1", patient_ref: str = "PAT-1",
+                method: CrossmatchMethod = CrossmatchMethod.SEROLOGICAL,
+                result: CrossmatchResult = CrossmatchResult.COMPATIBLE,
+                performed_at: datetime = PERFORMED, expires_at: datetime | None = None,
+                performed_by: str = "tech-1", notes: str = "") -> CrossmatchRecord:
     if expires_at is None:
         expires_at = performed_at + timedelta(hours=CROSSMATCH_VALIDITY_HOURS)
-    return CrossmatchRecord(
-        crossmatch_id=crossmatch_id,
-        allocation_id=allocation_id,
-        unit_id=unit_id,
-        patient_ref=patient_ref,
-        method=method,
-        result=result,
-        performed_at=performed_at,
-        expires_at=expires_at,
-        performed_by=performed_by,
-        notes=notes,
-    )
+    return CrossmatchRecord(crossmatch_id=crossmatch_id, allocation_id=allocation_id,
+                            unit_id=unit_id, patient_ref=patient_ref, method=method,
+                            result=result, performed_at=performed_at, expires_at=expires_at,
+                            performed_by=performed_by, notes=notes)
 
 
-def make_facts(
-    *,
-    component_type: ComponentType = ComponentType.RED_CELLS,
-    unit_group: BloodGroup = BloodGroup.O_NEG,
-    patient_group: BloodGroup = BloodGroup.AB_POS,
-    antibody_screen_negative: bool = True,
-    patient_group_confirmed: bool = True,
-    unit_expires_at: datetime = UNIT_EXPIRY,
-) -> ElectronicIssueFacts:
-    return ElectronicIssueFacts(
-        component_type=component_type,
-        unit_group=unit_group,
-        patient_group=patient_group,
-        antibody_screen_negative=antibody_screen_negative,
-        patient_group_confirmed=patient_group_confirmed,
-        unit_expires_at=unit_expires_at,
-    )
+def make_facts(*, component_type: ComponentType = ComponentType.RED_CELLS,
+               unit_group: BloodGroup = BloodGroup.O_NEG,
+               patient_group: BloodGroup = BloodGroup.AB_POS,
+               antibody_screen_negative: bool = True, patient_group_confirmed: bool = True,
+               unit_expires_at: datetime = UNIT_EXPIRY) -> ElectronicIssueFacts:
+    return ElectronicIssueFacts(component_type=component_type, unit_group=unit_group,
+                                patient_group=patient_group,
+                                antibody_screen_negative=antibody_screen_negative,
+                                patient_group_confirmed=patient_group_confirmed,
+                                unit_expires_at=unit_expires_at)
+
+
+def refusal(record: CrossmatchRecord, patient: str, unit: str, at: datetime) -> str | None:
+    return crossmatch_refusal(record, patient_ref=patient, unit_id=unit, at=at)
 
 
 def test_enum_parsing() -> None:
@@ -100,20 +82,12 @@ def test_expiry_arithmetic() -> None:
 
 
 def test_validate_normalises_text_fields() -> None:
-    raw = make_record(
-        crossmatch_id="  XM-9 ",
-        allocation_id=" ALLOC-9",
-        unit_id="U-9  ",
-        patient_ref="  PAT-9 ",
-        performed_by=" tech-2 ",
-        notes="  weak reaction, repeat sample taken  ",
-    )
+    raw = make_record(crossmatch_id="  XM-9 ", allocation_id=" ALLOC-9", unit_id="U-9  ",
+                      patient_ref="  PAT-9 ", performed_by=" tech-2 ",
+                      notes="  weak reaction, repeat sample taken  ")
     cleaned = validate_crossmatch(raw, now=NOW)
-    assert (cleaned.crossmatch_id, cleaned.allocation_id, cleaned.unit_id) == (
-        "XM-9",
-        "ALLOC-9",
-        "U-9",
-    )
+    assert (cleaned.crossmatch_id, cleaned.allocation_id, cleaned.unit_id) == ("XM-9", "ALLOC-9",
+                                                                                "U-9")
     assert cleaned.patient_ref == "PAT-9"
     assert cleaned.performed_by == "tech-2"
     assert cleaned.notes == "weak reaction, repeat sample taken"
@@ -138,26 +112,18 @@ def test_validate_refuses_unusable_labels(overrides: dict[str, str], code: str) 
 def test_validate_timing_and_expiry_rules() -> None:
     # Performed exactly at ``now`` is not in the future.
     assert validate_crossmatch(make_record(), now=PERFORMED).performed_at == PERFORMED
-    refused(
-        "crossmatch_in_future",
-        lambda: validate_crossmatch(make_record(), now=PERFORMED - SECOND),
-    )
+    refused("crossmatch_in_future", lambda: validate_crossmatch(make_record(),
+                                                                now=PERFORMED - SECOND))
     for wrong_expiry in (EXPIRES + timedelta(hours=1), EXPIRES - SECOND, PERFORMED):
         record = make_record(expires_at=wrong_expiry)
-        refused(
-            "crossmatch_expiry_mismatch",
-            lambda record=record: validate_crossmatch(record, now=NOW),
-        )
+        refused("crossmatch_expiry_mismatch",
+                lambda record=record: validate_crossmatch(record, now=NOW))
 
 
 def test_validate_method_result_combinations() -> None:
     electronic = {"method": CrossmatchMethod.ELECTRONIC}
-    refused(
-        "electronic_crossmatch_inconclusive",
-        lambda: validate_crossmatch(
-            make_record(result=CrossmatchResult.INCONCLUSIVE, **electronic), now=NOW
-        ),
-    )
+    refused("electronic_crossmatch_inconclusive", lambda: validate_crossmatch(
+        make_record(result=CrossmatchResult.INCONCLUSIVE, **electronic), now=NOW))
     # A bench test may legitimately be inconclusive; electronic issue
     # may still record a compatible or incompatible rule outcome.
     bench = make_record(result=CrossmatchResult.INCONCLUSIVE)
@@ -169,14 +135,8 @@ def test_validate_method_result_combinations() -> None:
 
 def test_validate_refuses_naive_datetimes() -> None:
     naive = datetime(2026, 12, 24, 8, 0)
-    refused(
-        "naive_datetime",
-        lambda: validate_crossmatch(make_record(performed_at=naive), now=NOW),
-    )
-    refused(
-        "naive_datetime",
-        lambda: validate_crossmatch(make_record(expires_at=naive), now=NOW),
-    )
+    refused("naive_datetime", lambda: validate_crossmatch(make_record(performed_at=naive), now=NOW))
+    refused("naive_datetime", lambda: validate_crossmatch(make_record(expires_at=naive), now=NOW))
     refused("naive_datetime", lambda: validate_crossmatch(make_record(), now=naive))
 
 
@@ -193,10 +153,8 @@ def test_valid_at_window_boundaries() -> None:
 @pytest.mark.parametrize("result", [CrossmatchResult.INCOMPATIBLE, CrossmatchResult.INCONCLUSIVE])
 def test_valid_at_rejects_noncompatible_results(result: CrossmatchResult) -> None:
     assert crossmatch_valid_at(make_record(result=result), NOW) is False
-    refused(
-        "naive_datetime",
-        lambda: crossmatch_valid_at(make_record(), datetime(2026, 12, 24, 10, 0)),
-    )
+    refused("naive_datetime",
+            lambda: crossmatch_valid_at(make_record(), datetime(2026, 12, 24, 10)))
 
 
 def test_refusal_none_inside_window() -> None:
@@ -210,20 +168,10 @@ def test_refusal_none_inside_window() -> None:
     [
         (make_record(), "PAT-1", "U-2", NOW, "crossmatch_unit_mismatch"),
         (make_record(), "PAT-2", "U-1", NOW, "crossmatch_patient_mismatch"),
-        (
-            make_record(result=CrossmatchResult.INCOMPATIBLE),
-            "PAT-1",
-            "U-1",
-            NOW,
-            "crossmatch_incompatible",
-        ),
-        (
-            make_record(result=CrossmatchResult.INCONCLUSIVE),
-            "PAT-1",
-            "U-1",
-            NOW,
-            "crossmatch_inconclusive",
-        ),
+        (make_record(result=CrossmatchResult.INCOMPATIBLE), "PAT-1", "U-1", NOW,
+         "crossmatch_incompatible"),
+        (make_record(result=CrossmatchResult.INCONCLUSIVE), "PAT-1", "U-1", NOW,
+         "crossmatch_inconclusive"),
         (make_record(), "PAT-1", "U-1", PERFORMED - SECOND, "crossmatch_not_yet_performed"),
         (make_record(), "PAT-1", "U-1", EXPIRES, "crossmatch_expired"),
         (make_record(), "PAT-1", "U-1", EXPIRES + timedelta(hours=5), "crossmatch_expired"),
@@ -239,32 +187,16 @@ def test_refusal_check_order() -> None:
     stale_incompatible = make_record(result=CrossmatchResult.INCOMPATIBLE)
     after_expiry = EXPIRES + timedelta(days=2)
     # Wrong unit masks every other problem, wrong patient masks the rest.
-    assert (
-        crossmatch_refusal(stale_incompatible, patient_ref="PAT-2", unit_id="U-2", at=after_expiry)
-        == "crossmatch_unit_mismatch"
-    )
-    assert (
-        crossmatch_refusal(stale_incompatible, patient_ref="PAT-2", unit_id="U-1", at=after_expiry)
-        == "crossmatch_patient_mismatch"
-    )
+    assert refusal(stale_incompatible, "PAT-2", "U-2", after_expiry) == "crossmatch_unit_mismatch"
+    patient = refusal(stale_incompatible, "PAT-2", "U-1", after_expiry)
+    assert patient == "crossmatch_patient_mismatch"
     # A bad result is reported even outside the validity window.
-    assert (
-        crossmatch_refusal(stale_incompatible, patient_ref="PAT-1", unit_id="U-1", at=after_expiry)
-        == "crossmatch_incompatible"
-    )
+    assert refusal(stale_incompatible, "PAT-1", "U-1", after_expiry) == "crossmatch_incompatible"
     early_inconclusive = make_record(result=CrossmatchResult.INCONCLUSIVE)
-    assert (
-        crossmatch_refusal(
-            early_inconclusive, patient_ref="PAT-1", unit_id="U-1", at=PERFORMED - SECOND
-        )
-        == "crossmatch_inconclusive"
-    )
-    refused(
-        "naive_datetime",
-        lambda: crossmatch_refusal(
-            make_record(), patient_ref="PAT-1", unit_id="U-1", at=datetime(2026, 12, 24)
-        ),
-    )
+    early = refusal(early_inconclusive, "PAT-1", "U-1", PERFORMED - SECOND)
+    assert early == "crossmatch_inconclusive"
+    refused("naive_datetime",
+            lambda: refusal(make_record(), "PAT-1", "U-1", datetime(2026, 12, 24)))
 
 
 @pytest.mark.parametrize(
@@ -284,11 +216,8 @@ def test_requires_crossmatch(component: ComponentType, expected: bool) -> None:
 def test_electronic_issue_happy_paths() -> None:
     # AB+ patient, O- unit: the universal red-cell pairing.
     assert electronic_issue_refusal(make_facts(), at=NOW) is None
-    whole_blood = make_facts(
-        component_type=ComponentType.WHOLE_BLOOD,
-        unit_group=BloodGroup.A_NEG,
-        patient_group=BloodGroup.A_POS,
-    )
+    whole_blood = make_facts(component_type=ComponentType.WHOLE_BLOOD,
+                             unit_group=BloodGroup.A_NEG, patient_group=BloodGroup.A_POS)
     assert electronic_issue_refusal(whole_blood, at=UNIT_EXPIRY - SECOND) is None
     same_group = make_facts(unit_group=BloodGroup.B_POS, patient_group=BloodGroup.B_POS)
     assert electronic_issue_refusal(same_group, at=NOW) is None
@@ -308,17 +237,11 @@ def test_electronic_issue_refuses_non_red_cell_components(component: ComponentTy
     [
         ({}, UNIT_EXPIRY, "component_expired"),
         ({}, UNIT_EXPIRY + timedelta(days=1), "component_expired"),
-        (
-            {"unit_group": BloodGroup.A_POS, "patient_group": BloodGroup.O_NEG},
-            NOW,
-            "group_incompatible",
-        ),
+        ({"unit_group": BloodGroup.A_POS, "patient_group": BloodGroup.O_NEG}, NOW,
+         "group_incompatible"),
         # Rh-positive cells for an Rh-negative patient of the same ABO group.
-        (
-            {"unit_group": BloodGroup.A_POS, "patient_group": BloodGroup.A_NEG},
-            NOW,
-            "group_incompatible",
-        ),
+        ({"unit_group": BloodGroup.A_POS, "patient_group": BloodGroup.A_NEG}, NOW,
+         "group_incompatible"),
         ({"antibody_screen_negative": False}, NOW, "antibody_screen_not_negative"),
         ({"patient_group_confirmed": False}, NOW, "patient_group_unconfirmed"),
     ],
@@ -334,25 +257,19 @@ def test_electronic_issue_check_order() -> None:
     assert electronic_issue_refusal(plasma_expired, at=UNIT_EXPIRY) == "electronic_issue_component"
     expired_incompatible = make_facts(unit_group=BloodGroup.A_POS, patient_group=BloodGroup.O_NEG)
     assert electronic_issue_refusal(expired_incompatible, at=UNIT_EXPIRY) == "component_expired"
-    incompatible_unscreened = make_facts(
-        unit_group=BloodGroup.B_POS,
-        patient_group=BloodGroup.O_POS,
-        antibody_screen_negative=False,
-        patient_group_confirmed=False,
-    )
+    incompatible_unscreened = make_facts(unit_group=BloodGroup.B_POS,
+                                         patient_group=BloodGroup.O_POS,
+                                         antibody_screen_negative=False,
+                                         patient_group_confirmed=False)
     assert electronic_issue_refusal(incompatible_unscreened, at=NOW) == "group_incompatible"
-    unscreened_unconfirmed = make_facts(
-        antibody_screen_negative=False, patient_group_confirmed=False
-    )
-    assert (
-        electronic_issue_refusal(unscreened_unconfirmed, at=NOW) == "antibody_screen_not_negative"
-    )
+    unscreened_unconfirmed = make_facts(antibody_screen_negative=False,
+                                        patient_group_confirmed=False)
+    unscreened = electronic_issue_refusal(unscreened_unconfirmed, at=NOW)
+    assert unscreened == "antibody_screen_not_negative"
 
 
 def test_electronic_issue_refuses_naive_datetimes() -> None:
-    refused(
-        "naive_datetime",
-        lambda: electronic_issue_refusal(make_facts(), at=datetime(2026, 12, 24, 10, 0)),
-    )
+    refused("naive_datetime",
+            lambda: electronic_issue_refusal(make_facts(), at=datetime(2026, 12, 24, 10)))
     naive_expiry = make_facts(unit_expires_at=datetime(2027, 1, 20, 8, 0))
     refused("naive_datetime", lambda: electronic_issue_refusal(naive_expiry, at=NOW))

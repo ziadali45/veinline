@@ -11,6 +11,15 @@ from veinline.placement_store import PlacementStore
 from veinline.store import Store
 
 
+def transition(store: Store, location_id: str, status: LocationStatus) -> StorageLocation:
+    return LocationStore(store).transition_location(location_id, status, actor=ACTOR)
+
+
+def listed_ids(store: Store, **filters: object) -> list[str]:
+    locations = LocationStore(store).list_locations(**filters)  # type: ignore[arg-type]
+    return [loc.location_id for loc in locations]
+
+
 def test_create_get_list_locations_with_filters(store: Store) -> None:
     locations = LocationStore(store)
     fridge(store, "FRIDGE-2")
@@ -19,14 +28,9 @@ def test_create_get_list_locations_with_filters(store: Store) -> None:
     created = locations.get_location("FRIDGE-1")
     assert created.kind is LocationKind.REFRIGERATOR
     assert created.band == (2.0, 6.0)
-    assert [loc.location_id for loc in locations.list_locations()] == [
-        "FREEZER-1",
-        "FRIDGE-1",
-        "FRIDGE-2",
-    ]
-    only_fridges = locations.list_locations(kind=LocationKind.REFRIGERATOR)
-    assert [loc.location_id for loc in only_fridges] == ["FRIDGE-1", "FRIDGE-2"]
-    assert [loc.location_id for loc in locations.list_locations(limit=1, offset=1)] == ["FRIDGE-1"]
+    assert listed_ids(store) == ["FREEZER-1", "FRIDGE-1", "FRIDGE-2"]
+    assert listed_ids(store, kind=LocationKind.REFRIGERATOR) == ["FRIDGE-1", "FRIDGE-2"]
+    assert listed_ids(store, limit=1, offset=1) == ["FRIDGE-1"]
     audit = store.audit_trail("storage_location", "FRIDGE-1")
     assert [row["action"] for row in audit] == ["inventory.location_add"]
     assert audit[0]["actor"] == ACTOR
@@ -42,50 +46,29 @@ def test_duplicate_location_and_missing_location(store: Store) -> None:
 
 
 def test_location_status_transitions_and_guards(store: Store) -> None:
-    transitions = LocationStore(store)
     fridge(store, "FRIDGE-T", capacity=5)
     seed(store, "U-T1")
     place(store, "U-T1", "FRIDGE-T")
     # Maintenance may start with units inside; decommission may not.
-    maintained = transitions.transition_location(
-        "FRIDGE-T", LocationStatus.MAINTENANCE, actor=ACTOR
-    )
+    maintained = transition(store, "FRIDGE-T", LocationStatus.MAINTENANCE)
     assert maintained.status is LocationStatus.MAINTENANCE
-    refused(
-        "location_not_empty",
-        lambda: transitions.transition_location(
-            "FRIDGE-T", LocationStatus.DECOMMISSIONED, actor=ACTOR
-        ),
-    )
-    refused(
-        "location_status_unchanged",
-        lambda: transitions.transition_location(
-            "FRIDGE-T", LocationStatus.MAINTENANCE, actor=ACTOR
-        ),
-    )
-    back = transitions.transition_location("FRIDGE-T", LocationStatus.ACTIVE, actor=ACTOR)
+    refused("location_not_empty",
+            lambda: transition(store, "FRIDGE-T", LocationStatus.DECOMMISSIONED))
+    refused("location_status_unchanged",
+            lambda: transition(store, "FRIDGE-T", LocationStatus.MAINTENANCE))
+    back = transition(store, "FRIDGE-T", LocationStatus.ACTIVE)
     assert back.status is LocationStatus.ACTIVE
     actions = [row["action"] for row in store.audit_trail("storage_location", "FRIDGE-T")]
-    assert actions == [
-        "inventory.location_add",
-        "inventory.location_status",
-        "inventory.location_status",
-    ]
+    assert actions == ["inventory.location_add", "inventory.location_status",
+                       "inventory.location_status"]
 
 
 def test_decommission_empty_location_is_terminal(store: Store) -> None:
-    lifecycle = LocationStore(store)
     fridge(store, "FRIDGE-OLD")
-    gone = lifecycle.transition_location("FRIDGE-OLD", LocationStatus.DECOMMISSIONED, actor=ACTOR)
+    gone = transition(store, "FRIDGE-OLD", LocationStatus.DECOMMISSIONED)
     assert gone.status is LocationStatus.DECOMMISSIONED
-    refused(
-        "location_transition_forbidden",
-        lambda: lifecycle.transition_location("FRIDGE-OLD", LocationStatus.ACTIVE, actor=ACTOR),
-    )
+    refused("location_transition_forbidden",
+            lambda: transition(store, "FRIDGE-OLD", LocationStatus.ACTIVE))
     seed(store, "U-OLD")
-    refused(
-        "location_not_active",
-        lambda: PlacementStore(store).place_unit(
-            "U-OLD", "FRIDGE-OLD", actor=ACTOR, at=NOW, reason="released"
-        ),
-    )
+    refused("location_not_active", lambda: PlacementStore(store).place_unit(
+        "U-OLD", "FRIDGE-OLD", actor=ACTOR, at=NOW, reason="released"))
