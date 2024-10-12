@@ -103,6 +103,7 @@ def _migration(*statements: str) -> str:
 
 
 _NOTES = _text_default("notes", "")
+_DETAIL = _text_default("detail", "")
 _ACTOR = _text("actor")
 _CELSIUS = _real("celsius")
 _READING_ID = _pk("reading_id")
@@ -112,6 +113,8 @@ _DEFERRED_UNTIL = _optional_text("deferred_until")
 _RESOLVED_AT = _optional_text("resolved_at")
 _ACTIVE_STATUS = _text_default("status", "active")
 _DONOR_REF = _ref("donor_id", "donors", "donor_id")
+_DONATION_REF = _ref("donation_id", "donations", "donation_id")
+_OPTIONAL_DONATION = _optional_ref("donation_id", "donations", "donation_id")
 _UNIT_REF = _ref("unit_id", "component_units", "unit_id")
 _HOSPITAL_REF = _ref("hospital_id", "hospitals", "hospital_id")
 _ORDER_REF = _ref("order_id", "hospital_orders", "order_id")
@@ -138,7 +141,7 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
                 "audit_log",
                 "audit_id INTEGER PRIMARY KEY AUTOINCREMENT",
                 _texts("occurred_at actor action entity_type entity_id"),
-                _text_default("detail", ""),
+                _DETAIL,
             ),
             _index("audit_entity_idx", "audit_log", "entity_type, entity_id"),
         ),
@@ -197,7 +200,7 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
                 "donor_reactions",
                 _pk("reaction_id"),
                 _DONOR_REF,
-                _optional_ref("donation_id", "donations", "donation_id"),
+                _OPTIONAL_DONATION,
                 _texts("reaction_type severity occurred_at"),
                 _blank_texts("symptoms treatment"),
                 _RESOLVED_AT,
@@ -209,77 +212,76 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
     ),
     (
         3,
-        """
-        CREATE TABLE component_units (
-            unit_id TEXT PRIMARY KEY,
-            donation_id TEXT REFERENCES donations (donation_id),
-            parent_unit_id TEXT REFERENCES component_units (unit_id),
-            component_type TEXT NOT NULL,
-            blood_group TEXT NOT NULL,
-            status TEXT NOT NULL DEFAULT 'quarantined',
-            volume_ml INTEGER NOT NULL CHECK (volume_ml > 0),
-            collected_at TEXT NOT NULL,
-            expires_at TEXT NOT NULL,
-            created_at TEXT NOT NULL,
-            location_id TEXT REFERENCES storage_locations (location_id),
-            discard_reason TEXT NOT NULL DEFAULT '',
-            irradiated_at TEXT,
-            washed_at TEXT,
-            frozen_at TEXT,
-            thawed_at TEXT,
-            notes TEXT NOT NULL DEFAULT ''
-        );
-        CREATE INDEX component_units_stock_idx
-            ON component_units (status, component_type, blood_group, expires_at);
-        CREATE INDEX component_units_donation_idx ON component_units (donation_id);
-        CREATE INDEX component_units_location_idx ON component_units (location_id);
-        CREATE TABLE component_parents (
-            child_unit_id TEXT NOT NULL REFERENCES component_units (unit_id),
-            parent_unit_id TEXT NOT NULL REFERENCES component_units (unit_id),
-            relation TEXT NOT NULL,
-            PRIMARY KEY (child_unit_id, parent_unit_id, relation)
-        );
-        CREATE INDEX component_parents_parent_idx
-            ON component_parents (parent_unit_id);
-        """,
+        _migration(
+            _table(
+                "component_units",
+                _pk("unit_id"),
+                _OPTIONAL_DONATION,
+                _optional_ref("parent_unit_id", "component_units", "unit_id"),
+                _text("component_type"),
+                _text("blood_group"),
+                _text_default("status", "quarantined"),
+                _VOLUME_ML,
+                _texts("collected_at expires_at created_at"),
+                _optional_ref("location_id", "storage_locations", "location_id"),
+                _text_default("discard_reason", ""),
+                _optional_texts("irradiated_at washed_at frozen_at thawed_at"),
+                _NOTES,
+            ),
+            _wrapped_index(
+                "component_units_stock_idx",
+                "component_units",
+                "status, component_type, blood_group, expires_at",
+            ),
+            _index("component_units_donation_idx", "component_units", "donation_id"),
+            _index("component_units_location_idx", "component_units", "location_id"),
+            _table(
+                "component_parents",
+                _ref("child_unit_id", "component_units", "unit_id"),
+                _ref("parent_unit_id", "component_units", "unit_id"),
+                _text("relation"),
+                _composite_pk("child_unit_id", "parent_unit_id", "relation"),
+            ),
+            _wrapped_index("component_parents_parent_idx", "component_parents", "parent_unit_id"),
+        ),
     ),
     (
         4,
-        """
-        CREATE TABLE test_results (
-            result_id TEXT PRIMARY KEY,
-            donation_id TEXT NOT NULL REFERENCES donations (donation_id),
-            test_code TEXT NOT NULL,
-            stage TEXT NOT NULL,
-            result TEXT NOT NULL,
-            confirmed_group TEXT,
-            detail TEXT NOT NULL DEFAULT '',
-            performed_at TEXT NOT NULL,
-            performed_by TEXT NOT NULL,
-            notes TEXT NOT NULL DEFAULT ''
-        );
-        CREATE INDEX test_results_donation_idx
-            ON test_results (donation_id, test_code, stage);
-        CREATE TABLE lookback_cases (
-            case_id TEXT PRIMARY KEY,
-            donor_id TEXT NOT NULL REFERENCES donors (donor_id),
-            trigger_donation_id TEXT NOT NULL REFERENCES donations (donation_id),
-            prior_donation_id TEXT NOT NULL REFERENCES donations (donation_id),
-            test_code TEXT NOT NULL,
-            status TEXT NOT NULL DEFAULT 'open',
-            created_at TEXT NOT NULL,
-            resolved_at TEXT,
-            resolution_notes TEXT NOT NULL DEFAULT ''
-        );
-        CREATE INDEX lookback_donor_idx ON lookback_cases (donor_id, status);
-        CREATE TABLE donor_antibodies (
-            donor_id TEXT NOT NULL REFERENCES donors (donor_id),
-            specificity TEXT NOT NULL,
-            identified_on TEXT NOT NULL,
-            notes TEXT NOT NULL DEFAULT '',
-            PRIMARY KEY (donor_id, specificity)
-        );
-        """,
+        _migration(
+            _table(
+                "test_results",
+                _pk("result_id"),
+                _DONATION_REF,
+                _texts("test_code stage result"),
+                _optional_text("confirmed_group"),
+                _DETAIL,
+                _texts("performed_at performed_by"),
+                _NOTES,
+            ),
+            _wrapped_index(
+                "test_results_donation_idx", "test_results", "donation_id, test_code, stage"
+            ),
+            _table(
+                "lookback_cases",
+                _pk("case_id"),
+                _DONOR_REF,
+                _ref("trigger_donation_id", "donations", "donation_id"),
+                _ref("prior_donation_id", "donations", "donation_id"),
+                _text("test_code"),
+                _text_default("status", "open"),
+                _text("created_at"),
+                _RESOLVED_AT,
+                _text_default("resolution_notes", ""),
+            ),
+            _index("lookback_donor_idx", "lookback_cases", "donor_id, status"),
+            _table(
+                "donor_antibodies",
+                _DONOR_REF,
+                _texts("specificity identified_on"),
+                _NOTES,
+                _composite_pk("donor_id", "specificity"),
+            ),
+        ),
     ),
     (
         5,
