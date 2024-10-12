@@ -13,104 +13,199 @@ later area needs it, is integer USD cents.
 
 from __future__ import annotations
 
+# Shared column and statement builders. Each repeated SQL fragment is
+# written once here; the builders reproduce the historical DDL byte for
+# byte, including indentation, so converting a version to builders must
+# never change the schema it produces. Conventions: _text, _int and
+# _real are NOT NULL, _optional_text is nullable, _flag is a 0/1 integer
+# defaulting to 0, _ref is a NOT NULL foreign key and _optional_ref a
+# nullable one. The plural builders take space-separated column names
+# for a run of same-shaped columns. One-off column shapes stay as raw
+# SQL strings at the call site instead of growing a builder for a
+# single use, and exact columns shared by several tables are the
+# module-level constants below the builders.
+
+
+def _pk(name: str) -> str:
+    return f"{name} TEXT PRIMARY KEY"
+
+
+def _text(name: str) -> str:
+    return f"{name} TEXT NOT NULL"
+
+
+def _texts(names: str) -> tuple[str, ...]:
+    return tuple(_text(name) for name in names.split())
+
+
+def _text_default(name: str, default: str) -> str:
+    return f"{name} TEXT NOT NULL DEFAULT '{default}'"
+
+
+def _blank_texts(names: str) -> tuple[str, ...]:
+    return tuple(_text_default(name, "") for name in names.split())
+
+
+def _optional_text(name: str) -> str:
+    return f"{name} TEXT"
+
+
+def _optional_texts(names: str) -> tuple[str, ...]:
+    return tuple(_optional_text(name) for name in names.split())
+
+
+def _int(name: str) -> str:
+    return f"{name} INTEGER NOT NULL"
+
+
+def _flag(name: str) -> str:
+    return f"{name} INTEGER NOT NULL DEFAULT 0"
+
+
+def _flags(names: str) -> tuple[str, ...]:
+    return tuple(_flag(name) for name in names.split())
+
+
+def _real(name: str) -> str:
+    return f"{name} REAL NOT NULL"
+
+
+def _ref(name: str, table: str, column: str) -> str:
+    return f"{name} TEXT NOT NULL REFERENCES {table} ({column})"
+
+
+def _optional_ref(name: str, table: str, column: str) -> str:
+    return f"{name} TEXT REFERENCES {table} ({column})"
+
+
+def _composite_pk(*names: str) -> str:
+    return f"PRIMARY KEY ({', '.join(names)})"
+
+
+def _table(name: str, *columns: str | tuple[str, ...]) -> str:
+    flat = [
+        item for column in columns for item in ((column,) if isinstance(column, str) else column)
+    ]
+    body = ",\n            ".join(flat)
+    return f"        CREATE TABLE {name} (\n            {body}\n        );\n"
+
+
+def _index(name: str, table: str, columns: str) -> str:
+    return f"        CREATE INDEX {name} ON {table} ({columns});\n"
+
+
+def _wrapped_index(name: str, table: str, columns: str) -> str:
+    return f"        CREATE INDEX {name}\n            ON {table} ({columns});\n"
+
+
+def _migration(*statements: str) -> str:
+    return "\n" + "".join(statements) + "        "
+
+
+_NOTES = _text_default("notes", "")
+_ACTOR = _text("actor")
+_CELSIUS = _real("celsius")
+_READING_ID = _pk("reading_id")
+_HAEMOGLOBIN = "haemoglobin_g_l INTEGER"
+_VOLUME_ML = "volume_ml INTEGER NOT NULL CHECK (volume_ml > 0)"
+_DEFERRED_UNTIL = _optional_text("deferred_until")
+_RESOLVED_AT = _optional_text("resolved_at")
+_ACTIVE_STATUS = _text_default("status", "active")
+_DONOR_REF = _ref("donor_id", "donors", "donor_id")
+_UNIT_REF = _ref("unit_id", "component_units", "unit_id")
+_HOSPITAL_REF = _ref("hospital_id", "hospitals", "hospital_id")
+_ORDER_REF = _ref("order_id", "hospital_orders", "order_id")
+_LINE_REF = _ref("line_id", "order_lines", "line_id")
+_ALLOCATION_REF = _ref("allocation_id", "allocations", "allocation_id")
+_ISSUE_REF = _ref("issue_id", "issues", "issue_id")
+_SHIPMENT_REF = _ref("shipment_id", "shipments", "shipment_id")
+
 MIGRATIONS: tuple[tuple[int, str], ...] = (
     (
         1,
-        """
-        CREATE TABLE donors (
-            donor_id TEXT PRIMARY KEY,
-            full_name TEXT NOT NULL,
-            blood_group TEXT NOT NULL,
-            date_of_birth TEXT NOT NULL,
-            sex TEXT NOT NULL,
-            weight_kg REAL,
-            contact TEXT NOT NULL DEFAULT '',
-            deferred_until TEXT,
-            deferral_reason TEXT NOT NULL DEFAULT '',
-            permanently_deferred INTEGER NOT NULL DEFAULT 0
-        );
-        CREATE TABLE audit_log (
-            audit_id INTEGER PRIMARY KEY AUTOINCREMENT,
-            occurred_at TEXT NOT NULL,
-            actor TEXT NOT NULL,
-            action TEXT NOT NULL,
-            entity_type TEXT NOT NULL,
-            entity_id TEXT NOT NULL,
-            detail TEXT NOT NULL DEFAULT ''
-        );
-        CREATE INDEX audit_entity_idx ON audit_log (entity_type, entity_id);
-        """,
+        _migration(
+            _table(
+                "donors",
+                _pk("donor_id"),
+                _texts("full_name blood_group date_of_birth sex"),
+                "weight_kg REAL",
+                _text_default("contact", ""),
+                _DEFERRED_UNTIL,
+                _text_default("deferral_reason", ""),
+                _flag("permanently_deferred"),
+            ),
+            _table(
+                "audit_log",
+                "audit_id INTEGER PRIMARY KEY AUTOINCREMENT",
+                _texts("occurred_at actor action entity_type entity_id"),
+                _text_default("detail", ""),
+            ),
+            _index("audit_entity_idx", "audit_log", "entity_type, entity_id"),
+        ),
     ),
     (
         2,
-        """
-        CREATE TABLE collection_sessions (
-            session_id TEXT PRIMARY KEY,
-            site_name TEXT NOT NULL,
-            session_date TEXT NOT NULL,
-            starts_at TEXT NOT NULL,
-            ends_at TEXT NOT NULL,
-            capacity INTEGER NOT NULL CHECK (capacity > 0),
-            status TEXT NOT NULL DEFAULT 'planned',
-            lead_actor TEXT NOT NULL DEFAULT '',
-            notes TEXT NOT NULL DEFAULT ''
-        );
-        CREATE TABLE donor_assessments (
-            assessment_id TEXT PRIMARY KEY,
-            donor_id TEXT NOT NULL REFERENCES donors (donor_id),
-            assessed_on TEXT NOT NULL,
-            donation_kind TEXT NOT NULL,
-            haemoglobin_g_l INTEGER,
-            eligible INTEGER NOT NULL,
-            reason_codes TEXT NOT NULL DEFAULT '[]',
-            reassess_on TEXT,
-            actor TEXT NOT NULL
-        );
-        CREATE INDEX assessments_donor_idx
-            ON donor_assessments (donor_id, assessed_on);
-        CREATE TABLE donor_deferrals (
-            deferral_id TEXT PRIMARY KEY,
-            donor_id TEXT NOT NULL REFERENCES donors (donor_id),
-            kind TEXT NOT NULL,
-            deferred_until TEXT,
-            reason TEXT NOT NULL,
-            recorded_on TEXT NOT NULL,
-            actor TEXT NOT NULL,
-            lifted_on TEXT,
-            lifted_by TEXT NOT NULL DEFAULT ''
-        );
-        CREATE INDEX deferrals_donor_idx ON donor_deferrals (donor_id, recorded_on);
-        CREATE TABLE donations (
-            donation_id TEXT PRIMARY KEY,
-            donor_id TEXT NOT NULL REFERENCES donors (donor_id),
-            session_id TEXT REFERENCES collection_sessions (session_id),
-            donation_type TEXT NOT NULL,
-            status TEXT NOT NULL DEFAULT 'collected',
-            blood_group TEXT NOT NULL,
-            collected_at TEXT NOT NULL,
-            volume_ml INTEGER NOT NULL CHECK (volume_ml > 0),
-            haemoglobin_g_l INTEGER,
-            eligibility_reason_codes TEXT NOT NULL DEFAULT '[]',
-            label_check TEXT NOT NULL DEFAULT '',
-            notes TEXT NOT NULL DEFAULT ''
-        );
-        CREATE INDEX donations_donor_idx ON donations (donor_id, collected_at);
-        CREATE INDEX donations_status_idx ON donations (status, collected_at);
-        CREATE TABLE donor_reactions (
-            reaction_id TEXT PRIMARY KEY,
-            donor_id TEXT NOT NULL REFERENCES donors (donor_id),
-            donation_id TEXT REFERENCES donations (donation_id),
-            reaction_type TEXT NOT NULL,
-            severity TEXT NOT NULL,
-            occurred_at TEXT NOT NULL,
-            symptoms TEXT NOT NULL DEFAULT '',
-            treatment TEXT NOT NULL DEFAULT '',
-            resolved_at TEXT,
-            follow_up_required INTEGER NOT NULL DEFAULT 0,
-            follow_up_notes TEXT NOT NULL DEFAULT ''
-        );
-        CREATE INDEX reactions_donor_idx ON donor_reactions (donor_id, occurred_at);
-        """,
+        _migration(
+            _table(
+                "collection_sessions",
+                _pk("session_id"),
+                _texts("site_name session_date starts_at ends_at"),
+                "capacity INTEGER NOT NULL CHECK (capacity > 0)",
+                _text_default("status", "planned"),
+                _blank_texts("lead_actor notes"),
+            ),
+            _table(
+                "donor_assessments",
+                _pk("assessment_id"),
+                _DONOR_REF,
+                _texts("assessed_on donation_kind"),
+                _HAEMOGLOBIN,
+                _int("eligible"),
+                _text_default("reason_codes", "[]"),
+                _optional_text("reassess_on"),
+                _ACTOR,
+            ),
+            _wrapped_index("assessments_donor_idx", "donor_assessments", "donor_id, assessed_on"),
+            _table(
+                "donor_deferrals",
+                _pk("deferral_id"),
+                _DONOR_REF,
+                _text("kind"),
+                _DEFERRED_UNTIL,
+                _text("reason"),
+                _texts("recorded_on actor"),
+                _optional_text("lifted_on"),
+                _text_default("lifted_by", ""),
+            ),
+            _index("deferrals_donor_idx", "donor_deferrals", "donor_id, recorded_on"),
+            _table(
+                "donations",
+                _pk("donation_id"),
+                _DONOR_REF,
+                _optional_ref("session_id", "collection_sessions", "session_id"),
+                _text("donation_type"),
+                _text_default("status", "collected"),
+                _texts("blood_group collected_at"),
+                _VOLUME_ML,
+                _HAEMOGLOBIN,
+                _text_default("eligibility_reason_codes", "[]"),
+                _blank_texts("label_check notes"),
+            ),
+            _index("donations_donor_idx", "donations", "donor_id, collected_at"),
+            _index("donations_status_idx", "donations", "status, collected_at"),
+            _table(
+                "donor_reactions",
+                _pk("reaction_id"),
+                _DONOR_REF,
+                _optional_ref("donation_id", "donations", "donation_id"),
+                _texts("reaction_type severity occurred_at"),
+                _blank_texts("symptoms treatment"),
+                _RESOLVED_AT,
+                _flag("follow_up_required"),
+                _text_default("follow_up_notes", ""),
+            ),
+            _index("reactions_donor_idx", "donor_reactions", "donor_id, occurred_at"),
+        ),
     ),
     (
         3,
