@@ -285,85 +285,83 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
     ),
     (
         5,
-        """
-        CREATE TABLE storage_locations (
-            location_id TEXT PRIMARY KEY,
-            name TEXT NOT NULL,
-            kind TEXT NOT NULL,
-            temp_min_celsius REAL NOT NULL,
-            temp_max_celsius REAL NOT NULL,
-            capacity_units INTEGER NOT NULL CHECK (capacity_units > 0),
-            status TEXT NOT NULL DEFAULT 'active',
-            notes TEXT NOT NULL DEFAULT ''
-        );
-        CREATE TABLE component_movements (
-            movement_id TEXT PRIMARY KEY,
-            unit_id TEXT NOT NULL REFERENCES component_units (unit_id),
-            from_location_id TEXT REFERENCES storage_locations (location_id),
-            to_location_id TEXT REFERENCES storage_locations (location_id),
-            moved_at TEXT NOT NULL,
-            actor TEXT NOT NULL,
-            reason TEXT NOT NULL DEFAULT ''
-        );
-        CREATE INDEX movements_unit_idx ON component_movements (unit_id, moved_at);
-        CREATE TABLE temperature_readings (
-            reading_id TEXT PRIMARY KEY,
-            location_id TEXT NOT NULL REFERENCES storage_locations (location_id),
-            recorded_at TEXT NOT NULL,
-            celsius REAL NOT NULL,
-            actor TEXT NOT NULL,
-            notes TEXT NOT NULL DEFAULT ''
-        );
-        CREATE INDEX temperature_location_idx
-            ON temperature_readings (location_id, recorded_at);
-        CREATE TABLE stock_targets (
-            component_type TEXT NOT NULL,
-            blood_group TEXT NOT NULL,
-            target_units INTEGER NOT NULL CHECK (target_units >= 0),
-            PRIMARY KEY (component_type, blood_group)
-        );
-        """,
+        _migration(
+            _table(
+                "storage_locations",
+                _pk("location_id"),
+                _texts("name kind"),
+                _real("temp_min_celsius"),
+                _real("temp_max_celsius"),
+                "capacity_units INTEGER NOT NULL CHECK (capacity_units > 0)",
+                _ACTIVE_STATUS,
+                _NOTES,
+            ),
+            _table(
+                "component_movements",
+                _pk("movement_id"),
+                _UNIT_REF,
+                _optional_ref("from_location_id", "storage_locations", "location_id"),
+                _optional_ref("to_location_id", "storage_locations", "location_id"),
+                _text("moved_at"),
+                _ACTOR,
+                _text_default("reason", ""),
+            ),
+            _index("movements_unit_idx", "component_movements", "unit_id, moved_at"),
+            _table(
+                "temperature_readings",
+                _READING_ID,
+                _ref("location_id", "storage_locations", "location_id"),
+                _text("recorded_at"),
+                _CELSIUS,
+                _ACTOR,
+                _NOTES,
+            ),
+            _wrapped_index(
+                "temperature_location_idx", "temperature_readings", "location_id, recorded_at"
+            ),
+            _table(
+                "stock_targets",
+                _texts("component_type blood_group"),
+                "target_units INTEGER NOT NULL CHECK (target_units >= 0)",
+                _composite_pk("component_type", "blood_group"),
+            ),
+        ),
     ),
     (
         6,
-        """
-        CREATE TABLE hospitals (
-            hospital_id TEXT PRIMARY KEY,
-            name TEXT NOT NULL,
-            status TEXT NOT NULL DEFAULT 'active',
-            contact TEXT NOT NULL DEFAULT '',
-            notes TEXT NOT NULL DEFAULT ''
-        );
-        CREATE TABLE hospital_orders (
-            order_id TEXT PRIMARY KEY,
-            hospital_id TEXT NOT NULL REFERENCES hospitals (hospital_id),
-            status TEXT NOT NULL DEFAULT 'placed',
-            urgency TEXT NOT NULL,
-            placed_at TEXT NOT NULL,
-            required_by TEXT NOT NULL,
-            placed_by TEXT NOT NULL,
-            notes TEXT NOT NULL DEFAULT ''
-        );
-        CREATE INDEX orders_hospital_idx ON hospital_orders (hospital_id, placed_at);
-        CREATE INDEX orders_status_idx ON hospital_orders (status, required_by);
-        CREATE TABLE order_lines (
-            line_id TEXT PRIMARY KEY,
-            order_id TEXT NOT NULL REFERENCES hospital_orders (order_id),
-            component_type TEXT NOT NULL,
-            patient_group TEXT NOT NULL,
-            patient_ref TEXT NOT NULL,
-            quantity INTEGER NOT NULL CHECK (quantity > 0),
-            required_by TEXT NOT NULL,
-            antibody_screen_negative INTEGER NOT NULL DEFAULT 0,
-            patient_group_confirmed INTEGER NOT NULL DEFAULT 0,
-            required_antigens TEXT NOT NULL DEFAULT '[]',
-            irradiated_required INTEGER NOT NULL DEFAULT 0,
-            washed_required INTEGER NOT NULL DEFAULT 0,
-            notes TEXT NOT NULL DEFAULT ''
-        );
-        CREATE INDEX order_lines_order_idx ON order_lines (order_id, line_id);
-        CREATE INDEX order_lines_patient_idx ON order_lines (patient_ref, required_by);
-        """,
+        _migration(
+            _table(
+                "hospitals",
+                _pk("hospital_id"),
+                _text("name"),
+                _ACTIVE_STATUS,
+                _blank_texts("contact notes"),
+            ),
+            _table(
+                "hospital_orders",
+                _pk("order_id"),
+                _HOSPITAL_REF,
+                _text_default("status", "placed"),
+                _texts("urgency placed_at required_by placed_by"),
+                _NOTES,
+            ),
+            _index("orders_hospital_idx", "hospital_orders", "hospital_id, placed_at"),
+            _index("orders_status_idx", "hospital_orders", "status, required_by"),
+            _table(
+                "order_lines",
+                _pk("line_id"),
+                _ORDER_REF,
+                _texts("component_type patient_group patient_ref"),
+                "quantity INTEGER NOT NULL CHECK (quantity > 0)",
+                _text("required_by"),
+                _flags("antibody_screen_negative patient_group_confirmed"),
+                _text_default("required_antigens", "[]"),
+                _flags("irradiated_required washed_required"),
+                _NOTES,
+            ),
+            _index("order_lines_order_idx", "order_lines", "order_id, line_id"),
+            _index("order_lines_patient_idx", "order_lines", "patient_ref, required_by"),
+        ),
     ),
     (
         7,
