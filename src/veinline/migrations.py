@@ -365,123 +365,118 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
     ),
     (
         7,
-        """
-        CREATE TABLE allocations (
-            allocation_id TEXT PRIMARY KEY,
-            line_id TEXT NOT NULL REFERENCES order_lines (line_id),
-            order_id TEXT NOT NULL REFERENCES hospital_orders (order_id),
-            unit_id TEXT NOT NULL REFERENCES component_units (unit_id),
-            status TEXT NOT NULL DEFAULT 'reserved',
-            exact_group INTEGER NOT NULL,
-            allocated_at TEXT NOT NULL,
-            reservation_expires_at TEXT NOT NULL,
-            allocated_by TEXT NOT NULL,
-            released_at TEXT,
-            release_reason TEXT NOT NULL DEFAULT '',
-            notes TEXT NOT NULL DEFAULT ''
-        );
-        CREATE INDEX allocations_line_idx ON allocations (line_id, status);
-        CREATE INDEX allocations_unit_idx ON allocations (unit_id, status);
-        CREATE INDEX allocations_expiry_idx
-            ON allocations (status, reservation_expires_at);
-        CREATE TABLE unit_antigen_results (
-            unit_id TEXT NOT NULL REFERENCES component_units (unit_id),
-            antigen TEXT NOT NULL,
-            negative INTEGER NOT NULL,
-            tested_at TEXT NOT NULL,
-            tested_by TEXT NOT NULL,
-            PRIMARY KEY (unit_id, antigen)
-        );
-        CREATE TABLE crossmatches (
-            crossmatch_id TEXT PRIMARY KEY,
-            allocation_id TEXT NOT NULL REFERENCES allocations (allocation_id),
-            unit_id TEXT NOT NULL REFERENCES component_units (unit_id),
-            patient_ref TEXT NOT NULL,
-            method TEXT NOT NULL,
-            result TEXT NOT NULL,
-            performed_at TEXT NOT NULL,
-            expires_at TEXT NOT NULL,
-            performed_by TEXT NOT NULL,
-            notes TEXT NOT NULL DEFAULT ''
-        );
-        CREATE INDEX crossmatches_allocation_idx
-            ON crossmatches (allocation_id, performed_at);
-        """,
+        _migration(
+            _table(
+                "allocations",
+                _pk("allocation_id"),
+                _LINE_REF,
+                _ORDER_REF,
+                _UNIT_REF,
+                _text_default("status", "reserved"),
+                _int("exact_group"),
+                _texts("allocated_at reservation_expires_at allocated_by"),
+                _optional_text("released_at"),
+                _blank_texts("release_reason notes"),
+            ),
+            _index("allocations_line_idx", "allocations", "line_id, status"),
+            _index("allocations_unit_idx", "allocations", "unit_id, status"),
+            _wrapped_index(
+                "allocations_expiry_idx", "allocations", "status, reservation_expires_at"
+            ),
+            _table(
+                "unit_antigen_results",
+                _UNIT_REF,
+                _text("antigen"),
+                _int("negative"),
+                _texts("tested_at tested_by"),
+                _composite_pk("unit_id", "antigen"),
+            ),
+            _table(
+                "crossmatches",
+                _pk("crossmatch_id"),
+                _ALLOCATION_REF,
+                _UNIT_REF,
+                _texts("patient_ref method result performed_at expires_at performed_by"),
+                _NOTES,
+            ),
+            _wrapped_index(
+                "crossmatches_allocation_idx", "crossmatches", "allocation_id, performed_at"
+            ),
+        ),
     ),
     (
         8,
-        """
-        CREATE TABLE issues (
-            issue_id TEXT PRIMARY KEY,
-            order_id TEXT NOT NULL REFERENCES hospital_orders (order_id),
-            hospital_id TEXT NOT NULL REFERENCES hospitals (hospital_id),
-            issued_at TEXT NOT NULL,
-            issued_by TEXT NOT NULL,
-            notes TEXT NOT NULL DEFAULT ''
-        );
-        CREATE INDEX issues_order_idx ON issues (order_id, issued_at);
-        CREATE TABLE issue_units (
-            issue_id TEXT NOT NULL REFERENCES issues (issue_id),
-            allocation_id TEXT NOT NULL UNIQUE REFERENCES allocations (allocation_id),
-            unit_id TEXT NOT NULL REFERENCES component_units (unit_id),
-            line_id TEXT NOT NULL REFERENCES order_lines (line_id),
-            PRIMARY KEY (issue_id, allocation_id)
-        );
-        CREATE TABLE shipments (
-            shipment_id TEXT PRIMARY KEY,
-            issue_id TEXT NOT NULL REFERENCES issues (issue_id),
-            hospital_id TEXT NOT NULL REFERENCES hospitals (hospital_id),
-            box_location_id TEXT NOT NULL REFERENCES storage_locations (location_id),
-            status TEXT NOT NULL DEFAULT 'packed',
-            packed_at TEXT NOT NULL,
-            dispatched_at TEXT,
-            delivered_at TEXT,
-            received_by TEXT NOT NULL DEFAULT '',
-            notes TEXT NOT NULL DEFAULT ''
-        );
-        CREATE INDEX shipments_issue_idx ON shipments (issue_id, status);
-        CREATE TABLE shipment_units (
-            shipment_id TEXT NOT NULL REFERENCES shipments (shipment_id),
-            unit_id TEXT NOT NULL REFERENCES component_units (unit_id),
-            PRIMARY KEY (shipment_id, unit_id)
-        );
-        CREATE TABLE custody_events (
-            event_id TEXT PRIMARY KEY,
-            shipment_id TEXT NOT NULL REFERENCES shipments (shipment_id),
-            kind TEXT NOT NULL,
-            occurred_at TEXT NOT NULL,
-            actor TEXT NOT NULL,
-            handed_to TEXT NOT NULL DEFAULT '',
-            notes TEXT NOT NULL DEFAULT ''
-        );
-        CREATE INDEX custody_shipment_idx ON custody_events (shipment_id, occurred_at);
-        CREATE TABLE shipment_temperatures (
-            reading_id TEXT PRIMARY KEY,
-            shipment_id TEXT NOT NULL REFERENCES shipments (shipment_id),
-            observed_at TEXT NOT NULL,
-            celsius REAL NOT NULL,
-            actor TEXT NOT NULL
-        );
-        CREATE INDEX shipment_temperatures_idx
-            ON shipment_temperatures (shipment_id, observed_at);
-        CREATE TABLE unit_returns (
-            return_id TEXT PRIMARY KEY,
-            unit_id TEXT NOT NULL REFERENCES component_units (unit_id),
-            allocation_id TEXT NOT NULL REFERENCES allocations (allocation_id),
-            hospital_id TEXT NOT NULL REFERENCES hospitals (hospital_id),
-            issued_at TEXT NOT NULL,
-            returned_at TEXT NOT NULL,
-            seal_intact INTEGER NOT NULL,
-            minimum_celsius REAL,
-            maximum_celsius REAL,
-            outcome TEXT NOT NULL,
-            reason_code TEXT NOT NULL,
-            detail TEXT NOT NULL,
-            status TEXT NOT NULL DEFAULT 'pending_release',
-            received_by TEXT NOT NULL,
-            notes TEXT NOT NULL DEFAULT ''
-        );
-        CREATE INDEX unit_returns_unit_idx ON unit_returns (unit_id, returned_at);
-        """,
+        _migration(
+            _table(
+                "issues",
+                _pk("issue_id"),
+                _ORDER_REF,
+                _HOSPITAL_REF,
+                _texts("issued_at issued_by"),
+                _NOTES,
+            ),
+            _index("issues_order_idx", "issues", "order_id, issued_at"),
+            _table(
+                "issue_units",
+                _ISSUE_REF,
+                "allocation_id TEXT NOT NULL UNIQUE REFERENCES allocations (allocation_id)",
+                _UNIT_REF,
+                _LINE_REF,
+                _composite_pk("issue_id", "allocation_id"),
+            ),
+            _table(
+                "shipments",
+                _pk("shipment_id"),
+                _ISSUE_REF,
+                _HOSPITAL_REF,
+                _ref("box_location_id", "storage_locations", "location_id"),
+                _text_default("status", "packed"),
+                _text("packed_at"),
+                _optional_texts("dispatched_at delivered_at"),
+                _blank_texts("received_by notes"),
+            ),
+            _index("shipments_issue_idx", "shipments", "issue_id, status"),
+            _table(
+                "shipment_units",
+                _SHIPMENT_REF,
+                _UNIT_REF,
+                _composite_pk("shipment_id", "unit_id"),
+            ),
+            _table(
+                "custody_events",
+                _pk("event_id"),
+                _SHIPMENT_REF,
+                _texts("kind occurred_at actor"),
+                _blank_texts("handed_to notes"),
+            ),
+            _index("custody_shipment_idx", "custody_events", "shipment_id, occurred_at"),
+            _table(
+                "shipment_temperatures",
+                _READING_ID,
+                _SHIPMENT_REF,
+                _text("observed_at"),
+                _CELSIUS,
+                _ACTOR,
+            ),
+            _wrapped_index(
+                "shipment_temperatures_idx", "shipment_temperatures", "shipment_id, observed_at"
+            ),
+            _table(
+                "unit_returns",
+                _pk("return_id"),
+                _UNIT_REF,
+                _ALLOCATION_REF,
+                _HOSPITAL_REF,
+                _texts("issued_at returned_at"),
+                _int("seal_intact"),
+                "minimum_celsius REAL",
+                "maximum_celsius REAL",
+                _texts("outcome reason_code detail"),
+                _text_default("status", "pending_release"),
+                _text("received_by"),
+                _NOTES,
+            ),
+            _index("unit_returns_unit_idx", "unit_returns", "unit_id, returned_at"),
+        ),
     ),
 )
