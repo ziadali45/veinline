@@ -53,14 +53,8 @@ class AssessmentStore(Repository):
         )
 
     def record_assessment(
-        self,
-        assessment_id: str,
-        donor_id: str,
-        on: date,
-        kind: DonationKind,
-        *,
-        haemoglobin_g_l: int | None,
-        actor: str,
+        self, assessment_id: str, donor_id: str, on: date, kind: DonationKind, *,
+        haemoglobin_g_l: int | None, actor: str,
     ) -> AssessmentOutcome:
         """Assess, persist, and defer temporarily when a reassess date exists.
 
@@ -73,25 +67,14 @@ class AssessmentStore(Repository):
             donor = self._store.get_donor(donor_id)
             self._require_new("donor_assessments", assessment_id, "duplicate_assessment")
             eligibility = self._donations.assess_from_history(
-                donor_id,
-                on=on,
-                haemoglobin_g_l=haemoglobin_g_l,
-                for_platelets=kind is DonationKind.PLATELETS,
-            )
+                donor_id, on=on, haemoglobin_g_l=haemoglobin_g_l,
+                for_platelets=kind is DonationKind.PLATELETS)
             record = DonorAssessment(
-                assessment_id,
-                donor_id,
-                on,
-                kind,
-                haemoglobin_g_l,
-                eligibility.eligible,
-                eligibility.reason_codes,
-                eligibility.reassess_on,
-                assessor,
-            )
+                assessment_id, donor_id, on, kind, haemoglobin_g_l, eligibility.eligible,
+                eligibility.reason_codes, eligibility.reassess_on, assessor)
             self._insert("donor_assessments", record)
             verdict = "eligible" if eligibility.eligible else ",".join(eligibility.reason_codes)
-            self._audit(assessor, "assessment.record", "assessment", assessment_id, verdict)
+            self._audit_event(assessor, "assessment.record", assessment_id, verdict)
             deferral_id: str | None = None
             already_covered = (
                 donor.deferred_until is not None
@@ -99,24 +82,15 @@ class AssessmentStore(Repository):
                 and donor.deferred_until >= eligibility.reassess_on
             )
             if not eligibility.eligible and eligibility.reassess_on and not already_covered:
-                deferral = validate_deferral(
-                    DonorDeferral(
-                        f"{assessment_id}-deferral",
-                        donor_id,
-                        DeferralKind.TEMPORARY,
-                        f"assessment {assessment_id}: {verdict}",
-                        on,
-                        assessor,
-                        deferred_until=eligibility.reassess_on,
-                    )
-                )
+                deferral = validate_deferral(DonorDeferral(
+                    f"{assessment_id}-deferral", donor_id, DeferralKind.TEMPORARY,
+                    f"assessment {assessment_id}: {verdict}", on, assessor,
+                    deferred_until=eligibility.reassess_on))
                 self._insert("donor_deferrals", deferral)
-                self._apply_deferral(
-                    donor_id, deferral.deferred_until, deferral.reason, False, actor=assessor
-                )
-                self._audit(
-                    assessor, "deferral.record", "deferral", deferral.deferral_id, deferral.reason
-                )
+                self._apply_deferral(donor_id, deferral.deferred_until, deferral.reason, False,
+                                     actor=assessor)
+                self._audit_event(assessor, "deferral.record", deferral.deferral_id,
+                                  deferral.reason)
                 deferral_id = deferral.deferral_id
             return AssessmentOutcome(assessment_id, eligibility, deferral_id)
 
@@ -124,14 +98,9 @@ class AssessmentStore(Repository):
         self, donor_id: str, limit: int = 100, offset: int = 0
     ) -> tuple[DonorAssessment, ...]:
         self._store.get_donor(donor_id)
-        return self._page(
-            "donor_assessments",
-            {"donor_id": donor_id},
-            "assessed_on, assessment_id",
-            DonorAssessment,
-            limit=limit,
-            offset=offset,
-        )
+        return self._page("donor_assessments", {"donor_id": donor_id},
+                          "assessed_on, assessment_id", DonorAssessment,
+                          limit=limit, offset=offset)
 
     def get_deferral(self, deferral_id: str) -> DonorDeferral:
         return self._get("donor_deferrals", deferral_id, "deferral_not_found", DonorDeferral)
@@ -146,21 +115,14 @@ class AssessmentStore(Repository):
             cleaned = validate_deferral(deferral)
             donor = self._store.get_donor(cleaned.donor_id)
             if donor.permanently_deferred and cleaned.kind is DeferralKind.TEMPORARY:
-                block(
-                    f"donor {cleaned.donor_id} is permanently deferred",
-                    "donor_permanently_deferred",
-                )
+                block(f"donor {cleaned.donor_id} is permanently deferred",
+                      "donor_permanently_deferred")
             self._require_new("donor_deferrals", cleaned.deferral_id, "duplicate_deferral")
             self._insert("donor_deferrals", cleaned)
-            self._apply_deferral(
-                cleaned.donor_id,
-                cleaned.deferred_until,
-                cleaned.reason,
-                cleaned.kind is DeferralKind.PERMANENT,
-                actor=recorder,
-            )
+            self._apply_deferral(cleaned.donor_id, cleaned.deferred_until, cleaned.reason,
+                                 cleaned.kind is DeferralKind.PERMANENT, actor=recorder)
             detail = f"{cleaned.kind.value}: {cleaned.reason}"
-            self._audit(recorder, "deferral.record", "deferral", cleaned.deferral_id, detail)
+            self._audit_event(recorder, "deferral.record", cleaned.deferral_id, detail)
             return self.get_deferral(cleaned.deferral_id)
 
     def lift_deferral(self, deferral_id: str, *, on: date, actor: str) -> DonorDeferral:
@@ -182,26 +144,18 @@ class AssessmentStore(Repository):
                 )
             if not deferral.is_active_on(on):
                 block(f"deferral {deferral_id} is not active on {on}", "deferral_not_active")
-            self._update(
-                "donor_deferrals", deferral_id, {"lifted_on": on.isoformat(), "lifted_by": lifter}
-            )
+            self._update("donor_deferrals", deferral_id,
+                         {"lifted_on": on.isoformat(), "lifted_by": lifter})
             donor = self._store.get_donor(deferral.donor_id)
             if donor.deferred_until == deferral.deferred_until and not donor.permanently_deferred:
-                self._apply_deferral(
-                    deferral.donor_id, None, donor.deferral_reason, False, actor=lifter
-                )
-            self._audit(lifter, "deferral.lift", "deferral", deferral_id, on.isoformat())
+                self._apply_deferral(deferral.donor_id, None, donor.deferral_reason, False,
+                                     actor=lifter)
+            self._audit_event(lifter, "deferral.lift", deferral_id, on.isoformat())
             return self.get_deferral(deferral_id)
 
     def list_deferrals(
         self, donor_id: str, limit: int = 100, offset: int = 0
     ) -> tuple[DonorDeferral, ...]:
         self._store.get_donor(donor_id)
-        return self._page(
-            "donor_deferrals",
-            {"donor_id": donor_id},
-            "recorded_on, deferral_id",
-            DonorDeferral,
-            limit=limit,
-            offset=offset,
-        )
+        return self._page("donor_deferrals", {"donor_id": donor_id},
+                          "recorded_on, deferral_id", DonorDeferral, limit=limit, offset=offset)
