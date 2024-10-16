@@ -33,31 +33,20 @@ class ReactionStore(Repository):
             if cleaned.donation_id is not None:
                 donation = self._donations.get_donation(cleaned.donation_id)
                 if donation.donor_id != cleaned.donor_id:
-                    block(
-                        f"donation {cleaned.donation_id} belongs to {donation.donor_id}",
-                        "reaction_donation_mismatch",
-                    )
+                    block(f"donation {cleaned.donation_id} belongs to {donation.donor_id}",
+                          "reaction_donation_mismatch")
             self._require_new("donor_reactions", cleaned.reaction_id, "duplicate_reaction")
             self._insert("donor_reactions", cleaned)
             detail = f"{cleaned.reaction_type.value} {cleaned.severity.value}"
-            self._audit(recorder, "reaction.record", "reaction", cleaned.reaction_id, detail)
+            self._audit_event(recorder, "reaction.record", cleaned.reaction_id, detail)
             return self.get_reaction(cleaned.reaction_id)
 
     def list_reactions(
-        self,
-        donor_id: str | None = None,
-        donation_id: str | None = None,
-        limit: int = 100,
-        offset: int = 0,
+        self, donor_id: str | None = None, donation_id: str | None = None,
+        limit: int = 100, offset: int = 0,
     ) -> tuple[DonorReaction, ...]:
-        return self._page(
-            "donor_reactions",
-            {"donor_id": donor_id, "donation_id": donation_id},
-            "occurred_at, reaction_id",
-            DonorReaction,
-            limit=limit,
-            offset=offset,
-        )
+        return self._page("donor_reactions", {"donor_id": donor_id, "donation_id": donation_id},
+                          "occurred_at, reaction_id", DonorReaction, limit=limit, offset=offset)
 
     def resolve_reaction(
         self, reaction_id: str, *, resolved_at: datetime, actor: str, follow_up_notes: str = ""
@@ -75,14 +64,10 @@ class ReactionStore(Repository):
             extra = follow_up_notes.strip()
             if extra:
                 notes = f"{notes}; {extra}" if notes else extra
-            self._update(
-                "donor_reactions",
-                reaction_id,
-                {"resolved_at": format_datetime(resolved_at), "follow_up_notes": notes},
-            )
-            self._audit(
-                resolver, "reaction.resolve", "reaction", reaction_id, format_datetime(resolved_at)
-            )
+            self._update("donor_reactions", reaction_id,
+                         {"resolved_at": format_datetime(resolved_at), "follow_up_notes": notes})
+            self._audit_event(resolver, "reaction.resolve", reaction_id,
+                              format_datetime(resolved_at))
             return self.get_reaction(reaction_id)
 
     def open_follow_ups(self, *, limit: int = 100) -> tuple[DonorReaction, ...]:
