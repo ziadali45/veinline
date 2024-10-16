@@ -90,14 +90,10 @@ class DonationStore(Repository):
         donor = self._store.get_donor(donor_id)
         facts = self.history_facts(donor_id, on)
         return evaluate_eligibility(
-            donor,
-            on=on,
-            haemoglobin_g_l=haemoglobin_g_l,
+            donor, on=on, haemoglobin_g_l=haemoglobin_g_l, for_platelets=for_platelets,
             last_whole_blood_on=facts.last_whole_blood_on,
             last_platelet_on=facts.last_platelet_on,
-            platelet_donations_last_year=facts.platelet_donations_last_year,
-            for_platelets=for_platelets,
-        )
+            platelet_donations_last_year=facts.platelet_donations_last_year)
 
     def get_donation(self, donation_id: str) -> Donation:
         return self._get("donations", donation_id, "donation_not_found", Donation)
@@ -115,18 +111,9 @@ class DonationStore(Repository):
             block(f"session {session_id} is at capacity {session.capacity}", "session_full")
 
     def collect_donation(
-        self,
-        donation_id: str,
-        donor_id: str,
-        donation_type: DonationType,
-        collected_at: datetime,
-        *,
-        volume_ml: int,
-        haemoglobin_g_l: int,
-        actor: str,
-        session_id: str | None = None,
-        notes: str = "",
-        now: datetime | None = None,
+        self, donation_id: str, donor_id: str, donation_type: DonationType,
+        collected_at: datetime, *, volume_ml: int, haemoglobin_g_l: int, actor: str,
+        session_id: str | None = None, notes: str = "", now: datetime | None = None,
     ) -> Donation:
         with self._write(actor) as collector:
             require_identifier(donation_id, "donation_id")
@@ -134,52 +121,31 @@ class DonationStore(Repository):
             require_plausible_haemoglobin(haemoglobin_g_l)
             donor = self._store.get_donor(donor_id)
             candidate = validate_donation(
-                Donation(
-                    donation_id.strip(),
-                    donor_id,
-                    donation_type,
-                    donor.blood_group,
-                    collected_at,
-                    volume_ml,
-                    haemoglobin_g_l,
-                    session_id,
-                    label_check=label_check(donation_id.strip()),
-                    notes=notes.strip(),
-                ),
-                now=now or utc_now(),
-            )
+                Donation(donation_id.strip(), donor_id, donation_type, donor.blood_group,
+                         collected_at, volume_ml, haemoglobin_g_l, session_id,
+                         label_check=label_check(donation_id.strip()), notes=notes.strip()),
+                now=now or utc_now())
             self._require_new("donations", candidate.donation_id, "duplicate_donation")
             if session_id is not None:
                 self._check_session_for_collection(session_id, collected_at)
             for_platelets = donation_type.policy.eligibility_kind is DonationKind.PLATELETS
             eligibility = self.assess_from_history(
-                donor_id,
-                on=collected_at.date(),
-                haemoglobin_g_l=haemoglobin_g_l,
-                for_platelets=for_platelets,
-            )
+                donor_id, on=collected_at.date(), haemoglobin_g_l=haemoglobin_g_l,
+                for_platelets=for_platelets)
             if not eligibility.eligible:
-                block(
-                    f"donor {donor_id} is not eligible: {', '.join(eligibility.reason_codes)}",
-                    "donor_ineligible",
-                )
+                block(f"donor {donor_id} is not eligible: {', '.join(eligibility.reason_codes)}",
+                      "donor_ineligible")
             reason_codes = json.dumps(list(eligibility.reason_codes))
             self._insert("donations", candidate, eligibility_reason_codes=reason_codes)
             detail = f"{candidate.donation_type.value} {candidate.volume_ml}ml {candidate.label}"
-            self._audit(collector, "donation.collect", "donation", candidate.donation_id, detail)
+            self._audit_event(collector, "donation.collect", candidate.donation_id, detail)
             return self.get_donation(candidate.donation_id)
 
     def list_donations(
-        self,
-        donor_id: str | None = None,
-        session_id: str | None = None,
-        status: DonationStatus | None = None,
-        donation_type: DonationType | None = None,
-        *,
-        date_from: date | None = None,
-        date_to: date | None = None,
-        limit: int = 100,
-        offset: int = 0,
+        self, donor_id: str | None = None, session_id: str | None = None,
+        status: DonationStatus | None = None, donation_type: DonationType | None = None, *,
+        date_from: date | None = None, date_to: date | None = None,
+        limit: int = 100, offset: int = 0,
     ) -> tuple[Donation, ...]:
         candidates: list[tuple[str, object]] = [
             ("donor_id = ?", donor_id),
@@ -189,14 +155,8 @@ class DonationStore(Repository):
             ("substr(collected_at, 1, 10) >= ?", date_from.isoformat() if date_from else None),
             ("substr(collected_at, 1, 10) <= ?", date_to.isoformat() if date_to else None),
         ]
-        return page_records(
-            self._store,
-            "donations",
-            chosen(candidates),
-            "collected_at, donation_id",
-            (limit, offset),
-            record_type=Donation,
-        )
+        return page_records(self._store, "donations", chosen(candidates),
+                            "collected_at, donation_id", (limit, offset), record_type=Donation)
 
     def transition_donation(
         self, donation_id: str, target: DonationStatus, *, actor: str, reason: str = ""
@@ -218,5 +178,5 @@ class DonationStore(Repository):
             detail = f"{current.status.value}->{target.value}"
             if cleaned_reason:
                 detail += f" {cleaned_reason}"
-            self._audit(changer, f"donation.{target.value}", "donation", donation_id, detail)
+            self._audit_event(changer, f"donation.{target.value}", donation_id, detail)
             return self.get_donation(donation_id)
