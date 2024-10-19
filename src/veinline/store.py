@@ -41,10 +41,8 @@ def _split_statements(script: str) -> tuple[str, ...]:
 
 
 def require_actor(actor: str) -> str:
-    return require_text(
-        actor, "actor", code="blank_actor",
-        message="every mutation requires a non-blank actor for the audit trail",
-    )
+    return require_text(actor, "actor", code="blank_actor",
+                        message="every mutation requires a non-blank actor for the audit trail")
 
 
 class Store:
@@ -227,13 +225,8 @@ class Store:
         return donor
 
     def update_donor_deferral(
-        self,
-        donor_id: str,
-        *,
-        deferred_until: date | None,
-        reason: str,
-        permanently_deferred: bool,
-        actor: str,
+        self, donor_id: str, *, deferred_until: date | None, reason: str,
+        permanently_deferred: bool, actor: str,
     ) -> Donor:
         """Replace a donor's deferral state, audited in the same transaction.
 
@@ -279,9 +272,7 @@ class Store:
         group_value = blood_group.value if blood_group else None
         rows = self.query(
             "SELECT * FROM donors WHERE (? IS NULL OR blood_group = ?)"
-            " ORDER BY donor_id LIMIT ? OFFSET ?",
-            (group_value, group_value, limit, offset),
-        )
+            " ORDER BY donor_id LIMIT ? OFFSET ?", (group_value, group_value, limit, offset))
         return tuple(from_row(Donor, row) for row in rows)
 
     def count_donors(self) -> int:
@@ -294,10 +285,6 @@ class Store:
             " WHERE entity_type = ? AND entity_id = ? ORDER BY audit_id",
             (entity_type, entity_id),
         )
-        return tuple(
-            {
-                "occurred_at": str(row["occurred_at"]), "actor": str(row["actor"]),
-                "action": str(row["action"]), "detail": str(row["detail"]),
-            }
-            for row in rows
-        )
+        return tuple({"occurred_at": str(row["occurred_at"]), "actor": str(row["actor"]),
+                      "action": str(row["action"]), "detail": str(row["detail"])}
+                     for row in rows)

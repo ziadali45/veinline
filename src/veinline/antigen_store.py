@@ -33,23 +33,19 @@ class AntigenStore(Repository):
                     (checked.unit_id,),
                 )
                 if reservation_held:
-                    block(
-                        f"unit {checked.unit_id} is reserved; antigen result is locked",
-                        "antigen_result_locked",
-                    )
+                    block(f"unit {checked.unit_id} is reserved; antigen result is locked",
+                          "antigen_result_locked")
             self._execute(
                 "INSERT INTO unit_antigen_results"
-                " (unit_id, antigen, negative, tested_at, tested_by)"
-                " VALUES (?, ?, ?, ?, ?)"
+                " (unit_id, antigen, negative, tested_at, tested_by) VALUES (?, ?, ?, ?, ?)"
                 " ON CONFLICT (unit_id, antigen) DO UPDATE SET"
                 " negative = excluded.negative, tested_at = excluded.tested_at,"
                 " tested_by = excluded.tested_by",
                 (checked.unit_id, checked.antigen, int(checked.negative),
-                 format_datetime(checked.tested_at), checked.tested_by),
-            )
+                 format_datetime(checked.tested_at), checked.tested_by))
             verdict = "negative" if checked.negative else "positive"
-            self._audit(recorder, "unit.antigen_typed", "component_unit",
-                        checked.unit_id, f"{checked.antigen} {verdict}")
+            self._audit_event(recorder, "unit.antigen_typed", checked.unit_id,
+                              f"{checked.antigen} {verdict}")
         return checked
 
     def antigen_results(self, unit_id: str) -> tuple[UnitAntigenResult, ...]:
