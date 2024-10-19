@@ -62,7 +62,7 @@ class OrderStore(Repository):
                 self._insert("order_lines", line)
             units = sum(line.quantity for line in checked_lines)
             detail = f"{checked_order.urgency.value} {len(checked_lines)} lines {units} units"
-            self._audit(placer, "order.place", "hospital_order", checked_order.order_id, detail)
+            self._audit_event(placer, "order.place", checked_order.order_id, detail)
         return self.get_order(checked_order.order_id)
 
     def get_order(self, order_id: str) -> OrderDetail:
@@ -85,24 +85,15 @@ class OrderStore(Repository):
             " FROM allocations WHERE order_id = ? GROUP BY line_id",
             (lines[0].order_id,),
         )
-        counts = {
-            str(progress_row["line_id"]): (int(progress_row["reserved"] or 0),
-                                           int(progress_row["issued"] or 0))
-            for progress_row in progress_rows
-        }
-        return tuple(
-            LineProgress(line.line_id, line.quantity, *counts.get(line.line_id, (0, 0)))
-            for line in lines
-        )
+        counts = {str(progress_row["line_id"]): (int(progress_row["reserved"] or 0),
+                                                 int(progress_row["issued"] or 0))
+                  for progress_row in progress_rows}
+        return tuple(LineProgress(line.line_id, line.quantity, *counts.get(line.line_id, (0, 0)))
+                     for line in lines)
 
     def list_orders(
-        self,
-        *,
-        hospital_id: str | None = None,
-        status: OrderStatus | None = None,
-        urgency: Urgency | None = None,
-        limit: int = 100,
-        offset: int = 0,
+        self, *, hospital_id: str | None = None, status: OrderStatus | None = None,
+        urgency: Urgency | None = None, limit: int = 100, offset: int = 0,
     ) -> tuple[HospitalOrder, ...]:
         if hospital_id is not None:
             self._hospitals.get_hospital(hospital_id)
@@ -119,7 +110,7 @@ class OrderStore(Repository):
             if derived is not detail.order.status:
                 self._update("hospital_orders", order_id, {"status": derived.value})
                 change = f"{detail.order.status.value}->{derived.value}"
-                self._audit(refresher, "order.status", "hospital_order", order_id, change)
+                self._audit_event(refresher, "order.status", order_id, change)
         return self.get_order(order_id)
 
     def cancel_order(
@@ -140,15 +131,12 @@ class OrderStore(Repository):
                 (order_id,),
             )
             for held_row in held_rows:
-                self._execute(
-                    "UPDATE component_units SET status = 'available'"
-                    " WHERE unit_id = ? AND status = 'reserved'",
-                    (str(held_row["unit_id"]),),
-                )
+                self._update_guarded("component_units", str(held_row["unit_id"]),
+                                     {"status": "available"}, ("status", "reserved"))
                 self._update("allocations", str(held_row["allocation_id"]), {
                     "status": "cancelled", "released_at": format_datetime(cancelled_at),
                     "release_reason": reason.strip()})
             self._update("hospital_orders", order_id, {"status": "cancelled"})
             detail_text = f"{reason.strip()} ({len(held_rows)} reservations released)"
-            self._audit(canceller, "order.cancel", "hospital_order", order_id, detail_text)
+            self._audit_event(canceller, "order.cancel", order_id, detail_text)
         return self.get_order(order_id)
