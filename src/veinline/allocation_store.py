@@ -144,8 +144,9 @@ class AllocationStore(Repository):
             allocated_by=actor)
         self._insert("allocations", allocation)
         kind = "exact" if allocation.exact_group else "substitute"
-        detail = f"{candidate.unit_id} {candidate.blood_group.value} {kind} for {line.line_id}"
-        self._audit_event(actor, "allocation.reserve", allocation.allocation_id, detail)
+        group = candidate.blood_group.value
+        audit_detail = f"{candidate.unit_id} {group} {kind} for {line.line_id}"
+        self._audit_event(actor, "allocation.reserve", allocation.allocation_id, audit_detail)
         return allocation
 
     def get_allocation(self, allocation_id: str) -> Allocation:
