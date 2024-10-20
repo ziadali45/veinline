@@ -32,18 +32,15 @@ from veinline.store import Store
 from veinline.timeutil import format_datetime, parse_date
 
 _LIFECYCLE = {
-    "quarantine": DonationStatus.QUARANTINED,
-    "release": DonationStatus.RELEASED,
+    "quarantine": DonationStatus.QUARANTINED, "release": DonationStatus.RELEASED,
     "discard": DonationStatus.DISCARDED,
 }
 
 
 def donation_payload(donation: Donation) -> dict[str, object]:
     return render_values(
-        donation,
-        volume_class=donation.volume_class.value,
+        donation, volume_class=donation.volume_class.value, label=donation.label,
         suitable_for_components=donation.suitable_for_components,
-        label=donation.label,
     )
 
 
@@ -54,17 +51,18 @@ def _donation_line(donation: Donation) -> str:
     )
 
 
+def _emit_donation(args: argparse.Namespace, donation: Donation, out: TextIO) -> None:
+    emit(args, {"donation": donation_payload(donation)}, _donation_line(donation), out)
+
+
 def register(sub: SubParsers) -> None:
     donation = sub.add_parser("donation", help="donations, assessment, and deferral")
     donation_sub = donation.add_subparsers(dest="donation_command", required=True)
     collect = donation_sub.add_parser("collect", help="collect a donation from a donor")
     collect.add_argument("--id", required=True, help="unique donation identifier (bag label id)")
     collect.add_argument("--donor", required=True, help="donor identifier")
-    collect.add_argument(
-        "--type",
-        required=True,
-        help="whole_blood, platelet_apheresis, plasma_apheresis, or double_red_cells",
-    )
+    type_help = "whole_blood, platelet_apheresis, plasma_apheresis, or double_red_cells"
+    collect.add_argument("--type", required=True, help=type_help)
     collect.add_argument("--volume-ml", type=int, required=True)
     collect.add_argument("--haemoglobin", type=int, required=True, help="haemoglobin in g/L")
     collect.add_argument("--collected-at", default=None, help=DATETIME_HELP)
@@ -102,18 +100,13 @@ def register(sub: SubParsers) -> None:
 
 def _run_collect(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     collected = DonationStore(store).collect_donation(
-        args.id,
-        args.donor,
-        DonationType.parse(args.type),
-        moment_or_now(args.collected_at, "collected-at"),
-        volume_ml=args.volume_ml,
-        haemoglobin_g_l=args.haemoglobin,
-        actor=args.actor,
-        session_id=args.session,
+        args.id, args.donor, DonationType.parse(args.type),
+        moment_or_now(args.collected_at, "collected-at"), volume_ml=args.volume_ml,
+        haemoglobin_g_l=args.haemoglobin, actor=args.actor, session_id=args.session,
         notes=args.notes,
     )
     log.info("donation.collected", donation_id=collected.donation_id, actor=args.actor)
-    emit(args, {"donation": donation_payload(collected)}, _donation_line(collected), out)
+    _emit_donation(args, collected, out)
     return 0
 
 
@@ -126,22 +119,15 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     donations = DonationStore(store)
     result = 0
     if command == "show":
-        found = donations.get_donation(args.donation_id)
-        emit(args, {"donation": donation_payload(found)}, _donation_line(found), out)
+        _emit_donation(args, donations.get_donation(args.donation_id), out)
     elif command == "list":
         status = DonationStatus.parse(args.status) if args.status else None
         donation_type = DonationType.parse(args.type) if args.type else None
         date_from = parse_date(args.date_from, "from") if args.date_from else None
         date_to = parse_date(args.date_to, "to") if args.date_to else None
         listed = donations.list_donations(
-            args.donor,
-            args.session,
-            status,
-            donation_type,
-            date_from=date_from,
-            date_to=date_to,
-            limit=args.limit,
-            offset=args.offset,
+            args.donor, args.session, status, donation_type, date_from=date_from,
+            date_to=date_to, limit=args.limit, offset=args.offset,
         )
         entries = [donation_payload(item) for item in listed]
         lines = [_donation_line(item) for item in listed]
@@ -151,18 +137,15 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         moved = donations.transition_donation(
             args.donation_id, _LIFECYCLE[command], actor=args.actor, reason=reason
         )
-        emit(args, {"donation": donation_payload(moved)}, _donation_line(moved), out)
+        _emit_donation(args, moved, out)
     elif command == "history":
         history = donor_history(store, args.donor_id)
+        last_at = history.last_donation_at
         payload = {
-            "donor_id": history.donor_id,
-            "total_donations": history.total_donations,
-            "by_type": history.by_type,
-            "by_status": history.by_status,
+            "donor_id": history.donor_id, "total_donations": history.total_donations,
+            "by_type": history.by_type, "by_status": history.by_status,
             "total_volume_ml": history.total_volume_ml,
-            "last_donation_at": (
-                format_datetime(history.last_donation_at) if history.last_donation_at else None
-            ),
+            "last_donation_at": format_datetime(last_at) if last_at else None,
             "last_whole_blood_on": iso_or_none(history.last_whole_blood_on),
             "last_platelet_on": iso_or_none(history.last_platelet_on),
         }
@@ -175,19 +158,12 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         donation_type = DonationType.parse(args.type) if args.type else None
         status = DonationStatus.parse(args.status) if args.status else None
         rows = collection_totals(
-            store,
-            parse_date(args.date_from, "from"),
-            parse_date(args.date_to, "to"),
-            donation_type,
-            status,
+            store, parse_date(args.date_from, "from"), parse_date(args.date_to, "to"),
+            donation_type, status,
         )
         entries = [
-            {
-                "donation_type": row.donation_type.value,
-                "status": row.status.value,
-                "donations": row.donations,
-                "volume_ml": row.volume_ml,
-            }
+            {"donation_type": row.donation_type.value, "status": row.status.value,
+             "donations": row.donations, "volume_ml": row.volume_ml}
             for row in rows
         ]
         lines = [
@@ -195,18 +171,15 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
             for row in rows
         ]
         totals: dict[str, object] = {
-            "totals": entries,
-            "total_donations": sum(row.donations for row in rows),
+            "totals": entries, "total_donations": sum(row.donations for row in rows),
             "total_volume_ml": sum(row.volume_ml for row in rows),
         }
         emit(args, totals, "\n".join(lines) or "no donations in range", out)
     elif command == "label-check":
         parsed = parse_label(args.label)  # malformed input exits 2 via the error handler
         payload = {
-            "label": args.label.strip(),
-            "donation_id": parsed.donation_id,
-            "valid": parsed.is_valid,
-            "expected_label": format_label(parsed.donation_id),
+            "label": args.label.strip(), "donation_id": parsed.donation_id,
+            "valid": parsed.is_valid, "expected_label": format_label(parsed.donation_id),
         }
         verdict = "valid" if parsed.is_valid else "invalid: check characters do not match"
         emit(args, payload, f"{args.label.strip()}: {verdict}", out)
