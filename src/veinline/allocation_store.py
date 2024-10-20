@@ -81,23 +81,19 @@ class AllocationStore(Repository):
             for typed_row in typed_rows:
                 typed_unit = str(typed_row["unit_id"])
                 negatives.setdefault(typed_unit, set()).add(str(typed_row["antigen"]))
-        return tuple(
-            CandidateUnit(
-                unit_id=str(candidate_row["unit_id"]),
-                component_type=line.component_type,
-                blood_group=BloodGroup.parse(str(candidate_row["blood_group"])),
-                expires_at=stored_datetime(str(candidate_row["expires_at"])),
-                irradiated=candidate_row["irradiated_at"] is not None,
-                washed=candidate_row["washed_at"] is not None,
-                antigen_negative=frozenset(negatives.get(str(candidate_row["unit_id"]), set())),
-            )
-            for candidate_row in candidate_rows
-        )
+        return tuple(CandidateUnit(
+            unit_id=str(candidate_row["unit_id"]), component_type=line.component_type,
+            blood_group=BloodGroup.parse(str(candidate_row["blood_group"])),
+            expires_at=stored_datetime(str(candidate_row["expires_at"])),
+            irradiated=candidate_row["irradiated_at"] is not None,
+            washed=candidate_row["washed_at"] is not None,
+            antigen_negative=frozenset(negatives.get(str(candidate_row["unit_id"]), set())),
+        ) for candidate_row in candidate_rows)
 
     # -- allocation -------------------------------------------------------
 
     def _next_allocation_id(self, line_id: str) -> str:
-        sequence = self._count("SELECT COUNT(*) FROM allocations WHERE line_id = ?", (line_id,)) + 1
+        sequence = self._next_sequence("allocations", "line_id", line_id)
         while self._exists("SELECT 1 FROM allocations WHERE allocation_id = ?",
                            (f"AL-{line_id}-{sequence}",)):
             sequence += 1
@@ -119,65 +115,46 @@ class AllocationStore(Repository):
                 if needed == 0:
                     shortages.append(LineShortage(line.line_id, 0, 0, 0))
                     continue
-                selection = choose_units(
-                    self._candidates(line, allocated_at), line, quantity=needed, at=allocated_at
-                )
+                selection = choose_units(self._candidates(line, allocated_at), line,
+                                         quantity=needed, at=allocated_at)
                 for candidate in selection.chosen:
                     made.append(self._reserve(detail, line, candidate, allocator, allocated_at))
-                shortages.append(
-                    LineShortage(line.line_id, needed, len(selection.chosen), selection.shortfall)
-                )
+                shortages.append(LineShortage(line.line_id, needed, len(selection.chosen),
+                                              selection.shortfall))
             summary = f"{len(made)} reserved, {sum(s.shortfall for s in shortages)} short"
-            self._audit(allocator, "order.allocate", "hospital_order", order_id, summary)
+            self._audit_event(allocator, "order.allocate", order_id, summary)
             self._orders.refresh_status(order_id, actor=allocator)
-        return AllocationOutcome(
-            order=self._orders.get_order(order_id),
-            allocations=tuple(made),
-            shortages=tuple(shortages),
-        )
+        return AllocationOutcome(order=self._orders.get_order(order_id),
+                                 allocations=tuple(made), shortages=tuple(shortages))
 
     def _reserve(
-        self,
-        detail: OrderDetail,
-        line: OrderLine,
-        candidate: CandidateUnit,
-        actor: str,
+        self, detail: OrderDetail, line: OrderLine, candidate: CandidateUnit, actor: str,
         allocated_at: datetime,
     ) -> Allocation:
-        changed = self._execute(
-            "UPDATE component_units SET status = 'reserved'"
-            " WHERE unit_id = ? AND status = 'available'",
-            (candidate.unit_id,),
-        )
+        changed = self._update_guarded("component_units", candidate.unit_id,
+                                       {"status": "reserved"}, ("status", "available"))
         if changed != 1:
             block(f"unit {candidate.unit_id} is no longer available", "unit_not_available")
         allocation = Allocation(
-            allocation_id=self._next_allocation_id(line.line_id),
-            line_id=line.line_id,
-            order_id=detail.order.order_id,
-            unit_id=candidate.unit_id,
-            status=AllocationStatus.RESERVED,
-            exact_group=candidate.exact_for_line,
+            allocation_id=self._next_allocation_id(line.line_id), line_id=line.line_id,
+            order_id=detail.order.order_id, unit_id=candidate.unit_id,
+            status=AllocationStatus.RESERVED, exact_group=candidate.exact_for_line,
             allocated_at=allocated_at,
             reservation_expires_at=reservation_expiry(detail.order.urgency, allocated_at),
-            allocated_by=actor,
-        )
+            allocated_by=actor)
         self._insert("allocations", allocation)
         kind = "exact" if allocation.exact_group else "substitute"
-        self._audit(actor, "allocation.reserve", "allocation", allocation.allocation_id,
-                    f"{candidate.unit_id} {candidate.blood_group.value} {kind} for {line.line_id}")
+        group = candidate.blood_group.value
+        audit_detail = f"{candidate.unit_id} {group} {kind} for {line.line_id}"
+        self._audit_event(actor, "allocation.reserve", allocation.allocation_id, audit_detail)
         return allocation
 
     def get_allocation(self, allocation_id: str) -> Allocation:
         return self._get("allocations", allocation_id, "allocation_not_found", Allocation)
 
     def list_allocations(
-        self,
-        *,
-        order_id: str | None = None,
-        status: AllocationStatus | None = None,
-        limit: int = 100,
-        offset: int = 0,
+        self, *, order_id: str | None = None, status: AllocationStatus | None = None,
+        limit: int = 100, offset: int = 0,
     ) -> tuple[Allocation, ...]:
         return self._page("allocations", {"order_id": order_id, "status": status},
                           "allocated_at, allocation_id", Allocation, limit=limit, offset=offset)
@@ -185,19 +162,11 @@ class AllocationStore(Repository):
     # -- release and expiry ------------------------------------------------
 
     def _end_reservation(
-        self,
-        allocation: Allocation,
-        target: AllocationStatus,
-        *,
-        actor: str,
-        at: datetime,
+        self, allocation: Allocation, target: AllocationStatus, *, actor: str, at: datetime,
         reason: str,
     ) -> Allocation:
-        freed = self._execute(
-            "UPDATE component_units SET status = 'available'"
-            " WHERE unit_id = ? AND status = 'reserved'",
-            (allocation.unit_id,),
-        )
+        freed = self._update_guarded("component_units", allocation.unit_id,
+                                     {"status": "available"}, ("status", "reserved"))
         if freed != 1:
             # The unit left the reserved state by another path (discard
             # or expiry while held). Ending the reservation is still
@@ -205,14 +174,12 @@ class AllocationStore(Repository):
             # the records disagree and must not be papered over.
             unit = fetch_unit(self._store, allocation.unit_id)
             if unit.status not in (ComponentStatus.DISCARDED, ComponentStatus.EXPIRED):
-                block(
-                    f"unit {unit.unit_id} is {unit.status.value}, not reserved",
-                    "unit_not_reserved",
-                )
+                block(f"unit {unit.unit_id} is {unit.status.value}, not reserved",
+                      "unit_not_reserved")
         self._update("allocations", allocation.allocation_id, {
             "status": target.value, "released_at": format_datetime(at), "release_reason": reason})
-        self._audit(actor, f"allocation.{target.value}", "allocation", allocation.allocation_id,
-                    f"{allocation.unit_id} {reason}".strip())
+        self._audit_event(actor, f"allocation.{target.value}", allocation.allocation_id,
+                          f"{allocation.unit_id} {reason}".strip())
         return self.get_allocation(allocation.allocation_id)
 
     def release_allocation(
@@ -224,10 +191,8 @@ class AllocationStore(Repository):
         with self._write(actor, at=released_at) as releaser:
             allocation = self.get_allocation(allocation_id)
             if allocation.status is not AllocationStatus.RESERVED:
-                block(
-                    f"allocation {allocation_id} is {allocation.status.value}",
-                    "allocation_not_reserved",
-                )
+                block(f"allocation {allocation_id} is {allocation.status.value}",
+                      "allocation_not_reserved")
             ended = self._end_reservation(
                 allocation, AllocationStatus.RELEASED, actor=releaser,
                 at=released_at, reason=reason.strip())

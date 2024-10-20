@@ -28,22 +28,17 @@ class HospitalStore(Repository):
         with self._write(actor) as creator:
             self._require_new("hospitals", checked.hospital_id, "duplicate_hospital")
             self._insert("hospitals", checked)
-            self._audit(creator, "hospital.create", "hospital", checked.hospital_id, checked.name)
+            self._audit_event(creator, "hospital.create", checked.hospital_id, checked.name)
         return self.get_hospital(checked.hospital_id)
 
     def get_hospital(self, hospital_id: str) -> Hospital:
         return self._get("hospitals", hospital_id, "hospital_not_found", Hospital)
 
     def list_hospitals(
-        self,
-        *,
-        status: HospitalStatus | None = None,
-        limit: int = 100,
-        offset: int = 0,
+        self, *, status: HospitalStatus | None = None, limit: int = 100, offset: int = 0,
     ) -> tuple[Hospital, ...]:
-        return self._page(
-            "hospitals", {"status": status}, "hospital_id", Hospital, limit=limit, offset=offset
-        )
+        return self._page("hospitals", {"status": status}, "hospital_id", Hospital,
+                          limit=limit, offset=offset)
 
     def transition_hospital(
         self, hospital_id: str, target: HospitalStatus, *, actor: str
@@ -55,7 +50,7 @@ class HospitalStore(Repository):
                 block(f"{hospital_id}: {current.status.value} -> {target.value}", refusal)
             self._update("hospitals", hospital_id, {"status": target.value})
             detail = f"{current.status.value}->{target.value}"
-            self._audit(changer, f"hospital.{target.value}", "hospital", hospital_id, detail)
+            self._audit_event(changer, f"hospital.{target.value}", hospital_id, detail)
         return self.get_hospital(hospital_id)
 
     def require_ordering_hospital(self, hospital_id: str) -> Hospital:

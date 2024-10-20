@@ -31,16 +31,10 @@ class DeliveryStore(TransportStore):
     """Temperature logging and delivery over the shipment store."""
 
     def record_temperature(
-        self,
-        shipment_id: str,
-        *,
-        observed_at: datetime,
-        celsius: float,
-        actor: str,
+        self, shipment_id: str, *, observed_at: datetime, celsius: float, actor: str,
     ) -> TemperatureObservation:
         observation = TemperatureObservation(observed_at=observed_at, celsius=celsius)
-        with self._write(actor, at=observed_at) as logger:
-            shipment = self.get_shipment(shipment_id)
+        with self._write_shipment(actor, shipment_id, observed_at) as (logger, shipment):
             if shipment.status is ShipmentStatus.CANCELLED:
                 block(f"shipment {shipment_id} is cancelled", "shipment_cancelled")
             duplicate = self._exists(
@@ -48,22 +42,16 @@ class DeliveryStore(TransportStore):
                 (shipment_id, format_datetime(observed_at)),
             )
             if duplicate:
-                block(
-                    f"a reading already exists at {format_datetime(observed_at)}",
-                    "duplicate_temperature_observation",
-                )
-            sequence = self._count(
-                "SELECT COUNT(*) FROM shipment_temperatures WHERE shipment_id = ?",
-                (shipment_id,)) + 1
+                block(f"a reading already exists at {format_datetime(observed_at)}",
+                      "duplicate_temperature_observation")
+            sequence = self._next_sequence("shipment_temperatures", "shipment_id", shipment_id)
             self._execute(
                 "INSERT INTO shipment_temperatures"
-                " (reading_id, shipment_id, observed_at, celsius, actor)"
-                " VALUES (?, ?, ?, ?, ?)",
+                " (reading_id, shipment_id, observed_at, celsius, actor) VALUES (?, ?, ?, ?, ?)",
                 (f"ST-{shipment_id}-{sequence}", shipment_id, format_datetime(observed_at),
-                 celsius, logger),
-            )
-            self._audit(logger, "shipment.temperature", "shipment", shipment_id,
-                        f"{celsius} C at {format_datetime(observed_at)}")
+                 celsius, logger))
+            self._audit_event(logger, "shipment.temperature", shipment_id,
+                              f"{celsius} C at {format_datetime(observed_at)}")
         return observation
 
     def temperatures(self, shipment_id: str) -> tuple[TemperatureObservation, ...]:
@@ -73,13 +61,9 @@ class DeliveryStore(TransportStore):
             " WHERE shipment_id = ? ORDER BY observed_at",
             (shipment_id,),
         )
-        return tuple(
-            TemperatureObservation(
-                observed_at=stored_datetime(str(reading_row["observed_at"])),
-                celsius=float(str(reading_row["celsius"])),
-            )
-            for reading_row in reading_rows
-        )
+        return tuple(TemperatureObservation(
+            observed_at=stored_datetime(str(reading_row["observed_at"])),
+            celsius=float(str(reading_row["celsius"]))) for reading_row in reading_rows)
 
     def assess_shipment(self, shipment_id: str) -> tuple[TransportAssessment, ...]:
         observations = self.temperatures(shipment_id)
@@ -90,23 +74,15 @@ class DeliveryStore(TransportStore):
         return tuple(assess_transport(component, observations) for component in components)
 
     def deliver_shipment(
-        self,
-        shipment_id: str,
-        *,
-        actor: str,
-        received_by: str,
-        at: datetime | None = None,
+        self, shipment_id: str, *, actor: str, received_by: str, at: datetime | None = None,
     ) -> DeliveryOutcome:
         delivered_at = at or utc_now()
         receiver = require_text(received_by, "received_by")
-        with self._write(actor, at=delivered_at) as deliverer:
-            shipment = self.get_shipment(shipment_id)
+        with self._write_shipment(actor, shipment_id, delivered_at) as (deliverer, shipment):
             assessments = self.assess_shipment(shipment_id)
             if not self.temperatures(shipment_id):
-                block(
-                    "delivery requires temperature logging evidence",
-                    "temperature_not_recorded",
-                )
+                block("delivery requires temperature logging evidence",
+                      "temperature_not_recorded")
             self._transition(shipment, ShipmentStatus.DELIVERED, actor=deliverer, at=delivered_at)
             self._update("shipments", shipment_id, {"received_by": receiver})
             self._custody(shipment_id, CustodyEventKind.DELIVERED, actor=deliverer,
@@ -116,21 +92,16 @@ class DeliveryStore(TransportStore):
                 units = self.shipment_units(shipment_id)
                 quarantined = tuple(unit.unit_id for unit in units)
                 for unit in units:
-                    self._execute(
-                        "UPDATE component_units SET status = 'return_quarantine',"
-                        " location_id = NULL WHERE unit_id = ? AND status = 'issued'",
-                        (unit.unit_id,),
-                    )
+                    self._update_guarded("component_units", unit.unit_id,
+                                         {"status": "return_quarantine", "location_id": None},
+                                         ("status", "issued"))
                 worst = max(assessment.worst_deviation_celsius for assessment in assessments)
-                self._audit(deliverer, "shipment.excursion", "shipment", shipment_id,
-                            f"excursion on arrival, worst deviation {worst} C;"
-                            f" {len(quarantined)} units quarantined")
+                self._audit_event(deliverer, "shipment.excursion", shipment_id,
+                                  f"excursion on arrival, worst deviation {worst} C;"
+                                  f" {len(quarantined)} units quarantined")
             self._complete_order_if_delivered(shipment, actor=deliverer)
-        return DeliveryOutcome(
-            shipment=self.get_shipment(shipment_id),
-            assessments=assessments,
-            quarantined_unit_ids=quarantined,
-        )
+        return DeliveryOutcome(shipment=self.get_shipment(shipment_id),
+                               assessments=assessments, quarantined_unit_ids=quarantined)
 
     def _complete_order_if_delivered(self, shipment: Shipment, *, actor: str) -> None:
         issue = self._issues.get_issue(shipment.issue_id)
@@ -152,6 +123,4 @@ class DeliveryStore(TransportStore):
             and str(delivery_row["order_status"]) == OrderStatus.ISSUED.value
         ):
             self._update("hospital_orders", issue.order_id, {"status": "completed"})
-            self._audit(
-                actor, "order.completed", "hospital_order", issue.order_id, "all units delivered"
-            )
+            self._audit_event(actor, "order.completed", issue.order_id, "all units delivered")
