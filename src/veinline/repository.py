@@ -41,7 +41,13 @@ _KEY_COLUMNS = {
     "allocations": "allocation_id", "crossmatches": "crossmatch_id",
     "issues": "issue_id", "shipments": "shipment_id",
     "custody_events": "event_id", "unit_returns": "return_id",
+    "shipment_temperatures": "reading_id",
 }
+
+# Audit entity types that differ from the action's prefix: unit and
+# order actions are filed against the component unit / hospital order
+# they move, not against a "unit" or "order" entity of their own.
+_ENTITY_TYPES = {"order": "hospital_order", "unit": "component_unit"}
 
 _IDENTIFIER = re.compile(r"[a-z][a-z0-9_]*")
 
@@ -108,6 +114,24 @@ def update(store: Store, table: str, value: str, changes: dict[str, object]) -> 
     )
 
 
+def update_guarded(
+    store: Store, table: str, value: str, changes: dict[str, object], guard: tuple[str, object]
+) -> int:
+    """Update one row only while its guard column still holds a value.
+
+    The guarded status move (available -> reserved, issued ->
+    return_quarantine, ...) is the lock that stops two writers moving
+    the same row; the returned row count says whether this writer won.
+    ``None`` change values write NULL, as in ``update``.
+    """
+    assignments = ", ".join(f"{_column(column)} = ?" for column in changes)
+    key = _key_column(table)
+    return store.execute(
+        f"UPDATE {_table(table)} SET {assignments} WHERE {key} = ? AND {_column(guard[0])} = ?",
+        (*changes.values(), value, guard[1]),
+    )
+
+
 def page(
     store: Store,
     table: str,
@@ -168,12 +192,17 @@ def chosen(candidates: list[tuple[str, object]]) -> list[tuple[str, object]]:
 
 
 def audit(store: Store, actor: str, action: str, entity_id: str, detail: str) -> None:
-    """Audit one mutation; the entity type is the action's prefix.
+    """Audit one mutation; the entity type is derived from the action.
 
     Actions in this area are named ``<entity>.<verb>`` (for example
-    ``donation.collect``), so the entity type never needs repeating.
+    ``donation.collect``), so the entity type never needs repeating;
+    the few prefixes filed under another entity live in
+    ``_ENTITY_TYPES``. Areas whose actions do not follow the naming
+    (``inventory.*``, ``lookback.*``) keep spelling the type out
+    through ``Repository._audit``.
     """
-    store.audit(actor, action, action.split(".", 1)[0], entity_id, detail)
+    prefix = action.split(".", 1)[0]
+    store.audit(actor, action, _ENTITY_TYPES.get(prefix, prefix), entity_id, detail)
 
 
 def sum_by(rows: Sequence[sqlite3.Row], key: str, value: str = "n") -> dict[str, int]:
@@ -217,6 +246,10 @@ class Repository:
     ) -> None:
         self._store.audit(actor, action, entity_type, entity_id, detail)
 
+    def _audit_event(self, actor: str, action: str, entity_id: str, detail: str) -> None:
+        """Audit with the entity type derived from the action; see ``audit``."""
+        audit(self._store, actor, action, entity_id, detail)
+
     def _execute(self, sql: str, params: tuple[object, ...] = ()) -> int:
         return self._store.execute(sql, params)
 
@@ -244,6 +277,22 @@ class Repository:
 
     def _update(self, table: str, value: str, changes: dict[str, object]) -> None:
         update(self._store, table, value, changes)
+
+    def _update_guarded(
+        self, table: str, value: str, changes: dict[str, object], guard: tuple[str, object]
+    ) -> int:
+        """Guarded row update; see ``update_guarded`` for the contract."""
+        return update_guarded(self._store, table, value, changes, guard)
+
+    def _count_where(self, table: str, column: str, value: object) -> int:
+        """Rows in an allowlisted table whose column equals a bound value."""
+        return self._count(
+            f"SELECT COUNT(*) FROM {_table(table)} WHERE {_column(column)} = ?", (value,)
+        )
+
+    def _next_sequence(self, table: str, column: str, value: object) -> int:
+        """Next 1-based sequence for a derived identifier scoped by a column."""
+        return self._count_where(table, column, value) + 1
 
     def _page(
         self,
