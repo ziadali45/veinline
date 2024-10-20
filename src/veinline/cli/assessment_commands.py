@@ -17,6 +17,7 @@ from veinline.cli.common import (
     SubParsers,
     add_page_arguments,
     emit,
+    emit_eligibility,
     emit_listing,
     emit_records,
     iso_or_none,
@@ -36,9 +37,7 @@ def _on_date(args: argparse.Namespace) -> date:
     return parse_date(args.on, "on") if args.on else date.today()
 
 
-def register_assessment_commands(
-    donation_sub: SubParsers,
-) -> None:
+def register_assessment_commands(donation_sub: SubParsers) -> None:
     assess = donation_sub.add_parser("assess", help="record an eligibility assessment")
     assess.add_argument("donor_id")
     assess.add_argument("--id", required=True, help="unique assessment identifier")
@@ -69,28 +68,11 @@ def _assess(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     outcome = AssessmentStore(store).record_assessment(
         args.id, args.donor_id, on, kind, haemoglobin_g_l=args.haemoglobin, actor=args.actor
     )
-    result = outcome.eligibility
-    payload: dict[str, object] = {
-        "assessment_id": outcome.assessment_id,
-        "donor_id": args.donor_id,
-        "on": on.isoformat(),
-        "donation_kind": args.kind,
-        "eligible": result.eligible,
-        "reason_codes": list(result.reason_codes),
-        "reassess_on": iso_or_none(result.reassess_on),
-        "notes": list(result.notes),
+    extra: dict[str, object] = {
+        "assessment_id": outcome.assessment_id, "donation_kind": args.kind,
         "deferral_id": outcome.deferral_id,
     }
-    if result.eligible:
-        text = f"{args.donor_id} is eligible to donate on {on.isoformat()}"
-    else:
-        text = f"{args.donor_id} is not eligible on {on.isoformat()}: " + ", ".join(
-            result.reason_codes
-        )
-        if result.reassess_on:
-            text += f" (reassess on {result.reassess_on.isoformat()})"
-    emit(args, payload, text, out)
-    return 0 if result.eligible else 1
+    return emit_eligibility(args, args.donor_id, on, outcome.eligibility, out=out, extra=extra)
 
 
 def _assessment_line(item: DonorAssessment) -> str:
@@ -109,13 +91,8 @@ def _defer(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     recorded_on = _on_date(args)
     until = parse_date(args.until, "until") if args.until else None
     deferral = DonorDeferral(
-        args.id,
-        args.donor_id,
-        DeferralKind.parse(args.kind),
-        args.reason,
-        recorded_on,
-        args.actor,
-        deferred_until=until,
+        args.id, args.donor_id, DeferralKind.parse(args.kind), args.reason, recorded_on,
+        args.actor, deferred_until=until,
     )
     recorded = AssessmentStore(store).record_deferral(deferral, actor=args.actor)
     line = f"{recorded.deferral_id}\t{recorded.donor_id}\t{recorded.kind.value}"
@@ -145,9 +122,6 @@ def _deferrals(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 
 
 ASSESSMENT_COMMANDS: dict[str, Callable[[argparse.Namespace, Store, TextIO], int]] = {
-    "assess": _assess,
-    "assessments": _assessments,
-    "defer": _defer,
-    "lift-deferral": _lift,
-    "deferrals": _deferrals,
+    "assess": _assess, "assessments": _assessments, "defer": _defer,
+    "lift-deferral": _lift, "deferrals": _deferrals,
 }
