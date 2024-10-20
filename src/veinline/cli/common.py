@@ -24,6 +24,7 @@ from veinline.records import render_values
 from veinline.timeutil import parse_datetime, utc_now
 
 if TYPE_CHECKING:
+    from veinline.donors import Eligibility
     from veinline.store import Store
 
 log: structlog.stdlib.BoundLogger = structlog.get_logger("veinline")
@@ -104,6 +105,55 @@ def emit_listing(
     out: TextIO,
 ) -> None:
     emit(args, {key: entries, "count": len(entries)}, "\n".join(lines) or empty_text, out)
+
+
+def emit_scoped_listing(
+    args: argparse.Namespace,
+    key: str,
+    entries: list[dict[str, object]] | list[str],
+    lines: list[str],
+    empty_text: str,
+    *,
+    out: TextIO,
+    **scope: object,
+) -> None:
+    """Emit a listing scoped to one owner, with its count alongside."""
+    payload: dict[str, object] = {**scope, key: entries, "count": len(entries)}
+    emit(args, payload, "\n".join(lines) or empty_text, out)
+
+
+def emit_eligibility(
+    args: argparse.Namespace,
+    donor_id: str,
+    on: date,
+    result: Eligibility,
+    *,
+    out: TextIO,
+    extra: dict[str, object] | None = None,
+) -> int:
+    """Emit one eligibility verdict; exit 1 when not eligible.
+
+    Both assessment entry points (the pure donor question and the
+    recorded donation assessment) answer with this same payload and
+    wording; the recorded one adds its own identifiers via ``extra``.
+    """
+    payload: dict[str, object] = {
+        "donor_id": donor_id,
+        "on": on.isoformat(),
+        "eligible": result.eligible,
+        "reason_codes": list(result.reason_codes),
+        "reassess_on": iso_or_none(result.reassess_on),
+        "notes": list(result.notes),
+        **(extra or {}),
+    }
+    if result.eligible:
+        text = f"{donor_id} is eligible to donate on {on.isoformat()}"
+    else:
+        text = f"{donor_id} is not eligible on {on.isoformat()}: " + ", ".join(result.reason_codes)
+        if result.reassess_on:
+            text += f" (reassess on {result.reassess_on.isoformat()})"
+    emit(args, payload, text, out)
+    return 0 if result.eligible else 1
 
 
 RecordT = TypeVar("RecordT")
