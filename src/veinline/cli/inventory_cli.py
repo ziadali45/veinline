@@ -25,6 +25,7 @@ from veinline.cli.common import (
     emit,
     emit_record,
     emit_records,
+    emit_scoped_listing,
     log,
 )
 from veinline.cli.inventory_context import Handler, Stores
@@ -100,18 +101,11 @@ def _location_add(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
     if args.temp_min is None and kind.operator_set_band:
         reject(f"{kind.value} band is operator-set", "band_required")
     low, high = (args.temp_min, args.temp_max) if args.temp_min is not None else kind.envelope
-    location = stores.locations.create_location(
-        StorageLocation(
-            location_id=args.id,
-            name=args.name,
-            kind=kind,
-            temp_min_celsius=float(low),
-            temp_max_celsius=float(high),
-            capacity_units=args.capacity,
-            notes=args.notes,
-        ),
-        actor=args.actor,
+    new_location = StorageLocation(
+        location_id=args.id, name=args.name, kind=kind, temp_min_celsius=float(low),
+        temp_max_celsius=float(high), capacity_units=args.capacity, notes=args.notes,
     )
+    location = stores.locations.create_location(new_location, actor=args.actor)
     log.info("inventory.location_added", location_id=location.location_id, actor=args.actor)
     emit_record(args, "location", location, location_line(location), out)
     return 0
@@ -121,8 +115,7 @@ def _location_list(args: argparse.Namespace, stores: Stores, out: TextIO) -> int
     locations = stores.locations.list_locations(
         kind=LocationKind.parse(args.kind) if args.kind else None,
         status=LocationStatus.parse(args.status) if args.status else None,
-        limit=args.limit,
-        offset=args.offset,
+        limit=args.limit, offset=args.offset,
     )
     emit_records(args, "locations", locations, location_line, "no locations registered", out=out)
     return 0
@@ -161,13 +154,12 @@ def _relocate(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
 
 def _history(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
     movements = stores.placements.unit_location_history(args.unit_id)
-    movement_lines = [movement_line(movement) for movement in movements]
-    history: dict[str, object] = {
-        "unit_id": args.unit_id,
-        "count": len(movements),
-        "movements": [render_values(movement) for movement in movements],
-    }
-    emit(args, history, "\n".join(movement_lines) or f"{args.unit_id} has not moved", out)
+    entries = [render_values(movement) for movement in movements]
+    lines = [movement_line(movement) for movement in movements]
+    emit_scoped_listing(
+        args, "movements", entries, lines, f"{args.unit_id} has not moved",
+        out=out, unit_id=args.unit_id,
+    )
     return 0
 
 
@@ -175,36 +167,26 @@ def _units(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
     units = stores.placements.units_in_location(
         args.location_id, limit=args.limit, offset=args.offset
     )
-    held_lines = [unit_line(unit) for unit in units]
-    held: dict[str, object] = {
-        "location_id": args.location_id,
-        "count": len(units),
-        "units": [render_values(unit) for unit in units],
-    }
-    emit(args, held, "\n".join(held_lines) or f"{args.location_id} holds no units", out)
+    entries = [render_values(unit) for unit in units]
+    lines = [unit_line(unit) for unit in units]
+    emit_scoped_listing(
+        args, "units", entries, lines, f"{args.location_id} holds no units",
+        out=out, location_id=args.location_id,
+    )
     return 0
 
 
 _HANDLERS: dict[str, Handler] = {
-    "location-add": _location_add,
-    "location-list": _location_list,
-    "location-show": _location_show,
-    "location-status": _location_status,
-    "place": _relocate,
-    "move": _relocate,
-    "history": _history,
-    "units": _units,
-    **stock_commands.HANDLERS,
+    "location-add": _location_add, "location-list": _location_list, "history": _history,
+    "location-show": _location_show, "location-status": _location_status, "place": _relocate,
+    "move": _relocate, "units": _units, **stock_commands.HANDLERS,
     **temperature_commands.HANDLERS,
 }
 
 
 def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     stores = Stores(
-        LocationStore(store),
-        PlacementStore(store),
-        StockStore(store),
-        TargetStore(store),
+        LocationStore(store), PlacementStore(store), StockStore(store), TargetStore(store),
         TemperatureStore(store),
     )
     return _HANDLERS[args.inventory_command](args, stores, out)
