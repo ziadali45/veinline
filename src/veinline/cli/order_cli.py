@@ -293,11 +293,10 @@ def _antigen(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 
 def _antigens(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     results = AntigenStore(store).antigen_results(args.unit_id)
-    entries = [render_values(item) for item in results]
-    lines = [f"{i.antigen}\t{'negative' if i.negative else 'positive'}" for i in results]
     emit_scoped_listing(
-        args, "antigen_results", entries, lines, f"no antigen results for {args.unit_id}",
-        out=out, unit_id=args.unit_id,
+        args, "antigen_results", [render_values(item) for item in results],
+        [f"{i.antigen}\t{'negative' if i.negative else 'positive'}" for i in results],
+        f"no antigen results for {args.unit_id}", out=out, unit_id=args.unit_id,
     )
     return 0
 
