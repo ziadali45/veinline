@@ -23,21 +23,16 @@ from veinline.store import Store
 from veinline.timeutil import parse_date, parse_datetime
 
 _TRANSITION_COMMANDS = {
-    "open": SessionStatus.OPEN,
-    "close": SessionStatus.CLOSED,
-    "cancel": SessionStatus.CANCELLED,
+    "open": SessionStatus.OPEN, "close": SessionStatus.CLOSED, "cancel": SessionStatus.CANCELLED,
 }
 
 
 def summary_payload(summary: SessionSummary) -> dict[str, object]:
     payload = render_values(summary.session)
     payload.update(
-        donations_collected=summary.donations_collected,
-        by_status=summary.by_status,
-        by_type=summary.by_type,
-        places_remaining=summary.capacity.places_remaining,
-        is_full=summary.capacity.is_full,
-        over_by=summary.capacity.over_by,
+        donations_collected=summary.donations_collected, by_status=summary.by_status,
+        by_type=summary.by_type, places_remaining=summary.capacity.places_remaining,
+        is_full=summary.capacity.is_full, over_by=summary.capacity.over_by,
     )
     return payload
 
@@ -79,14 +74,9 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     command: str = args.session_command
     if command == "add":
         session = CollectionSession(
-            args.id,
-            args.site,
-            parse_date(args.date, "date"),
-            parse_datetime(args.starts_at, "starts-at"),
-            parse_datetime(args.ends_at, "ends-at"),
-            args.capacity,
-            args.lead,
-            notes=args.notes,
+            args.id, args.site, parse_date(args.date, "date"),
+            parse_datetime(args.starts_at, "starts-at"), parse_datetime(args.ends_at, "ends-at"),
+            args.capacity, args.lead, notes=args.notes,
         )
         planned = sessions.create_session(session, actor=args.actor)
         log.info("session.planned", session_id=planned.session_id, actor=args.actor)
