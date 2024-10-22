@@ -77,11 +77,11 @@ def fefo(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
     units = stores.stock.fefo_list(
         component, recipient_group=recipient, now=moment_or_now(args.now, "now"), limit=args.limit
     )
-    entries = [render_values(unit) for unit in units]
-    lines = [unit_line(unit) for unit in units]
     emit_scoped_listing(
-        args, "units", entries, lines, f"no issuable {component.value} units match", out=out,
-        component_type=component.value, recipient_group=recipient.value if recipient else None,
+        args, "units", [render_values(unit) for unit in units],
+        [unit_line(unit) for unit in units], f"no issuable {component.value} units match",
+        out=out, component_type=component.value,
+        recipient_group=recipient.value if recipient else None,
     )
     return 0 if units else 1
 
@@ -90,10 +90,9 @@ def expiring(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
     units = stores.stock.expiring_within(
         hours=args.hours, now=moment_or_now(args.now, "now"), limit=args.limit
     )
-    entries = [render_values(unit) for unit in units]
-    lines = [unit_line(unit) for unit in units]
     emit_scoped_listing(
-        args, "units", entries, lines, f"nothing expires within {args.hours} hour(s)",
+        args, "units", [render_values(unit) for unit in units],
+        [unit_line(unit) for unit in units], f"nothing expires within {args.hours} hour(s)",
         out=out, hours=args.hours,
     )
     return 0

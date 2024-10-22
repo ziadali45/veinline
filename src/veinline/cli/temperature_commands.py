@@ -65,11 +65,10 @@ def temperature_list(args: argparse.Namespace, stores: Stores, out: TextIO) -> i
     readings = stores.temperature.list_readings(
         args.location_id, since=since, until=until, limit=args.limit
     )
-    entries = [render_values(reading) for reading in readings]
-    lines = [f"{r.recorded_at.isoformat()}\t{r.celsius} C\t{r.actor}" for r in readings]
     emit_scoped_listing(
-        args, "readings", entries, lines, f"no readings for {args.location_id}",
-        out=out, location_id=args.location_id,
+        args, "readings", [render_values(reading) for reading in readings],
+        [f"{r.recorded_at.isoformat()}\t{r.celsius} C\t{r.actor}" for r in readings],
+        f"no readings for {args.location_id}", out=out, location_id=args.location_id,
     )
     return 0
 
@@ -77,10 +76,9 @@ def temperature_list(args: argparse.Namespace, stores: Stores, out: TextIO) -> i
 def excursions(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
     since, until = _window(args)
     found = stores.temperature.excursions(args.location_id, since=since, until=until)
-    entries = [excursion_payload(excursion) for excursion in found]
-    lines = [excursion_line(item) for item in found]
     emit_scoped_listing(
-        args, "excursions", entries, lines, f"no excursions at {args.location_id}",
+        args, "excursions", [excursion_payload(excursion) for excursion in found],
+        [excursion_line(item) for item in found], f"no excursions at {args.location_id}",
         out=out, location_id=args.location_id,
     )
     return 1 if found else 0
@@ -91,10 +89,9 @@ def flag_excursion(args: argparse.Namespace, stores: Stores, out: TextIO) -> int
         args.location_id, actor=args.actor, at=at_moment(args),
         since=optional_moment(args.since, "since"),
     )
-    lines = [f"held {unit_id}" for unit_id in held]
     emit_scoped_listing(
-        args, "held_unit_ids", list(held), lines, "no units held",
-        out=out, location_id=args.location_id,
+        args, "held_unit_ids", list(held), [f"held {unit_id}" for unit_id in held],
+        "no units held", out=out, location_id=args.location_id,
     )
     return 0
 
