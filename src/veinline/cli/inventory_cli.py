@@ -154,10 +154,9 @@ def _relocate(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
 
 def _history(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
     movements = stores.placements.unit_location_history(args.unit_id)
-    entries = [render_values(movement) for movement in movements]
-    lines = [movement_line(movement) for movement in movements]
     emit_scoped_listing(
-        args, "movements", entries, lines, f"{args.unit_id} has not moved",
+        args, "movements", [render_values(movement) for movement in movements],
+        [movement_line(movement) for movement in movements], f"{args.unit_id} has not moved",
         out=out, unit_id=args.unit_id,
     )
     return 0
@@ -167,10 +166,9 @@ def _units(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
     units = stores.placements.units_in_location(
         args.location_id, limit=args.limit, offset=args.offset
     )
-    entries = [render_values(unit) for unit in units]
-    lines = [unit_line(unit) for unit in units]
     emit_scoped_listing(
-        args, "units", entries, lines, f"{args.location_id} holds no units",
+        args, "units", [render_values(unit) for unit in units],
+        [unit_line(unit) for unit in units], f"{args.location_id} holds no units",
         out=out, location_id=args.location_id,
     )
     return 0
