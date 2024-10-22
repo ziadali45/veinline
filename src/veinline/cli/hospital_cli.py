@@ -23,6 +23,11 @@ def _line(hospital: Hospital) -> str:
     return f"{hospital.hospital_id}\t{hospital.status.value}\t{hospital.name}"
 
 
+def _emit_hospital(args: argparse.Namespace, hospital: Hospital, out: TextIO) -> int:
+    emit_record(args, "hospital", hospital, _line(hospital), out)
+    return 0
+
+
 def register(sub: SubParsers) -> None:
     hospital = sub.add_parser("hospital", help="hospital customers")
     commands = hospital.add_subparsers(dest="hospital_command", required=True)
@@ -42,13 +47,10 @@ def register(sub: SubParsers) -> None:
 
 
 def _add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    created = HospitalStore(store).create_hospital(
-        Hospital(args.id, args.name, contact=args.contact, notes=args.notes),
-        actor=args.actor,
-    )
+    hospital = Hospital(args.id, args.name, contact=args.contact, notes=args.notes)
+    created = HospitalStore(store).create_hospital(hospital, actor=args.actor)
     log.info("hospital.registered", hospital_id=created.hospital_id, actor=args.actor)
-    emit_record(args, "hospital", created, _line(created), out)
-    return 0
+    return _emit_hospital(args, created, out)
 
 
 def _list(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -61,17 +63,14 @@ def _list(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 
 
 def _show(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    hospital = HospitalStore(store).get_hospital(args.hospital_id)
-    emit_record(args, "hospital", hospital, _line(hospital), out)
-    return 0
+    return _emit_hospital(args, HospitalStore(store).get_hospital(args.hospital_id), out)
 
 
 def _status(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     changed = HospitalStore(store).transition_hospital(
         args.hospital_id, HospitalStatus.parse(args.status), actor=args.actor
     )
-    emit_record(args, "hospital", changed, _line(changed), out)
-    return 0
+    return _emit_hospital(args, changed, out)
 
 
 _HANDLERS = {"add": _add, "list": _list, "show": _show, "status": _status}
