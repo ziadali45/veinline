@@ -12,8 +12,8 @@ from veinline.cli.common import (
     add_at_argument,
     add_notes_argument,
     at_moment,
-    emit,
     emit_record,
+    emit_scoped_listing,
 )
 from veinline.cli.inventory_context import Handler, Stores, optional_moment
 from veinline.cli.inventory_payloads import excursion_line, excursion_payload
@@ -29,9 +29,7 @@ def _window(args: argparse.Namespace) -> tuple[datetime | None, datetime | None]
     return optional_moment(args.since, "since"), optional_moment(args.until, "until")
 
 
-def register_temperature_commands(
-    commands: SubParsers,
-) -> None:
+def register_temperature_commands(commands: SubParsers) -> None:
     reading_record = commands.add_parser("temperature-record", help="record a temperature reading")
     reading_record.add_argument("location_id")
     reading_record.add_argument("--celsius", type=float, required=True)
@@ -67,51 +65,41 @@ def temperature_list(args: argparse.Namespace, stores: Stores, out: TextIO) -> i
     readings = stores.temperature.list_readings(
         args.location_id, since=since, until=until, limit=args.limit
     )
-    reading_lines = [f"{r.recorded_at.isoformat()}\t{r.celsius} C\t{r.actor}" for r in readings]
-    readings_payload: dict[str, object] = {
-        "location_id": args.location_id,
-        "count": len(readings),
-        "readings": [render_values(reading) for reading in readings],
-    }
-    readings_text = "\n".join(reading_lines) or f"no readings for {args.location_id}"
-    emit(args, readings_payload, readings_text, out)
+    entries = [render_values(reading) for reading in readings]
+    lines = [f"{r.recorded_at.isoformat()}\t{r.celsius} C\t{r.actor}" for r in readings]
+    emit_scoped_listing(
+        args, "readings", entries, lines, f"no readings for {args.location_id}",
+        out=out, location_id=args.location_id,
+    )
     return 0
 
 
 def excursions(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
     since, until = _window(args)
     found = stores.temperature.excursions(args.location_id, since=since, until=until)
-    excursion_lines = [excursion_line(item) for item in found]
-    excursions_payload: dict[str, object] = {
-        "location_id": args.location_id,
-        "count": len(found),
-        "excursions": [excursion_payload(excursion) for excursion in found],
-    }
-    excursions_text = "\n".join(excursion_lines) or f"no excursions at {args.location_id}"
-    emit(args, excursions_payload, excursions_text, out)
+    entries = [excursion_payload(excursion) for excursion in found]
+    lines = [excursion_line(item) for item in found]
+    emit_scoped_listing(
+        args, "excursions", entries, lines, f"no excursions at {args.location_id}",
+        out=out, location_id=args.location_id,
+    )
     return 1 if found else 0
 
 
 def flag_excursion(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
     held = stores.temperature.flag_excursion_units(
-        args.location_id,
-        actor=args.actor,
-        at=at_moment(args),
+        args.location_id, actor=args.actor, at=at_moment(args),
         since=optional_moment(args.since, "since"),
     )
-    held_lines = [f"held {unit_id}" for unit_id in held]
-    held_payload: dict[str, object] = {
-        "location_id": args.location_id,
-        "count": len(held),
-        "held_unit_ids": list(held),
-    }
-    emit(args, held_payload, "\n".join(held_lines) or "no units held", out)
+    lines = [f"held {unit_id}" for unit_id in held]
+    emit_scoped_listing(
+        args, "held_unit_ids", list(held), lines, "no units held",
+        out=out, location_id=args.location_id,
+    )
     return 0
 
 
 HANDLERS: dict[str, Handler] = {
-    "temperature-record": temperature_record,
-    "temperature-list": temperature_list,
-    "excursions": excursions,
-    "flag-excursion": flag_excursion,
+    "temperature-record": temperature_record, "temperature-list": temperature_list,
+    "excursions": excursions, "flag-excursion": flag_excursion,
 }
