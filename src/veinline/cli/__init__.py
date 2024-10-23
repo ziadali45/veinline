@@ -38,33 +38,20 @@ from veinline.store import Store
 # Command areas register here; adding an area is one module plus one
 # entry in this tuple, never surgery on the dispatcher.
 AREAS: tuple[Area, ...] = (
-    donor_cli.AREA,
-    compat_cli.AREA,
-    session_cli.AREA,
-    donation_cli.AREA,
-    component_cli.AREA,
-    reaction_cli.AREA,
-    inventory_cli.AREA,
-    testing_cli.AREA,
-    hospital_cli.AREA,
-    order_cli.AREA,
+    donor_cli.AREA, compat_cli.AREA, session_cli.AREA, donation_cli.AREA, component_cli.AREA,
+    reaction_cli.AREA, inventory_cli.AREA, testing_cli.AREA, hospital_cli.AREA, order_cli.AREA,
     dispatch_cli.AREA,
 )
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        prog="veinline",
-        description="Operations CLI for a blood transfusion service.",
-    )
+    description = "Operations CLI for a blood transfusion service."
+    parser = argparse.ArgumentParser(prog="veinline", description=description)
     parser.add_argument("--version", action="version", version=f"veinline {__version__}")
     parser.add_argument("--db", default="veinline.db", help="database file (default: %(default)s)")
     parser.add_argument("--json", action="store_true", help="emit JSON instead of text")
-    parser.add_argument(
-        "--actor",
-        default="",
-        help="who is performing a mutation; required for writes and audited",
-    )
+    actor_help = "who is performing a mutation; required for writes and audited"
+    parser.add_argument("--actor", default="", help=actor_help)
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("init", help="create or migrate the database")
     for area in AREAS:
@@ -73,12 +60,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _run_init(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    emit(
-        args,
-        {"db": args.db, "schema_version": store.schema_version},
-        text=f"database ready at {args.db} (schema {store.schema_version})",
-        out=out,
-    )
+    payload = {"db": args.db, "schema_version": store.schema_version}
+    text = f"database ready at {args.db} (schema {store.schema_version})"
+    emit(args, payload, text=text, out=out)
     return 0
 
 
