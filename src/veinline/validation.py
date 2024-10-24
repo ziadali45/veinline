@@ -41,11 +41,8 @@ def require_identifier(value: str, field: str) -> str:
     """Return a validated identifier, refusing blanks and punctuation."""
     cleaned = value.strip()
     if not IDENTIFIER_PATTERN.match(cleaned):
-        raise ValidationError(
-            f"{field} {value!r} is not a valid identifier"
-            " (letters, digits, dashes, underscores; max 64 characters)",
-            code=f"invalid_{field}",
-        )
+        message = f"{field} {value!r} is not a valid identifier (letters, digits, dashes,"
+        raise ValidationError(f"{message} underscores; max 64 characters)", code=f"invalid_{field}")
     return cleaned
 
 
@@ -82,11 +79,8 @@ class ParseableEnum(Enum):
 
 
 def transition_refusal(
-    current: StatusT,
-    target: StatusT,
-    transitions: Mapping[StatusT, frozenset[StatusT]],
-    *,
-    entity: str,
+    current: StatusT, target: StatusT, transitions: Mapping[StatusT, frozenset[StatusT]],
+    *, entity: str,
 ) -> str | None:
     """Stable refusal code for a status change, or None when allowed.
 
@@ -102,11 +96,8 @@ def transition_refusal(
 
 
 def ensure_transition(
-    current: StatusT,
-    target: StatusT,
-    transitions: Mapping[StatusT, frozenset[StatusT]],
-    *,
-    entity: str,
+    current: StatusT, target: StatusT, transitions: Mapping[StatusT, frozenset[StatusT]],
+    *, entity: str,
 ) -> None:
     """Refuse a status move the transition table does not list."""
     if target not in transitions[current]:
@@ -117,12 +108,7 @@ def ensure_transition(
 
 
 def _require_range(
-    value: float,
-    field: str,
-    minimum: float,
-    maximum: float,
-    *,
-    message: str | None,
+    value: float, field: str, minimum: float, maximum: float, *, message: str | None,
     code: str | None,
 ) -> None:
     # NaN fails both comparisons, so it is refused here rather than
@@ -135,12 +121,7 @@ def _require_range(
 
 
 def require_int_range(
-    value: int,
-    field: str,
-    *,
-    minimum: int,
-    maximum: int,
-    message: str | None = None,
+    value: int, field: str, *, minimum: int, maximum: int, message: str | None = None,
     code: str | None = None,
 ) -> int:
     _require_range(value, field, minimum, maximum, message=message, code=code)
@@ -148,12 +129,7 @@ def require_int_range(
 
 
 def require_float_range(
-    value: float,
-    field: str,
-    *,
-    minimum: float,
-    maximum: float,
-    message: str | None = None,
+    value: float, field: str, *, minimum: float, maximum: float, message: str | None = None,
     code: str | None = None,
 ) -> float:
     _require_range(value, field, minimum, maximum, message=message, code=code)
