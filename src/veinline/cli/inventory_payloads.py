@@ -52,11 +52,8 @@ def excursion_line(excursion: Excursion) -> str:
 
 def assessment_payload(assessment: StockAssessment) -> dict[str, object]:
     return render_values(
-        assessment,
-        status=assessment.status,
-        has_shortage=assessment.has_shortage,
-        total_shortage=assessment.total_shortage,
-        total_surplus=assessment.total_surplus,
+        assessment, status=assessment.status, has_shortage=assessment.has_shortage,
+        total_shortage=assessment.total_shortage, total_surplus=assessment.total_surplus,
     )
 
 
@@ -67,8 +64,6 @@ def assessment_lines(assessment: StockAssessment) -> list[str]:
         f"\tshortage {cell.shortage}\tsurplus {cell.surplus}"
         for cell in assessment.cells
     ]
-    lines.append(
-        f"status {assessment.status}: shortage {assessment.total_shortage}, "
-        f"surplus {assessment.total_surplus}"
-    )
+    shortage, surplus = assessment.total_shortage, assessment.total_surplus
+    lines.append(f"status {assessment.status}: shortage {shortage}, surplus {surplus}")
     return lines

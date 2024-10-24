@@ -37,20 +37,22 @@ Register: TypeAlias = "Callable[[SubParsers], None]"
 
 
 @dataclass(frozen=True)
-class DbArea:
-    """A command area whose handler receives an open store."""
-
+class _AreaBase:
     name: str
     register: Register
+
+
+@dataclass(frozen=True)
+class DbArea(_AreaBase):
+    """A command area whose handler receives an open store."""
+
     run: Callable[[argparse.Namespace, Store, TextIO], int]
 
 
 @dataclass(frozen=True)
-class PureArea:
+class PureArea(_AreaBase):
     """A command area answered from domain rules alone, no database."""
 
-    name: str
-    register: Register
     run: Callable[[argparse.Namespace, TextIO], int]
 
 
@@ -96,26 +98,15 @@ def at_moment(args: argparse.Namespace) -> datetime:
 
 
 def emit_listing(
-    args: argparse.Namespace,
-    key: str,
-    entries: list[dict[str, object]],
-    lines: list[str],
-    empty_text: str,
-    *,
-    out: TextIO,
+    args: argparse.Namespace, key: str, entries: list[dict[str, object]], lines: list[str],
+    empty_text: str, *, out: TextIO,
 ) -> None:
     emit(args, {key: entries, "count": len(entries)}, "\n".join(lines) or empty_text, out)
 
 
 def emit_scoped_listing(
-    args: argparse.Namespace,
-    key: str,
-    entries: list[dict[str, object]] | list[str],
-    lines: list[str],
-    empty_text: str,
-    *,
-    out: TextIO,
-    **scope: object,
+    args: argparse.Namespace, key: str, entries: list[dict[str, object]] | list[str],
+    lines: list[str], empty_text: str, *, out: TextIO, **scope: object,
 ) -> None:
     """Emit a listing scoped to one owner, with its count alongside."""
     payload: dict[str, object] = {**scope, key: entries, "count": len(entries)}
@@ -123,12 +114,7 @@ def emit_scoped_listing(
 
 
 def emit_eligibility(
-    args: argparse.Namespace,
-    donor_id: str,
-    on: date,
-    result: Eligibility,
-    *,
-    out: TextIO,
+    args: argparse.Namespace, donor_id: str, on: date, result: Eligibility, *, out: TextIO,
     extra: dict[str, object] | None = None,
 ) -> int:
     """Emit one eligibility verdict; exit 1 when not eligible.
@@ -167,13 +153,8 @@ def emit_record(
 
 
 def emit_records(
-    args: argparse.Namespace,
-    key: str,
-    records: Sequence[RecordT],
-    line: Callable[[RecordT], str],
-    empty_text: str,
-    *,
-    out: TextIO,
+    args: argparse.Namespace, key: str, records: Sequence[RecordT],
+    line: Callable[[RecordT], str], empty_text: str, *, out: TextIO,
 ) -> None:
     """Emit a listing of records, one rendered entry and line each."""
     entries = [render_values(record) for record in records]
