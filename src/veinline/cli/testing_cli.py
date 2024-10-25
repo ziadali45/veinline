@@ -24,7 +24,7 @@ from veinline.release_rules import ReleaseEvaluation
 from veinline.test_algorithm import Interpretation
 from veinline.testing import Result, Stage, TestCode
 from veinline.testing_store import PanelStatus, TestingStore
-from veinline.timeutil import parse_datetime
+from veinline.timeutil import parse_datetime_or_none
 
 if TYPE_CHECKING:
     from veinline.store import Store
@@ -145,7 +145,7 @@ def _panel(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 
 def _release(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     try:
-        released_at = parse_datetime(args.at, "at") if args.at else None
+        released_at = parse_datetime_or_none(args.at, "at")
         outcome = release_donation(
             store, args.donation_id, actor=args.actor, released_at=released_at
         )
