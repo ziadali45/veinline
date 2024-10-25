@@ -26,7 +26,7 @@ from veinline.deferrals import DeferralKind, DonorAssessment, DonorDeferral
 from veinline.donations import DonationKind
 from veinline.records import render_values
 from veinline.store import Store
-from veinline.timeutil import parse_date
+from veinline.timeutil import parse_date, parse_date_or_none
 
 
 def _deferral_payload(deferral: DonorDeferral) -> dict[str, object]:
@@ -89,7 +89,7 @@ def _assessments(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 
 def _defer(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     recorded_on = _on_date(args)
-    until = parse_date(args.until, "until") if args.until else None
+    until = parse_date_or_none(args.until, "until")
     deferral = DonorDeferral(
         args.id, args.donor_id, DeferralKind.parse(args.kind), args.reason, recorded_on,
         args.actor, deferred_until=until,
