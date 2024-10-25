@@ -9,7 +9,7 @@ from veinline.cli.common import emit, emit_records, emit_scoped_listing
 from veinline.lookback_store import LookbackCase, LookbackStore
 from veinline.records import render_values
 from veinline.testing_reports import donor_antibodies, testing_summary
-from veinline.timeutil import parse_datetime
+from veinline.timeutil import parse_datetime_or_none
 
 if TYPE_CHECKING:
     from veinline.store import Store
@@ -30,7 +30,7 @@ def lookback_command(args: argparse.Namespace, store: Store, out: TextIO) -> int
         return 0
     resolution = lookbacks.resolve_case(
         args.case_id, outcome=args.outcome, actor=args.actor, notes=args.notes,
-        resolved_at=parse_datetime(args.at, "at") if args.at else None,
+        resolved_at=parse_datetime_or_none(args.at, "at"),
     )
     resolved_payload = render_values(resolution.case)
     resolved_payload["units_discarded"] = list(resolution.units_discarded)
@@ -56,8 +56,8 @@ def antibodies_command(args: argparse.Namespace, store: Store, out: TextIO) -> i
 
 def summary_command(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     summary = testing_summary(
-        store, performed_from=parse_datetime(args.from_at, "from") if args.from_at else None,
-        performed_to=parse_datetime(args.to_at, "to") if args.to_at else None,
+        store, performed_from=parse_datetime_or_none(args.from_at, "from"),
+        performed_to=parse_datetime_or_none(args.to_at, "to"),
     )
     summary_lines = [f"total results: {summary.total_results}"]
     summary_lines.extend(
