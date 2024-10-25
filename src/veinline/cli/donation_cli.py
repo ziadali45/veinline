@@ -29,7 +29,7 @@ from veinline.donations import Donation, DonationStatus, DonationType
 from veinline.labels import format_label, parse_label
 from veinline.records import render_values
 from veinline.store import Store
-from veinline.timeutil import format_datetime, parse_date
+from veinline.timeutil import format_datetime, parse_date, parse_date_or_none
 
 _LIFECYCLE = {
     "quarantine": DonationStatus.QUARANTINED, "release": DonationStatus.RELEASED,
@@ -123,8 +123,8 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     elif command == "list":
         status = DonationStatus.parse(args.status) if args.status else None
         donation_type = DonationType.parse(args.type) if args.type else None
-        date_from = parse_date(args.date_from, "from") if args.date_from else None
-        date_to = parse_date(args.date_to, "to") if args.date_to else None
+        date_from = parse_date_or_none(args.date_from, "from")
+        date_to = parse_date_or_none(args.date_to, "to")
         listed = donations.list_donations(
             args.donor, args.session, status, donation_type, date_from=date_from,
             date_to=date_to, limit=args.limit, offset=args.offset,
