@@ -27,7 +27,7 @@ from veinline.failures import reject
 from veinline.preparation import ComponentYield, Yields
 from veinline.records import render_values
 from veinline.store import Store
-from veinline.timeutil import parse_datetime
+from veinline.timeutil import parse_datetime_or_none
 
 
 def _unit_line(unit: ComponentUnit) -> str:
@@ -166,12 +166,11 @@ def _run_queries(command: str, args: argparse.Namespace, store: Store, out: Text
         return _emit_unit(args, unit, _unit_line(unit), out)
     if command == "list":
         component_type = ComponentType.parse(args.component_type) if args.component_type else None
-        expiring = args.expiring_before
         units = list_units(
             store, component_type=component_type, donation_id=args.donation,
             blood_group=BloodGroup.parse(args.group) if args.group else None,
             status=ComponentStatus.parse(args.status) if args.status else None,
-            expiring_before=parse_datetime(expiring, "expiring-before") if expiring else None,
+            expiring_before=parse_datetime_or_none(args.expiring_before, "expiring-before"),
             limit=args.limit, offset=args.offset,
         )
         return _emit_units(args, units, "found", out)
