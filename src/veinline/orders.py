@@ -30,9 +30,9 @@ MAX_ORDER_LINES = 50
 
 # Antigens a hospital may require a unit to lack. A closed list keeps a
 # misspelt requirement from silently matching nothing at allocation.
-KNOWN_ANTIGENS = frozenset(
-    {"C", "c", "E", "e", "K", "k", "Fya", "Fyb", "Jka", "Jkb", "S", "s", "M", "N", "Lea", "Leb"}
-)
+KNOWN_ANTIGENS = frozenset({
+    "C", "c", "E", "e", "K", "k", "Fya", "Fyb", "Jka", "Jkb", "S", "s", "M", "N", "Lea", "Leb",
+})
 
 
 class HospitalStatus(ParseableEnum):
