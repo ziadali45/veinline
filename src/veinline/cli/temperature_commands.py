@@ -15,9 +15,10 @@ from veinline.cli.common import (
     emit_record,
     emit_scoped_listing,
 )
-from veinline.cli.inventory_context import Handler, Stores, optional_moment
+from veinline.cli.inventory_context import Handler, Stores
 from veinline.cli.inventory_payloads import excursion_line, excursion_payload
 from veinline.records import render_values
+from veinline.timeutil import parse_datetime_or_none
 
 
 def _add_window_arguments(parser: argparse.ArgumentParser) -> None:
@@ -26,7 +27,7 @@ def _add_window_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def _window(args: argparse.Namespace) -> tuple[datetime | None, datetime | None]:
-    return optional_moment(args.since, "since"), optional_moment(args.until, "until")
+    return parse_datetime_or_none(args.since, "since"), parse_datetime_or_none(args.until, "until")
 
 
 def register_temperature_commands(commands: SubParsers) -> None:
@@ -87,7 +88,7 @@ def excursions(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
 def flag_excursion(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
     held = stores.temperature.flag_excursion_units(
         args.location_id, actor=args.actor, at=at_moment(args),
-        since=optional_moment(args.since, "since"),
+        since=parse_datetime_or_none(args.since, "since"),
     )
     emit_scoped_listing(
         args, "held_unit_ids", list(held), [f"held {unit_id}" for unit_id in held],
