@@ -125,8 +125,8 @@ def require_recordable_volume(donation_type: DonationType, volume_ml: int) -> in
 
 def require_plausible_haemoglobin(haemoglobin_g_l: int) -> int:
     return require_int_range(
-        haemoglobin_g_l, "haemoglobin_g_l",
-        minimum=MIN_PLAUSIBLE_HAEMOGLOBIN_G_L, maximum=MAX_PLAUSIBLE_HAEMOGLOBIN_G_L,
+        haemoglobin_g_l, "haemoglobin_g_l", minimum=MIN_PLAUSIBLE_HAEMOGLOBIN_G_L,
+        maximum=MAX_PLAUSIBLE_HAEMOGLOBIN_G_L,
     )
 
 
@@ -201,8 +201,6 @@ def validate_donation(donation: Donation, *, now: datetime) -> Donation:
         require_plausible_haemoglobin(donation.haemoglobin_g_l)
     require_aware(donation.collected_at, message="collected_at must carry a timezone")
     if donation.collected_at > now:
-        reject(
-            f"collected_at {donation.collected_at.isoformat()} is in the future",
-            "future_collected_at",
-        )
+        message = f"collected_at {donation.collected_at.isoformat()} is in the future"
+        reject(message, "future_collected_at")
     return donation
