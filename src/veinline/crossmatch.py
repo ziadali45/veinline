@@ -87,24 +87,19 @@ def validate_crossmatch(record: CrossmatchRecord, *, now: datetime) -> Crossmatc
         notes=record.notes.strip(),
     )
     if cleaned.performed_at > now:
-        reject(
-            f"crossmatch {cleaned.crossmatch_id} performed in the future",
-            "crossmatch_in_future",
-        )
+        message = f"crossmatch {cleaned.crossmatch_id} performed in the future"
+        reject(message, "crossmatch_in_future")
     if cleaned.expires_at != crossmatch_expiry(cleaned.performed_at):
-        reject(
-            f"crossmatch {cleaned.crossmatch_id} expiry does not match"
-            f" the {CROSSMATCH_VALIDITY_HOURS}-hour sample window",
-            "crossmatch_expiry_mismatch",
-        )
-    if (
+        message = f"crossmatch {cleaned.crossmatch_id} expiry does not match the"
+        message = f"{message} {CROSSMATCH_VALIDITY_HOURS}-hour sample window"
+        reject(message, "crossmatch_expiry_mismatch")
+    electronic_inconclusive = (
         cleaned.method is CrossmatchMethod.ELECTRONIC
         and cleaned.result is CrossmatchResult.INCONCLUSIVE
-    ):
-        reject(
-            "electronic issue is a rule check and cannot be inconclusive",
-            "electronic_crossmatch_inconclusive",
-        )
+    )
+    if electronic_inconclusive:
+        message = "electronic issue is a rule check and cannot be inconclusive"
+        reject(message, "electronic_crossmatch_inconclusive")
     return cleaned
 
 
