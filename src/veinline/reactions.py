@@ -41,9 +41,7 @@ class ReactionSeverity(Enum):
 # Days after the reaction by which follow-up contact is due; severe
 # reactions are chased first.
 FOLLOW_UP_DUE_AFTER_DAYS: dict[ReactionSeverity, int] = {
-    ReactionSeverity.SEVERE: 1,
-    ReactionSeverity.MODERATE: 3,
-    ReactionSeverity.MILD: 7,
+    ReactionSeverity.SEVERE: 1, ReactionSeverity.MODERATE: 3, ReactionSeverity.MILD: 7,
 }
 
 
@@ -68,9 +66,8 @@ class DonorReaction:
     @property
     def needs_follow_up(self) -> bool:
         """Open follow-up: flagged for it, or severe, and unresolved."""
-        return not self.is_resolved and (
-            self.follow_up_required or self.severity is ReactionSeverity.SEVERE
-        )
+        severe = self.severity is ReactionSeverity.SEVERE
+        return not self.is_resolved and (self.follow_up_required or severe)
 
     def follow_up_due_at(self) -> datetime:
         return self.occurred_at + timedelta(days=FOLLOW_UP_DUE_AFTER_DAYS[self.severity])
@@ -87,9 +84,8 @@ def validate_reaction(reaction: DonorReaction, *, now: datetime) -> DonorReactio
     require_text(reaction.symptoms, "symptoms")
     require_aware(reaction.occurred_at, message="occurred_at must carry a timezone")
     if reaction.occurred_at > now:
-        reject(
-            f"occurred_at {reaction.occurred_at.isoformat()} is in the future", "future_occurred_at"
-        )
+        message = f"occurred_at {reaction.occurred_at.isoformat()} is in the future"
+        reject(message, "future_occurred_at")
     if reaction.resolved_at is not None and reaction.resolved_at < reaction.occurred_at:
         reject("resolved_at cannot be before occurred_at", "resolved_before_occurred")
     # A severe reaction without planned follow-up would fall out of
