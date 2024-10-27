@@ -70,19 +70,17 @@ def validate_session(session: CollectionSession) -> CollectionSession:
     require_int_range(
         session.capacity, "capacity", minimum=MIN_SESSION_CAPACITY, maximum=MAX_SESSION_CAPACITY
     )
-    require_all_aware(
-        session.starts_at, session.ends_at, message="session times must carry a timezone"
-    )
+    aware_message = "session times must carry a timezone"
+    require_all_aware(session.starts_at, session.ends_at, message=aware_message)
     require_ordered(
         session.starts_at, session.ends_at, start_field="starts_at", end_field="ends_at"
     )
     # The session date is the UTC calendar date the drive starts; a
     # mismatch would put donations on a different day than the roster.
     if session.session_date != session.starts_at.date():
-        reject(
-            f"session_date {session.session_date} != starts_at date {session.starts_at.date()}",
-            "session_date_mismatch",
-        )
+        starts_date = session.starts_at.date()
+        message = f"session_date {session.session_date} != starts_at date {starts_date}"
+        reject(message, "session_date_mismatch")
     return replace(
         session, session_id=session_id, site_name=site_name, lead_actor=lead_actor,
         notes=session.notes.strip(),
