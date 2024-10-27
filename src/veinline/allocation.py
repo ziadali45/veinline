@@ -108,9 +108,7 @@ def rank_candidates(
         exact_tier = 0 if candidate.blood_group is line.patient_group else 1
         return (exact_tier, candidate.expires_at, candidate.unit_id)
 
-    eligible = [
-        candidate for candidate in candidates if candidate_refusal(candidate, line, at=at) is None
-    ]
+    eligible = [c for c in candidates if candidate_refusal(c, line, at=at) is None]
     return tuple(sorted(eligible, key=taking_order))
 
 
