@@ -50,12 +50,9 @@ class LocationKind(ParseableEnum):
 
 
 _KIND_ENVELOPES: dict[LocationKind, tuple[float, float]] = {
-    LocationKind.REFRIGERATOR: (2.0, 6.0),
-    LocationKind.FREEZER: (-40.0, -25.0),
-    LocationKind.PLATELET_INCUBATOR: (20.0, 24.0),
-    LocationKind.QUARANTINE_STORE: (-40.0, 24.0),
-    LocationKind.ROOM_STORE: (18.0, 25.0),
-    LocationKind.TRANSPORT_BOX: (-40.0, 24.0),
+    LocationKind.REFRIGERATOR: (2.0, 6.0), LocationKind.FREEZER: (-40.0, -25.0),
+    LocationKind.PLATELET_INCUBATOR: (20.0, 24.0), LocationKind.QUARANTINE_STORE: (-40.0, 24.0),
+    LocationKind.ROOM_STORE: (18.0, 25.0), LocationKind.TRANSPORT_BOX: (-40.0, 24.0),
 }
 
 
@@ -107,14 +104,11 @@ def validate_location(location: StorageLocation) -> StorageLocation:
         reject(f"band {low}..{high} is inverted", "band_inverted")
     envelope_low, envelope_high = location.kind.envelope
     if low < envelope_low or high > envelope_high:
-        envelope_msg = (
-            f"band {low}..{high} exceeds {location.kind.value} "
-            f"envelope {envelope_low}..{envelope_high}"
-        )
-        reject(envelope_msg, "band_outside_envelope")
+        envelope_msg = f"band {low}..{high} exceeds {location.kind.value} envelope"
+        reject(f"{envelope_msg} {envelope_low}..{envelope_high}", "band_outside_envelope")
     capacity = require_int_range(
-        location.capacity_units, "capacity_units",
-        minimum=MIN_CAPACITY_UNITS, maximum=MAX_CAPACITY_UNITS,
+        location.capacity_units, "capacity_units", minimum=MIN_CAPACITY_UNITS,
+        maximum=MAX_CAPACITY_UNITS,
     )
     return replace(
         location, location_id=location_id, name=name, capacity_units=capacity,
@@ -125,7 +119,5 @@ def validate_location(location: StorageLocation) -> StorageLocation:
 def band_within_spec(location: StorageLocation, component: ComponentType) -> bool:
     """True when the location band is contained in the component band."""
     spec = COMPONENT_SPECS[component]
-    return (
-        location.temp_min_celsius >= spec.storage_min_celsius
-        and location.temp_max_celsius <= spec.storage_max_celsius
-    )
+    above_min = location.temp_min_celsius >= spec.storage_min_celsius
+    return above_min and location.temp_max_celsius <= spec.storage_max_celsius
