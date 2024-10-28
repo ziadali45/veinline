@@ -30,8 +30,7 @@ class ExpiryHorizon(Enum):
 
 _HORIZON_LIMITS: tuple[tuple[timedelta, ExpiryHorizon], ...] = (
     (timedelta(hours=24), ExpiryHorizon.WITHIN_24H),
-    (timedelta(hours=72), ExpiryHorizon.WITHIN_72H),
-    (timedelta(days=7), ExpiryHorizon.WITHIN_7D),
+    (timedelta(hours=72), ExpiryHorizon.WITHIN_72H), (timedelta(days=7), ExpiryHorizon.WITHIN_7D),
 )
 
 
@@ -100,13 +99,12 @@ def assess_stock(
     not automatically in shortage. Cells sort by type then group so
     reports are stable.
     """
+    ordered_targets = sorted(
+        targets.items(), key=lambda cell_key: (cell_key[0][0].value, cell_key[0][1].value)
+    )
     cells = tuple(
-        StockCell(
-            component_type=component, blood_group=group,
-            available=available.get((component, group), 0), target=target,
-        )
-        for (component, group), target in sorted(
-            targets.items(), key=lambda cell_key: (cell_key[0][0].value, cell_key[0][1].value)
-        )
+        StockCell(component_type=component, blood_group=group, target=target,
+                  available=available.get((component, group), 0))
+        for (component, group), target in ordered_targets
     )
     return StockAssessment(cells=cells)
