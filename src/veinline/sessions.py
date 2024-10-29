@@ -81,10 +81,8 @@ def validate_session(session: CollectionSession) -> CollectionSession:
         starts_date = session.starts_at.date()
         message = f"session_date {session.session_date} != starts_at date {starts_date}"
         reject(message, "session_date_mismatch")
-    return replace(
-        session, session_id=session_id, site_name=site_name, lead_actor=lead_actor,
-        notes=session.notes.strip(),
-    )
+    return replace(session, session_id=session_id, site_name=site_name, lead_actor=lead_actor,
+                   notes=session.notes.strip())
 
 
 def ensure_session_transition(current: SessionStatus, target: SessionStatus) -> None:
