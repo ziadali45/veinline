@@ -92,9 +92,8 @@ def validate_reaction(reaction: DonorReaction, *, now: datetime) -> DonorReactio
     # every chase list, so the flag is mandatory at that severity.
     if reaction.severity is ReactionSeverity.SEVERE and not reaction.follow_up_required:
         reject("a severe reaction requires follow-up", "severe_reaction_needs_follow_up")
-    return replace(
-        reaction, reaction_id=reaction.reaction_id.strip(), donor_id=reaction.donor_id.strip(),
-        symptoms=reaction.symptoms.strip(), treatment=reaction.treatment.strip(),
-        donation_id=reaction.donation_id.strip() if reaction.donation_id else None,
-        follow_up_notes=reaction.follow_up_notes.strip(),
-    )
+    donation_id = reaction.donation_id.strip() if reaction.donation_id else None
+    return replace(reaction, reaction_id=reaction.reaction_id.strip(),
+                   donor_id=reaction.donor_id.strip(), symptoms=reaction.symptoms.strip(),
+                   treatment=reaction.treatment.strip(), donation_id=donation_id,
+                   follow_up_notes=reaction.follow_up_notes.strip())
