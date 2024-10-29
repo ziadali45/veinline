@@ -64,11 +64,10 @@ class Hospital:
 
 
 def validate_hospital(hospital: Hospital) -> Hospital:
-    return replace(
-        hospital, hospital_id=require_identifier(hospital.hospital_id, "hospital_id"),
-        name=require_text(hospital.name, "hospital_name"),
-        contact=hospital.contact.strip(), notes=hospital.notes.strip(),
-    )
+    hospital_id = require_identifier(hospital.hospital_id, "hospital_id")
+    name = require_text(hospital.name, "hospital_name")
+    contact, notes = hospital.contact.strip(), hospital.notes.strip()
+    return replace(hospital, hospital_id=hospital_id, name=name, contact=contact, notes=notes)
 
 
 class Urgency(ParseableEnum):
@@ -171,12 +170,12 @@ def validate_order_line(line: OrderLine, *, placed_at: datetime) -> OrderLine:
         reject("only red cells can be required irradiated", "irradiation_not_applicable")
     if line.washed_required and line.component_type is not ComponentType.RED_CELLS:
         reject("only red cells can be required washed", "washing_not_applicable")
-    return replace(
-        line, line_id=require_identifier(line.line_id, "line_id"),
-        order_id=require_identifier(line.order_id, "order_id"),
-        patient_ref=require_identifier(line.patient_ref, "patient_ref"),
-        required_antigens=normalise_antigens(line.required_antigens), notes=line.notes.strip(),
-    )
+    line_id = require_identifier(line.line_id, "line_id")
+    order_id = require_identifier(line.order_id, "order_id")
+    patient_ref = require_identifier(line.patient_ref, "patient_ref")
+    antigens = normalise_antigens(line.required_antigens)
+    return replace(line, line_id=line_id, order_id=order_id, patient_ref=patient_ref,
+                   required_antigens=antigens, notes=line.notes.strip())
 
 
 def validate_order(
@@ -198,11 +197,11 @@ def validate_order(
         reject("an order needs at least one line", "order_without_lines")
     if len(lines) > MAX_ORDER_LINES:
         reject(f"an order may have at most {MAX_ORDER_LINES} lines", "too_many_order_lines")
-    cleaned_order = replace(
-        order, order_id=require_identifier(order.order_id, "order_id"),
-        hospital_id=require_identifier(order.hospital_id, "hospital_id"),
-        placed_by=require_text(order.placed_by, "placed_by"), notes=order.notes.strip(),
-    )
+    order_id = require_identifier(order.order_id, "order_id")
+    hospital_id = require_identifier(order.hospital_id, "hospital_id")
+    placed_by = require_text(order.placed_by, "placed_by")
+    cleaned_order = replace(order, order_id=order_id, hospital_id=hospital_id,
+                            placed_by=placed_by, notes=order.notes.strip())
     cleaned_lines = tuple(validate_order_line(line, placed_at=order.placed_at) for line in lines)
     if len({line.line_id for line in cleaned_lines}) != len(cleaned_lines):
         reject("order line ids must be unique within the order", "duplicate_order_line")
