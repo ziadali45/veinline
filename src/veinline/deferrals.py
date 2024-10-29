@@ -88,7 +88,6 @@ def validate_deferral(deferral: DonorDeferral) -> DonorDeferral:
             reject("deferred_until must be after recorded date", "deferred_until_not_future")
     elif deferral.deferred_until is not None:
         reject("permanent deferral has no date", "permanent_deferral_with_date")
-    return replace(
-        deferral, deferral_id=deferral.deferral_id.strip(), donor_id=deferral.donor_id.strip(),
-        reason=reason, actor=deferral.actor.strip(), lifted_by=deferral.lifted_by.strip(),
-    )
+    return replace(deferral, deferral_id=deferral.deferral_id.strip(),
+                   donor_id=deferral.donor_id.strip(), reason=reason,
+                   actor=deferral.actor.strip(), lifted_by=deferral.lifted_by.strip())
