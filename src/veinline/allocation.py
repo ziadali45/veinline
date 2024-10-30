@@ -61,10 +61,9 @@ class UnitAntigenResult:
 def validate_antigen_result(result: UnitAntigenResult) -> UnitAntigenResult:
     require_aware(result.tested_at)
     (antigen,) = normalise_antigens((result.antigen,))
-    return replace(
-        result, unit_id=require_identifier(result.unit_id, "unit_id"), antigen=antigen,
-        tested_by=require_text(result.tested_by, "tested_by"),
-    )
+    unit_id = require_identifier(result.unit_id, "unit_id")
+    tested_by = require_text(result.tested_by, "tested_by")
+    return replace(result, unit_id=unit_id, antigen=antigen, tested_by=tested_by)
 
 
 @dataclass(frozen=True)
