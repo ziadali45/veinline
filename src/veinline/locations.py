@@ -106,14 +106,10 @@ def validate_location(location: StorageLocation) -> StorageLocation:
     if low < envelope_low or high > envelope_high:
         envelope_msg = f"band {low}..{high} exceeds {location.kind.value} envelope"
         reject(f"{envelope_msg} {envelope_low}..{envelope_high}", "band_outside_envelope")
-    capacity = require_int_range(
-        location.capacity_units, "capacity_units", minimum=MIN_CAPACITY_UNITS,
-        maximum=MAX_CAPACITY_UNITS,
-    )
-    return replace(
-        location, location_id=location_id, name=name, capacity_units=capacity,
-        notes=location.notes.strip(),
-    )
+    capacity = require_int_range(location.capacity_units, "capacity_units",
+                                 minimum=MIN_CAPACITY_UNITS, maximum=MAX_CAPACITY_UNITS)
+    return replace(location, location_id=location_id, name=name, capacity_units=capacity,
+                   notes=location.notes.strip())
 
 
 def band_within_spec(location: StorageLocation, component: ComponentType) -> bool:
