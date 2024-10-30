@@ -145,10 +145,9 @@ def _issue(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         allocation_ids=tuple(args.allocation) if args.allocation else None,
     )
     log.info("issue.created", issue_id=outcome.issue.issue_id, actor=args.actor)
-    payload: dict[str, object] = {
-        "issue": render_values(outcome.issue), "order_status": outcome.order.order.status.value,
-        "units": [item.unit_id for item in outcome.allocations],
-    }
+    payload: dict[str, object] = {"issue": render_values(outcome.issue),
+                                  "order_status": outcome.order.order.status.value,
+                                  "units": [item.unit_id for item in outcome.allocations]}
     emit(args, payload, _issue_line(outcome.issue), out)
     return 0
 
@@ -223,10 +222,9 @@ def _show(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     shipment = transport.get_shipment(args.shipment_id)
     units = transport.shipment_units(args.shipment_id)
     custody = transport.custody_trail(args.shipment_id)
-    payload: dict[str, object] = {
-        "shipment": render_values(shipment), "units": [unit.unit_id for unit in units],
-        "custody": [render_values(event) for event in custody],
-    }
+    payload: dict[str, object] = {"shipment": render_values(shipment),
+                                  "units": [unit.unit_id for unit in units],
+                                  "custody": [render_values(event) for event in custody]}
     lines = [_shipment_line(shipment)]
     lines += [f"{event.kind.value}\t{event.actor}\t{event.handed_to}" for event in custody]
     emit(args, payload, "\n".join(lines), out)
