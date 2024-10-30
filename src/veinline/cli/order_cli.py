@@ -221,11 +221,10 @@ def _allocate(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     outcome = AllocationStore(store).allocate_order(
         args.order_id, actor=args.actor, at=at_moment(args)
     )
-    payload: dict[str, object] = {
-        "order": render_values(outcome.order.order), "complete": outcome.complete,
-        "allocations": [render_values(item) for item in outcome.allocations],
-        "shortages": [render_values(item) for item in outcome.shortages],
-    }
+    payload: dict[str, object] = {"order": render_values(outcome.order.order),
+                                  "complete": outcome.complete,
+                                  "allocations": [render_values(i) for i in outcome.allocations],
+                                  "shortages": [render_values(i) for i in outcome.shortages]}
     lines = [_allocation_line(item) for item in outcome.allocations]
     for shortage in outcome.shortages:
         if shortage.shortfall:
@@ -293,11 +292,10 @@ def _antigen(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 
 def _antigens(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     results = AntigenStore(store).antigen_results(args.unit_id)
-    emit_scoped_listing(
-        args, "antigen_results", [render_values(item) for item in results],
-        [f"{i.antigen}\t{'negative' if i.negative else 'positive'}" for i in results],
-        f"no antigen results for {args.unit_id}", out=out, unit_id=args.unit_id,
-    )
+    antigen_lines = [f"{i.antigen}\t{'negative' if i.negative else 'positive'}" for i in results]
+    emit_scoped_listing(args, "antigen_results", [render_values(item) for item in results],
+                        antigen_lines, f"no antigen results for {args.unit_id}",
+                        out=out, unit_id=args.unit_id)
     return 0
 
 
