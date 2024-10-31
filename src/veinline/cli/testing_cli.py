@@ -109,15 +109,15 @@ def _record(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         performed_at=moment_or_now(args.performed_at, "performed-at"), notes=args.notes,
     )
     item = outcome.interpretation
-    payload: dict[str, object] = {
-        "result_id": outcome.result_id, "donation_id": args.donation_id,
-        "donation_status": outcome.donation_status, "interpretation": _interpretation_payload(item),
-        "units_discarded": list(outcome.units_discarded),
-        "lookback_case_ids": list(outcome.lookback_case_ids),
-        "donor_permanently_deferred": outcome.donor_permanently_deferred,
-        "antibody_specificity": outcome.antibody_specificity or None,
-        "antibody_recorded": outcome.antibody_recorded,
-    }
+    payload: dict[str, object] = {"result_id": outcome.result_id,
+                                  "donation_id": args.donation_id,
+                                  "donation_status": outcome.donation_status,
+                                  "interpretation": _interpretation_payload(item),
+                                  "units_discarded": list(outcome.units_discarded),
+                                  "lookback_case_ids": list(outcome.lookback_case_ids),
+                                  "donor_permanently_deferred": outcome.donor_permanently_deferred,
+                                  "antibody_specificity": outcome.antibody_specificity or None,
+                                  "antibody_recorded": outcome.antibody_recorded}
     log.info("test.result_recorded", donation_id=args.donation_id, test_code=item.test_code.value)
     text = (
         f"{args.donation_id} {item.test_code.value}: {item.status.value} "
