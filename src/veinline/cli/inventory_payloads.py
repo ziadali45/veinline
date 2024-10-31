@@ -6,6 +6,11 @@ field cannot silently go missing from the JSON output.
 
 from __future__ import annotations
 
+import argparse
+from collections.abc import Sequence
+from typing import TextIO
+
+from veinline.cli.common import emit_scoped_listing
 from veinline.inventory_rows import Movement
 from veinline.locations import StorageLocation
 from veinline.placement import StockUnit
@@ -28,6 +33,15 @@ def unit_line(unit: StockUnit) -> str:
         f"\t{unit.status.value}\texpires {unit.expires_at.isoformat()}"
         f"\t{unit.location_id or 'unplaced'}"
     )
+
+
+def emit_stock_units(
+    args: argparse.Namespace, units: Sequence[StockUnit], empty_text: str, *, out: TextIO,
+    **scope: object,
+) -> None:
+    """Emit a scoped listing of stock units (FEFO, expiring, held)."""
+    emit_scoped_listing(args, "units", [render_values(unit) for unit in units],
+                        [unit_line(unit) for unit in units], empty_text, out=out, **scope)
 
 
 def movement_line(movement: Movement) -> str:
