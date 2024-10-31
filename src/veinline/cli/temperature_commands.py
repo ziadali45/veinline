@@ -66,22 +66,20 @@ def temperature_list(args: argparse.Namespace, stores: Stores, out: TextIO) -> i
     readings = stores.temperature.list_readings(
         args.location_id, since=since, until=until, limit=args.limit
     )
-    emit_scoped_listing(
-        args, "readings", [render_values(reading) for reading in readings],
-        [f"{r.recorded_at.isoformat()}\t{r.celsius} C\t{r.actor}" for r in readings],
-        f"no readings for {args.location_id}", out=out, location_id=args.location_id,
-    )
+    reading_lines = [f"{r.recorded_at.isoformat()}\t{r.celsius} C\t{r.actor}" for r in readings]
+    emit_scoped_listing(args, "readings", [render_values(r) for r in readings], reading_lines,
+                        f"no readings for {args.location_id}", out=out,
+                        location_id=args.location_id)
     return 0
 
 
 def excursions(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
     since, until = _window(args)
     found = stores.temperature.excursions(args.location_id, since=since, until=until)
-    emit_scoped_listing(
-        args, "excursions", [excursion_payload(excursion) for excursion in found],
-        [excursion_line(item) for item in found], f"no excursions at {args.location_id}",
-        out=out, location_id=args.location_id,
-    )
+    emit_scoped_listing(args, "excursions", [excursion_payload(e) for e in found],
+                        [excursion_line(item) for item in found],
+                        f"no excursions at {args.location_id}", out=out,
+                        location_id=args.location_id)
     return 1 if found else 0
 
 
@@ -90,10 +88,9 @@ def flag_excursion(args: argparse.Namespace, stores: Stores, out: TextIO) -> int
         args.location_id, actor=args.actor, at=at_moment(args),
         since=parse_datetime_or_none(args.since, "since"),
     )
-    emit_scoped_listing(
-        args, "held_unit_ids", list(held), [f"held {unit_id}" for unit_id in held],
-        "no units held", out=out, location_id=args.location_id,
-    )
+    emit_scoped_listing(args, "held_unit_ids", list(held),
+                        [f"held {unit_id}" for unit_id in held], "no units held", out=out,
+                        location_id=args.location_id)
     return 0
 
 
