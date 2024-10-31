@@ -176,12 +176,10 @@ def _run_queries(command: str, args: argparse.Namespace, store: Store, out: Text
         return _emit_units(args, units, "found", out)
     if command == "trace":
         trace = trace_unit(store, args.unit_id)
-        payload: dict[str, object] = {
-            "unit": render_values(trace.unit),
-            "source_donation_ids": list(trace.source_donation_ids),
-            "ancestors": [render_values(unit) for unit in trace.ancestors],
-            "descendants": [render_values(unit) for unit in trace.descendants],
-        }
+        payload: dict[str, object] = {"unit": render_values(trace.unit),
+                                      "source_donation_ids": list(trace.source_donation_ids),
+                                      "ancestors": [render_values(u) for u in trace.ancestors],
+                                      "descendants": [render_values(u) for u in trace.descendants]}
         lines = [_unit_line(trace.unit)]
         for label, group in (("ancestors", trace.ancestors), ("descendants", trace.descendants)):
             lines.append(f"{label}: " + (", ".join(u.unit_id for u in group) or "none"))
