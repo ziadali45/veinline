@@ -29,7 +29,7 @@ from veinline.cli.common import (
     log,
 )
 from veinline.cli.inventory_context import Handler, Stores
-from veinline.cli.inventory_payloads import location_line, movement_line, unit_line
+from veinline.cli.inventory_payloads import emit_stock_units, location_line, movement_line
 from veinline.failures import reject
 from veinline.location_store import LocationStore
 from veinline.locations import LocationKind, LocationStatus, StorageLocation
@@ -154,11 +154,9 @@ def _relocate(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
 
 def _history(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
     movements = stores.placements.unit_location_history(args.unit_id)
-    emit_scoped_listing(
-        args, "movements", [render_values(movement) for movement in movements],
-        [movement_line(movement) for movement in movements], f"{args.unit_id} has not moved",
-        out=out, unit_id=args.unit_id,
-    )
+    emit_scoped_listing(args, "movements", [render_values(m) for m in movements],
+                        [movement_line(m) for m in movements], f"{args.unit_id} has not moved",
+                        out=out, unit_id=args.unit_id)
     return 0
 
 
@@ -166,11 +164,8 @@ def _units(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
     units = stores.placements.units_in_location(
         args.location_id, limit=args.limit, offset=args.offset
     )
-    emit_scoped_listing(
-        args, "units", [render_values(unit) for unit in units],
-        [unit_line(unit) for unit in units], f"{args.location_id} holds no units",
-        out=out, location_id=args.location_id,
-    )
+    emit_stock_units(args, units, f"{args.location_id} holds no units", out=out,
+                     location_id=args.location_id)
     return 0
 
 
