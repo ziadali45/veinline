@@ -47,10 +47,9 @@ def antibodies_command(args: argparse.Namespace, store: Store, out: TextIO) -> i
          "notes": a.notes}
         for a in found
     ]
-    emit_scoped_listing(
-        args, "antibodies", entries, antibody_lines,
-        f"no identified antibodies for {args.donor_id}", out=out, donor_id=args.donor_id,
-    )
+    emit_scoped_listing(args, "antibodies", entries, antibody_lines,
+                        f"no identified antibodies for {args.donor_id}", out=out,
+                        donor_id=args.donor_id)
     return 0
 
 
@@ -68,8 +67,8 @@ def summary_command(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         for m in summary.confirmed_positives
     )
     summary_lines.append(f"open lookbacks: {summary.open_lookbacks}")
-    summary_payload: dict[str, object] = {
-        "total_results": summary.total_results, "open_lookbacks": summary.open_lookbacks,
+    summary_payload: dict[str, object] = {"total_results": summary.total_results,
+                                          "open_lookbacks": summary.open_lookbacks,
         "results": [
             {"test_code": r.test_code.value, "stage": r.stage, "result": r.result, "count": r.count}
             for r in summary.results
