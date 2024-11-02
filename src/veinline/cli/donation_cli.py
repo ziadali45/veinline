@@ -12,9 +12,9 @@ from typing import TextIO
 
 from veinline.cli.assessment_commands import ASSESSMENT_COMMANDS, register_assessment_commands
 from veinline.cli.common import (
-    DATETIME_HELP,
     DbArea,
     SubParsers,
+    add_datetime_argument,
     add_notes_argument,
     add_page_arguments,
     emit,
@@ -65,7 +65,7 @@ def register(sub: SubParsers) -> None:
     collect.add_argument("--type", required=True, help=type_help)
     collect.add_argument("--volume-ml", type=int, required=True)
     collect.add_argument("--haemoglobin", type=int, required=True, help="haemoglobin in g/L")
-    collect.add_argument("--collected-at", default=None, help=DATETIME_HELP)
+    add_datetime_argument(collect, "--collected-at")
     collect.add_argument("--session", default=None, help="open session identifier")
     add_notes_argument(collect)
     donation_show = donation_sub.add_parser("show", help="show one donation")
