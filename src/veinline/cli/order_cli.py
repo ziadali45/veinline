@@ -19,10 +19,10 @@ from veinline.allocation_store import AllocationStore
 from veinline.antigen_store import AntigenStore
 from veinline.blood import BloodGroup, ComponentType
 from veinline.cli.common import (
-    DATETIME_HELP,
     DbArea,
     SubParsers,
     add_at_argument,
+    add_datetime_argument,
     add_notes_argument,
     add_page_arguments,
     at_moment,
@@ -114,8 +114,8 @@ def register(sub: SubParsers) -> None:
     place.add_argument("--id", required=True, help="unique order identifier")
     place.add_argument("--hospital", required=True, help="hospital identifier")
     place.add_argument("--urgency", default="routine", help="routine, urgent, or emergency")
-    place.add_argument("--placed-at", default=None, help=DATETIME_HELP)
-    place.add_argument("--required-by", required=True, help=DATETIME_HELP)
+    add_datetime_argument(place, "--placed-at")
+    add_datetime_argument(place, "--required-by", required=True)
     place.add_argument("--placed-by", required=True, help="who placed the order at the hospital")
     place.add_argument("--line", action="append", required=True, help=LINE_HELP)
     add_notes_argument(place)
@@ -151,7 +151,7 @@ def _register_allocation(commands: argparse._SubParsersAction[argparse.ArgumentP
     crossmatch.add_argument("allocation_id")
     result_help = "compatible, incompatible, inconclusive"
     crossmatch.add_argument("--result", required=True, help=result_help)
-    crossmatch.add_argument("--performed-at", default=None, help=DATETIME_HELP)
+    add_datetime_argument(crossmatch, "--performed-at")
     crossmatch.add_argument("--performed-by", required=True)
     electronic_help = "compute electronic issue eligibility"
     electronic = commands.add_parser("electronic-issue", help=electronic_help)
@@ -161,7 +161,7 @@ def _register_allocation(commands: argparse._SubParsersAction[argparse.ArgumentP
     antigen.add_argument("unit_id")
     antigen.add_argument("--antigen", required=True, help="for example K, c, Fya")
     antigen.add_argument("--result", required=True, help="negative or positive")
-    antigen.add_argument("--tested-at", default=None, help=DATETIME_HELP)
+    add_datetime_argument(antigen, "--tested-at")
     antigen.add_argument("--tested-by", required=True)
     antigens = commands.add_parser("antigens", help="list antigen results for a unit")
     antigens.add_argument("unit_id")
