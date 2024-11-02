@@ -6,9 +6,9 @@ import argparse
 from typing import TextIO
 
 from veinline.cli.common import (
-    DATETIME_HELP,
     DbArea,
     SubParsers,
+    add_datetime_argument,
     add_notes_argument,
     add_page_arguments,
     emit,
@@ -51,8 +51,8 @@ def register(sub: SubParsers) -> None:
     session_add.add_argument("--id", required=True, help="unique session identifier")
     session_add.add_argument("--site", required=True, help="site name")
     session_add.add_argument("--date", required=True, help="session date, YYYY-MM-DD")
-    session_add.add_argument("--starts-at", required=True, help=DATETIME_HELP)
-    session_add.add_argument("--ends-at", required=True, help=DATETIME_HELP)
+    add_datetime_argument(session_add, "--starts-at", required=True)
+    add_datetime_argument(session_add, "--ends-at", required=True)
     session_add.add_argument("--capacity", type=int, required=True, help="donor places, 1..500")
     session_add.add_argument("--lead", required=True, help="actor leading the session")
     add_notes_argument(session_add)
