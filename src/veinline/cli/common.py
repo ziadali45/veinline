@@ -87,6 +87,13 @@ def add_notes_argument(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--notes", default="")
 
 
+def add_datetime_argument(
+    parser: argparse.ArgumentParser, flag: str, *, required: bool = False, dest: str | None = None
+) -> None:
+    """Add an ISO-datetime flag with the shared help spelling."""
+    parser.add_argument(flag, dest=dest, required=required, default=None, help=DATETIME_HELP)
+
+
 def moment_or_now(text: str | None, field: str) -> datetime:
     """Parse an optional datetime flag, defaulting to now."""
     return parse_datetime(text, field) if text else utc_now()
