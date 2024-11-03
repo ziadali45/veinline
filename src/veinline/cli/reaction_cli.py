@@ -6,9 +6,9 @@ import argparse
 from typing import TextIO
 
 from veinline.cli.common import (
-    DATETIME_HELP,
     DbArea,
     SubParsers,
+    add_datetime_argument,
     add_page_arguments,
     emit,
     emit_listing,
@@ -51,7 +51,7 @@ def register(sub: SubParsers) -> None:
     reaction_type_help = "vasovagal, haematoma, citrate_reaction, nerve_injury, allergic, or other"
     reaction_add.add_argument("--type", required=True, help=reaction_type_help)
     reaction_add.add_argument("--severity", required=True, help="mild, moderate, or severe")
-    reaction_add.add_argument("--occurred-at", required=True, help=DATETIME_HELP)
+    add_datetime_argument(reaction_add, "--occurred-at", required=True)
     reaction_add.add_argument("--symptoms", required=True)
     reaction_add.add_argument("--treatment", default="")
     reaction_add.add_argument("--follow-up", action="store_true", help="follow-up contact required")
@@ -62,7 +62,7 @@ def register(sub: SubParsers) -> None:
     add_page_arguments(reaction_listing)
     reaction_resolve = reaction_sub.add_parser("resolve", help="mark a reaction resolved")
     reaction_resolve.add_argument("reaction_id")
-    reaction_resolve.add_argument("--resolved-at", default=None, help=DATETIME_HELP)
+    add_datetime_argument(reaction_resolve, "--resolved-at")
     reaction_resolve.add_argument("--follow-up-notes", default="")
     reaction_follow_ups = reaction_sub.add_parser("follow-ups", help="open follow-up list")
     reaction_follow_ups.add_argument("--limit", type=int, default=100)

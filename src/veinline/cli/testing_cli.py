@@ -7,10 +7,10 @@ from typing import TYPE_CHECKING, TextIO
 
 from veinline.blood import BloodGroup
 from veinline.cli.common import (
-    DATETIME_HELP,
     DbArea,
     SubParsers,
     add_at_argument,
+    add_datetime_argument,
     add_notes_argument,
     add_page_arguments,
     emit,
@@ -69,7 +69,7 @@ def register(sub: SubParsers) -> None:
     test_record.add_argument("--stage", required=True, help="initial, repeat, or confirmatory")
     result_help = "negative, reactive, indeterminate, invalid"
     test_record.add_argument("--result", required=True, help=result_help)
-    test_record.add_argument("--performed-at", default=None, help=DATETIME_HELP)
+    add_datetime_argument(test_record, "--performed-at")
     group_help = "laboratory group, for example O-"
     test_record.add_argument("--confirmed-group", default=None, help=group_help)
     detail_help = "antibody specificity on identification"
@@ -97,8 +97,8 @@ def register(sub: SubParsers) -> None:
     donor_antibodies = test_sub.add_parser("antibodies", help="identified antibodies for a donor")
     donor_antibodies.add_argument("donor_id")
     testing_summary = test_sub.add_parser("summary", help="grouped result and lookback counts")
-    testing_summary.add_argument("--from", dest="from_at", default=None, help=DATETIME_HELP)
-    testing_summary.add_argument("--to", dest="to_at", default=None, help=DATETIME_HELP)
+    add_datetime_argument(testing_summary, "--from", dest="from_at")
+    add_datetime_argument(testing_summary, "--to", dest="to_at")
 
 
 def _record(args: argparse.Namespace, store: Store, out: TextIO) -> int:
