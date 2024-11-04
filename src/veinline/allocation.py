@@ -61,10 +61,9 @@ class UnitAntigenResult:
 def validate_antigen_result(result: UnitAntigenResult) -> UnitAntigenResult:
     require_aware(result.tested_at)
     (antigen,) = normalise_antigens((result.antigen,))
-    return replace(
-        result, unit_id=require_identifier(result.unit_id, "unit_id"), antigen=antigen,
-        tested_by=require_text(result.tested_by, "tested_by"),
-    )
+    unit_id = require_identifier(result.unit_id, "unit_id")
+    tested_by = require_text(result.tested_by, "tested_by")
+    return replace(result, unit_id=unit_id, antigen=antigen, tested_by=tested_by)
 
 
 @dataclass(frozen=True)
@@ -108,9 +107,7 @@ def rank_candidates(
         exact_tier = 0 if candidate.blood_group is line.patient_group else 1
         return (exact_tier, candidate.expires_at, candidate.unit_id)
 
-    eligible = [
-        candidate for candidate in candidates if candidate_refusal(candidate, line, at=at) is None
-    ]
+    eligible = [c for c in candidates if candidate_refusal(c, line, at=at) is None]
     return tuple(sorted(eligible, key=taking_order))
 
 

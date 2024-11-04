@@ -51,18 +51,24 @@ def _return_line(record: UnitReturn) -> str:
     )
 
 
+def _emit_shipment(args: argparse.Namespace, shipment: Shipment, out: TextIO) -> int:
+    emit_record(args, "shipment", shipment, _shipment_line(shipment), out)
+    return 0
+
+
+def _emit_return(args: argparse.Namespace, record: UnitReturn, out: TextIO) -> int:
+    emit_record(args, "return", record, _return_line(record), out)
+    return 0
+
+
 def register(sub: SubParsers) -> None:
     dispatch = sub.add_parser("dispatch", help="issue, transport, and returns")
     commands = dispatch.add_subparsers(dest="dispatch_command", required=True)
     issue = commands.add_parser("issue", help="issue reserved units for an order")
     issue.add_argument("order_id")
     issue.add_argument("--id", default=None, help="issue note identifier")
-    issue.add_argument(
-        "--allocation",
-        action="append",
-        default=None,
-        help="issue only this allocation (repeatable)",
-    )
+    allocation_help = "issue only this allocation (repeatable)"
+    issue.add_argument("--allocation", action="append", default=None, help=allocation_help)
     add_at_argument(issue)
     add_notes_argument(issue)
     issues = commands.add_parser("issues", help="list issue notes")
@@ -135,19 +141,13 @@ def _register_returns(commands: argparse._SubParsersAction[argparse.ArgumentPars
 
 def _issue(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     outcome = IssueStore(store).issue_order(
-        args.order_id,
-        actor=args.actor,
-        at=at_moment(args),
+        args.order_id, actor=args.actor, at=at_moment(args), issue_id=args.id, notes=args.notes,
         allocation_ids=tuple(args.allocation) if args.allocation else None,
-        issue_id=args.id,
-        notes=args.notes,
     )
     log.info("issue.created", issue_id=outcome.issue.issue_id, actor=args.actor)
-    payload: dict[str, object] = {
-        "issue": render_values(outcome.issue),
-        "units": [item.unit_id for item in outcome.allocations],
-        "order_status": outcome.order.order.status.value,
-    }
+    payload: dict[str, object] = {"issue": render_values(outcome.issue),
+                                  "order_status": outcome.order.order.status.value,
+                                  "units": [item.unit_id for item in outcome.allocations]}
     emit(args, payload, _issue_line(outcome.issue), out)
     return 0
 
@@ -162,32 +162,24 @@ def _issues(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 
 def _pack(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     shipment = TransportStore(store).pack_shipment(
-        args.issue_id,
-        args.box,
-        actor=args.actor,
-        at=at_moment(args),
-        shipment_id=args.id,
-        unit_ids=tuple(args.unit) if args.unit else None,
-        notes=args.notes,
+        args.issue_id, args.box, actor=args.actor, at=at_moment(args), shipment_id=args.id,
+        unit_ids=tuple(args.unit) if args.unit else None, notes=args.notes,
     )
-    emit_record(args, "shipment", shipment, _shipment_line(shipment), out)
-    return 0
+    return _emit_shipment(args, shipment, out)
 
 
 def _dispatch(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     shipment = TransportStore(store).dispatch_shipment(
         args.shipment_id, actor=args.actor, handed_to=args.handed_to, at=at_moment(args)
     )
-    emit_record(args, "shipment", shipment, _shipment_line(shipment), out)
-    return 0
+    return _emit_shipment(args, shipment, out)
 
 
 def _handover(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     shipment = TransportStore(store).handover_shipment(
         args.shipment_id, actor=args.actor, handed_to=args.handed_to, at=at_moment(args)
     )
-    emit_record(args, "shipment", shipment, _shipment_line(shipment), out)
-    return 0
+    return _emit_shipment(args, shipment, out)
 
 
 def _temperature(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -195,9 +187,8 @@ def _temperature(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         args.shipment_id, observed_at=at_moment(args), celsius=args.celsius, actor=args.actor
     )
     payload = {
-        "shipment_id": args.shipment_id,
+        "shipment_id": args.shipment_id, "celsius": observation.celsius,
         "observed_at": observation.observed_at.isoformat(),
-        "celsius": observation.celsius,
     }
     emit(args, payload, f"{args.shipment_id}\t{observation.celsius} C", out)
     return 0
@@ -208,8 +199,7 @@ def _deliver(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         args.shipment_id, actor=args.actor, received_by=args.received_by, at=at_moment(args)
     )
     payload = {
-        "shipment": render_values(outcome.shipment),
-        "excursion": outcome.excursion,
+        "shipment": render_values(outcome.shipment), "excursion": outcome.excursion,
         "quarantined_unit_ids": list(outcome.quarantined_unit_ids),
         "assessments": [render_values(item) for item in outcome.assessments],
     }
@@ -224,8 +214,7 @@ def _cancel(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     shipment = TransportStore(store).cancel_shipment(
         args.shipment_id, actor=args.actor, reason=args.reason, at=at_moment(args)
     )
-    emit_record(args, "shipment", shipment, _shipment_line(shipment), out)
-    return 0
+    return _emit_shipment(args, shipment, out)
 
 
 def _show(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -233,11 +222,9 @@ def _show(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     shipment = transport.get_shipment(args.shipment_id)
     units = transport.shipment_units(args.shipment_id)
     custody = transport.custody_trail(args.shipment_id)
-    payload: dict[str, object] = {
-        "shipment": render_values(shipment),
-        "units": [unit.unit_id for unit in units],
-        "custody": [render_values(event) for event in custody],
-    }
+    payload: dict[str, object] = {"shipment": render_values(shipment),
+                                  "units": [unit.unit_id for unit in units],
+                                  "custody": [render_values(event) for event in custody]}
     lines = [_shipment_line(shipment)]
     lines += [f"{event.kind.value}\t{event.actor}\t{event.handed_to}" for event in custody]
     emit(args, payload, "\n".join(lines), out)
@@ -255,16 +242,11 @@ def _shipments(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 
 def _return_record(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     record = ReturnStore(store).record_return(
-        args.unit_id,
-        actor=args.actor,
-        returned_at=at_moment(args),
-        seal_intact=args.seal_intact,
-        minimum_celsius=args.min_celsius,
-        maximum_celsius=args.max_celsius,
-        return_id=args.id,
+        args.unit_id, actor=args.actor, returned_at=at_moment(args), seal_intact=args.seal_intact,
+        minimum_celsius=args.min_celsius, maximum_celsius=args.max_celsius, return_id=args.id,
         notes=args.notes,
     )
-    emit_record(args, "return", record, _return_line(record), out)
+    _emit_return(args, record, out)
     return 0 if record.accepted else 1
 
 
@@ -272,20 +254,15 @@ def _return_release(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     record = ReturnStore(store).release_return(
         args.return_id, args.location, actor=args.actor, at=at_moment(args)
     )
-    emit_record(args, "return", record, _return_line(record), out)
-    return 0
+    return _emit_return(args, record, out)
 
 
 def _return_discard(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     record = ReturnStore(store).discard_return(
-        args.return_id,
-        actor=args.actor,
-        reason=DiscardReason.parse(args.reason),
-        notes=args.notes,
-        at=at_moment(args),
+        args.return_id, actor=args.actor, reason=DiscardReason.parse(args.reason),
+        notes=args.notes, at=at_moment(args),
     )
-    emit_record(args, "return", record, _return_line(record), out)
-    return 0
+    return _emit_return(args, record, out)
 
 
 def _returns(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -297,20 +274,11 @@ def _returns(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 
 
 _HANDLERS = {
-    "issue": _issue,
-    "issues": _issues,
-    "shipment-pack": _pack,
-    "shipment-dispatch": _dispatch,
-    "shipment-handover": _handover,
-    "shipment-temperature": _temperature,
-    "shipment-deliver": _deliver,
-    "shipment-cancel": _cancel,
-    "shipment-show": _show,
-    "shipments": _shipments,
-    "return-record": _return_record,
-    "return-release": _return_release,
-    "return-discard": _return_discard,
-    "returns": _returns,
+    "issue": _issue, "issues": _issues, "shipment-pack": _pack, "shipment-dispatch": _dispatch,
+    "shipment-handover": _handover, "shipment-temperature": _temperature,
+    "shipment-deliver": _deliver, "shipment-cancel": _cancel, "shipment-show": _show,
+    "shipments": _shipments, "return-record": _return_record, "return-release": _return_release,
+    "return-discard": _return_discard, "returns": _returns,
 }
 
 

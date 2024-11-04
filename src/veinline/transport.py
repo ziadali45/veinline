@@ -187,20 +187,16 @@ def _temperature_evidence_refusal(
     whose minimum lies above the band.
     """
     if facts.minimum_celsius is None or facts.maximum_celsius is None:
-        return _refuse_return(
-            "temperature_not_recorded", f"no complete temperature record for "
-            f"{away_hours:.1f}h away (band {band}); compliance cannot be shown",
-        )
+        detail = f"no complete temperature record for {away_hours:.1f}h away (band {band})"
+        return _refuse_return("temperature_not_recorded", f"{detail}; compliance cannot be shown")
     extremes = (facts.minimum_celsius, facts.maximum_celsius)
     if any(math.isnan(extreme) for extreme in extremes):
         reject("temperature extreme is not numeric", "temperature_not_numeric")
     band_min, band_max = spec.storage_min_celsius, spec.storage_max_celsius
     if any(_deviation(extreme, band_min, band_max) > 0.0 for extreme in extremes):
-        return _refuse_return(
-            "temperature_excursion", f"observed {facts.minimum_celsius}.."
-            f"{facts.maximum_celsius} C while away, outside the {band} band "
-            f"for {facts.component_type.value}",
-        )
+        observed = f"observed {facts.minimum_celsius}..{facts.maximum_celsius} C while away"
+        detail = f"{observed}, outside the {band} band for {facts.component_type.value}"
+        return _refuse_return("temperature_excursion", detail)
     return None
 
 
@@ -222,30 +218,24 @@ def assess_return(facts: ReturnFacts) -> ReturnDecision:
     band = f"{spec.storage_min_celsius}..{spec.storage_max_celsius} C"
     away_hours = _hours_between(facts.issued_at, facts.returned_at)
     if facts.returned_at < facts.issued_at:
-        return _refuse_return(
-            "return_before_issue", f"returned {-away_hours:.1f}h before it was issued"
-        )
+        detail = f"returned {-away_hours:.1f}h before it was issued"
+        return _refuse_return("return_before_issue", detail)
     if not facts.seal_intact:
-        return _refuse_return(
-            "seal_broken", f"seal not intact after {away_hours:.1f}h away; "
-            "unit cannot re-enter stock",
-        )
+        detail = f"seal not intact after {away_hours:.1f}h away; unit cannot re-enter stock"
+        return _refuse_return("seal_broken", detail)
     temperature_refusal = _temperature_evidence_refusal(facts, away_hours, spec, band)
     if temperature_refusal is not None:
         return temperature_refusal
     window_hours = RETURN_WINDOW_HOURS[component]
     deadline = facts.issued_at + timedelta(hours=window_hours)
     if facts.returned_at > deadline:
-        return _refuse_return(
-            "return_window_exceeded", f"returned {away_hours:.1f}h after issue, "
-            f"beyond the {window_hours}h window for {component.value}",
-        )
+        detail = f"returned {away_hours:.1f}h after issue, beyond the {window_hours}h window"
+        return _refuse_return("return_window_exceeded", f"{detail} for {component.value}")
     shelf_hours = _hours_between(facts.returned_at, facts.unit_expires_at)
     if facts.unit_expires_at <= facts.returned_at + timedelta(hours=MIN_REMAINING_SHELF_HOURS):
-        return _refuse_return(
-            "insufficient_shelf_life", f"only {shelf_hours:.1f}h of shelf life remains; "
-            f"more than {MIN_REMAINING_SHELF_HOURS}h is required to re-enter stock",
-        )
+        detail = f"only {shelf_hours:.1f}h of shelf life remains; more than"
+        detail = f"{detail} {MIN_REMAINING_SHELF_HOURS}h is required to re-enter stock"
+        return _refuse_return("insufficient_shelf_life", detail)
     return ReturnDecision(
         reenter_stock=True, reason_code="return_accepted",
         detail=(

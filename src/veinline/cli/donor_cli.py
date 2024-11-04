@@ -11,7 +11,7 @@ from veinline.cli.common import (
     DbArea,
     SubParsers,
     add_page_arguments,
-    emit,
+    emit_eligibility,
     emit_record,
     emit_records,
     log,
@@ -54,13 +54,9 @@ def register(sub: SubParsers) -> None:
 def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     if args.donor_command == "add":
         donor = Donor(
-            donor_id=args.id,
-            full_name=args.name,
-            blood_group=BloodGroup.parse(args.blood_group),
-            date_of_birth=parse_date(args.date_of_birth, "date-of-birth"),
-            sex=Sex.parse(args.sex),
-            weight_kg=args.weight_kg,
-            contact=args.contact,
+            donor_id=args.id, full_name=args.name, blood_group=BloodGroup.parse(args.blood_group),
+            date_of_birth=parse_date(args.date_of_birth, "date-of-birth"), sex=Sex.parse(args.sex),
+            weight_kg=args.weight_kg, contact=args.contact,
         )
         store.add_donor(donor, actor=args.actor)
         log.info("donor.registered", donor_id=donor.donor_id, actor=args.actor)
@@ -80,29 +76,9 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     donor = store.get_donor(args.donor_id)
     on = parse_date(args.on, "on") if args.on else date.today()
     result = evaluate_eligibility(
-        donor,
-        on=on,
-        haemoglobin_g_l=args.haemoglobin,
-        for_platelets=args.platelets,
+        donor, on=on, haemoglobin_g_l=args.haemoglobin, for_platelets=args.platelets
     )
-    payload: dict[str, object] = {
-        "donor_id": donor.donor_id,
-        "on": on.isoformat(),
-        "eligible": result.eligible,
-        "reason_codes": list(result.reason_codes),
-        "reassess_on": result.reassess_on.isoformat() if result.reassess_on else None,
-        "notes": list(result.notes),
-    }
-    if result.eligible:
-        text = f"{donor.donor_id} is eligible to donate on {on.isoformat()}"
-    else:
-        text = f"{donor.donor_id} is not eligible on {on.isoformat()}: " + ", ".join(
-            result.reason_codes
-        )
-        if result.reassess_on:
-            text += f" (reassess on {result.reassess_on.isoformat()})"
-    emit(args, payload, text, out)
-    return 0 if result.eligible else 1
+    return emit_eligibility(args, donor.donor_id, on, result, out=out)
 
 
 AREA = DbArea("donor", register, run)
