@@ -7,10 +7,10 @@ from typing import TextIO
 
 from veinline.blood import BloodGroup, ComponentType
 from veinline.cli.common import (
-    DATETIME_HELP,
     DbArea,
     SubParsers,
     add_at_argument,
+    add_datetime_argument,
     add_notes_argument,
     add_page_arguments,
     at_moment,
@@ -96,7 +96,7 @@ def register(sub: SubParsers) -> None:
     )
     for flag, dest in filter_flags:
         component_listing.add_argument(flag, dest=dest, default=None)
-    component_listing.add_argument("--expiring-before", default=None, help=DATETIME_HELP)
+    add_datetime_argument(component_listing, "--expiring-before")
     add_page_arguments(component_listing)
     _command(commands, "trace", "trace a unit's lineage and source donations", unit=True)
     _command(commands, "summary", "component counts, volumes, and discard reasons")
