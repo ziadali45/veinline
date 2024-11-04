@@ -46,9 +46,8 @@ def _render(value: object, storage: bool) -> object:
     elif isinstance(value, bool):
         rendered = int(value) if storage else value
     elif isinstance(value, tuple):
-        rendered = (
-            json.dumps(list(value)) if storage else [_render(item, storage) for item in value]
-        )
+        rendered_items = [_render(item, storage) for item in value]
+        rendered = json.dumps(list(value)) if storage else rendered_items
     elif is_dataclass(value) and not isinstance(value, type):
         rendered = render_values(value, storage=storage)
     return rendered
@@ -77,11 +76,8 @@ def from_row(record_type: type[RecordT], row: sqlite3.Row, **overrides: object) 
 
 
 _SCALAR_PARSERS: dict[object, Callable[[object], object]] = {
-    str: str,
-    bool: bool,
-    int: lambda raw: int(cast(int, raw)),
-    float: lambda raw: float(cast(float, raw)),
-    date: lambda raw: date.fromisoformat(str(raw)),
+    str: str, bool: bool, int: lambda raw: int(cast(int, raw)),
+    float: lambda raw: float(cast(float, raw)), date: lambda raw: date.fromisoformat(str(raw)),
     datetime: lambda raw: stored_datetime(str(raw)),
 }
 

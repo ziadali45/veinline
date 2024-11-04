@@ -44,8 +44,7 @@ class ComponentStatus(ParseableEnum):
         traceability but occupy no shelf, so capacity and occupancy
         counts exclude them.
         """
-        consumed_or_issued = (ComponentStatus.POOLED, ComponentStatus.SPLIT, ComponentStatus.ISSUED)
-        return self not in consumed_or_issued
+        return self not in (ComponentStatus.POOLED, ComponentStatus.SPLIT, ComponentStatus.ISSUED)
 
 
 _ALLOWED_TRANSITIONS: dict[ComponentStatus, frozenset[ComponentStatus]] = {
@@ -150,10 +149,8 @@ class ComponentUnit:
         self, target: ComponentStatus, *, discard_reason: DiscardReason | None = None
     ) -> ComponentUnit:
         if not self.can_transition_to(target):
-            block(
-                f"{self.unit_id}: {self.status.value} -> {target.value} refused",
-                "invalid_component_transition",
-            )
+            message = f"{self.unit_id}: {self.status.value} -> {target.value} refused"
+            block(message, "invalid_component_transition")
         # Discarding without a reason is refused by the unit invariant,
         # so the reason travels with the transition itself.
         return replace(self, status=target, discard_reason=discard_reason)
@@ -229,9 +226,8 @@ def _require_unstamped(processing_stamp: datetime | None, message: str, code: st
 
 def _irradiate(unit: ComponentUnit, at: datetime) -> ComponentUnit:
     _require_red_cells(unit, "irradiated", "irradiation_not_applicable")
-    _require_unstamped(
-        unit.irradiated_at, f"unit {unit.unit_id} is already irradiated", "already_irradiated"
-    )
+    already = f"unit {unit.unit_id} is already irradiated"
+    _require_unstamped(unit.irradiated_at, already, "already_irradiated")
     irradiation_cap = at + timedelta(days=IRRADIATED_RED_CELL_DAYS)
     return replace(unit, irradiated_at=at, expires_at=min(unit.expires_at, irradiation_cap))
 
@@ -245,9 +241,8 @@ def _wash(unit: ComponentUnit, at: datetime) -> ComponentUnit:
 
 def _freeze(unit: ComponentUnit, at: datetime) -> ComponentUnit:
     _require_plasma_or_cryoprecipitate(unit, "frozen", "freezing_not_applicable")
-    _require_unstamped(
-        unit.thawed_at, f"unit {unit.unit_id} was thawed and cannot be refrozen", "already_thawed"
-    )
+    thawed_message = f"unit {unit.unit_id} was thawed and cannot be refrozen"
+    _require_unstamped(unit.thawed_at, thawed_message, "already_thawed")
     _require_unstamped(unit.frozen_at, f"unit {unit.unit_id} is already frozen", "already_frozen")
     # Plasma frozen later than 24 hours after collection cannot be
     # claimed as fresh frozen plasma, so the freeze is refused rather

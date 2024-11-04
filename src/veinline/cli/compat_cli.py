@@ -27,22 +27,16 @@ def run(args: argparse.Namespace, out: TextIO) -> int:
     if args.compat_command == "check":
         donor = BloodGroup.parse(args.donor)
         answer = compatible(donor, recipient, component)
-        payload: dict[str, object] = {
-            "donor": donor.value,
-            "recipient": recipient.value,
-            "component": component.value,
-            "compatible": answer,
-        }
+        payload: dict[str, object] = {"donor": donor.value, "recipient": recipient.value,
+                                      "compatible": answer, "component": component.value}
         verdict = "compatible" if answer else "not compatible"
         check_text = f"{donor.value} {component.value} for {recipient.value}: {verdict}"
         emit(args, payload, check_text, out)
         return 0 if answer else 1
     groups = compatible_donor_groups(recipient, component)
-    groups_payload: dict[str, object] = {
-        "recipient": recipient.value,
-        "component": component.value,
-        "donor_groups": [group.value for group in groups],
-    }
+    groups_payload: dict[str, object] = {"recipient": recipient.value,
+                                         "component": component.value,
+                                         "donor_groups": [group.value for group in groups]}
     emit(args, groups_payload, ", ".join(group.value for group in groups), out)
     return 0
 
