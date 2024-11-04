@@ -6,9 +6,9 @@ import argparse
 from typing import TextIO
 
 from veinline.cli.common import (
-    DATETIME_HELP,
     DbArea,
     SubParsers,
+    add_datetime_argument,
     add_notes_argument,
     add_page_arguments,
     emit,
@@ -20,24 +20,19 @@ from veinline.records import render_values
 from veinline.session_store import SessionStore, SessionSummary
 from veinline.sessions import CollectionSession, SessionStatus
 from veinline.store import Store
-from veinline.timeutil import parse_date, parse_datetime
+from veinline.timeutil import parse_date, parse_date_or_none, parse_datetime
 
 _TRANSITION_COMMANDS = {
-    "open": SessionStatus.OPEN,
-    "close": SessionStatus.CLOSED,
-    "cancel": SessionStatus.CANCELLED,
+    "open": SessionStatus.OPEN, "close": SessionStatus.CLOSED, "cancel": SessionStatus.CANCELLED,
 }
 
 
 def summary_payload(summary: SessionSummary) -> dict[str, object]:
     payload = render_values(summary.session)
     payload.update(
-        donations_collected=summary.donations_collected,
-        by_status=summary.by_status,
-        by_type=summary.by_type,
-        places_remaining=summary.capacity.places_remaining,
-        is_full=summary.capacity.is_full,
-        over_by=summary.capacity.over_by,
+        donations_collected=summary.donations_collected, by_status=summary.by_status,
+        by_type=summary.by_type, places_remaining=summary.capacity.places_remaining,
+        is_full=summary.capacity.is_full, over_by=summary.capacity.over_by,
     )
     return payload
 
@@ -56,8 +51,8 @@ def register(sub: SubParsers) -> None:
     session_add.add_argument("--id", required=True, help="unique session identifier")
     session_add.add_argument("--site", required=True, help="site name")
     session_add.add_argument("--date", required=True, help="session date, YYYY-MM-DD")
-    session_add.add_argument("--starts-at", required=True, help=DATETIME_HELP)
-    session_add.add_argument("--ends-at", required=True, help=DATETIME_HELP)
+    add_datetime_argument(session_add, "--starts-at", required=True)
+    add_datetime_argument(session_add, "--ends-at", required=True)
     session_add.add_argument("--capacity", type=int, required=True, help="donor places, 1..500")
     session_add.add_argument("--lead", required=True, help="actor leading the session")
     add_notes_argument(session_add)
@@ -79,14 +74,9 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     command: str = args.session_command
     if command == "add":
         session = CollectionSession(
-            args.id,
-            args.site,
-            parse_date(args.date, "date"),
-            parse_datetime(args.starts_at, "starts-at"),
-            parse_datetime(args.ends_at, "ends-at"),
-            args.capacity,
-            args.lead,
-            notes=args.notes,
+            args.id, args.site, parse_date(args.date, "date"),
+            parse_datetime(args.starts_at, "starts-at"), parse_datetime(args.ends_at, "ends-at"),
+            args.capacity, args.lead, notes=args.notes,
         )
         planned = sessions.create_session(session, actor=args.actor)
         log.info("session.planned", session_id=planned.session_id, actor=args.actor)
@@ -94,8 +84,8 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         return 0
     if command == "list":
         status = SessionStatus.parse(args.status) if args.status else None
-        date_from = parse_date(args.date_from, "from") if args.date_from else None
-        date_to = parse_date(args.date_to, "to") if args.date_to else None
+        date_from = parse_date_or_none(args.date_from, "from")
+        date_to = parse_date_or_none(args.date_to, "to")
         listed = sessions.list_sessions(
             status, args.site, date_from, date_to, limit=args.limit, offset=args.offset
         )

@@ -24,6 +24,7 @@ from veinline.records import render_values
 from veinline.timeutil import parse_datetime, utc_now
 
 if TYPE_CHECKING:
+    from veinline.donors import Eligibility
     from veinline.store import Store
 
 log: structlog.stdlib.BoundLogger = structlog.get_logger("veinline")
@@ -36,20 +37,22 @@ Register: TypeAlias = "Callable[[SubParsers], None]"
 
 
 @dataclass(frozen=True)
-class DbArea:
-    """A command area whose handler receives an open store."""
-
+class _AreaBase:
     name: str
     register: Register
+
+
+@dataclass(frozen=True)
+class DbArea(_AreaBase):
+    """A command area whose handler receives an open store."""
+
     run: Callable[[argparse.Namespace, Store, TextIO], int]
 
 
 @dataclass(frozen=True)
-class PureArea:
+class PureArea(_AreaBase):
     """A command area answered from domain rules alone, no database."""
 
-    name: str
-    register: Register
     run: Callable[[argparse.Namespace, TextIO], int]
 
 
@@ -84,6 +87,13 @@ def add_notes_argument(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--notes", default="")
 
 
+def add_datetime_argument(
+    parser: argparse.ArgumentParser, flag: str, *, required: bool = False, dest: str | None = None
+) -> None:
+    """Add an ISO-datetime flag with the shared help spelling."""
+    parser.add_argument(flag, dest=dest, required=required, default=None, help=DATETIME_HELP)
+
+
 def moment_or_now(text: str | None, field: str) -> datetime:
     """Parse an optional datetime flag, defaulting to now."""
     return parse_datetime(text, field) if text else utc_now()
@@ -95,15 +105,48 @@ def at_moment(args: argparse.Namespace) -> datetime:
 
 
 def emit_listing(
-    args: argparse.Namespace,
-    key: str,
-    entries: list[dict[str, object]],
-    lines: list[str],
-    empty_text: str,
-    *,
-    out: TextIO,
+    args: argparse.Namespace, key: str, entries: list[dict[str, object]], lines: list[str],
+    empty_text: str, *, out: TextIO,
 ) -> None:
     emit(args, {key: entries, "count": len(entries)}, "\n".join(lines) or empty_text, out)
+
+
+def emit_scoped_listing(
+    args: argparse.Namespace, key: str, entries: list[dict[str, object]] | list[str],
+    lines: list[str], empty_text: str, *, out: TextIO, **scope: object,
+) -> None:
+    """Emit a listing scoped to one owner, with its count alongside."""
+    payload: dict[str, object] = {**scope, key: entries, "count": len(entries)}
+    emit(args, payload, "\n".join(lines) or empty_text, out)
+
+
+def emit_eligibility(
+    args: argparse.Namespace, donor_id: str, on: date, result: Eligibility, *, out: TextIO,
+    extra: dict[str, object] | None = None,
+) -> int:
+    """Emit one eligibility verdict; exit 1 when not eligible.
+
+    Both assessment entry points (the pure donor question and the
+    recorded donation assessment) answer with this same payload and
+    wording; the recorded one adds its own identifiers via ``extra``.
+    """
+    payload: dict[str, object] = {
+        "donor_id": donor_id,
+        "on": on.isoformat(),
+        "eligible": result.eligible,
+        "reason_codes": list(result.reason_codes),
+        "reassess_on": iso_or_none(result.reassess_on),
+        "notes": list(result.notes),
+        **(extra or {}),
+    }
+    if result.eligible:
+        text = f"{donor_id} is eligible to donate on {on.isoformat()}"
+    else:
+        text = f"{donor_id} is not eligible on {on.isoformat()}: " + ", ".join(result.reason_codes)
+        if result.reassess_on:
+            text += f" (reassess on {result.reassess_on.isoformat()})"
+    emit(args, payload, text, out)
+    return 0 if result.eligible else 1
 
 
 RecordT = TypeVar("RecordT")
@@ -117,13 +160,8 @@ def emit_record(
 
 
 def emit_records(
-    args: argparse.Namespace,
-    key: str,
-    records: Sequence[RecordT],
-    line: Callable[[RecordT], str],
-    empty_text: str,
-    *,
-    out: TextIO,
+    args: argparse.Namespace, key: str, records: Sequence[RecordT],
+    line: Callable[[RecordT], str], empty_text: str, *, out: TextIO,
 ) -> None:
     """Emit a listing of records, one rendered entry and line each."""
     entries = [render_values(record) for record in records]

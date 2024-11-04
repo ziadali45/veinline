@@ -6,9 +6,9 @@ import argparse
 from typing import TextIO
 
 from veinline.cli.common import (
-    DATETIME_HELP,
     DbArea,
     SubParsers,
+    add_datetime_argument,
     add_page_arguments,
     emit,
     emit_listing,
@@ -24,8 +24,7 @@ from veinline.timeutil import format_datetime, parse_datetime, utc_now
 
 def reaction_payload(reaction: DonorReaction) -> dict[str, object]:
     return render_values(
-        reaction,
-        needs_follow_up=reaction.needs_follow_up,
+        reaction, needs_follow_up=reaction.needs_follow_up,
         follow_up_due_at=format_datetime(reaction.follow_up_due_at()),
     )
 
@@ -38,6 +37,10 @@ def _reaction_line(reaction: DonorReaction) -> str:
     )
 
 
+def _emit_reaction(args: argparse.Namespace, reaction: DonorReaction, out: TextIO) -> None:
+    emit(args, {"reaction": reaction_payload(reaction)}, _reaction_line(reaction), out)
+
+
 def register(sub: SubParsers) -> None:
     reaction = sub.add_parser("reaction", help="adverse donor reactions")
     reaction_sub = reaction.add_subparsers(dest="reaction_command", required=True)
@@ -48,7 +51,7 @@ def register(sub: SubParsers) -> None:
     reaction_type_help = "vasovagal, haematoma, citrate_reaction, nerve_injury, allergic, or other"
     reaction_add.add_argument("--type", required=True, help=reaction_type_help)
     reaction_add.add_argument("--severity", required=True, help="mild, moderate, or severe")
-    reaction_add.add_argument("--occurred-at", required=True, help=DATETIME_HELP)
+    add_datetime_argument(reaction_add, "--occurred-at", required=True)
     reaction_add.add_argument("--symptoms", required=True)
     reaction_add.add_argument("--treatment", default="")
     reaction_add.add_argument("--follow-up", action="store_true", help="follow-up contact required")
@@ -59,7 +62,7 @@ def register(sub: SubParsers) -> None:
     add_page_arguments(reaction_listing)
     reaction_resolve = reaction_sub.add_parser("resolve", help="mark a reaction resolved")
     reaction_resolve.add_argument("reaction_id")
-    reaction_resolve.add_argument("--resolved-at", default=None, help=DATETIME_HELP)
+    add_datetime_argument(reaction_resolve, "--resolved-at")
     reaction_resolve.add_argument("--follow-up-notes", default="")
     reaction_follow_ups = reaction_sub.add_parser("follow-ups", help="open follow-up list")
     reaction_follow_ups.add_argument("--limit", type=int, default=100)
@@ -69,20 +72,14 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     reactions = ReactionStore(store)
     if args.reaction_command == "add":
         reaction = DonorReaction(
-            args.id,
-            args.donor,
-            ReactionType.parse(args.type),
-            ReactionSeverity.parse(args.severity),
-            parse_datetime(args.occurred_at, "occurred-at"),
-            args.symptoms,
-            donation_id=args.donation,
-            treatment=args.treatment,
-            follow_up_required=args.follow_up,
-            follow_up_notes=args.follow_up_notes,
+            args.id, args.donor, ReactionType.parse(args.type),
+            ReactionSeverity.parse(args.severity), parse_datetime(args.occurred_at, "occurred-at"),
+            args.symptoms, donation_id=args.donation, treatment=args.treatment,
+            follow_up_required=args.follow_up, follow_up_notes=args.follow_up_notes,
         )
         recorded = reactions.record_reaction(reaction, actor=args.actor)
         log.info("reaction.recorded", reaction_id=recorded.reaction_id, actor=args.actor)
-        emit(args, {"reaction": reaction_payload(recorded)}, _reaction_line(recorded), out)
+        _emit_reaction(args, recorded, out)
         return 0
     if args.reaction_command == "list":
         listed = reactions.list_reactions(args.donor, args.donation, args.limit, args.offset)
@@ -92,12 +89,10 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         return 0
     if args.reaction_command == "resolve":
         resolved = reactions.resolve_reaction(
-            args.reaction_id,
-            resolved_at=moment_or_now(args.resolved_at, "resolved-at"),
-            actor=args.actor,
-            follow_up_notes=args.follow_up_notes,
+            args.reaction_id, resolved_at=moment_or_now(args.resolved_at, "resolved-at"),
+            actor=args.actor, follow_up_notes=args.follow_up_notes,
         )
-        emit(args, {"reaction": reaction_payload(resolved)}, _reaction_line(resolved), out)
+        _emit_reaction(args, resolved, out)
         return 0
     # follow-ups: overdue items make this a negative answer (exit 1).
     now = utc_now()

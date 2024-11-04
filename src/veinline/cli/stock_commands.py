@@ -6,9 +6,15 @@ import argparse
 from typing import TextIO
 
 from veinline.blood import BloodGroup, ComponentType
-from veinline.cli.common import SubParsers, emit, emit_record, emit_records, moment_or_now
+from veinline.cli.common import (
+    SubParsers,
+    emit,
+    emit_record,
+    emit_records,
+    moment_or_now,
+)
 from veinline.cli.inventory_context import NOW_HELP, Handler, Stores
-from veinline.cli.inventory_payloads import assessment_lines, assessment_payload, unit_line
+from veinline.cli.inventory_payloads import assessment_lines, assessment_payload, emit_stock_units
 from veinline.records import render_values
 from veinline.target_store import StockTarget
 
@@ -70,15 +76,9 @@ def fefo(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
     units = stores.stock.fefo_list(
         component, recipient_group=recipient, now=moment_or_now(args.now, "now"), limit=args.limit
     )
-    fefo_lines = [unit_line(unit) for unit in units]
-    fefo_payload: dict[str, object] = {
-        "component_type": component.value,
-        "recipient_group": recipient.value if recipient else None,
-        "units": [render_values(unit) for unit in units],
-        "count": len(units),
-    }
-    fefo_text = "\n".join(fefo_lines) or f"no issuable {component.value} units match"
-    emit(args, fefo_payload, fefo_text, out)
+    emit_stock_units(args, units, f"no issuable {component.value} units match", out=out,
+                     component_type=component.value,
+                     recipient_group=recipient.value if recipient else None)
     return 0 if units else 1
 
 
@@ -86,14 +86,8 @@ def expiring(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
     units = stores.stock.expiring_within(
         hours=args.hours, now=moment_or_now(args.now, "now"), limit=args.limit
     )
-    expiring_lines = [unit_line(unit) for unit in units]
-    expiring_payload: dict[str, object] = {
-        "hours": args.hours,
-        "count": len(units),
-        "units": [render_values(unit) for unit in units],
-    }
-    expiring_text = "\n".join(expiring_lines) or f"nothing expires within {args.hours} hour(s)"
-    emit(args, expiring_payload, expiring_text, out)
+    emit_stock_units(args, units, f"nothing expires within {args.hours} hour(s)",
+                     out=out, hours=args.hours)
     return 0
 
 
@@ -107,10 +101,8 @@ def sweep(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
 
 def target_set(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
     target = stores.targets.set_target(
-        ComponentType.parse(args.component_type),
-        BloodGroup.parse(args.blood_group),
-        args.target_units,
-        actor=args.actor,
+        ComponentType.parse(args.component_type), BloodGroup.parse(args.blood_group),
+        args.target_units, actor=args.actor,
     )
     target_text = f"target {target.component_type.value} {target.blood_group.value}"
     emit_record(args, "target", target, f"{target_text} = {target.target_units}", out)
@@ -130,11 +122,6 @@ def shortages(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
 
 
 HANDLERS: dict[str, Handler] = {
-    "stock": stock_summary,
-    "fefo": fefo,
-    "expiring": expiring,
-    "sweep": sweep,
-    "target-set": target_set,
-    "targets": targets,
-    "shortages": shortages,
+    "stock": stock_summary, "fefo": fefo, "expiring": expiring, "sweep": sweep,
+    "target-set": target_set, "targets": targets, "shortages": shortages,
 }

@@ -7,10 +7,10 @@ from typing import TextIO
 
 from veinline.blood import BloodGroup, ComponentType
 from veinline.cli.common import (
-    DATETIME_HELP,
     DbArea,
     SubParsers,
     add_at_argument,
+    add_datetime_argument,
     add_notes_argument,
     add_page_arguments,
     at_moment,
@@ -22,18 +22,12 @@ from veinline.cli.common import (
 from veinline.component_lifecycle import ComponentLifecycle
 from veinline.component_records import list_units, trace_unit, yield_summary
 from veinline.component_store import ComponentStore
-from veinline.components import (
-    ComponentStatus,
-    ComponentUnit,
-    DiscardReason,
-    ProcessingAction,
-    Units,
-)
+from veinline.components import ComponentStatus, ComponentUnit, DiscardReason, ProcessingAction
 from veinline.failures import reject
 from veinline.preparation import ComponentYield, Yields
 from veinline.records import render_values
 from veinline.store import Store
-from veinline.timeutil import parse_datetime
+from veinline.timeutil import parse_datetime_or_none
 
 
 def _unit_line(unit: ComponentUnit) -> str:
@@ -62,12 +56,7 @@ def _parse_volumes(raw: str) -> tuple[int, ...]:
 
 
 def _command(
-    commands: SubParsers,
-    name: str,
-    help_text: str,
-    *,
-    unit: bool = False,
-    at: bool = False,
+    commands: SubParsers, name: str, help_text: str, *, unit: bool = False, at: bool = False
 ) -> argparse.ArgumentParser:
     command_parser = commands.add_parser(name, help=help_text)
     if unit:
@@ -83,22 +72,16 @@ def register(sub: SubParsers) -> None:
     commands = component.add_subparsers(dest="component_command", required=True)
     derive = _command(commands, "derive", "derive components from a donation", at=True)
     derive.add_argument("donation_id")
-    derive.add_argument(
-        "--yield",
-        dest="yields",
-        action="append",
-        required=True,
-        help="component_type:volume_ml, repeatable, e.g. red_cells:280",
-    )
+    yield_help = "component_type:volume_ml, repeatable, e.g. red_cells:280"
+    derive.add_argument("--yield", dest="yields", action="append", required=True, help=yield_help)
     pool = _command(commands, "pool", "pool 4-6 buffy-coat platelet units", at=True)
     pool.add_argument("unit_ids", nargs="+")
     split = _command(commands, "split", "split a unit into aliquots", unit=True, at=True)
     split.add_argument("--volumes", required=True, help="comma-separated ml, e.g. 135,140")
     cryo = _command(commands, "cryo", "make cryoprecipitate from frozen plasma", unit=True, at=True)
     cryo.add_argument("--volume", type=int, default=15, help="cryoprecipitate volume in ml")
-    process = _command(
-        commands, "process", "irradiate, wash, freeze, or thaw a unit", unit=True, at=True
-    )
+    process_help = "irradiate, wash, freeze, or thaw a unit"
+    process = _command(commands, "process", process_help, unit=True, at=True)
     process.add_argument("--action", required=True, help="irradiate, wash, freeze, or thaw")
     discard = _command(commands, "discard", "discard a unit with a recorded reason", unit=True)
     discard.add_argument("--reason", required=True, help="for example clotted or reactive_test")
@@ -107,20 +90,21 @@ def register(sub: SubParsers) -> None:
     _command(commands, "expire", "mark a unit expired at/after its expiry", unit=True, at=True)
     _command(commands, "show", "show one component unit", unit=True)
     component_listing = _command(commands, "list", "list component units")
-    for flag, dest in (
-        ("--type", "component_type"),
-        ("--group", "group"),
-        ("--status", "status"),
+    filter_flags = (
+        ("--type", "component_type"), ("--group", "group"), ("--status", "status"),
         ("--donation", "donation"),
-    ):
+    )
+    for flag, dest in filter_flags:
         component_listing.add_argument(flag, dest=dest, default=None)
-    component_listing.add_argument("--expiring-before", default=None, help=DATETIME_HELP)
+    add_datetime_argument(component_listing, "--expiring-before")
     add_page_arguments(component_listing)
     _command(commands, "trace", "trace a unit's lineage and source donations", unit=True)
     _command(commands, "summary", "component counts, volumes, and discard reasons")
 
 
-def _emit_units(args: argparse.Namespace, units: Units, verb: str, out: TextIO) -> int:
+def _emit_units(
+    args: argparse.Namespace, units: tuple[ComponentUnit, ...], verb: str, out: TextIO
+) -> int:
     emit_records(args, "units", units, _unit_line, f"no units {verb}", out=out)
     return 0
 
@@ -181,29 +165,21 @@ def _run_queries(command: str, args: argparse.Namespace, store: Store, out: Text
         unit = ComponentStore(store).get_unit(args.unit_id)
         return _emit_unit(args, unit, _unit_line(unit), out)
     if command == "list":
+        component_type = ComponentType.parse(args.component_type) if args.component_type else None
         units = list_units(
-            store,
-            component_type=ComponentType.parse(args.component_type)
-            if args.component_type
-            else None,
+            store, component_type=component_type, donation_id=args.donation,
             blood_group=BloodGroup.parse(args.group) if args.group else None,
             status=ComponentStatus.parse(args.status) if args.status else None,
-            donation_id=args.donation,
-            expiring_before=parse_datetime(args.expiring_before, "expiring-before")
-            if args.expiring_before
-            else None,
-            limit=args.limit,
-            offset=args.offset,
+            expiring_before=parse_datetime_or_none(args.expiring_before, "expiring-before"),
+            limit=args.limit, offset=args.offset,
         )
         return _emit_units(args, units, "found", out)
     if command == "trace":
         trace = trace_unit(store, args.unit_id)
-        payload: dict[str, object] = {
-            "unit": render_values(trace.unit),
-            "ancestors": [render_values(unit) for unit in trace.ancestors],
-            "descendants": [render_values(unit) for unit in trace.descendants],
-            "source_donation_ids": list(trace.source_donation_ids),
-        }
+        payload: dict[str, object] = {"unit": render_values(trace.unit),
+                                      "source_donation_ids": list(trace.source_donation_ids),
+                                      "ancestors": [render_values(u) for u in trace.ancestors],
+                                      "descendants": [render_values(u) for u in trace.descendants]}
         lines = [_unit_line(trace.unit)]
         for label, group in (("ancestors", trace.ancestors), ("descendants", trace.descendants)):
             lines.append(f"{label}: " + (", ".join(u.unit_id for u in group) or "none"))
@@ -212,22 +188,17 @@ def _run_queries(command: str, args: argparse.Namespace, store: Store, out: Text
         return 0
     summary = yield_summary(store)
     rows = [
-        {
-            "component_type": row.component_type.value,
-            "status": row.status.value,
-            "unit_count": row.unit_count,
-            "volume_ml": row.volume_ml,
-        }
-        for row in summary.by_type_and_status
+        {"component_type": r.component_type.value, "status": r.status.value,
+         "unit_count": r.unit_count, "volume_ml": r.volume_ml}
+        for r in summary.by_type_and_status
+    ]
+    discards = [
+        {"reason": reason.value, "unit_count": count}
+        for reason, count in summary.discards_by_reason
     ]
     payload = {
-        "by_type_and_status": rows,
-        "discards_by_reason": [
-            {"reason": reason.value, "unit_count": count}
-            for reason, count in summary.discards_by_reason
-        ],
-        "total_units": summary.total_units,
-        "total_volume_ml": summary.total_volume_ml,
+        "by_type_and_status": rows, "discards_by_reason": discards,
+        "total_units": summary.total_units, "total_volume_ml": summary.total_volume_ml,
     }
     lines = [
         f"{r['component_type']}\t{r['status']}\t{r['unit_count']}\t{r['volume_ml']}ml" for r in rows
