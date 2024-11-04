@@ -7,9 +7,9 @@ from datetime import datetime
 from typing import TextIO
 
 from veinline.cli.common import (
-    DATETIME_HELP,
     SubParsers,
     add_at_argument,
+    add_datetime_argument,
     add_notes_argument,
     at_moment,
     emit_record,
@@ -22,8 +22,8 @@ from veinline.timeutil import parse_datetime_or_none
 
 
 def _add_window_arguments(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--since", default=None, help=DATETIME_HELP)
-    parser.add_argument("--until", default=None, help=DATETIME_HELP)
+    add_datetime_argument(parser, "--since")
+    add_datetime_argument(parser, "--until")
 
 
 def _window(args: argparse.Namespace) -> tuple[datetime | None, datetime | None]:
@@ -48,7 +48,7 @@ def register_temperature_commands(commands: SubParsers) -> None:
     excursion_flag = commands.add_parser("flag-excursion", help=flag_help)
     excursion_flag.add_argument("location_id")
     add_at_argument(excursion_flag)
-    excursion_flag.add_argument("--since", default=None, help=DATETIME_HELP)
+    add_datetime_argument(excursion_flag, "--since")
 
 
 def temperature_record(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
