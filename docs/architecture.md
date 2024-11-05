@@ -46,7 +46,7 @@ domain layer, so a service can tighten thresholds without code
 changes and tests can pin exact behaviour. The application reads no
 environment variables at all.
 
-Quality gates run in CI and locally: ruff (lint and format), mypy
+Quality gates run in CI and locally: ruff lint, mypy
 strict on `src/veinline`, pytest with branch coverage, a duplication
 ratchet (`scripts/duplication.py`, ceiling only ever moves down),
 dependency audit, and a Python/OS test matrix. Documented commands

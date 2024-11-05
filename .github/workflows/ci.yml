@@ -21,8 +21,11 @@ jobs:
         run: uv sync --locked
       - name: Lint
         run: uv run ruff check src tests scripts
-      - name: Format check
-        run: uv run ruff format --check src tests scripts
+      # No ruff-format check: the formatter's one-argument-per-line
+      # style conflicts with the duplication ratchet below (it
+      # re-inflates compact calls into repeated argument lines).
+      # House style is compact calls within 100 chars, enforced by
+      # ruff check (E501) and review.
       - name: Typecheck
         run: uv run mypy src/veinline
       - name: Duplication gate
