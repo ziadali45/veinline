@@ -68,3 +68,32 @@ def test_validate_donor_rejects_blank_and_future() -> None:
         validate_donor(make_donor(date_of_birth=date(2027, 1, 1)), today=TODAY)
     with pytest.raises(ValidationError):
         validate_donor(make_donor(deferred_until=date(2027, 1, 1)), today=TODAY)
+
+
+def test_age_on_counts_completed_years_only() -> None:
+    donor = make_donor()
+    assert donor.age_on(date(2026, 4, 1)) == 35
+    assert donor.age_on(date(2026, 4, 2)) == 36
+
+
+def test_leap_day_birthday_reassess_falls_on_28_february() -> None:
+    donor = make_donor(date_of_birth=date(2012, 2, 29))
+    result = evaluate(donor, haemoglobin_g_l=140)
+    assert result.reason_codes == ("under_minimum_age",)
+    assert result.reassess_on == date(2030, 2, 28)
+
+
+def test_over_maximum_age_and_permanent_deferral_note() -> None:
+    older = evaluate(make_donor(date_of_birth=date(1950, 1, 1)), haemoglobin_g_l=140)
+    assert older.reason_codes == ("over_maximum_age",)
+    assert older.reassess_on is None
+    permanent = evaluate(make_donor(permanently_deferred=True), haemoglobin_g_l=140)
+    assert permanent.reason_codes == ("permanently_deferred",)
+    assert permanent.notes == ("permanent deferral on record",)
+
+
+def test_validate_donor_weight_optional_but_must_be_plausible() -> None:
+    assert validate_donor(make_donor(weight_kg=None), today=TODAY) is None
+    with pytest.raises(ValidationError) as caught:
+        validate_donor(make_donor(weight_kg=500.0), today=TODAY)
+    assert caught.value.code == "implausible_weight"
