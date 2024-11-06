@@ -1,4 +1,5 @@
 import io
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -82,3 +83,15 @@ def test_compat_donors_for_lists_exact_groups(db: Path) -> None:
     plasma = cli_json(db, 0, "compat", "donors-for", "--recipient", "O-",
                       "--component", "plasma")
     assert plasma["donor_groups"] == ["O-", "O+", "A-", "A+", "B-", "B+", "AB-", "AB+"]
+
+
+
+def test_damaged_database_is_exit_2_storage_error(db: Path,
+                                                  capsys: pytest.CaptureFixture[str]) -> None:
+    cli_json(db, 0, "init")
+    with sqlite3.connect(db) as conn:
+        conn.execute("DROP TABLE donors")
+    assert cli_json(db, 2, "donor", "list")["error"] == "storage_error"
+    code, _ = run_cli(db, "donor", "list")
+    assert code == 2
+    assert "error [storage_error]:" in capsys.readouterr().err
