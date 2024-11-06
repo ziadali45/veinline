@@ -10,9 +10,10 @@ from veinline.component_records import fetch_unit
 from veinline.components import ComponentStatus
 from veinline.delivery_store import DeliveryOutcome, DeliveryStore
 from veinline.location_store import LocationStore
-from veinline.locations import LocationKind, StorageLocation
+from veinline.locations import LocationKind, LocationStatus, StorageLocation
 from veinline.order_store import OrderStore
 from veinline.orders import OrderStatus
+from veinline.return_store import ReturnStore
 from veinline.store import Store
 from veinline.transport import CustodyEventKind, ShipmentStatus
 from veinline.transport_store import TransportStore
@@ -113,3 +114,57 @@ def test_duplicate_temperature_instant_refused(store: Store) -> None:
             lambda: record_temp(store, shipment_id, AT, 4.5))
     readings = DeliveryStore(store).temperatures(shipment_id)
     assert [(r.observed_at, r.celsius) for r in readings] == [(AT, 4.0)]
+
+
+def test_pack_refusals_for_box_units_and_band(store: Store) -> None:
+    issued_order(store, quantity=2)
+    make_transport_box(store)
+    locations = LocationStore(store)
+    transport = TransportStore(store)
+    locations.transition_location("BOX-1", LocationStatus.MAINTENANCE, actor=ACTOR)
+    refused("box_not_active",
+            lambda: transport.pack_shipment("ISS-1", "BOX-1", actor=ACTOR, at=AT))
+    locations.transition_location("BOX-1", LocationStatus.ACTIVE, actor=ACTOR)
+    refused("shipment_without_units", lambda: transport.pack_shipment(
+        "ISS-1", "BOX-1", actor=ACTOR, at=AT, unit_ids=("U-1", "U-1")))
+    refused("unit_not_on_issue", lambda: transport.pack_shipment(
+        "ISS-1", "BOX-1", actor=ACTOR, at=AT, unit_ids=("U-9",)))
+    warm = StorageLocation(location_id="BOX-2", name="Warm box", kind=LocationKind.TRANSPORT_BOX,
+                           temp_min_celsius=20.0, temp_max_celsius=24.0, capacity_units=10)
+    locations.create_location(warm, actor=ACTOR)
+    refused("band_not_contained", lambda: transport.pack_shipment(
+        "ISS-1", "BOX-2", actor=ACTOR, at=AT, unit_ids=("U-1",)))
+    transport.pack_shipment("ISS-1", "BOX-1", actor=ACTOR, at=AT, shipment_id="SHP-1",
+                            unit_ids=("U-1",))
+    refused("unit_already_shipped", lambda: transport.pack_shipment(
+        "ISS-1", "BOX-1", actor=ACTOR, at=AT, shipment_id="SHP-2", unit_ids=("U-1",)))
+    ReturnStore(store).record_return("U-2", actor=ACTOR, returned_at=AT, seal_intact=True,
+                                     minimum_celsius=3.0, maximum_celsius=5.0)
+    refused("unit_not_issued", lambda: transport.pack_shipment(
+        "ISS-1", "BOX-1", actor=ACTOR, at=AT, shipment_id="SHP-3", unit_ids=("U-2",)))
+    listed = transport.list_shipments(hospital_id="H-1", status=ShipmentStatus.PACKED)
+    assert [shipment.shipment_id for shipment in listed] == ["SHP-1"]
+
+
+def test_handover_cancel_and_temperature_on_cancelled(store: Store) -> None:
+    shipment_id = packed_shipment(store, quantity=1)
+    transport = TransportStore(store)
+    refused("shipment_not_in_transit", lambda: transport.handover_shipment(
+        shipment_id, actor=ACTOR, handed_to="porter", at=AT))
+    refused("cancel_reason_required", lambda: transport.cancel_shipment(
+        shipment_id, actor=ACTOR, reason="  ", at=AT))
+    transport.cancel_shipment(shipment_id, actor=ACTOR, reason="courier unavailable", at=AT)
+    refused("shipment_cancelled", lambda: record_temp(store, shipment_id, AT, 4.0))
+    assert DeliveryStore(store).temperatures(shipment_id) == ()
+
+
+def test_partial_delivery_leaves_order_issued(store: Store) -> None:
+    issued_order(store, quantity=2)
+    make_transport_box(store)
+    TransportStore(store).pack_shipment("ISS-1", "BOX-1", actor=ACTOR, at=AT,
+                                        shipment_id="SHP-1", unit_ids=("U-1",))
+    dispatch(store, "SHP-1")
+    record_temp(store, "SHP-1", AT, 4.0)
+    outcome = deliver(store, "SHP-1", AT + HOUR)
+    assert outcome.shipment.status is ShipmentStatus.DELIVERED
+    assert OrderStore(store).get_order("ORD-1").order.status is OrderStatus.ISSUED
