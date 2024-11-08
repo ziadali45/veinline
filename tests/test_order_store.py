@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from datetime import timedelta
 
+import pytest
+
 from conftest import ACTOR, refused
 from order_helpers import PLACED_AT, hospital_order, make_hospital, order_line, place_order
 from veinline.blood import BloodGroup, ComponentType
@@ -77,3 +79,12 @@ def test_get_missing_order_and_line(store: Store) -> None:
     orders = OrderStore(store)
     refused("order_not_found", lambda: orders.get_order("ORD-9"))
     refused("order_line_not_found", lambda: orders.get_line("ORD-9-L1"))
+
+
+def test_progress_for_each_line_and_unknown_line(store: Store) -> None:
+    detail = place_order(store, (order_line(quantity=2),
+                                 order_line("ORD-1-L2", quantity=3)))
+    assert detail.progress_for("ORD-1-L1").shortfall == 2
+    assert detail.progress_for("ORD-1-L2").shortfall == 3
+    with pytest.raises(KeyError, match="ORD-1-L9"):
+        detail.progress_for("ORD-1-L9")
