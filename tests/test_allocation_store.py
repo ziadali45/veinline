@@ -123,19 +123,14 @@ def test_cancel_releases_reservations(store: Store) -> None:
     assert [a.status for a in listed] == [AllocationStatus.CANCELLED]
 
 
-def test_reallocating_a_complete_order_reserves_nothing(store: Store) -> None:
+def test_complete_order_reallocates_nothing_then_release_after_discard(store: Store) -> None:
     seed_available_unit(store, "U-APOS", group="A+")
-    place_and_allocate(store)
+    allocation_id = place_and_allocate(store).allocations[0].allocation_id
     again = allocate(store)
     assert again.allocations == ()
     assert [(s.line_id, s.requested, s.allocated_now, s.shortfall)
             for s in again.shortages] == [("ORD-1-L1", 0, 0, 0)]
     assert again.complete
-
-
-def test_release_after_unit_discarded_while_reserved(store: Store) -> None:
-    seed_available_unit(store, "U-APOS", group="A+")
-    allocation_id = place_and_allocate(store).allocations[0].allocation_id
     ComponentLifecycle(store).discard_unit("U-APOS", DiscardReason.QUALITY_FAILURE, actor=ACTOR)
     released = AllocationStore(store).release_allocation(
         allocation_id, actor=ACTOR, at=AT, reason="unit discarded while held")
