@@ -84,19 +84,12 @@ def test_return_of_issued_unit_without_issue_record_refused(store: Store) -> Non
         "U-9", actor=ACTOR, returned_at=RETURNED, seal_intact=True))
 
 
-def test_release_after_unit_expires_in_quarantine_refused(store: Store) -> None:
-    issued_order(store, quantity=1)
-    assert record_return(store).accepted
-    fridge = make_fridge(store)
-    refused("component_expired", lambda: ReturnStore(store).release_return(
-        "RET-1", fridge, actor=ACTOR, at=RETURNED + timedelta(days=30)))
-    assert fetch_unit(store, "U-1").status is ComponentStatus.RETURN_QUARANTINE
-
-
-def test_release_into_full_location_refused(store: Store) -> None:
+def test_release_refused_when_location_full_or_unit_expired(store: Store) -> None:
     issued_order(store, quantity=1)
     assert record_return(store).accepted
     fridge = make_fridge(store, capacity=1)
     seed_unit(store, "U-OTHER", None, status="available", location_id=fridge)
     refused("location_full", lambda: release_return(store, fridge))
+    refused("component_expired", lambda: ReturnStore(store).release_return(
+        "RET-1", fridge, actor=ACTOR, at=RETURNED + timedelta(days=30)))
     assert fetch_unit(store, "U-1").status is ComponentStatus.RETURN_QUARANTINE

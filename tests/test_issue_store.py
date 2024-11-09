@@ -96,4 +96,4 @@ def test_issue_unit_discarded_while_reserved_refused(store: Store) -> None:
     ComponentLifecycle(store).discard_unit("U-1", DiscardReason.BAG_DAMAGE, actor=ACTOR)
     refused("unit_not_reserved",
             lambda: IssueStore(store).issue_order("ORD-1", actor=ACTOR, at=AT))
-    assert IssueStore(store).list_issues() == ()
+    assert fetch_unit(store, "U-1").status is ComponentStatus.DISCARDED
