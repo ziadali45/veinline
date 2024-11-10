@@ -8,8 +8,9 @@ from conftest import ACTOR, refused
 from order_helpers import PLACED_AT, order_line, place_order, seed_available_unit
 from veinline.allocation import AllocationStatus
 from veinline.allocation_store import AllocationStore
+from veinline.component_lifecycle import ComponentLifecycle
 from veinline.component_records import fetch_unit
-from veinline.components import ComponentStatus
+from veinline.components import ComponentStatus, DiscardReason
 from veinline.crossmatch import CrossmatchResult
 from veinline.crossmatch_store import CrossmatchStore
 from veinline.issue_store import IssueOutcome, IssueStore
@@ -79,3 +80,20 @@ def test_issue_nothing_reserved_and_unknown_allocation(store: Store) -> None:
     refused("allocation_not_reserved", lambda: issues.issue_order(
         "ORD-1", actor=ACTOR, at=AT, allocation_ids=("AL-nope-1",)))
     refused("issue_not_found", lambda: issues.get_issue("ISS-9"))
+
+
+def test_issue_duplicate_allocation_ids_refused(store: Store) -> None:
+    allocation_ids = crossmatched_order(store, quantity=1)
+    refused("duplicate_allocation", lambda: issue(
+        store, "ISS-1", allocation_ids=(allocation_ids[0], allocation_ids[0])))
+    assert IssueStore(store).list_issues() == ()
+
+
+def test_issue_unit_discarded_while_reserved_refused(store: Store) -> None:
+    seed_available_unit(store, "U-1", group="A+")
+    place_order(store, (order_line(quantity=1),))
+    AllocationStore(store).allocate_order("ORD-1", actor=ACTOR, at=AT)
+    ComponentLifecycle(store).discard_unit("U-1", DiscardReason.BAG_DAMAGE, actor=ACTOR)
+    refused("unit_not_reserved",
+            lambda: IssueStore(store).issue_order("ORD-1", actor=ACTOR, at=AT))
+    assert fetch_unit(store, "U-1").status is ComponentStatus.DISCARDED

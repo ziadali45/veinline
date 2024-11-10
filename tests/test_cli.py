@@ -1,4 +1,5 @@
 import io
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -68,3 +69,29 @@ def test_help_exits_zero() -> None:
 def test_corrupt_database_is_exit_2_not_traceback(db: Path) -> None:
     db.write_bytes(b"this is not a sqlite database" * 64)
     assert cli_json(db, 2, "donor", "list")["error"] == "storage_error"
+
+
+
+def test_compat_donors_for_lists_exact_groups(db: Path) -> None:
+    payload = cli_json(db, 0, "compat", "donors-for", "--recipient", "A+",
+                       "--component", "red_cells")
+    assert payload == {"recipient": "A+", "component": "red_cells",
+                       "donor_groups": ["O-", "O+", "A-", "A+"]}
+    text = cli_text(db, 0, "compat", "donors-for", "--recipient", "O-",
+                    "--component", "red_cells")
+    assert text == "O-\n"
+    plasma = cli_json(db, 0, "compat", "donors-for", "--recipient", "O-",
+                      "--component", "plasma")
+    assert plasma["donor_groups"] == ["O-", "O+", "A-", "A+", "B-", "B+", "AB-", "AB+"]
+
+
+
+def test_damaged_database_is_exit_2_storage_error(db: Path,
+                                                  capsys: pytest.CaptureFixture[str]) -> None:
+    cli_json(db, 0, "init")
+    with sqlite3.connect(db) as conn:
+        conn.execute("DROP TABLE donors")
+    assert cli_json(db, 2, "donor", "list")["error"] == "storage_error"
+    code, _ = run_cli(db, "donor", "list")
+    assert code == 2
+    assert "error [storage_error]:" in capsys.readouterr().err

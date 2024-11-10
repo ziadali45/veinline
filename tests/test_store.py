@@ -1,3 +1,4 @@
+import sqlite3
 import stat
 import threading
 from datetime import date
@@ -7,6 +8,7 @@ import pytest
 
 from conftest import ACTOR, TODAY, make_donor, refused
 from veinline.blood import BloodGroup
+from veinline.errors import StorageError
 from veinline.store import Store
 
 
@@ -111,3 +113,36 @@ def test_store_refuses_cross_thread_use(store: Store) -> None:
     thread.join()
     assert len(failures) == 3
     assert all(getattr(failure, "code", None) == "storage_error" for failure in failures)
+
+
+def test_unknown_migration_version_is_refused(tmp_path: Path) -> None:
+    path = tmp_path / "service.db"
+    with Store(path):
+        pass
+    with sqlite3.connect(path) as conn:
+        conn.execute("INSERT INTO schema_migrations (version, applied_at)"
+                     " VALUES (999, '2026-12-24T00:00:00+00:00')")
+    with pytest.raises(StorageError) as caught:
+        Store(path)
+    assert caught.value.code == "storage_error"
+    assert "999" in caught.value.message
+
+
+def test_migration_table_with_wrong_shape_is_storage_error(tmp_path: Path) -> None:
+    path = tmp_path / "service.db"
+    with sqlite3.connect(path) as conn:
+        conn.execute("CREATE TABLE schema_migrations (note TEXT)")
+    with pytest.raises(StorageError) as caught:
+        Store(path)
+    assert caught.value.code == "storage_error"
+    assert caught.value.message.startswith("migration failed:")
+
+
+def test_donor_writes_wrap_database_failures(store: Store) -> None:
+    # A damaged database (donors table gone) must surface as the typed
+    # storage error, never a raw sqlite traceback.
+    store.execute("DROP TABLE donors")
+    refused("storage_error", lambda: store.add_donor(make_donor(), actor=ACTOR, today=TODAY))
+    refused("storage_error", lambda: store.update_donor_deferral(
+        "D-1", deferred_until=date(2027, 3, 1), reason="low haemoglobin",
+        permanently_deferred=False, actor=ACTOR))

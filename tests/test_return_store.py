@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from conftest import ACTOR, refused
+from conftest import ACTOR, refused, seed_unit
 from order_helpers import PLACED_AT, issued_order, seed_available_unit
 from veinline.component_records import fetch_unit
 from veinline.components import ComponentStatus, DiscardReason
@@ -16,10 +16,10 @@ from veinline.store import Store
 RETURNED = PLACED_AT + timedelta(hours=8)
 
 
-def make_fridge(store: Store) -> str:
+def make_fridge(store: Store, capacity: int = 10) -> str:
     fridge = StorageLocation(location_id="FRIDGE-1", name="Main fridge",
                              kind=LocationKind.REFRIGERATOR, temp_min_celsius=2.0,
-                             temp_max_celsius=6.0, capacity_units=10)
+                             temp_max_celsius=6.0, capacity_units=capacity)
     LocationStore(store).create_location(fridge, actor=ACTOR)
     return "FRIDGE-1"
 
@@ -76,3 +76,20 @@ def test_return_of_unissued_unit_refused(store: Store) -> None:
             lambda: ReturnStore(store).record_return("U-9", actor=ACTOR, returned_at=RETURNED,
                                                      seal_intact=True))
     refused("return_not_found", lambda: ReturnStore(store).get_return("RET-9"))
+
+
+def test_return_of_issued_unit_without_issue_record_refused(store: Store) -> None:
+    seed_unit(store, "U-9", None, status="issued")
+    refused("issue_not_found", lambda: ReturnStore(store).record_return(
+        "U-9", actor=ACTOR, returned_at=RETURNED, seal_intact=True))
+
+
+def test_release_refused_when_location_full_or_unit_expired(store: Store) -> None:
+    issued_order(store, quantity=1)
+    assert record_return(store).accepted
+    fridge = make_fridge(store, capacity=1)
+    seed_unit(store, "U-OTHER", None, status="available", location_id=fridge)
+    refused("location_full", lambda: release_return(store, fridge))
+    refused("component_expired", lambda: ReturnStore(store).release_return(
+        "RET-1", fridge, actor=ACTOR, at=RETURNED + timedelta(days=30)))
+    assert fetch_unit(store, "U-1").status is ComponentStatus.RETURN_QUARANTINE
