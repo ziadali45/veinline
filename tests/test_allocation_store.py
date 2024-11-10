@@ -9,11 +9,13 @@ from order_helpers import PLACED_AT, order_line, place_order, seed_available_uni
 from veinline.allocation import AllocationStatus, UnitAntigenResult
 from veinline.allocation_store import AllocationOutcome, AllocationStore
 from veinline.antigen_store import AntigenStore
+from veinline.component_lifecycle import ComponentLifecycle
 from veinline.component_records import fetch_unit
-from veinline.components import ComponentStatus
+from veinline.components import ComponentStatus, DiscardReason
 from veinline.order_store import OrderStore
 from veinline.orders import OrderStatus, Urgency
 from veinline.store import Store
+from veinline.timeutil import format_datetime
 
 AT = PLACED_AT + timedelta(hours=1)
 
@@ -119,3 +121,34 @@ def test_cancel_releases_reservations(store: Store) -> None:
     assert fetch_unit(store, "U-APOS").status is ComponentStatus.AVAILABLE
     listed = AllocationStore(store).list_allocations(order_id="ORD-1")
     assert [a.status for a in listed] == [AllocationStatus.CANCELLED]
+
+
+def test_complete_order_reallocates_nothing_then_release_after_discard(store: Store) -> None:
+    seed_available_unit(store, "U-APOS", group="A+")
+    allocation_id = place_and_allocate(store).allocations[0].allocation_id
+    again = allocate(store)
+    assert again.allocations == ()
+    assert [(s.line_id, s.requested, s.allocated_now, s.shortfall)
+            for s in again.shortages] == [("ORD-1-L1", 0, 0, 0)]
+    assert again.complete
+    ComponentLifecycle(store).discard_unit("U-APOS", DiscardReason.QUALITY_FAILURE, actor=ACTOR)
+    released = AllocationStore(store).release_allocation(
+        allocation_id, actor=ACTOR, at=AT, reason="unit discarded while held")
+    assert released.status is AllocationStatus.RELEASED
+    assert fetch_unit(store, "U-APOS").status is ComponentStatus.DISCARDED
+
+
+def test_allocation_id_skips_a_taken_sequence(store: Store) -> None:
+    # A legacy released allocation already holds the next derived id;
+    # the new reservation must skip it rather than collide.
+    seed_available_unit(store, "U-OLD", group="A+")
+    seed_available_unit(store, "U-NEW", group="A+")
+    place_order(store, (order_line(quantity=1),))
+    store.execute(
+        "INSERT INTO allocations (allocation_id, line_id, order_id, unit_id, status,"
+        " exact_group, allocated_at, reservation_expires_at, allocated_by, released_at,"
+        " release_reason, notes) VALUES (?, ?, ?, ?, 'released', 1, ?, ?, ?, ?, 'legacy', '')",
+        ("AL-ORD-1-L1-2", "ORD-1-L1", "ORD-1", "U-OLD", format_datetime(AT),
+         format_datetime(AT + timedelta(hours=24)), ACTOR, format_datetime(AT)))
+    outcome = allocate(store)
+    assert [a.allocation_id for a in outcome.allocations] == ["AL-ORD-1-L1-3"]

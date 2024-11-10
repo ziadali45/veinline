@@ -147,3 +147,24 @@ def test_antibody_confirmatory_reactive_requires_specificity() -> None:
     identified = next_result(TestCode.ANTIBODY_SCREEN, entries, Stage.CONFIRMATORY,
                              Result.REACTIVE, detail="anti-D")
     assert identified.specificity == "anti-D"
+
+
+def test_grouping_not_started_and_unlabelled_results() -> None:
+    empty = interpret_test(TestCode.ABO_RH_CONFIRMATION, ())
+    assert empty.status is S.NOT_STARTED
+    assert empty.next_stages == (Stage.INITIAL,)
+    assert empty.confirmed_group is None
+    unlabelled = next_result(TestCode.ABO_RH_CONFIRMATION, (), Stage.INITIAL,
+                             Result.NEGATIVE, group=BloodGroup.A_POS)
+    assert unlabelled.status is S.CONFIRMED_NEGATIVE
+    assert unlabelled.confirmed_group is BloodGroup.A_POS
+    invalid = next_result(TestCode.ABO_RH_CONFIRMATION, (), Stage.INITIAL,
+                          Result.INVALID, group=BloodGroup.A_POS, labelled=BloodGroup.O_NEG)
+    assert invalid.status is S.INVALID_REPEAT_REQUIRED
+    assert invalid.invalid_results == 1
+
+
+def test_antibody_pending_history_cannot_turn_negative() -> None:
+    pending_then_negative = history("i:rea r:rea r:neg c:rea c:neg")
+    refused("invalid_result_sequence",
+            lambda: interpret_test(TestCode.ANTIBODY_SCREEN, pending_then_negative))
