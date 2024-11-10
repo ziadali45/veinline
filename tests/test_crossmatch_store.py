@@ -8,7 +8,7 @@ from conftest import ACTOR, refused
 from order_helpers import PLACED_AT, order_line, place_order, seed_available_unit
 from veinline.allocation import AllocationStatus
 from veinline.allocation_store import AllocationStore
-from veinline.blood import ComponentType
+from veinline.blood import BloodGroup, ComponentType
 from veinline.component_records import fetch_unit
 from veinline.components import ComponentStatus
 from veinline.crossmatch import CrossmatchMethod, CrossmatchRecord, CrossmatchResult
@@ -83,3 +83,35 @@ def test_issue_refusal_without_crossmatch(store: Store) -> None:
     assert crossmatches.issue_refusal(allocation, line, unit, at=AT) is None
     stale = AT + timedelta(hours=72)
     assert crossmatches.issue_refusal(allocation, line, unit, at=stale) == "crossmatch_expired"
+
+
+def test_crossmatch_on_released_allocation_refused(store: Store) -> None:
+    allocation_id = reserved_allocation(store)
+    AllocationStore(store).release_allocation(allocation_id, actor=ACTOR, at=AT,
+                                              reason="sample redrawn")
+    refused("allocation_not_reserved", lambda: record_xm(store, allocation_id))
+    refused("allocation_not_reserved",
+            lambda: CrossmatchStore(store).electronic_issue(allocation_id, actor=ACTOR, at=AT))
+
+
+def test_issue_refusal_expired_and_group_incompatible(store: Store) -> None:
+    allocation_id = reserved_allocation(store)
+    allocation = AllocationStore(store).get_allocation(allocation_id)
+    line = OrderStore(store).get_line(allocation.line_id)
+    unit = fetch_unit(store, allocation.unit_id)
+    crossmatches = CrossmatchStore(store)
+    assert crossmatches.issue_refusal(allocation, line, unit,
+                                      at=AT + timedelta(days=30)) == "component_expired"
+    other_patient = order_line(patient_group=BloodGroup.B_NEG)
+    assert crossmatches.issue_refusal(allocation, other_patient, unit,
+                                      at=AT) == "group_incompatible"
+
+
+def test_issue_refusal_none_for_plasma_without_crossmatch(store: Store) -> None:
+    seed_available_unit(store, "U-PLASMA", group="AB+", component="plasma")
+    place_order(store, (order_line(quantity=1, component=ComponentType.PLASMA),))
+    outcome = AllocationStore(store).allocate_order("ORD-1", actor=ACTOR, at=AT)
+    allocation = outcome.allocations[0]
+    line = OrderStore(store).get_line(allocation.line_id)
+    unit = fetch_unit(store, allocation.unit_id)
+    assert CrossmatchStore(store).issue_refusal(allocation, line, unit, at=AT) is None
