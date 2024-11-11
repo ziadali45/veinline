@@ -17,7 +17,7 @@ from veinline.components import ComponentStatus
 from veinline.inventory_rows import UNIT_COLUMNS
 from veinline.placement import StockUnit
 from veinline.records import from_row
-from veinline.store import Repository
+from veinline.repository import Repository
 from veinline.timeutil import format_datetime
 from veinline.validation import require_int_range, validate_page
 
@@ -38,36 +38,27 @@ class StockStore(Repository):
 
     def stock_summary(self, *, now: datetime) -> tuple[StockCellCounts, ...]:
         """Zero-filled grid over every component type and blood group."""
-        moment = format_datetime(now)
-        summary_rows = self._store.query(
+        summary_instant = format_datetime(now)
+        summary_rows = self._query(
             "SELECT component_type, blood_group,"
             " SUM(status = 'available' AND expires_at > ?) AS issuable,"
             " SUM(status = 'quarantined' AND expires_at > ?) AS held,"
             " SUM(status IN ('available', 'quarantined') AND expires_at <= ?) AS awaiting"
             " FROM component_units WHERE status IN ('available', 'quarantined')"
             " GROUP BY component_type, blood_group",
-            (moment, moment, moment),
-        )
-        found = {
-            (
-                ComponentType.parse(str(r["component_type"])),
-                BloodGroup.parse(str(r["blood_group"])),
-            ): r
-            for r in summary_rows
-        }
+            (summary_instant, summary_instant, summary_instant))
+        found_cells = {(ComponentType.parse(str(summary_row["component_type"])),
+                        BloodGroup.parse(str(summary_row["blood_group"]))): summary_row
+                       for summary_row in summary_rows}
         cells: list[StockCellCounts] = []
         for component in ComponentType:
             for group in BloodGroup:
-                row = found.get((component, group))
-                cells.append(
-                    StockCellCounts(
-                        component_type=component,
-                        blood_group=group,
-                        available=int(row["issuable"]) if row is not None else 0,
-                        quarantined=int(row["held"]) if row is not None else 0,
-                        expired_awaiting_sweep=int(row["awaiting"]) if row is not None else 0,
-                    )
-                )
+                cell_row = found_cells.get((component, group))
+                cells.append(StockCellCounts(
+                    component, group,
+                    int(cell_row["issuable"]) if cell_row is not None else 0,
+                    int(cell_row["held"]) if cell_row is not None else 0,
+                    int(cell_row["awaiting"]) if cell_row is not None else 0))
         return tuple(cells)
 
     def fefo_list(
@@ -85,23 +76,17 @@ class StockStore(Repository):
         are excluded even if the sweep has not run yet.
         """
         validate_page(limit, 0)
-        base = (
-            f"SELECT {UNIT_COLUMNS} FROM component_units WHERE status = 'available'"
-            " AND component_type = ? AND expires_at > ?"
-        )
-        if recipient_group is None:
-            fefo_rows = self._store.query(
-                base + " ORDER BY expires_at, unit_id LIMIT ?",
-                (component_type.value, format_datetime(now), limit),
-            )
-        else:
-            groups = [g.value for g in compatible_donor_groups(recipient_group, component_type)]
-            fefo_rows = self._store.query(
-                base + " AND blood_group IN (SELECT value FROM json_each(?))"
-                " ORDER BY expires_at, unit_id LIMIT ?",
-                (component_type.value, format_datetime(now), json.dumps(groups), limit),
-            )
-        return tuple(from_row(StockUnit, row) for row in fefo_rows)
+        fefo_sql = (f"SELECT {UNIT_COLUMNS} FROM component_units WHERE status = 'available'"
+                    " AND component_type = ? AND expires_at > ?")
+        fefo_params: tuple[object, ...] = (component_type.value, format_datetime(now))
+        if recipient_group is not None:
+            donor_groups = [donor_group.value for donor_group
+                            in compatible_donor_groups(recipient_group, component_type)]
+            fefo_sql += " AND blood_group IN (SELECT value FROM json_each(?))"
+            fefo_params += (json.dumps(donor_groups),)
+        fefo_rows = self._query(fefo_sql + " ORDER BY expires_at, unit_id LIMIT ?",
+                                (*fefo_params, limit))
+        return tuple(from_row(StockUnit, fefo_row) for fefo_row in fefo_rows)
 
     def expiring_within(
         self, *, hours: int, now: datetime, limit: int = 100
@@ -109,13 +94,12 @@ class StockStore(Repository):
         """Available/quarantined units expiring in ``(now, now+hours]``."""
         window = require_int_range(hours, "hours", minimum=1, maximum=MAX_EXPIRY_WINDOW_HOURS)
         validate_page(limit, 0)
-        expiring_rows = self._store.query(
+        expiring_rows = self._query(
             f"SELECT {UNIT_COLUMNS} FROM component_units"
             " WHERE status IN ('available', 'quarantined')"
             " AND expires_at > ? AND expires_at <= ? ORDER BY expires_at, unit_id LIMIT ?",
-            (format_datetime(now), format_datetime(now + timedelta(hours=window)), limit),
-        )
-        return tuple(from_row(StockUnit, row) for row in expiring_rows)
+            (format_datetime(now), format_datetime(now + timedelta(hours=window)), limit))
+        return tuple(from_row(StockUnit, expiring_row) for expiring_row in expiring_rows)
 
     def expired_sweep(self, *, actor: str, now: datetime) -> tuple[str, ...]:
         """Expire every quarantined/available unit past its expiry.
@@ -128,25 +112,23 @@ class StockStore(Repository):
         """
         swept: list[str] = []
         with self._write(actor) as sweeper:
-            stale_rows = self._store.query(
+            stale_rows = self._query(
                 "SELECT unit_id, status, expires_at FROM component_units"
                 " WHERE status IN ('available', 'quarantined') AND expires_at <= ?"
-                " ORDER BY expires_at, unit_id",
-                (format_datetime(now),),
-            )
-            for row in stale_rows:
-                unit_id = str(row["unit_id"])
-                expire_sql = "UPDATE component_units SET status = 'expired' WHERE unit_id = ?"
-                self._store.execute(expire_sql, (unit_id,))
-                expire_detail = f"{row['status']} -> expired; expiry {row['expires_at']}"
+                " ORDER BY expires_at, unit_id", (format_datetime(now),))
+            for stale_row in stale_rows:
+                unit_id = str(stale_row["unit_id"])
+                self._update("component_units", unit_id, {"status": "expired"})
+                expire_detail = (f"{stale_row['status']} -> expired;"
+                                 f" expiry {stale_row['expires_at']}")
                 self._audit(sweeper, "inventory.expire", "component_unit", unit_id, expire_detail)
                 swept.append(unit_id)
         return tuple(swept)
 
     def unit_status_counts(self) -> dict[ComponentStatus, int]:
         """Whole-service unit counts by status, zero-filled."""
-        status_rows = self._store.query(
-            "SELECT status, COUNT(*) AS units FROM component_units GROUP BY status"
-        )
-        found = {ComponentStatus.parse(str(r["status"])): int(r["units"]) for r in status_rows}
-        return {status: found.get(status, 0) for status in ComponentStatus}
+        status_rows = self._query(
+            "SELECT status, COUNT(*) AS units FROM component_units GROUP BY status")
+        counted = {ComponentStatus.parse(str(status_row["status"])): int(status_row["units"])
+                   for status_row in status_rows}
+        return {status: counted.get(status, 0) for status in ComponentStatus}

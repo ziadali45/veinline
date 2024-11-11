@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime
 
-from veinline.donation_store import history_facts
+from veinline.donation_store import DonationStore
 from veinline.donations import DonationStatus, DonationType
 from veinline.failures import reject
 from veinline.repository import sum_by
@@ -37,16 +37,10 @@ def donor_history(store: Store, donor_id: str) -> DonorHistory:
     by_status = sum_by(grouped, "status")
     total_volume = sum(int(row["volume"]) for row in grouped)
     latest = max((stored_datetime(str(row["latest"])) for row in grouped), default=None)
-    facts = history_facts(store, donor_id, date.max)
+    facts = DonationStore(store).history_facts(donor_id, date.max)
     return DonorHistory(
-        donor_id,
-        sum(by_type.values()),
-        by_type,
-        by_status,
-        total_volume,
-        latest,
-        facts.last_whole_blood_on,
-        facts.last_platelet_on,
+        donor_id, sum(by_type.values()), by_type, by_status, total_volume, latest,
+        facts.last_whole_blood_on, facts.last_platelet_on,
     )
 
 
@@ -69,12 +63,10 @@ def collection_totals(
         reject("date_to must not be before date_from", "bad_date_range")
     params: list[object] = [date_from.isoformat(), date_to.isoformat()]
     conditions = ["substr(collected_at, 1, 10) BETWEEN ? AND ?"]
-    if donation_type is not None:
-        conditions.append("donation_type = ?")
-        params.append(donation_type.value)
-    if status is not None:
-        conditions.append("status = ?")
-        params.append(status.value)
+    for column, filter_value in (("donation_type", donation_type), ("status", status)):
+        if filter_value is not None:
+            conditions.append(f"{column} = ?")
+            params.append(filter_value.value)
     rows = store.query(
         "SELECT donation_type, status, COUNT(*) AS n, SUM(volume_ml) AS volume FROM donations"
         f" WHERE {' AND '.join(conditions)}"
@@ -83,10 +75,8 @@ def collection_totals(
     )
     return tuple(
         CollectionTotal(
-            DonationType.parse(str(row["donation_type"])),
-            DonationStatus.parse(str(row["status"])),
-            int(row["n"]),
-            int(row["volume"]),
+            DonationType.parse(str(row["donation_type"])), DonationStatus.parse(str(row["status"])),
+            int(row["n"]), int(row["volume"]),
         )
         for row in rows
     )

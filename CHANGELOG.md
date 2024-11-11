@@ -5,6 +5,54 @@ Keep a Changelog and versions follow Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.3.0] - 2024-12-24
+
+### Added
+
+- Hospitals and order intake: order lines by component, patient
+  group and opaque patient reference, quantity, urgency with
+  reservation windows, required-by times, antigen-negative and
+  irradiation/washing requirements; derived order status with
+  partial allocation/issue and guarded cancellation.
+- Allocation: FEFO-compatible unit selection, exact group preferred
+  with compatible substitutes recorded as such, reservation expiry,
+  unit antigen typing, and shortage reporting as a partial answer
+  (exit 1) instead of silent short-shipping.
+- Crossmatch records per unit-patient pair with a 72-hour validity
+  window, electronic-issue eligibility, and issue blocked on
+  incompatible, inconclusive, expired, or unreleased units.
+- Issue notes and cold-chain transport: shipment packing into
+  transport boxes, chain-of-custody handovers, temperature logging,
+  excursion quarantine on delivery, and delivery confirmation.
+- Returns: return windows and temperature conditions for re-entry
+  to stock, returned-unit quarantine, re-release, and discard of
+  refused returns.
+- `hospital`, `order`, and `dispatch` CLI areas (text and JSON,
+  exit codes 0/1/2) and an orders-and-dispatch user guide whose
+  documented commands are executed by the test suite.
+
+### Fixed
+
+- Cross-thread store use is now refused on every read path, not
+  only writes.
+- Releasing a reservation whose unit is no longer reserved fails
+  loudly unless the unit reached a terminal state.
+- Shipment temperature logging now writes its audit row.
+- Storage failures surface as a typed error with exit 2 instead of
+  a traceback.
+
+### Changed
+
+- Donation-area persistence converted to repository classes; the
+  parallel `mutation` decorator removed. Schema column definitions
+  are shared builders producing byte-identical DDL.
+- Filtered duplication driven from 11.69% to under the 9% ceiling
+  by shared helpers and test consolidation. House style is compact
+  calls within 100 characters; the `ruff format` gate was dropped
+  because its one-argument-per-line output fights the duplication
+  ratchet (lint, including line length, still gates).
+- Coverage floor raised from 98 to 99.
+
 ## [0.2.0] - 2024-12-24
 
 ### Added

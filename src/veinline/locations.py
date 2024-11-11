@@ -10,27 +10,28 @@ location band is always acceptable; a wider one never is.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from enum import Enum
 
 from veinline.blood import COMPONENT_SPECS, ComponentType
 from veinline.failures import reject
-from veinline.validation import parse_enum, require_identifier, require_int_range, require_text
+from veinline.validation import (
+    ParseableEnum,
+    require_identifier,
+    require_int_range,
+    require_text,
+    transition_refusal,
+)
 
 MIN_CAPACITY_UNITS = 1
 MAX_CAPACITY_UNITS = 100_000
 
 
-class LocationKind(Enum):
+class LocationKind(ParseableEnum):
     REFRIGERATOR = "refrigerator"
     FREEZER = "freezer"
     PLATELET_INCUBATOR = "platelet_incubator"
     QUARANTINE_STORE = "quarantine_store"
     ROOM_STORE = "room_store"
     TRANSPORT_BOX = "transport_box"
-
-    @classmethod
-    def parse(cls, text: str) -> LocationKind:
-        return parse_enum(cls, text, field="location_kind")
 
     @property
     def envelope(self) -> tuple[float, float]:
@@ -49,23 +50,16 @@ class LocationKind(Enum):
 
 
 _KIND_ENVELOPES: dict[LocationKind, tuple[float, float]] = {
-    LocationKind.REFRIGERATOR: (2.0, 6.0),
-    LocationKind.FREEZER: (-40.0, -25.0),
-    LocationKind.PLATELET_INCUBATOR: (20.0, 24.0),
-    LocationKind.QUARANTINE_STORE: (-40.0, 24.0),
-    LocationKind.ROOM_STORE: (18.0, 25.0),
-    LocationKind.TRANSPORT_BOX: (-40.0, 24.0),
+    LocationKind.REFRIGERATOR: (2.0, 6.0), LocationKind.FREEZER: (-40.0, -25.0),
+    LocationKind.PLATELET_INCUBATOR: (20.0, 24.0), LocationKind.QUARANTINE_STORE: (-40.0, 24.0),
+    LocationKind.ROOM_STORE: (18.0, 25.0), LocationKind.TRANSPORT_BOX: (-40.0, 24.0),
 }
 
 
-class LocationStatus(Enum):
+class LocationStatus(ParseableEnum):
     ACTIVE = "active"
     MAINTENANCE = "maintenance"
     DECOMMISSIONED = "decommissioned"
-
-    @classmethod
-    def parse(cls, text: str) -> LocationStatus:
-        return parse_enum(cls, text, field="location_status")
 
 
 # Decommissioned is terminal: equipment that left service never returns
@@ -79,11 +73,7 @@ _LOCATION_TRANSITIONS: dict[LocationStatus, frozenset[LocationStatus]] = {
 
 def location_transition_refusal(current: LocationStatus, target: LocationStatus) -> str | None:
     """Stable refusal code for a status change, or None when allowed."""
-    if target is current:
-        return "location_status_unchanged"
-    if target not in _LOCATION_TRANSITIONS[current]:
-        return "location_transition_forbidden"
-    return None
+    return transition_refusal(current, target, _LOCATION_TRANSITIONS, entity="location")
 
 
 @dataclass(frozen=True)
@@ -114,30 +104,16 @@ def validate_location(location: StorageLocation) -> StorageLocation:
         reject(f"band {low}..{high} is inverted", "band_inverted")
     envelope_low, envelope_high = location.kind.envelope
     if low < envelope_low or high > envelope_high:
-        envelope_msg = (
-            f"band {low}..{high} exceeds {location.kind.value} "
-            f"envelope {envelope_low}..{envelope_high}"
-        )
-        reject(envelope_msg, "band_outside_envelope")
-    capacity = require_int_range(
-        location.capacity_units,
-        "capacity_units",
-        minimum=MIN_CAPACITY_UNITS,
-        maximum=MAX_CAPACITY_UNITS,
-    )
-    return replace(
-        location,
-        location_id=location_id,
-        name=name,
-        capacity_units=capacity,
-        notes=location.notes.strip(),
-    )
+        envelope_msg = f"band {low}..{high} exceeds {location.kind.value} envelope"
+        reject(f"{envelope_msg} {envelope_low}..{envelope_high}", "band_outside_envelope")
+    capacity = require_int_range(location.capacity_units, "capacity_units",
+                                 minimum=MIN_CAPACITY_UNITS, maximum=MAX_CAPACITY_UNITS)
+    return replace(location, location_id=location_id, name=name, capacity_units=capacity,
+                   notes=location.notes.strip())
 
 
 def band_within_spec(location: StorageLocation, component: ComponentType) -> bool:
     """True when the location band is contained in the component band."""
     spec = COMPONENT_SPECS[component]
-    return (
-        location.temp_min_celsius >= spec.storage_min_celsius
-        and location.temp_max_celsius <= spec.storage_max_celsius
-    )
+    above_min = location.temp_min_celsius >= spec.storage_min_celsius
+    return above_min and location.temp_max_celsius <= spec.storage_max_celsius

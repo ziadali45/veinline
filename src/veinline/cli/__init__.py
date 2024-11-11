@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sqlite3
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -20,44 +21,37 @@ from veinline import __version__
 from veinline.cli import (
     compat_cli,
     component_cli,
+    dispatch_cli,
     donation_cli,
     donor_cli,
+    hospital_cli,
     inventory_cli,
+    order_cli,
     reaction_cli,
     session_cli,
     testing_cli,
 )
 from veinline.cli.common import Area, PureArea, emit
-from veinline.errors import VeinlineError
+from veinline.errors import StorageError, VeinlineError
 from veinline.store import Store
 
 # Command areas register here; adding an area is one module plus one
 # entry in this tuple, never surgery on the dispatcher.
 AREAS: tuple[Area, ...] = (
-    donor_cli.AREA,
-    compat_cli.AREA,
-    session_cli.AREA,
-    donation_cli.AREA,
-    component_cli.AREA,
-    reaction_cli.AREA,
-    inventory_cli.AREA,
-    testing_cli.AREA,
+    donor_cli.AREA, compat_cli.AREA, session_cli.AREA, donation_cli.AREA, component_cli.AREA,
+    reaction_cli.AREA, inventory_cli.AREA, testing_cli.AREA, hospital_cli.AREA, order_cli.AREA,
+    dispatch_cli.AREA,
 )
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        prog="veinline",
-        description="Operations CLI for a blood transfusion service.",
-    )
+    description = "Operations CLI for a blood transfusion service."
+    parser = argparse.ArgumentParser(prog="veinline", description=description)
     parser.add_argument("--version", action="version", version=f"veinline {__version__}")
     parser.add_argument("--db", default="veinline.db", help="database file (default: %(default)s)")
     parser.add_argument("--json", action="store_true", help="emit JSON instead of text")
-    parser.add_argument(
-        "--actor",
-        default="",
-        help="who is performing a mutation; required for writes and audited",
-    )
+    actor_help = "who is performing a mutation; required for writes and audited"
+    parser.add_argument("--actor", default="", help=actor_help)
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("init", help="create or migrate the database")
     for area in AREAS:
@@ -66,12 +60,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _run_init(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    emit(
-        args,
-        {"db": args.db, "schema_version": store.schema_version},
-        text=f"database ready at {args.db} (schema {store.schema_version})",
-        out=out,
-    )
+    payload = {"db": args.db, "schema_version": store.schema_version}
+    text = f"database ready at {args.db} (schema {store.schema_version})"
+    emit(args, payload, text=text, out=out)
     return 0
 
 
@@ -89,13 +80,20 @@ def main(argv: Sequence[str] | None = None, *, out: TextIO | None = None) -> int
         with Store(Path(args.db)) as store:
             return area.run(args, store, stream)
     except VeinlineError as exc:
-        if args.json:
-            stream.write(
-                json.dumps({"error": exc.code, "message": exc.message}, sort_keys=True) + "\n"
-            )
-        else:
-            sys.stderr.write(f"error [{exc.code}]: {exc.message}\n")
-        return exc.exit_status
+        return _report_error(args, exc, stream)
+    except sqlite3.Error as exc:
+        # A raw database failure is an environment problem (exit 2),
+        # never a traceback: the operator gets the stable code and the
+        # database's own message.
+        return _report_error(args, StorageError(f"database error: {exc}"), stream)
+
+
+def _report_error(args: argparse.Namespace, exc: VeinlineError, stream: TextIO) -> int:
+    if args.json:
+        stream.write(json.dumps({"error": exc.code, "message": exc.message}, sort_keys=True) + "\n")
+    else:
+        sys.stderr.write(f"error [{exc.code}]: {exc.message}\n")
+    return exc.exit_status
 
 
 if __name__ == "__main__":

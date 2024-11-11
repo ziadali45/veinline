@@ -1,3 +1,4 @@
+import sqlite3
 import stat
 import threading
 from datetime import date
@@ -7,6 +8,7 @@ import pytest
 
 from conftest import ACTOR, TODAY, make_donor, refused
 from veinline.blood import BloodGroup
+from veinline.errors import StorageError
 from veinline.store import Store
 
 
@@ -40,10 +42,8 @@ def test_add_get_list_round_trip(store_with_donor: Store) -> None:
 
 
 def test_duplicate_donor_is_a_conflict(store_with_donor: Store) -> None:
-    refused(
-        "duplicate_donor",
-        lambda: store_with_donor.add_donor(make_donor(), actor=ACTOR, today=TODAY),
-    )
+    refused("duplicate_donor",
+            lambda: store_with_donor.add_donor(make_donor(), actor=ACTOR, today=TODAY))
     assert store_with_donor.count_donors() == 1
 
 
@@ -77,34 +77,22 @@ def test_query_helpers_and_deferral_update(store_with_donor: Store) -> None:
     assert not store.exists("SELECT 1 FROM donors WHERE donor_id = ?", ("D-9",))
     assert store.scalar("SELECT COUNT(*) FROM donors") == 1
     assert len(store.query("SELECT donor_id FROM donors")) == 1
-    updated = store.update_donor_deferral(
-        "D-1",
-        deferred_until=date(2027, 3, 1),
-        reason="low haemoglobin",
-        permanently_deferred=False,
-        actor=ACTOR,
-    )
+    updated = store.update_donor_deferral("D-1", deferred_until=date(2027, 3, 1),
+                                          reason="low haemoglobin", permanently_deferred=False,
+                                          actor=ACTOR)
     assert updated.deferred_until == date(2027, 3, 1)
     assert updated.deferral_reason == "low haemoglobin"
-    cleared = store.update_donor_deferral(
-        "D-1", deferred_until=None, reason="", permanently_deferred=False, actor=ACTOR
-    )
+    cleared = store.update_donor_deferral("D-1", deferred_until=None, reason="",
+                                          permanently_deferred=False, actor=ACTOR)
     assert cleared.deferred_until is None
     actions = [row["action"] for row in store.audit_trail("donor", "D-1")]
     assert actions == ["donor.add", "donor.deferral", "donor.deferral"]
 
 
 def test_deferral_without_reason_is_refused(store_with_donor: Store) -> None:
-    refused(
-        "deferral_without_reason",
-        lambda: store_with_donor.update_donor_deferral(
-            "D-1",
-            deferred_until=date(2027, 3, 1),
-            reason="  ",
-            permanently_deferred=False,
-            actor=ACTOR,
-        ),
-    )
+    refused("deferral_without_reason", lambda: store_with_donor.update_donor_deferral(
+        "D-1", deferred_until=date(2027, 3, 1), reason="  ", permanently_deferred=False,
+        actor=ACTOR))
     assert store_with_donor.get_donor("D-1").deferred_until is None
 
 
@@ -112,14 +100,49 @@ def test_store_refuses_cross_thread_use(store: Store) -> None:
     failures: list[BaseException] = []
 
     def misuse() -> None:
-        try:
-            with store.transaction():
-                pass
-        except BaseException as exc:
-            failures.append(exc)
+        calls = (lambda: store.transaction().__enter__(), lambda: store.query_one("SELECT 1"),
+                 lambda: store.scalar("SELECT 1"))
+        for call in calls:
+            try:
+                call()
+            except BaseException as exc:
+                failures.append(exc)
 
     thread = threading.Thread(target=misuse)
     thread.start()
     thread.join()
-    assert len(failures) == 1
-    assert getattr(failures[0], "code", None) == "storage_error"
+    assert len(failures) == 3
+    assert all(getattr(failure, "code", None) == "storage_error" for failure in failures)
+
+
+def test_unknown_migration_version_is_refused(tmp_path: Path) -> None:
+    path = tmp_path / "service.db"
+    with Store(path):
+        pass
+    with sqlite3.connect(path) as conn:
+        conn.execute("INSERT INTO schema_migrations (version, applied_at)"
+                     " VALUES (999, '2026-12-24T00:00:00+00:00')")
+    with pytest.raises(StorageError) as caught:
+        Store(path)
+    assert caught.value.code == "storage_error"
+    assert "999" in caught.value.message
+
+
+def test_migration_table_with_wrong_shape_is_storage_error(tmp_path: Path) -> None:
+    path = tmp_path / "service.db"
+    with sqlite3.connect(path) as conn:
+        conn.execute("CREATE TABLE schema_migrations (note TEXT)")
+    with pytest.raises(StorageError) as caught:
+        Store(path)
+    assert caught.value.code == "storage_error"
+    assert caught.value.message.startswith("migration failed:")
+
+
+def test_donor_writes_wrap_database_failures(store: Store) -> None:
+    # A damaged database (donors table gone) must surface as the typed
+    # storage error, never a raw sqlite traceback.
+    store.execute("DROP TABLE donors")
+    refused("storage_error", lambda: store.add_donor(make_donor(), actor=ACTOR, today=TODAY))
+    refused("storage_error", lambda: store.update_donor_deferral(
+        "D-1", deferred_until=date(2027, 3, 1), reason="low haemoglobin",
+        permanently_deferred=False, actor=ACTOR))

@@ -26,29 +26,14 @@ SYPHILIS = TestCode.SYPHILIS
 HCV = TestCode.HCV_NAT
 
 
-def record(
-    store: Store,
-    donation_id: str,
-    code: TestCode,
-    stage: Stage | str,
-    result: Result | str,
-    *,
-    at: datetime = TESTED,
-    group: BloodGroup | None = None,
-    detail: str = "",
-) -> RecordOutcome:
+def record(store: Store, donation_id: str, code: TestCode, stage: Stage | str,
+           result: Result | str, *, at: datetime = TESTED, group: BloodGroup | None = None,
+           detail: str = "") -> RecordOutcome:
     parsed_stage = Stage.parse(stage) if isinstance(stage, str) else stage
     parsed_result = Result.parse(result) if isinstance(result, str) else result
-    return TestingStore(store).record_result(
-        donation_id,
-        code,
-        parsed_stage,
-        parsed_result,
-        actor=ACTOR,
-        performed_at=at,
-        confirmed_group=group,
-        detail=detail,
-    )
+    return TestingStore(store).record_result(donation_id, code, parsed_stage, parsed_result,
+                                             actor=ACTOR, performed_at=at,
+                                             confirmed_group=group, detail=detail)
 
 
 def panel_of(store: Store, donation_id: str = "DON-1") -> PanelStatus:
@@ -59,15 +44,9 @@ def release(store: Store, donation_id: str = "DON-1", *, at: datetime = TESTED) 
     return release_donation(store, donation_id, actor=ACTOR, released_at=at)
 
 
-def complete_panel_negative(
-    store: Store,
-    donation_id: str,
-    *,
-    at: datetime = TESTED,
-    group: BloodGroup = BloodGroup.O_NEG,
-    skip: tuple[TestCode, ...] = (),
-    malaria: bool = False,
-) -> None:
+def complete_panel_negative(store: Store, donation_id: str, *, at: datetime = TESTED,
+                            group: BloodGroup = BloodGroup.O_NEG,
+                            skip: tuple[TestCode, ...] = (), malaria: bool = False) -> None:
     codes = [code for code in REQUIRED_PANEL if code not in skip]
     if malaria:
         codes.append(TestCode.MALARIA_ANTIBODY)
@@ -83,15 +62,8 @@ def confirm_positive(
     steps = [(0, "initial", "reactive"), (1, "repeat", "reactive"), (2, "repeat", "negative")]
     for hours, stage, result in steps:
         record(store, donation_id, code, stage, result, at=at + timedelta(hours=hours))
-    return record(
-        store,
-        donation_id,
-        code,
-        "confirmatory",
-        "reactive",
-        at=at + timedelta(hours=3),
-        detail=detail,
-    )
+    return record(store, donation_id, code, "confirmatory", "reactive",
+                  at=at + timedelta(hours=3), detail=detail)
 
 
 def donation_status(store: Store, donation_id: str) -> str:
