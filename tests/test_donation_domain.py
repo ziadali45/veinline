@@ -34,20 +34,17 @@ WHOLE = DonationType.WHOLE_BLOOD
 PLATELET = DonationType.PLATELET_APHERESIS
 PLASMA = DonationType.PLASMA_APHERESIS
 DOUBLE = DonationType.DOUBLE_RED_CELLS
+VC = VolumeClass
+DS = DonationStatus
 
 
-@pytest.mark.parametrize(
-    ("donation_type", "target", "kind", "interval"),
-    [
-        (WHOLE, 450, DonationKind.WHOLE_BLOOD, IntervalKind.WHOLE_BLOOD),
-        (PLATELET, 300, DonationKind.PLATELETS, IntervalKind.PLATELET),
-        (PLASMA, 650, DonationKind.WHOLE_BLOOD, IntervalKind.NONE),
-        (DOUBLE, 400, DonationKind.WHOLE_BLOOD, IntervalKind.WHOLE_BLOOD),
-    ],
-)
-def test_donation_type_policies(
-    donation_type: DonationType, target: int, kind: DonationKind, interval: IntervalKind
-) -> None:
+@pytest.mark.parametrize(("donation_type", "target", "kind", "interval"), [
+    (WHOLE, 450, DonationKind.WHOLE_BLOOD, IntervalKind.WHOLE_BLOOD),
+    (PLATELET, 300, DonationKind.PLATELETS, IntervalKind.PLATELET),
+    (PLASMA, 650, DonationKind.WHOLE_BLOOD, IntervalKind.NONE),
+    (DOUBLE, 400, DonationKind.WHOLE_BLOOD, IntervalKind.WHOLE_BLOOD)])
+def test_donation_type_policies(donation_type: DonationType, target: int, kind: DonationKind,
+                                interval: IntervalKind) -> None:
     policy = donation_type.policy
     assert policy.target_volume_ml == target
     assert policy.eligibility_kind is kind
@@ -56,68 +53,30 @@ def test_donation_type_policies(
     assert target <= policy.max_acceptable_ml < policy.max_recordable_ml
 
 
-@pytest.mark.parametrize(
-    ("donation_type", "volume", "expected"),
-    [
-        (WHOLE, 404, VolumeClass.UNDER_VOLUME),
-        (WHOLE, 405, VolumeClass.ACCEPTABLE),
-        (WHOLE, 450, VolumeClass.ACCEPTABLE),
-        (WHOLE, 495, VolumeClass.ACCEPTABLE),
-        (WHOLE, 496, VolumeClass.OVER_VOLUME),
-        (PLATELET, 199, VolumeClass.UNDER_VOLUME),
-        (PLATELET, 200, VolumeClass.ACCEPTABLE),
-        (PLATELET, 400, VolumeClass.ACCEPTABLE),
-        (PLATELET, 401, VolumeClass.OVER_VOLUME),
-        (PLASMA, 499, VolumeClass.UNDER_VOLUME),
-        (PLASMA, 500, VolumeClass.ACCEPTABLE),
-        (PLASMA, 800, VolumeClass.ACCEPTABLE),
-        (PLASMA, 801, VolumeClass.OVER_VOLUME),
-        (DOUBLE, 359, VolumeClass.UNDER_VOLUME),
-        (DOUBLE, 360, VolumeClass.ACCEPTABLE),
-        (DOUBLE, 440, VolumeClass.ACCEPTABLE),
-        (DOUBLE, 441, VolumeClass.OVER_VOLUME),
-    ],
-)
-def test_volume_classification_boundaries(
-    donation_type: DonationType, volume: int, expected: VolumeClass
-) -> None:
+@pytest.mark.parametrize(("donation_type", "volume", "expected"), [
+    (WHOLE, 404, VC.UNDER_VOLUME), (WHOLE, 405, VC.ACCEPTABLE), (WHOLE, 450, VC.ACCEPTABLE),
+    (WHOLE, 495, VC.ACCEPTABLE), (WHOLE, 496, VC.OVER_VOLUME), (PLATELET, 199, VC.UNDER_VOLUME),
+    (PLATELET, 200, VC.ACCEPTABLE), (PLATELET, 400, VC.ACCEPTABLE), (PLATELET, 401, VC.OVER_VOLUME),
+    (PLASMA, 499, VC.UNDER_VOLUME), (PLASMA, 500, VC.ACCEPTABLE), (PLASMA, 800, VC.ACCEPTABLE),
+    (PLASMA, 801, VC.OVER_VOLUME), (DOUBLE, 359, VC.UNDER_VOLUME), (DOUBLE, 360, VC.ACCEPTABLE),
+    (DOUBLE, 440, VC.ACCEPTABLE), (DOUBLE, 441, VC.OVER_VOLUME)])
+def test_volume_classification_boundaries(donation_type: DonationType, volume: int,
+                                          expected: VolumeClass) -> None:
     assert classify_volume(donation_type, volume) is expected
 
 
-@pytest.mark.parametrize(
-    ("donation_type", "volume", "suitable"),
-    [
-        (WHOLE, 300, False),
-        (WHOLE, 404, False),
-        (WHOLE, 405, True),
-        (WHOLE, 520, True),
-        (PLATELET, 150, False),
-        (PLASMA, 650, True),
-        (DOUBLE, 300, False),
-    ],
-)
-def test_under_volume_not_suitable_for_components(
-    donation_type: DonationType, volume: int, suitable: bool
-) -> None:
+@pytest.mark.parametrize(("donation_type", "volume", "suitable"), [
+    (WHOLE, 300, False), (WHOLE, 404, False), (WHOLE, 405, True), (WHOLE, 520, True),
+    (PLATELET, 150, False), (PLASMA, 650, True), (DOUBLE, 300, False)])
+def test_under_volume_not_suitable_for_components(donation_type: DonationType, volume: int,
+                                                  suitable: bool) -> None:
     assert suitable_for_component_preparation(donation_type, volume) is suitable
 
 
-@pytest.mark.parametrize(
-    ("donation_type", "volume", "ok"),
-    [
-        (WHOLE, 99, False),
-        (WHOLE, 100, True),
-        (WHOLE, 650, True),
-        (WHOLE, 651, False),
-        (PLATELET, 49, False),
-        (PLATELET, 500, True),
-        (PLATELET, 501, False),
-        (PLASMA, 1000, True),
-        (PLASMA, 1001, False),
-        (DOUBLE, 550, True),
-        (DOUBLE, 551, False),
-    ],
-)
+@pytest.mark.parametrize(("donation_type", "volume", "ok"), [
+    (WHOLE, 99, False), (WHOLE, 100, True), (WHOLE, 650, True), (WHOLE, 651, False),
+    (PLATELET, 49, False), (PLATELET, 500, True), (PLATELET, 501, False), (PLASMA, 1000, True),
+    (PLASMA, 1001, False), (DOUBLE, 550, True), (DOUBLE, 551, False)])
 def test_recordable_volume_band(donation_type: DonationType, volume: int, ok: bool) -> None:
     if ok:
         assert require_recordable_volume(donation_type, volume) == volume
@@ -135,41 +94,24 @@ def test_plausible_haemoglobin_band(value: int, ok: bool) -> None:
         refused("haemoglobin_g_l_out_of_range", lambda: require_plausible_haemoglobin(value))
 
 
-@pytest.mark.parametrize(
-    ("current", "target", "allowed"),
-    [
-        (DonationStatus.COLLECTED, DonationStatus.QUARANTINED, True),
-        (DonationStatus.COLLECTED, DonationStatus.DISCARDED, True),
-        (DonationStatus.COLLECTED, DonationStatus.RELEASED, False),
-        (DonationStatus.QUARANTINED, DonationStatus.RELEASED, True),
-        (DonationStatus.QUARANTINED, DonationStatus.DISCARDED, True),
-        (DonationStatus.QUARANTINED, DonationStatus.COLLECTED, False),
-        (DonationStatus.RELEASED, DonationStatus.DISCARDED, False),
-        (DonationStatus.RELEASED, DonationStatus.QUARANTINED, False),
-        (DonationStatus.DISCARDED, DonationStatus.QUARANTINED, False),
-        (DonationStatus.DISCARDED, DonationStatus.RELEASED, False),
-    ],
-)
-def test_donation_transition_table(
-    current: DonationStatus, target: DonationStatus, allowed: bool
-) -> None:
+@pytest.mark.parametrize(("current", "target", "allowed"), [
+    (DS.COLLECTED, DS.QUARANTINED, True), (DS.COLLECTED, DS.DISCARDED, True),
+    (DS.COLLECTED, DS.RELEASED, False), (DS.QUARANTINED, DS.RELEASED, True),
+    (DS.QUARANTINED, DS.DISCARDED, True), (DS.QUARANTINED, DS.COLLECTED, False),
+    (DS.RELEASED, DS.DISCARDED, False), (DS.RELEASED, DS.QUARANTINED, False),
+    (DS.DISCARDED, DS.QUARANTINED, False), (DS.DISCARDED, DS.RELEASED, False)])
+def test_donation_transition_table(current: DonationStatus, target: DonationStatus,
+                                   allowed: bool) -> None:
     if allowed:
         ensure_donation_transition(current, target, reason="documented")
     else:
-        refused(
-            "invalid_donation_transition",
-            lambda: ensure_donation_transition(current, target, reason="documented"),
-        )
+        refused("invalid_donation_transition",
+                lambda: ensure_donation_transition(current, target, reason="documented"))
 
 
 def test_discard_requires_reason_and_trims_it() -> None:
-    refused(
-        "blank_discard_reason",
-        lambda: ensure_donation_transition(DonationStatus.COLLECTED, DonationStatus.DISCARDED),
-    )
-    cleaned = ensure_donation_transition(
-        DonationStatus.QUARANTINED, DonationStatus.DISCARDED, reason="  leaking bag  "
-    )
+    refused("blank_discard_reason", lambda: ensure_donation_transition(DS.COLLECTED, DS.DISCARDED))
+    cleaned = ensure_donation_transition(DS.QUARANTINED, DS.DISCARDED, reason="  leaking bag  ")
     assert cleaned == "leaking bag"
     assert DonationStatus.RELEASED.is_terminal
     assert DonationStatus.DISCARDED.is_terminal
@@ -177,15 +119,9 @@ def test_discard_requires_reason_and_trims_it() -> None:
 
 
 def _donation(**overrides: object) -> Donation:
-    fields: dict[str, object] = {
-        "donation_id": "DON-1",
-        "donor_id": "D-1",
-        "donation_type": WHOLE,
-        "blood_group": BloodGroup.O_NEG,
-        "collected_at": NOW - timedelta(days=1),
-        "volume_ml": 450,
-        "haemoglobin_g_l": 140,
-    }
+    fields: dict[str, object] = {"donation_id": "DON-1", "donor_id": "D-1", "donation_type": WHOLE,
+        "blood_group": BloodGroup.O_NEG, "collected_at": NOW - timedelta(days=1),
+        "volume_ml": 450, "haemoglobin_g_l": 140}
     fields.update(overrides)
     return Donation(**fields)  # type: ignore[arg-type]
 
@@ -198,20 +134,15 @@ def test_validate_donation_accepts_plausible_capture() -> None:
     assert donation.label == format_label("DON-1")
 
 
-@pytest.mark.parametrize(
-    ("overrides", "code"),
-    [
-        ({"donation_id": "bad id"}, "invalid_donation_id"),
-        ({"volume_ml": 40}, "volume_ml_out_of_range"),
-        ({"haemoglobin_g_l": 300}, "haemoglobin_g_l_out_of_range"),
-        ({"collected_at": NOW + timedelta(hours=1)}, "future_collected_at"),
-        ({"collected_at": datetime(2026, 12, 20, 10)}, "naive_datetime"),
-        ({"session_id": "bad session"}, "invalid_session_id"),
-    ],
-)
-def test_validate_donation_refuses_implausible_captures(
-    overrides: dict[str, object], code: str
-) -> None:
+@pytest.mark.parametrize(("overrides", "code"), [
+    ({"donation_id": "bad id"}, "invalid_donation_id"),
+    ({"volume_ml": 40}, "volume_ml_out_of_range"),
+    ({"haemoglobin_g_l": 300}, "haemoglobin_g_l_out_of_range"),
+    ({"collected_at": NOW + timedelta(hours=1)}, "future_collected_at"),
+    ({"collected_at": datetime(2026, 12, 20, 10)}, "naive_datetime"),
+    ({"session_id": "bad session"}, "invalid_session_id")])
+def test_validate_donation_refuses_implausible_captures(overrides: dict[str, object],
+                                                        code: str) -> None:
     refused(code, lambda: validate_donation(_donation(**overrides), now=NOW))
 
 
@@ -241,10 +172,8 @@ def test_label_check_detects_single_character_corruption() -> None:
     refused("label_check_mismatch", lambda: require_valid_label(flipped_check))
 
 
-@pytest.mark.parametrize(
-    "label",
-    ["", "DON-1", "-AB", "DON-1-a!", "DON 1-AB", "DON-1-ABC", "DON-1-A"],
-)
+@pytest.mark.parametrize("label", ["", "DON-1", "-AB", "DON-1-a!", "DON 1-AB", "DON-1-ABC",
+                                   "DON-1-A"])
 def test_malformed_labels_are_refused(label: str) -> None:
     refused("malformed_label", lambda: parse_label(label))
 

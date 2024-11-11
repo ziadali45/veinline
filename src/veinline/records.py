@@ -36,25 +36,21 @@ def render_values(record: object, *, storage: bool = False, **extra: object) -> 
 
 
 def _render(value: object, storage: bool) -> object:
+    rendered: object = value
     if isinstance(value, Enum):
-        return value.value
-    if isinstance(value, datetime):
-        return format_datetime(value)
-    if isinstance(value, date):
-        return value.isoformat()
-    if isinstance(value, bool):
-        return int(value) if storage else value
-    if isinstance(value, tuple) or (is_dataclass(value) and not isinstance(value, type)):
-        return _render_compound(value, storage)
-    return value
-
-
-def _render_compound(value: object, storage: bool) -> object:
-    if isinstance(value, tuple):
-        if storage:
-            return json.dumps(list(value))
-        return [_render(item, storage) for item in value]
-    return render_values(value, storage=storage)
+        rendered = value.value
+    elif isinstance(value, datetime):
+        rendered = format_datetime(value)
+    elif isinstance(value, date):
+        rendered = value.isoformat()
+    elif isinstance(value, bool):
+        rendered = int(value) if storage else value
+    elif isinstance(value, tuple):
+        rendered_items = [_render(item, storage) for item in value]
+        rendered = json.dumps(list(value)) if storage else rendered_items
+    elif is_dataclass(value) and not isinstance(value, type):
+        rendered = render_values(value, storage=storage)
+    return rendered
 
 
 def from_row(record_type: type[RecordT], row: sqlite3.Row, **overrides: object) -> RecordT:
@@ -80,11 +76,8 @@ def from_row(record_type: type[RecordT], row: sqlite3.Row, **overrides: object) 
 
 
 _SCALAR_PARSERS: dict[object, Callable[[object], object]] = {
-    str: str,
-    bool: bool,
-    int: lambda raw: int(cast(int, raw)),
-    float: lambda raw: float(cast(float, raw)),
-    date: lambda raw: date.fromisoformat(str(raw)),
+    str: str, bool: bool, int: lambda raw: int(cast(int, raw)),
+    float: lambda raw: float(cast(float, raw)), date: lambda raw: date.fromisoformat(str(raw)),
     datetime: lambda raw: stored_datetime(str(raw)),
 }
 

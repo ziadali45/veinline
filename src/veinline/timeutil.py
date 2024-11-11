@@ -28,6 +28,16 @@ def parse_date(text: str, field: str) -> date:
         ) from exc
 
 
+def parse_date_or_none(text: str | None, field: str) -> date | None:
+    """Parse an optional date flag; absent stays absent."""
+    return parse_date(text, field) if text else None
+
+
+def parse_datetime_or_none(text: str | None, field: str) -> datetime | None:
+    """Parse an optional datetime flag; absent stays absent."""
+    return parse_datetime(text, field) if text else None
+
+
 def parse_datetime(text: str, field: str) -> datetime:
     """Parse an ISO datetime, returning an aware UTC datetime."""
     cleaned = text.strip()
@@ -49,8 +59,7 @@ def parse_datetime(text: str, field: str) -> datetime:
 
 def format_datetime(moment: datetime) -> str:
     """Render an aware datetime as stored ISO-8601 UTC text."""
-    if moment.tzinfo is None:
-        reject("cannot store a naive datetime", "naive_datetime")
+    require_aware(moment, message="cannot store a naive datetime")
     return moment.astimezone(timezone.utc).isoformat(timespec="seconds")
 
 
@@ -64,8 +73,21 @@ def require_ordered(start: datetime, end: datetime, *, start_field: str, end_fie
         reject(f"{end_field} must be after {start_field}", "end_not_after_start")
 
 
-def require_aware(moment: datetime) -> datetime:
-    """Refuse a naive datetime; domain instants always carry a zone."""
+_AWARE_MESSAGE = "timestamps must carry a timezone"
+
+
+def require_aware(moment: datetime, *, message: str = _AWARE_MESSAGE) -> datetime:
+    """Refuse a naive datetime; domain instants always carry a zone.
+
+    Callers with an established field-specific message pass it in;
+    the ``naive_datetime`` code is the same either way.
+    """
     if moment.tzinfo is None:
-        reject("timestamps must carry a timezone", "naive_datetime")
+        reject(message, "naive_datetime")
     return moment
+
+
+def require_all_aware(*instants: datetime, message: str = _AWARE_MESSAGE) -> None:
+    """Refuse the first naive instant among several related ones."""
+    for instant in instants:
+        require_aware(instant, message=message)

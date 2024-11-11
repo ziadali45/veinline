@@ -12,9 +12,12 @@ from veinline.store import Store
 from veinline.temperature_store import TemperatureStore
 
 
-def record_series(
-    store: Store, location_id: str, values: list[float], *, start_offset_min: int = 0
-) -> None:
+def record(store: Store, location_id: str, celsius: float) -> None:
+    TemperatureStore(store).record_reading(location_id, celsius, actor=ACTOR, at=NOW)
+
+
+def record_series(store: Store, location_id: str, values: list[float], *,
+                  start_offset_min: int = 0) -> None:
     recorder = TemperatureStore(store)
     for index, value in enumerate(values):
         at = NOW + timedelta(minutes=start_offset_min + 30 * index)
@@ -27,9 +30,8 @@ def test_record_and_list_readings_with_range_filter(store: Store) -> None:
     readings = TemperatureStore(store).list_readings("FRIDGE-TL")
     assert [reading.celsius for reading in readings] == [4.0, 5.0, 4.5]
     assert readings[0].actor == ACTOR
-    window = TemperatureStore(store).list_readings(
-        "FRIDGE-TL", since=NOW + timedelta(minutes=30), until=NOW + timedelta(minutes=30)
-    )
+    window = TemperatureStore(store).list_readings("FRIDGE-TL", since=NOW + timedelta(minutes=30),
+                                                   until=NOW + timedelta(minutes=30))
     assert [reading.celsius for reading in window] == [5.0]
     audit = store.audit_trail("storage_location", "FRIDGE-TL")
     assert [row["action"] for row in audit].count("inventory.temperature_record") == 3
@@ -37,21 +39,11 @@ def test_record_and_list_readings_with_range_filter(store: Store) -> None:
 
 def test_record_reading_refusals(store: Store) -> None:
     fridge(store, "FRIDGE-TR")
-    recorder = TemperatureStore(store)
-    refused(
-        "celsius_out_of_range",
-        lambda: recorder.record_reading("FRIDGE-TR", 98.6, actor=ACTOR, at=NOW),
-    )
-    refused(
-        "location_not_found", lambda: recorder.record_reading("NOPE-TR", 4.0, actor=ACTOR, at=NOW)
-    )
-    LocationStore(store).transition_location(
-        "FRIDGE-TR", LocationStatus.DECOMMISSIONED, actor=ACTOR
-    )
-    refused(
-        "location_decommissioned",
-        lambda: recorder.record_reading("FRIDGE-TR", 4.0, actor=ACTOR, at=NOW),
-    )
+    refused("celsius_out_of_range", lambda: record(store, "FRIDGE-TR", 98.6))
+    refused("location_not_found", lambda: record(store, "NOPE-TR", 4.0))
+    LocationStore(store).transition_location("FRIDGE-TR", LocationStatus.DECOMMISSIONED,
+                                             actor=ACTOR)
+    refused("location_decommissioned", lambda: record(store, "FRIDGE-TR", 4.0))
 
 
 def test_excursions_against_location_band(store: Store) -> None:

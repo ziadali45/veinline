@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "veinline"
-version = "0.2.0"
+version = "0.3.0"
 description = "Operations CLI for a blood transfusion service: donors, donations, components, testing, allocation and traceability."
 readme = "README.md"
 license = { text = "MIT" }
@@ -44,6 +44,13 @@ line-length = 100
 src = ["src", "tests", "scripts"]
 target-version = "py310"
 
+# The codebase is hand-compacted to one/two-line calls within the line
+# limit; magic trailing commas must not explode them back to one
+# argument per line (that style is what the duplication ratchet in
+# scripts/duplication.py measures against).
+[tool.ruff.format]
+skip-magic-trailing-comma = true
+
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "C4", "PIE", "RET", "ARG", "PTH", "ERA", "PL", "TRY", "EM", "TID"]
 ignore = ["PLR0913", "TRY003", "EM101", "EM102"]
@@ -67,4 +74,4 @@ branch = true
 
 [tool.coverage.report]
 show_missing = true
-fail_under = 98
+fail_under = 99

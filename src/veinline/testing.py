@@ -23,15 +23,12 @@ from dataclasses import dataclass
 from enum import Enum
 
 from veinline.failures import reject
-from veinline.validation import parse_enum
+from veinline.validation import ParseableEnum
 
 # Donation types are owned by the donations area; testing only needs to
 # know which panel applies, and every type takes the same panel.
 DONATION_TYPES: tuple[str, ...] = (
-    "whole_blood",
-    "platelet_apheresis",
-    "plasma_apheresis",
-    "double_red_cells",
+    "whole_blood", "platelet_apheresis", "plasma_apheresis", "double_red_cells",
 )
 
 # A reactive/indeterminate initial result is repeated exactly twice
@@ -47,7 +44,7 @@ class TestCategory(Enum):
     INFECTIOUS = "infectious"
 
 
-class TestCode(Enum):
+class TestCode(ParseableEnum):
     __test__ = False  # not a pytest test class
 
     ABO_RH_CONFIRMATION = "abo_rh_confirmation"
@@ -60,10 +57,6 @@ class TestCode(Enum):
     HIV_NAT = "hiv_nat"
     SYPHILIS = "syphilis"
     MALARIA_ANTIBODY = "malaria_antibody"
-
-    @classmethod
-    def parse(cls, text: str) -> TestCode:
-        return parse_enum(cls, text, field="test_code")
 
     @property
     def category(self) -> TestCategory:
@@ -87,14 +80,10 @@ def _infectious() -> TestSpec:
 TEST_SPECS: dict[TestCode, TestSpec] = {
     TestCode.ABO_RH_CONFIRMATION: TestSpec(TestCategory.GROUPING, confirmatory_applies=False),
     TestCode.ANTIBODY_SCREEN: TestSpec(TestCategory.ANTIBODY, confirmatory_applies=True),
-    TestCode.HIV_ANTIGEN_ANTIBODY: _infectious(),
-    TestCode.HBV_SURFACE_ANTIGEN: _infectious(),
-    TestCode.HBV_NAT: _infectious(),
-    TestCode.HCV_ANTIBODY: _infectious(),
-    TestCode.HCV_NAT: _infectious(),
-    TestCode.HIV_NAT: _infectious(),
-    TestCode.SYPHILIS: _infectious(),
-    TestCode.MALARIA_ANTIBODY: _infectious(),
+    TestCode.HIV_ANTIGEN_ANTIBODY: _infectious(), TestCode.HBV_SURFACE_ANTIGEN: _infectious(),
+    TestCode.HBV_NAT: _infectious(), TestCode.HCV_ANTIBODY: _infectious(),
+    TestCode.HCV_NAT: _infectious(), TestCode.HIV_NAT: _infectious(),
+    TestCode.SYPHILIS: _infectious(), TestCode.MALARIA_ANTIBODY: _infectious(),
 }
 
 # Grouping and the antibody screen are always performed, and every
@@ -113,31 +102,21 @@ def required_panel(donation_type: str, *, malaria_flagged: bool = False) -> tupl
     """Panel that must be resolved before a donation may be released."""
     if donation_type not in DONATION_TYPES:
         valid = ", ".join(DONATION_TYPES)
-        reject(
-            f"unknown donation type {donation_type!r}; expected one of {valid}",
-            "unknown_donation_type",
-        )
+        message = f"unknown donation type {donation_type!r}; expected one of {valid}"
+        reject(message, "unknown_donation_type")
     if malaria_flagged:
         return (*REQUIRED_PANEL, TestCode.MALARIA_ANTIBODY)
     return REQUIRED_PANEL
 
 
-class Stage(Enum):
+class Stage(ParseableEnum):
     INITIAL = "initial"
     REPEAT = "repeat"
     CONFIRMATORY = "confirmatory"
 
-    @classmethod
-    def parse(cls, text: str) -> Stage:
-        return parse_enum(cls, text, field="stage")
 
-
-class Result(Enum):
+class Result(ParseableEnum):
     NEGATIVE = "negative"
     REACTIVE = "reactive"
     INDETERMINATE = "indeterminate"
     INVALID = "invalid"
-
-    @classmethod
-    def parse(cls, text: str) -> Result:
-        return parse_enum(cls, text, field="result")

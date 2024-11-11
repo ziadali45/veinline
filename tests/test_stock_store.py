@@ -14,6 +14,12 @@ from veinline.stock_store import StockStore
 from veinline.store import Store
 
 
+def fefo_ids(store: Store, component: ComponentType = ComponentType.RED_CELLS,
+             **kwargs: object) -> list[str]:
+    units = StockStore(store).fefo_list(component, now=NOW, **kwargs)  # type: ignore[arg-type]
+    return [unit.unit_id for unit in units]
+
+
 def test_stock_summary_zero_filled_grid_exact_counts(store: Store) -> None:
     summary = StockStore(store)
     seed(store, "S-1")
@@ -21,14 +27,8 @@ def test_stock_summary_zero_filled_grid_exact_counts(store: Store) -> None:
     seed(store, "S-3", blood_group=BloodGroup.A_POS)
     seed(store, "S-4", status=ComponentStatus.QUARANTINED)
     seed(store, "S-5", expires_at=NOW - timedelta(hours=1))
-    seed(
-        store,
-        "S-6",
-        component_type=ComponentType.PLASMA,
-        blood_group=BloodGroup.AB_POS,
-        status=ComponentStatus.QUARANTINED,
-        expires_at=NOW - timedelta(days=1),
-    )
+    seed(store, "S-6", component_type=ComponentType.PLASMA, blood_group=BloodGroup.AB_POS,
+         status=ComponentStatus.QUARANTINED, expires_at=NOW - timedelta(days=1))
     seed(store, "S-7", status=ComponentStatus.DISCARDED)
     cells = summary.stock_summary(now=NOW)
     assert len(cells) == len(ComponentType) * len(BloodGroup)
@@ -44,39 +44,29 @@ def test_stock_summary_zero_filled_grid_exact_counts(store: Store) -> None:
 
 
 def test_fefo_order_compatibility_and_clock_expiry(store: Store) -> None:
-    fefo = StockStore(store)
     seed(store, "F-LATE", expires_at=NOW + timedelta(days=9))
     seed(store, "F-EARLY", expires_at=NOW + timedelta(days=2))
     seed(store, "F-APOS", blood_group=BloodGroup.A_POS, expires_at=NOW + timedelta(days=1))
     seed(store, "F-STALE", expires_at=NOW - timedelta(minutes=5))
     seed(store, "F-HELD", status=ComponentStatus.QUARANTINED, expires_at=NOW + timedelta(hours=3))
-    seed(
-        store, "F-PLASMA", component_type=ComponentType.PLASMA, expires_at=NOW + timedelta(hours=2)
-    )
-    all_red = fefo.fefo_list(ComponentType.RED_CELLS, now=NOW)
-    assert [unit.unit_id for unit in all_red] == ["F-APOS", "F-EARLY", "F-LATE"]
+    seed(store, "F-PLASMA", component_type=ComponentType.PLASMA,
+         expires_at=NOW + timedelta(hours=2))
+    assert fefo_ids(store) == ["F-APOS", "F-EARLY", "F-LATE"]
     # A+ recipient: O-, O+, A-, A+ donor red cells are compatible.
-    for_a_pos = fefo.fefo_list(ComponentType.RED_CELLS, recipient_group=BloodGroup.A_POS, now=NOW)
-    assert [unit.unit_id for unit in for_a_pos] == ["F-APOS", "F-EARLY", "F-LATE"]
+    assert fefo_ids(store, recipient_group=BloodGroup.A_POS) == ["F-APOS", "F-EARLY", "F-LATE"]
     # O- recipient: only O- donor units.
-    for_o_neg = fefo.fefo_list(ComponentType.RED_CELLS, recipient_group=BloodGroup.O_NEG, now=NOW)
-    assert [unit.unit_id for unit in for_o_neg] == ["F-EARLY", "F-LATE"]
-    limited = fefo.fefo_list(ComponentType.RED_CELLS, now=NOW, limit=2)
-    assert [unit.unit_id for unit in limited] == ["F-APOS", "F-EARLY"]
-    assert fefo.fefo_list(ComponentType.PLATELETS, now=NOW) == ()
+    assert fefo_ids(store, recipient_group=BloodGroup.O_NEG) == ["F-EARLY", "F-LATE"]
+    assert fefo_ids(store, limit=2) == ["F-APOS", "F-EARLY"]
+    assert fefo_ids(store, ComponentType.PLATELETS) == []
 
 
 def test_fefo_plasma_compatibility_is_reversed(store: Store) -> None:
-    plasma_stock = StockStore(store)
     seed(store, "P-AB", component_type=ComponentType.PLASMA, blood_group=BloodGroup.AB_NEG)
     seed(store, "P-O", component_type=ComponentType.PLASMA, blood_group=BloodGroup.O_POS)
     # O recipient can take any plasma; AB recipient only AB plasma.
-    for_o = plasma_stock.fefo_list(ComponentType.PLASMA, recipient_group=BloodGroup.O_NEG, now=NOW)
-    assert {unit.unit_id for unit in for_o} == {"P-AB", "P-O"}
-    for_ab = plasma_stock.fefo_list(
-        ComponentType.PLASMA, recipient_group=BloodGroup.AB_POS, now=NOW
-    )
-    assert [unit.unit_id for unit in for_ab] == ["P-AB"]
+    for_o = fefo_ids(store, ComponentType.PLASMA, recipient_group=BloodGroup.O_NEG)
+    assert set(for_o) == {"P-AB", "P-O"}
+    assert fefo_ids(store, ComponentType.PLASMA, recipient_group=BloodGroup.AB_POS) == ["P-AB"]
 
 
 def test_expiring_within_window_boundaries(store: Store) -> None:

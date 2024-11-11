@@ -12,61 +12,61 @@ from veinline.blood import (
 )
 from veinline.errors import ValidationError
 
+BG = BloodGroup
+CT = ComponentType
+
 
 def test_parse_normalises_case_and_space() -> None:
-    assert BloodGroup.parse(" ab+ ") is BloodGroup.AB_POS
-    assert BloodGroup.parse("o-") is BloodGroup.O_NEG
+    assert BG.parse(" ab+ ") is BG.AB_POS
+    assert BG.parse("o-") is BG.O_NEG
 
 
 def test_parse_rejects_unknown_group() -> None:
     with pytest.raises(ValidationError) as caught:
-        BloodGroup.parse("C+")
-    assert caught.value.code == "unknown_blood_group"
-    assert caught.value.exit_status == 2
+        BG.parse("C+")
+    assert (caught.value.code, caught.value.exit_status) == ("unknown_blood_group", 2)
 
 
 def test_o_negative_is_universal_red_cell_donor() -> None:
-    assert is_universal_donor(BloodGroup.O_NEG, ComponentType.RED_CELLS)
-    assert not is_universal_donor(BloodGroup.O_POS, ComponentType.RED_CELLS)
+    assert is_universal_donor(BG.O_NEG, CT.RED_CELLS)
+    assert not is_universal_donor(BG.O_POS, CT.RED_CELLS)
 
 
 def test_ab_is_universal_plasma_donor() -> None:
-    assert is_universal_donor(BloodGroup.AB_POS, ComponentType.PLASMA)
-    assert is_universal_donor(BloodGroup.AB_NEG, ComponentType.PLASMA)
-    assert not is_universal_donor(BloodGroup.O_NEG, ComponentType.PLASMA)
+    assert is_universal_donor(BG.AB_POS, CT.PLASMA)
+    assert is_universal_donor(BG.AB_NEG, CT.PLASMA)
+    assert not is_universal_donor(BG.O_NEG, CT.PLASMA)
 
 
 def test_rh_positive_red_cells_never_go_to_rh_negative() -> None:
-    for donor in BloodGroup:
-        for recipient in BloodGroup:
+    for donor in BG:
+        for recipient in BG:
             if donor.rh_positive and not recipient.rh_positive:
                 assert not red_cell_compatible(donor, recipient)
 
 
 def test_plasma_rule_is_the_inverse_of_red_cells_for_abo() -> None:
-    assert plasma_compatible(BloodGroup.AB_NEG, BloodGroup.O_POS)
-    assert not plasma_compatible(BloodGroup.O_NEG, BloodGroup.AB_POS)
-    assert plasma_compatible(BloodGroup.A_POS, BloodGroup.O_NEG)
-    assert not plasma_compatible(BloodGroup.A_POS, BloodGroup.B_NEG)
+    assert plasma_compatible(BG.AB_NEG, BG.O_POS)
+    assert not plasma_compatible(BG.O_NEG, BG.AB_POS)
+    assert plasma_compatible(BG.A_POS, BG.O_NEG)
+    assert not plasma_compatible(BG.A_POS, BG.B_NEG)
 
 
 def test_ab_positive_recipient_accepts_every_red_cell_group() -> None:
-    groups = compatible_donor_groups(BloodGroup.AB_POS, ComponentType.RED_CELLS)
-    assert set(groups) == set(BloodGroup)
+    assert set(compatible_donor_groups(BG.AB_POS, CT.RED_CELLS)) == set(BG)
 
 
 def test_o_negative_recipient_accepts_only_o_negative_red_cells() -> None:
-    groups = compatible_donor_groups(BloodGroup.O_NEG, ComponentType.RED_CELLS)
-    assert groups == (BloodGroup.O_NEG,)
+    assert compatible_donor_groups(BG.O_NEG, CT.RED_CELLS) == (BG.O_NEG,)
 
 
 def test_platelets_apply_rh_caution() -> None:
-    assert compatible(BloodGroup.AB_NEG, BloodGroup.O_NEG, ComponentType.PLATELETS)
-    assert not compatible(BloodGroup.AB_POS, BloodGroup.O_NEG, ComponentType.PLATELETS)
+    assert compatible(BG.AB_NEG, BG.O_NEG, CT.PLATELETS)
+    assert not compatible(BG.AB_POS, BG.O_NEG, CT.PLATELETS)
 
 
 def test_every_component_has_a_spec() -> None:
-    assert set(COMPONENT_SPECS) == set(ComponentType)
+    assert set(COMPONENT_SPECS) == set(CT)
     for spec in COMPONENT_SPECS.values():
         assert spec.shelf_life_days > 0
         assert spec.storage_min_celsius < spec.storage_max_celsius
@@ -74,6 +74,6 @@ def test_every_component_has_a_spec() -> None:
 
 
 def test_component_parse_rejects_unknown() -> None:
-    assert ComponentType.parse("Red Cells") is ComponentType.RED_CELLS
+    assert CT.parse("Red Cells") is CT.RED_CELLS
     with pytest.raises(ValidationError):
-        ComponentType.parse("serum")
+        CT.parse("serum")
