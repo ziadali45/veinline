@@ -39,10 +39,8 @@ def test_first_result_quarantines_collected_donation(seeded: Store) -> None:
     assert donation_status(seeded, "DON-1") == "quarantined"
     assert outcome.interpretation.status is InterpretationStatus.CONFIRMED_NEGATIVE
     assert outcome.result_id.startswith("TR-")
-    assert audit_actions(seeded, "donation", "DON-1") == [
-        "test.result_recorded",
-        "donation.quarantined",
-    ]
+    assert audit_actions(seeded, "donation", "DON-1") == ["test.result_recorded",
+                                                          "donation.quarantined"]
     first_panel = panel_of(seeded)
     assert first_panel.donation.donor_id == "D-1"
     assert len(first_panel.results) == 1
@@ -54,40 +52,19 @@ def test_first_result_quarantines_collected_donation(seeded: Store) -> None:
 
 def test_record_validation_errors(seeded: Store) -> None:
     testing = TestingStore(seeded)
-    refused(
-        "donation_not_found",
-        lambda: testing.record_result(
-            "DON-X", HIV, Stage.INITIAL, Result.NEGATIVE, actor=ACTOR, performed_at=TESTED
-        ),
-    )
-    refused(
-        "blank_actor",
-        lambda: testing.record_result(
-            "DON-1", HIV, Stage.INITIAL, Result.NEGATIVE, actor=" ", performed_at=TESTED
-        ),
-    )
-    refused(
-        "result_before_collection",
-        lambda: record(
-            seeded, "DON-1", HIV, "initial", "negative", at=COLLECTED - timedelta(hours=1)
-        ),
-    )
-    refused(
-        "naive_datetime",
-        lambda: record(
-            seeded, "DON-1", HIV, "initial", "reactive", at=datetime(2026, 12, 20, 15, 0)
-        ),
-    )
+    refused("donation_not_found", lambda: testing.record_result(
+        "DON-X", HIV, Stage.INITIAL, Result.NEGATIVE, actor=ACTOR, performed_at=TESTED))
+    refused("blank_actor", lambda: testing.record_result(
+        "DON-1", HIV, Stage.INITIAL, Result.NEGATIVE, actor=" ", performed_at=TESTED))
+    refused("result_before_collection", lambda: record(
+        seeded, "DON-1", HIV, "initial", "negative", at=COLLECTED - timedelta(hours=1)))
+    refused("naive_datetime", lambda: record(
+        seeded, "DON-1", HIV, "initial", "reactive", at=datetime(2026, 12, 20, 15)))
     record(seeded, "DON-1", HIV, "initial", "reactive", at=TESTED + timedelta(hours=2))
-    refused(
-        "result_out_of_order", lambda: record(seeded, "DON-1", HIV, "repeat", "negative", at=TESTED)
-    )
-    refused(
-        "invalid_result_sequence",
-        lambda: record(
-            seeded, "DON-1", HIV, "confirmatory", "negative", at=TESTED + timedelta(hours=3)
-        ),
-    )
+    refused("result_out_of_order",
+            lambda: record(seeded, "DON-1", HIV, "repeat", "negative", at=TESTED))
+    refused("invalid_result_sequence", lambda: record(
+        seeded, "DON-1", HIV, "confirmatory", "negative", at=TESTED + timedelta(hours=3)))
 
 
 def test_explicit_quarantine_and_conflicts(seeded: Store) -> None:
@@ -141,24 +118,10 @@ def test_grouping_discrepancy_blocks_until_concordant_repeat(seeded: Store) -> N
     record(seeded, "DON-1", GROUPING, "initial", "reactive", group=BloodGroup.A_POS)
     discrepancy_panel = panel_of(seeded)
     assert discrepancy_panel.evaluation.blocking_codes == ("grouping_discrepancy",)
-    record(
-        seeded,
-        "DON-1",
-        GROUPING,
-        "repeat",
-        "reactive",
-        at=TESTED + timedelta(hours=1),
-        group=BloodGroup.A_POS,
-    )
+    record(seeded, "DON-1", GROUPING, "repeat", "reactive", at=TESTED + timedelta(hours=1),
+           group=BloodGroup.A_POS)
     assert panel_of(seeded).evaluation.releasable is False
-    resolved = record(
-        seeded,
-        "DON-1",
-        GROUPING,
-        "repeat",
-        "negative",
-        at=TESTED + timedelta(hours=2),
-        group=BloodGroup.O_NEG,
-    )
+    resolved = record(seeded, "DON-1", GROUPING, "repeat", "negative",
+                      at=TESTED + timedelta(hours=2), group=BloodGroup.O_NEG)
     assert resolved.interpretation.status is InterpretationStatus.CONFIRMED_NEGATIVE
     assert panel_of(seeded).evaluation.releasable is True

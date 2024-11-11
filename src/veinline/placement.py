@@ -23,10 +23,13 @@ def placement_refusal(
 ) -> str | None:
     """Stable refusal code for placing a unit, or None when allowed.
 
-    Rules, in check order: pooled/split units never move again;
-    discarded/expired units may move only into quarantine for disposal
-    segregation, with band containment waived because they will never
-    be transfused; quarantined units belong only in quarantine;
+    Rules, in check order: pooled/split units never move again, and
+    neither do issued units (they are with a hospital) or reserved
+    units (they move only through issue/transport, so a shelf move
+    cannot quietly break an allocation); discarded/expired units may
+    move only into quarantine for disposal segregation, with band
+    containment waived because they will never be transfused;
+    quarantined and return-quarantine units belong only in quarantine;
     available units never sit in quarantine; available platelets need
     an incubator or a validated transport box (a room store set to
     20..24 would pass band containment but has no agitation/monitoring);
@@ -35,13 +38,19 @@ def placement_refusal(
     owns the current row.
     """
     refusal: str | None = None
-    if status in (ComponentStatus.POOLED, ComponentStatus.SPLIT):
+    if status in (
+        ComponentStatus.POOLED,
+        ComponentStatus.SPLIT,
+        ComponentStatus.ISSUED,
+        ComponentStatus.RESERVED,
+    ):
         refusal = "unit_not_movable"
     elif status in (ComponentStatus.DISCARDED, ComponentStatus.EXPIRED):
         if location.kind is not LocationKind.QUARANTINE_STORE:
             refusal = "disposal_requires_quarantine"
     elif (
-        status is ComponentStatus.QUARANTINED and location.kind is not LocationKind.QUARANTINE_STORE
+        status in (ComponentStatus.QUARANTINED, ComponentStatus.RETURN_QUARANTINE)
+        and location.kind is not LocationKind.QUARANTINE_STORE
     ):
         refusal = "quarantined_requires_quarantine_store"
     elif status is ComponentStatus.AVAILABLE and location.kind is LocationKind.QUARANTINE_STORE:

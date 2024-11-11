@@ -20,7 +20,8 @@ from veinline.errors import NotFoundError
 from veinline.failures import block, reject
 from veinline.records import from_row
 from veinline.release_rules import PriorDonation
-from veinline.store import Repository, Store
+from veinline.repository import Repository
+from veinline.store import Store
 from veinline.testing import TestCode
 from veinline.timeutil import format_datetime, utc_now
 from veinline.validation import validate_page
@@ -51,16 +52,9 @@ class LookbackResolution:
     units_discarded: tuple[str, ...]
 
 
-def create_lookback_cases(
-    store: Store,
-    *,
-    donor_id: str,
-    trigger_donation_id: str,
-    test_code: TestCode,
-    priors: tuple[PriorDonation, ...],
-    actor: str,
-    created_at: datetime,
-) -> tuple[str, ...]:
+def create_lookback_cases(store: Store, *, donor_id: str, trigger_donation_id: str,
+                          test_code: TestCode, priors: tuple[PriorDonation, ...], actor: str,
+                          created_at: datetime) -> tuple[str, ...]:
     """Insert one open case per prior, skipping existing open cases.
 
     Dedupe is on (prior donation, test) among open cases only: a
@@ -69,27 +63,17 @@ def create_lookback_cases(
     """
     created: list[str] = []
     for prior in priors:
-        duplicate = store.exists(
-            "SELECT 1 FROM lookback_cases WHERE prior_donation_id = ?"
-            " AND test_code = ? AND status = 'open'",
-            (prior.donation_id, test_code.value),
-        )
-        if duplicate:
+        if store.exists("SELECT 1 FROM lookback_cases WHERE prior_donation_id = ?"
+                        " AND test_code = ? AND status = 'open'",
+                        (prior.donation_id, test_code.value)):
             continue
         case_id = f"LB-{uuid4().hex}"
         store.execute(
             "INSERT INTO lookback_cases (case_id, donor_id, trigger_donation_id,"
             " prior_donation_id, test_code, status, created_at, resolved_at,"
             " resolution_notes) VALUES (?, ?, ?, ?, ?, 'open', ?, NULL, '')",
-            (
-                case_id,
-                donor_id,
-                trigger_donation_id,
-                prior.donation_id,
-                test_code.value,
-                format_datetime(created_at),
-            ),
-        )
+            (case_id, donor_id, trigger_donation_id, prior.donation_id, test_code.value,
+             format_datetime(created_at)))
         detail = f"{test_code.value} prior={prior.donation_id} trigger={trigger_donation_id}"
         store.audit(actor, "lookback.created", "lookback_case", case_id, detail)
         created.append(case_id)
@@ -102,55 +86,37 @@ _CASE_SELECT = (
 )
 
 
-def _case(row: sqlite3.Row) -> LookbackCase:
-    prior_status = str(row["prior_status"])
-    return from_row(
-        LookbackCase,
-        row,
-        priority="high" if prior_status == "released" else "standard",
-        prior_donation_status=prior_status,
-    )
+def _case(case_row: sqlite3.Row) -> LookbackCase:
+    prior_status = str(case_row["prior_status"])
+    return from_row(LookbackCase, case_row,
+                    priority="high" if prior_status == "released" else "standard",
+                    prior_donation_status=prior_status)
 
 
 class LookbackStore(Repository):
     """Repository for lookback cases over a shared ``Store``."""
 
     def get_case(self, case_id: str) -> LookbackCase:
-        row = self._store.query_one(_CASE_SELECT + " WHERE c.case_id = ?", (case_id,))
-        if row is None:
+        case_row = self._query_one(_CASE_SELECT + " WHERE c.case_id = ?", (case_id,))
+        if case_row is None:
             raise NotFoundError(f"lookback case {case_id} not found", code="lookback_not_found")
-        return _case(row)
+        return _case(case_row)
 
-    def list_cases(
-        self,
-        *,
-        status: str | None = None,
-        donor_id: str | None = None,
-        limit: int = 100,
-        offset: int = 0,
-    ) -> tuple[LookbackCase, ...]:
+    def list_cases(self, *, status: str | None = None, donor_id: str | None = None,
+                   limit: int = 100, offset: int = 0) -> tuple[LookbackCase, ...]:
         if status is not None and status not in LOOKBACK_STATUSES:
-            valid = ", ".join(LOOKBACK_STATUSES)
-            message = f"unknown lookback status {status!r}; expected one of {valid}"
-            reject(message, "unknown_lookback_status")
+            reject(f"unknown lookback status {status!r}; expected one of "
+                   f"{', '.join(LOOKBACK_STATUSES)}", "unknown_lookback_status")
         validate_page(limit, offset)
-        rows = self._store.query(
+        case_rows = self._query(
             _CASE_SELECT + " WHERE (? IS NULL OR c.status = ?) AND (? IS NULL OR c.donor_id = ?)"
             " ORDER BY CASE WHEN d.status = 'released' THEN 0 ELSE 1 END,"
             " d.collected_at, c.case_id LIMIT ? OFFSET ?",
-            (status, status, donor_id, donor_id, limit, offset),
-        )
-        return tuple(_case(row) for row in rows)
+            (status, status, donor_id, donor_id, limit, offset))
+        return tuple(_case(case_row) for case_row in case_rows)
 
-    def resolve_case(
-        self,
-        case_id: str,
-        *,
-        outcome: str,
-        actor: str,
-        notes: str,
-        resolved_at: datetime | None = None,
-    ) -> LookbackResolution:
+    def resolve_case(self, case_id: str, *, outcome: str, actor: str, notes: str,
+                     resolved_at: datetime | None = None) -> LookbackResolution:
         """Move a case to cleared/confirmed, or close a decided case.
 
         ``confirmed`` discards the prior donation's remaining
@@ -162,50 +128,39 @@ class LookbackStore(Repository):
         resolution time.
         """
         if outcome not in LOOKBACK_OUTCOMES:
-            valid = ", ".join(LOOKBACK_OUTCOMES)
-            message = f"unknown lookback outcome {outcome!r}; expected one of {valid}"
-            reject(message, "unknown_lookback_outcome")
+            reject(f"unknown lookback outcome {outcome!r}; expected one of "
+                   f"{', '.join(LOOKBACK_OUTCOMES)}", "unknown_lookback_outcome")
         if not notes.strip():
             reject("lookback resolution requires notes", "blank_resolution_notes")
-        moment = resolved_at or utc_now()
-        with self._write(actor) as who:
+        resolution_instant = resolved_at or utc_now()
+        with self._write(actor) as resolver:
             case = self.get_case(case_id)
             self._check_transition(case, outcome)
-            units = self._discard_prior_units(case, who) if outcome == "confirmed" else ()
-            combined_notes = (
-                f"{case.resolution_notes}; {notes.strip()}"
-                if outcome == "closed" and case.resolution_notes
-                else notes.strip()
-            )
-            self._store.execute(
+            units = self._discard_prior_units(case, resolver) if outcome == "confirmed" else ()
+            combined_notes = (f"{case.resolution_notes}; {notes.strip()}"
+                              if outcome == "closed" and case.resolution_notes else notes.strip())
+            self._execute(
                 "UPDATE lookback_cases SET status = ?, resolved_at = ?,"
                 " resolution_notes = ? WHERE case_id = ?",
-                (outcome, format_datetime(case.resolved_at or moment), combined_notes, case_id),
-            )
+                (outcome, format_datetime(case.resolved_at or resolution_instant),
+                 combined_notes, case_id))
             self._audit(actor, f"lookback.{outcome}", "lookback_case", case_id, combined_notes)
             return LookbackResolution(case=self.get_case(case_id), units_discarded=units)
 
     @staticmethod
     def _check_transition(case: LookbackCase, outcome: str) -> None:
-        allowed = {
-            "open": ("cleared", "confirmed"),
-            "cleared": ("closed",),
-            "confirmed": ("closed",),
-            "closed": (),
-        }[case.status]
+        allowed = {"open": ("cleared", "confirmed"), "cleared": ("closed",),
+                   "confirmed": ("closed",), "closed": ()}[case.status]
         if outcome not in allowed:
-            message = f"lookback case {case.case_id} is {case.status}, cannot become {outcome}"
-            block(message, "invalid_lookback_transition")
+            block(f"lookback case {case.case_id} is {case.status}, cannot become {outcome}",
+                  "invalid_lookback_transition")
 
     def _discard_prior_units(self, case: LookbackCase, actor: str) -> tuple[str, ...]:
-        unit_ids = discard_donation_units(
-            self._store, case.prior_donation_id, "lookback_confirmed", actor
-        )
+        unit_ids = discard_donation_units(self._store, case.prior_donation_id,
+                                          "lookback_confirmed", actor)
         if case.prior_donation_status != "discarded":
-            self._store.execute(
-                "UPDATE donations SET status = 'discarded' WHERE donation_id = ?",
-                (case.prior_donation_id,),
-            )
-            detail = f"lookback_confirmed case={case.case_id}"
-            self._audit(actor, "donation.discarded", "donation", case.prior_donation_id, detail)
+            self._execute("UPDATE donations SET status = 'discarded' WHERE donation_id = ?",
+                          (case.prior_donation_id,))
+            self._audit(actor, "donation.discarded", "donation", case.prior_donation_id,
+                        f"lookback_confirmed case={case.case_id}")
         return unit_ids

@@ -12,32 +12,32 @@ from collections.abc import Callable
 from datetime import date
 from typing import TextIO
 
-from veinline.assessment_store import (
-    lift_deferral,
-    list_assessments,
-    list_deferrals,
-    record_assessment,
-    record_deferral,
+from veinline.assessment_store import AssessmentStore
+from veinline.cli.common import (
+    SubParsers,
+    add_page_arguments,
+    emit,
+    emit_eligibility,
+    emit_listing,
+    emit_records,
+    iso_or_none,
 )
-from veinline.cli.common import SubParsers, add_page_arguments, emit, emit_listing, iso_or_none
 from veinline.deferrals import DeferralKind, DonorAssessment, DonorDeferral
 from veinline.donations import DonationKind
 from veinline.records import render_values
 from veinline.store import Store
-from veinline.timeutil import parse_date
-
-
-def _assessment_payload(assessment: DonorAssessment) -> dict[str, object]:
-    return render_values(assessment)
+from veinline.timeutil import parse_date, parse_date_or_none
 
 
 def _deferral_payload(deferral: DonorDeferral) -> dict[str, object]:
     return render_values(deferral, active_today=deferral.is_active_on(date.today()))
 
 
-def register_assessment_commands(
-    donation_sub: SubParsers,
-) -> None:
+def _on_date(args: argparse.Namespace) -> date:
+    return parse_date(args.on, "on") if args.on else date.today()
+
+
+def register_assessment_commands(donation_sub: SubParsers) -> None:
     assess = donation_sub.add_parser("assess", help="record an eligibility assessment")
     assess.add_argument("donor_id")
     assess.add_argument("--id", required=True, help="unique assessment identifier")
@@ -63,83 +63,54 @@ def register_assessment_commands(
 
 
 def _assess(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    on = parse_date(args.on, "on") if args.on else date.today()
+    on = _on_date(args)
     kind = DonationKind.parse(args.kind)
-    outcome = record_assessment(
-        store, args.id, args.donor_id, on, kind, haemoglobin_g_l=args.haemoglobin, actor=args.actor
+    outcome = AssessmentStore(store).record_assessment(
+        args.id, args.donor_id, on, kind, haemoglobin_g_l=args.haemoglobin, actor=args.actor
     )
-    result = outcome.eligibility
-    payload: dict[str, object] = {
-        "assessment_id": outcome.assessment_id,
-        "donor_id": args.donor_id,
-        "on": on.isoformat(),
-        "donation_kind": args.kind,
-        "eligible": result.eligible,
-        "reason_codes": list(result.reason_codes),
-        "reassess_on": iso_or_none(result.reassess_on),
-        "notes": list(result.notes),
+    extra: dict[str, object] = {
+        "assessment_id": outcome.assessment_id, "donation_kind": args.kind,
         "deferral_id": outcome.deferral_id,
     }
-    if result.eligible:
-        text = f"{args.donor_id} is eligible to donate on {on.isoformat()}"
-    else:
-        text = f"{args.donor_id} is not eligible on {on.isoformat()}: " + ", ".join(
-            result.reason_codes
-        )
-        if result.reassess_on:
-            text += f" (reassess on {result.reassess_on.isoformat()})"
-    emit(args, payload, text, out)
-    return 0 if result.eligible else 1
+    return emit_eligibility(args, args.donor_id, on, outcome.eligibility, out=out, extra=extra)
+
+
+def _assessment_line(item: DonorAssessment) -> str:
+    verdict = "eligible" if item.eligible else ",".join(item.reason_codes)
+    assessed = f"{item.assessment_id}\t{item.assessed_on.isoformat()}\t{item.donation_kind.value}"
+    return f"{assessed}\t{verdict}"
 
 
 def _assessments(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    records = list_assessments(store, args.donor_id, args.limit, args.offset)
-    lines = [
-        f"{item.assessment_id}\t{item.assessed_on.isoformat()}\t{item.donation_kind.value}"
-        f"\t{'eligible' if item.eligible else ','.join(item.reason_codes)}"
-        for item in records
-    ]
-    entries = [_assessment_payload(item) for item in records]
-    emit_listing(args, "assessments", entries, lines, "no assessments recorded", out=out)
+    records = AssessmentStore(store).list_assessments(args.donor_id, args.limit, args.offset)
+    emit_records(args, "assessments", records, _assessment_line, "no assessments recorded", out=out)
     return 0
 
 
 def _defer(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    recorded_on = parse_date(args.on, "on") if args.on else date.today()
-    until = parse_date(args.until, "until") if args.until else None
+    recorded_on = _on_date(args)
+    until = parse_date_or_none(args.until, "until")
     deferral = DonorDeferral(
-        args.id,
-        args.donor_id,
-        DeferralKind.parse(args.kind),
-        args.reason,
-        recorded_on,
-        args.actor,
-        deferred_until=until,
+        args.id, args.donor_id, DeferralKind.parse(args.kind), args.reason, recorded_on,
+        args.actor, deferred_until=until,
     )
-    recorded = record_deferral(store, deferral, actor=args.actor)
-    emit(
-        args,
-        {"deferral": _deferral_payload(recorded)},
-        f"{recorded.deferral_id}\t{recorded.donor_id}\t{recorded.kind.value}",
-        out,
-    )
+    recorded = AssessmentStore(store).record_deferral(deferral, actor=args.actor)
+    line = f"{recorded.deferral_id}\t{recorded.donor_id}\t{recorded.kind.value}"
+    emit(args, {"deferral": _deferral_payload(recorded)}, line, out)
     return 0
 
 
 def _lift(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    on = parse_date(args.on, "on") if args.on else date.today()
-    lifted = lift_deferral(store, args.deferral_id, on=on, actor=args.actor)
-    emit(
-        args,
-        {"deferral": _deferral_payload(lifted)},
-        f"{lifted.deferral_id}\tlifted on {iso_or_none(lifted.lifted_on)}",
-        out,
+    lifted = AssessmentStore(store).lift_deferral(
+        args.deferral_id, on=_on_date(args), actor=args.actor
     )
+    line = f"{lifted.deferral_id}\tlifted on {iso_or_none(lifted.lifted_on)}"
+    emit(args, {"deferral": _deferral_payload(lifted)}, line, out)
     return 0
 
 
 def _deferrals(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    records = list_deferrals(store, args.donor_id, args.limit, args.offset)
+    records = AssessmentStore(store).list_deferrals(args.donor_id, args.limit, args.offset)
     lines = [
         f"{item.deferral_id}\t{item.kind.value}\t{iso_or_none(item.deferred_until) or '-'}"
         f"\t{item.reason}"
@@ -151,9 +122,6 @@ def _deferrals(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 
 
 ASSESSMENT_COMMANDS: dict[str, Callable[[argparse.Namespace, Store, TextIO], int]] = {
-    "assess": _assess,
-    "assessments": _assessments,
-    "defer": _defer,
-    "lift-deferral": _lift,
-    "deferrals": _deferrals,
+    "assess": _assess, "assessments": _assessments, "defer": _defer,
+    "lift-deferral": _lift, "deferrals": _deferrals,
 }

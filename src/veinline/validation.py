@@ -9,13 +9,16 @@ example what counts as a blank identifier) has exactly one home.
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from enum import Enum
 from typing import TypeVar
 
 from veinline.errors import ValidationError
-from veinline.failures import reject
+from veinline.failures import block, reject
 
 EnumT = TypeVar("EnumT", bound=Enum)
+ParseableT = TypeVar("ParseableT", bound="ParseableEnum")
+StatusT = TypeVar("StatusT", bound=Enum)
 
 # Identifiers are operator-chosen labels printed on bags and forms:
 # letters, digits, dashes, and underscores, starting alphanumeric.
@@ -24,11 +27,13 @@ IDENTIFIER_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 MAX_PAGE_LIMIT = 1000
 
 
-def require_text(value: str, field: str, *, code: str | None = None) -> str:
+def require_text(
+    value: str, field: str, *, code: str | None = None, message: str | None = None
+) -> str:
     """Return ``value`` stripped, refusing blank text."""
     cleaned = value.strip()
     if not cleaned:
-        reject(f"{field} must not be blank", code or f"blank_{field}")
+        reject(message or f"{field} must not be blank", code or f"blank_{field}")
     return cleaned
 
 
@@ -36,12 +41,14 @@ def require_identifier(value: str, field: str) -> str:
     """Return a validated identifier, refusing blanks and punctuation."""
     cleaned = value.strip()
     if not IDENTIFIER_PATTERN.match(cleaned):
-        raise ValidationError(
-            f"{field} {value!r} is not a valid identifier"
-            " (letters, digits, dashes, underscores; max 64 characters)",
-            code=f"invalid_{field}",
-        )
+        message = f"{field} {value!r} is not a valid identifier (letters, digits, dashes,"
+        raise ValidationError(f"{message} underscores; max 64 characters)", code=f"invalid_{field}")
     return cleaned
+
+
+def require_optional_identifier(value: str | None, field: str) -> str | None:
+    """Validate an identifier that may legitimately be absent."""
+    return None if value is None else require_identifier(value, field)
 
 
 def parse_enum(enum_type: type[EnumT], text: str, *, field: str) -> EnumT:
@@ -57,23 +64,75 @@ def parse_enum(enum_type: type[EnumT], text: str, *, field: str) -> EnumT:
     return reject(f"unknown {field} {text!r}; expected one of {valid}", f"unknown_{field}")
 
 
-def _require_range(value: float, field: str, minimum: float, maximum: float) -> None:
+class ParseableEnum(Enum):
+    """Enum whose ``parse`` reports ``unknown_<field>`` error codes.
+
+    The field name is the class name in snake case (``OrderStatus``
+    parses as ``order_status``); a class whose established field name
+    differs overrides ``parse`` instead of using this base.
+    """
+
+    @classmethod
+    def parse(cls: type[ParseableT], text: str) -> ParseableT:
+        field = re.sub(r"(?<!^)(?=[A-Z])", "_", cls.__name__).lower()
+        return parse_enum(cls, text, field=field)
+
+
+def transition_refusal(
+    current: StatusT, target: StatusT, transitions: Mapping[StatusT, frozenset[StatusT]],
+    *, entity: str,
+) -> str | None:
+    """Stable refusal code for a status change, or None when allowed.
+
+    Codes follow one convention: ``<entity>_status_unchanged`` for a
+    no-op move and ``<entity>_transition_forbidden`` for a move the
+    entity's transition table does not list.
+    """
+    if target is current:
+        return f"{entity}_status_unchanged"
+    if target not in transitions[current]:
+        return f"{entity}_transition_forbidden"
+    return None
+
+
+def ensure_transition(
+    current: StatusT, target: StatusT, transitions: Mapping[StatusT, frozenset[StatusT]],
+    *, entity: str,
+) -> None:
+    """Refuse a status move the transition table does not list."""
+    if target not in transitions[current]:
+        block(
+            f"{entity} cannot move from {current.value} to {target.value}",
+            f"invalid_{entity}_transition",
+        )
+
+
+def _require_range(
+    value: float, field: str, minimum: float, maximum: float, *, message: str | None,
+    code: str | None,
+) -> None:
     # NaN fails both comparisons, so it is refused here rather than
     # slipping through as a stored measurement.
     if not minimum <= value <= maximum:
         reject(
-            f"{field} {value} is outside the accepted range {minimum}..{maximum}",
-            f"{field}_out_of_range",
+            message or f"{field} {value} is outside the accepted range {minimum}..{maximum}",
+            code or f"{field}_out_of_range",
         )
 
 
-def require_int_range(value: int, field: str, *, minimum: int, maximum: int) -> int:
-    _require_range(value, field, minimum, maximum)
+def require_int_range(
+    value: int, field: str, *, minimum: int, maximum: int, message: str | None = None,
+    code: str | None = None,
+) -> int:
+    _require_range(value, field, minimum, maximum, message=message, code=code)
     return value
 
 
-def require_float_range(value: float, field: str, *, minimum: float, maximum: float) -> float:
-    _require_range(value, field, minimum, maximum)
+def require_float_range(
+    value: float, field: str, *, minimum: float, maximum: float, message: str | None = None,
+    code: str | None = None,
+) -> float:
+    _require_range(value, field, minimum, maximum, message=message, code=code)
     return value
 
 

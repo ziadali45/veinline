@@ -2,10 +2,9 @@
 
 Veinline is a command-line operations system for a blood transfusion
 service. It follows a unit of blood from donor registration through
-donation, component preparation, laboratory testing, and storage —
-with an audit record for every mutation. Hospital orders, allocation,
-and issue are not implemented yet; nothing in this README describes
-them as available.
+donation, component preparation, laboratory testing, storage,
+hospital ordering, allocation, crossmatching, issue, cold-chain
+transport, and returns — with an audit record for every mutation.
 
 ## Install
 
@@ -57,6 +56,9 @@ written to the audit trail), and `--version`.
 | `reaction`  | Adverse donor reactions and follow-ups                        |
 | `inventory` | Storage locations, stock, targets, temperature excursions     |
 | `test`      | Laboratory results, release panel, lookback, antibodies       |
+| `hospital`  | Hospital customers and their ordering status                  |
+| `order`     | Hospital orders, allocation, crossmatch, antigen typing       |
+| `dispatch`  | Issue notes, transport shipments, custody, unit returns       |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -67,6 +69,8 @@ guides live in `docs/`:
 - `docs/components.md` — preparation, processing, expiry, trace.
 - `docs/testing-and-release.md` — panels, release, lookback.
 - `docs/inventory.md` — locations, stock, temperature.
+- `docs/orders-and-dispatch.md` — hospital orders, allocation,
+  crossmatch, issue, transport, returns.
 
 ## Configuration
 
@@ -82,7 +86,8 @@ Exit codes are stable and safe to script against:
 
 - `0` — answered (including "compatible" and empty lists).
 - `1` — negative or partial answer: incompatible, panel incomplete,
-  stock shortage, excursion found, no FEFO match.
+  stock shortage, excursion found, no FEFO match, allocation
+  shortfall, delivery excursion, refused return.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database. The error line
   carries a stable machine-readable code, for example

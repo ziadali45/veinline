@@ -33,12 +33,9 @@ def documented_commands(path: Path) -> list[tuple[list[str], int]]:
             continue
         if not in_bash or not line.startswith("uv run veinline"):
             continue
-        expected = 0
         match = EXIT_COMMENT.search(line)
-        text = line
-        if match:
-            expected = int(match.group(1))
-            text = line[: match.start()]
+        expected = int(match.group(1)) if match else 0
+        text = line[: match.start()] if match else line
         argv = shlex.split(text)[3:]  # drop "uv run veinline"
         commands.append((argv, expected))
     return commands

@@ -10,21 +10,25 @@ from conftest import ACTOR, TODAY, make_donor, refused
 from donation_helpers import COLLECTED_AT, collect, collect_on, make_session, open_session
 from veinline.blood import BloodGroup
 from veinline.donation_reports import collection_totals, donor_history
-from veinline.donation_store import (
-    collect_donation,
-    get_donation,
-    history_facts,
-    list_donations,
-    transition_donation,
-)
-from veinline.donations import DonationStatus, DonationType, VolumeClass
+from veinline.donation_store import DonationStore
+from veinline.donations import Donation, DonationStatus, DonationType, VolumeClass
 from veinline.errors import VeinlineError
 from veinline.labels import format_label, label_check
-from veinline.session_store import create_session
+from veinline.session_store import SessionStore
 from veinline.store import Store
 
 WHOLE = DonationType.WHOLE_BLOOD
 PLATELET = DonationType.PLATELET_APHERESIS
+
+
+def move(
+    store: Store, status: DonationStatus, donation_id: str = "DON-1", reason: str = ""
+) -> Donation:
+    return DonationStore(store).transition_donation(donation_id, status, actor=ACTOR, reason=reason)
+
+
+def listed_ids(store: Store, **filters: object) -> list[str]:
+    return [d.donation_id for d in DonationStore(store).list_donations(**filters)]  # type: ignore[arg-type]
 
 
 def test_collect_records_snapshot_label_and_audit(store_with_donor: Store) -> None:
@@ -66,7 +70,7 @@ def test_collect_refuses_bad_captures(
     store_with_donor: Store, overrides: dict[str, object], code: str
 ) -> None:
     refused(code, lambda: collect(store_with_donor, **overrides))
-    assert list_donations(store_with_donor) == ()
+    assert DonationStore(store_with_donor).list_donations() == ()
 
 
 def test_second_whole_blood_inside_interval_is_refused(store_with_donor: Store) -> None:
@@ -76,11 +80,11 @@ def test_second_whole_blood_inside_interval_is_refused(store_with_donor: Store) 
     assert caught.value.code == "donor_ineligible"
     assert "whole_blood_interval_not_met" in caught.value.message
     # Nothing was written for the refused collection.
-    assert [d.donation_id for d in list_donations(store_with_donor)] == ["DON-1"]
+    assert listed_ids(store_with_donor) == ["DON-1"]
     assert store_with_donor.audit_trail("donation", "DON-2") == ()
     # Exactly 84 days later the donor may give again.
     collect_on(store_with_donor, "DON-3", date(2026, 9, 20) + timedelta(days=84))
-    assert len(list_donations(store_with_donor)) == 2
+    assert len(DonationStore(store_with_donor).list_donations()) == 2
 
 
 def test_platelet_interval_and_whole_blood_independence(store_with_donor: Store) -> None:
@@ -94,7 +98,7 @@ def test_platelet_interval_and_whole_blood_independence(store_with_donor: Store)
     collect_on(
         store_with_donor, "DON-P3", date(2026, 12, 23), donation_type=PLATELET, volume_ml=300
     )
-    facts = history_facts(store_with_donor, "D-1", TODAY)
+    facts = DonationStore(store_with_donor).history_facts("D-1", TODAY)
     assert facts.last_platelet_on == date(2026, 12, 23)
     assert facts.last_whole_blood_on is None
     assert facts.platelet_donations_last_year == 2
@@ -105,10 +109,10 @@ def test_double_red_cells_resets_whole_blood_interval(store_with_donor: Store) -
         store_with_donor,
         "DON-D1",
         date(2026, 12, 1),
-        donation_type=DonationType.DOUBLE_RED_CELLS,
         volume_ml=400,
+        donation_type=DonationType.DOUBLE_RED_CELLS,
     )
-    facts = history_facts(store_with_donor, "D-1", TODAY)
+    facts = DonationStore(store_with_donor).history_facts("D-1", TODAY)
     assert facts.last_whole_blood_on == date(2026, 12, 1)
     refused("donor_ineligible", lambda: collect_on(store_with_donor, "DON-W1", date(2026, 12, 20)))
 
@@ -118,10 +122,10 @@ def test_plasma_does_not_reset_intervals(store_with_donor: Store) -> None:
         store_with_donor,
         "DON-PL1",
         date(2026, 12, 19),
-        donation_type=DonationType.PLASMA_APHERESIS,
         volume_ml=650,
+        donation_type=DonationType.PLASMA_APHERESIS,
     )
-    facts = history_facts(store_with_donor, "D-1", TODAY)
+    facts = DonationStore(store_with_donor).history_facts("D-1", TODAY)
     assert facts.last_whole_blood_on is None
     assert facts.last_platelet_on is None
     collect_on(store_with_donor, "DON-W1", date(2026, 12, 20))
@@ -138,7 +142,7 @@ def test_collect_into_session_rules(store_with_donor: Store) -> None:
 
 
 def test_collect_session_must_be_open_and_same_day(store_with_donor: Store) -> None:
-    create_session(store_with_donor, make_session("S-1"), actor=ACTOR)
+    SessionStore(store_with_donor).create_session(make_session("S-1"), actor=ACTOR)
     refused("session_not_open", lambda: collect(store_with_donor, session_id="S-1"))
     open_session(store_with_donor, make_session("S-2", day=date(2026, 12, 19)))
     refused("session_date_mismatch", lambda: collect(store_with_donor, session_id="S-2"))
@@ -147,73 +151,45 @@ def test_collect_session_must_be_open_and_same_day(store_with_donor: Store) -> N
 
 def test_donation_lifecycle_and_discard_notes(store_with_donor: Store) -> None:
     collect(store_with_donor, notes="collected at drive")
-    refused(
-        "invalid_donation_transition",
-        lambda: transition_donation(
-            store_with_donor, "DON-1", DonationStatus.RELEASED, actor=ACTOR
-        ),
-    )
-    quarantined = transition_donation(
-        store_with_donor, "DON-1", DonationStatus.QUARANTINED, actor=ACTOR
-    )
+    refused("invalid_donation_transition", lambda: move(store_with_donor, DonationStatus.RELEASED))
+    quarantined = move(store_with_donor, DonationStatus.QUARANTINED)
     assert quarantined.status is DonationStatus.QUARANTINED
-    refused(
-        "blank_discard_reason",
-        lambda: transition_donation(
-            store_with_donor, "DON-1", DonationStatus.DISCARDED, actor=ACTOR
-        ),
-    )
-    discarded = transition_donation(
-        store_with_donor,
-        "DON-1",
-        DonationStatus.DISCARDED,
-        actor=ACTOR,
-        reason="haemolysed sample",
-    )
+    refused("blank_discard_reason", lambda: move(store_with_donor, DonationStatus.DISCARDED))
+    discarded = move(store_with_donor, DonationStatus.DISCARDED, reason="haemolysed sample")
     assert discarded.notes == "collected at drive; discard: haemolysed sample"
     actions = [row["action"] for row in store_with_donor.audit_trail("donation", "DON-1")]
     assert actions == ["donation.collect", "donation.quarantined", "donation.discarded"]
     refused(
-        "invalid_donation_transition",
-        lambda: transition_donation(
-            store_with_donor, "DON-1", DonationStatus.QUARANTINED, actor=ACTOR
-        ),
+        "invalid_donation_transition", lambda: move(store_with_donor, DonationStatus.QUARANTINED)
     )
 
 
 def test_release_path(store_with_donor: Store) -> None:
     collect(store_with_donor)
-    transition_donation(store_with_donor, "DON-1", DonationStatus.QUARANTINED, actor=ACTOR)
-    released = transition_donation(store_with_donor, "DON-1", DonationStatus.RELEASED, actor=ACTOR)
+    move(store_with_donor, DonationStatus.QUARANTINED)
+    released = move(store_with_donor, DonationStatus.RELEASED)
     assert released.status is DonationStatus.RELEASED
-    assert get_donation(store_with_donor, "DON-1").status is DonationStatus.RELEASED
-    refused("donation_not_found", lambda: get_donation(store_with_donor, "DON-404"))
+    assert DonationStore(store_with_donor).get_donation("DON-1").status is DonationStatus.RELEASED
+    refused("donation_not_found", lambda: DonationStore(store_with_donor).get_donation("DON-404"))
 
 
 def test_list_donations_filters(store_with_donor: Store) -> None:
     collect_on(store_with_donor, "DON-1", date(2026, 9, 1))
     collect_on(store_with_donor, "DON-2", date(2026, 12, 20), donation_type=PLATELET, volume_ml=300)
-    transition_donation(store_with_donor, "DON-2", DonationStatus.QUARANTINED, actor=ACTOR)
-    assert [d.donation_id for d in list_donations(store_with_donor, donor_id="D-1")] == [
-        "DON-1",
-        "DON-2",
-    ]
-    by_status = list_donations(store_with_donor, status=DonationStatus.QUARANTINED)
-    assert [d.donation_id for d in by_status] == ["DON-2"]
-    by_type = list_donations(store_with_donor, donation_type=WHOLE)
-    assert [d.donation_id for d in by_type] == ["DON-1"]
-    ranged = list_donations(
-        store_with_donor, date_from=date(2026, 12, 1), date_to=date(2026, 12, 31)
-    )
-    assert [d.donation_id for d in ranged] == ["DON-2"]
-    assert list_donations(store_with_donor, donor_id="D-404") == ()
-    refused("bad_page", lambda: list_donations(store_with_donor, limit=1001))
+    move(store_with_donor, DonationStatus.QUARANTINED, "DON-2")
+    assert listed_ids(store_with_donor, donor_id="D-1") == ["DON-1", "DON-2"]
+    assert listed_ids(store_with_donor, status=DonationStatus.QUARANTINED) == ["DON-2"]
+    assert listed_ids(store_with_donor, donation_type=WHOLE) == ["DON-1"]
+    ranged = listed_ids(store_with_donor, date_from=date(2026, 12, 1), date_to=date(2026, 12, 31))
+    assert ranged == ["DON-2"]
+    assert DonationStore(store_with_donor).list_donations(donor_id="D-404") == ()
+    refused("bad_page", lambda: DonationStore(store_with_donor).list_donations(limit=1001))
 
 
 def test_donor_history_summary(store_with_donor: Store) -> None:
     collect_on(store_with_donor, "DON-1", date(2026, 9, 1), volume_ml=450)
     collect_on(store_with_donor, "DON-2", date(2026, 12, 20), donation_type=PLATELET, volume_ml=280)
-    transition_donation(store_with_donor, "DON-2", DonationStatus.QUARANTINED, actor=ACTOR)
+    move(store_with_donor, DonationStatus.QUARANTINED, "DON-2")
     history = donor_history(store_with_donor, "D-1")
     assert history.total_donations == 2
     assert history.by_type == {"whole_blood": 1, "platelet_apheresis": 1}
@@ -239,7 +215,7 @@ def test_collection_totals_grouping(store_with_donor: Store) -> None:
     collect_on(store_with_donor, "DON-1", date(2026, 12, 18), volume_ml=450)
     collect_on(store_with_donor, "DON-2", date(2026, 12, 19), donor_id="D-2", volume_ml=470)
     collect_on(store_with_donor, "DON-3", date(2026, 12, 20), donation_type=PLATELET, volume_ml=300)
-    transition_donation(store_with_donor, "DON-3", DonationStatus.QUARANTINED, actor=ACTOR)
+    move(store_with_donor, DonationStatus.QUARANTINED, "DON-3")
     rows = collection_totals(store_with_donor, date(2026, 12, 1), date(2026, 12, 31))
     assert [(r.donation_type, r.status, r.donations, r.volume_ml) for r in rows] == [
         (PLATELET, DonationStatus.QUARANTINED, 1, 300),
@@ -258,14 +234,7 @@ def test_collection_totals_grouping(store_with_donor: Store) -> None:
 def test_collect_requires_actor(store_with_donor: Store) -> None:
     refused(
         "blank_actor",
-        lambda: collect_donation(
-            store_with_donor,
-            "DON-1",
-            "D-1",
-            WHOLE,
-            COLLECTED_AT,
-            volume_ml=450,
-            haemoglobin_g_l=140,
-            actor="",
+        lambda: DonationStore(store_with_donor).collect_donation(
+            "DON-1", "D-1", WHOLE, COLLECTED_AT, volume_ml=450, haemoglobin_g_l=140, actor=""
         ),
     )

@@ -11,33 +11,39 @@ def table_names(store: Store) -> set[str]:
     return {str(row[0]) for row in rows}
 
 
-def test_donation_schema_tables_exist(store: Store) -> None:
-    assert store.schema_version >= 2
-    assert {
-        "collection_sessions",
-        "donor_assessments",
-        "donor_deferrals",
-        "donations",
-        "donor_reactions",
-    } <= table_names(store)
+def columns_of(store: Store, table: str) -> set[str]:
+    return {str(row[1]) for row in store.query(f"PRAGMA table_info({table})")}
+
+
+@pytest.mark.parametrize(("version", "tables"), [
+    (2, {"collection_sessions", "donor_assessments", "donor_deferrals", "donations",
+         "donor_reactions"}),
+    (3, {"component_units", "component_parents"}),
+    (4, {"test_results", "lookback_cases", "donor_antibodies"}),
+    (5, {"storage_locations", "component_movements", "temperature_readings", "stock_targets"}),
+    (6, {"hospitals", "hospital_orders", "order_lines"}),
+    (7, {"allocations", "unit_antigen_results", "crossmatches"}),
+    (8, {"issues", "issue_units", "shipments", "shipment_units", "custody_events",
+         "shipment_temperatures", "unit_returns"})])
+def test_schema_tables_exist(store: Store, version: int, tables: set[str]) -> None:
+    assert store.schema_version >= version
+    assert tables <= table_names(store)
+
+
+def insert_donation(store: Store, donor_id: str, volume_ml: int) -> None:
+    store.execute("INSERT INTO donations (donation_id, donor_id, donation_type, blood_group,"
+                  " collected_at, volume_ml) VALUES (?, ?, ?, ?, ?, ?)",
+                  ("DON-1", donor_id, "whole_blood", "O-", "2026-12-24T09:30:00+00:00", volume_ml))
 
 
 def test_donation_foreign_keys_are_enforced(store: Store) -> None:
     with pytest.raises(sqlite3.IntegrityError), store.transaction():
-        store.execute(
-            "INSERT INTO donations (donation_id, donor_id, donation_type, blood_group,"
-            " collected_at, volume_ml) VALUES (?, ?, ?, ?, ?, ?)",
-            ("DON-1", "D-404", "whole_blood", "O-", "2026-12-24T09:30:00+00:00", 450),
-        )
+        insert_donation(store, "D-404", 450)
 
 
 def test_donation_volume_check_constraint(store_with_donor: Store) -> None:
     with pytest.raises(sqlite3.IntegrityError), store_with_donor.transaction():
-        store_with_donor.execute(
-            "INSERT INTO donations (donation_id, donor_id, donation_type, blood_group,"
-            " collected_at, volume_ml) VALUES (?, ?, ?, ?, ?, ?)",
-            ("DON-1", "D-1", "whole_blood", "O-", "2026-12-24T09:30:00+00:00", 0),
-        )
+        insert_donation(store_with_donor, "D-1", 0)
     assert store_with_donor.scalar("SELECT COUNT(*) FROM donations") == 0
 
 
@@ -52,23 +58,8 @@ def test_reopening_database_keeps_schema_and_data(store_with_donor: Store) -> No
         assert reopened.count_donors() == 2
 
 
-def test_component_schema_tables_exist(store: Store) -> None:
-    assert store.schema_version >= 3
-    assert {"component_units", "component_parents"} <= table_names(store)
-    columns = {str(row[1]) for row in store.query("PRAGMA table_info(component_units)")}
-    assert {"unit_id", "donation_id", "parent_unit_id", "expires_at", "location_id"} <= columns
-
-
-def test_testing_schema_tables_exist(store: Store) -> None:
-    assert store.schema_version >= 4
-    assert {"test_results", "lookback_cases", "donor_antibodies"} <= table_names(store)
-
-
-def test_inventory_schema_tables_exist(store: Store) -> None:
-    assert store.schema_version >= 5
-    assert {
-        "storage_locations",
-        "component_movements",
-        "temperature_readings",
-        "stock_targets",
-    } <= table_names(store)
+def test_component_and_order_columns_exist(store: Store) -> None:
+    assert {"unit_id", "donation_id", "parent_unit_id", "expires_at",
+            "location_id"} <= columns_of(store, "component_units")
+    assert {"patient_ref", "required_antigens",
+            "antibody_screen_negative"} <= columns_of(store, "order_lines")

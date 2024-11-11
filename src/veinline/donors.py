@@ -10,24 +10,19 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import date, timedelta
-from enum import Enum
 
 from veinline.blood import BloodGroup
 from veinline.failures import reject
-from veinline.validation import parse_enum
+from veinline.validation import ParseableEnum, require_float_range, require_text
 
 MIN_RECORDABLE_WEIGHT_KG = 20.0
 MAX_RECORDABLE_WEIGHT_KG = 400.0
 
 
-class Sex(Enum):
+class Sex(ParseableEnum):
     FEMALE = "female"
     MALE = "male"
     UNSPECIFIED = "unspecified"
-
-    @classmethod
-    def parse(cls, text: str) -> Sex:
-        return parse_enum(cls, text, field="sex")
 
 
 @dataclass(frozen=True)
@@ -51,17 +46,16 @@ class Donor:
 
 
 def validate_donor(donor: Donor, *, today: date) -> None:
-    if not donor.donor_id.strip():
-        reject("donor id must not be blank", "blank_donor_id")
-    if not donor.full_name.strip():
-        reject("donor name must not be blank", "blank_donor_name")
+    require_text(donor.donor_id, "donor_id", message="donor id must not be blank")
+    require_text(donor.full_name, "donor_name", message="donor name must not be blank")
     if donor.date_of_birth > today:
         reject("date of birth is in the future", "future_date_of_birth")
-    if (
-        donor.weight_kg is not None
-        and not MIN_RECORDABLE_WEIGHT_KG <= donor.weight_kg <= MAX_RECORDABLE_WEIGHT_KG
-    ):
-        reject(f"weight {donor.weight_kg} kg is outside the recordable range", "implausible_weight")
+    if donor.weight_kg is not None:
+        message = f"weight {donor.weight_kg} kg is outside the recordable range"
+        require_float_range(
+            donor.weight_kg, "weight_kg", minimum=MIN_RECORDABLE_WEIGHT_KG,
+            maximum=MAX_RECORDABLE_WEIGHT_KG, message=message, code="implausible_weight",
+        )
     if donor.deferred_until is not None and not donor.deferral_reason.strip():
         reject("a deferral date requires a recorded reason", "deferral_without_reason")
 
@@ -117,13 +111,11 @@ def _check_deferral_and_age(
     donor: Donor, on: date, policy: EligibilityPolicy, findings: _Findings
 ) -> None:
     if donor.permanently_deferred:
-        findings.add(
-            "permanently_deferred", note=donor.deferral_reason or "permanent deferral on record"
-        )
+        note = donor.deferral_reason or "permanent deferral on record"
+        findings.add("permanently_deferred", note=note)
     if donor.deferred_until is not None and on < donor.deferred_until:
-        findings.add(
-            "temporarily_deferred", note=donor.deferral_reason, reassess_on=donor.deferred_until
-        )
+        findings.add("temporarily_deferred", note=donor.deferral_reason,
+                     reassess_on=donor.deferred_until)
     age = donor.age_on(on)
     if age < policy.min_age_years:
         findings.add("under_minimum_age", reassess_on=_age_reassess_date(donor, policy))
@@ -132,10 +124,7 @@ def _check_deferral_and_age(
 
 
 def _check_measurements(
-    donor: Donor,
-    policy: EligibilityPolicy,
-    haemoglobin_g_l: int | None,
-    findings: _Findings,
+    donor: Donor, policy: EligibilityPolicy, haemoglobin_g_l: int | None, findings: _Findings
 ) -> None:
     if donor.weight_kg is None:
         findings.add("weight_not_recorded")
@@ -144,50 +133,46 @@ def _check_measurements(
     if haemoglobin_g_l is None:
         findings.add("haemoglobin_not_measured")
         return
-    threshold = (
-        policy.min_haemoglobin_female_g_l
-        if donor.sex is Sex.FEMALE
-        else policy.min_haemoglobin_male_g_l
-    )
+    female = policy.min_haemoglobin_female_g_l
+    threshold = female if donor.sex is Sex.FEMALE else policy.min_haemoglobin_male_g_l
     if haemoglobin_g_l < threshold:
-        findings.add(
-            "haemoglobin_below_threshold",
-            note=f"{haemoglobin_g_l} g/L is below the {threshold} g/L threshold",
-        )
+        note = f"{haemoglobin_g_l} g/L is below the {threshold} g/L threshold"
+        findings.add("haemoglobin_below_threshold", note=note)
+
+
+def _interval_finding(
+    findings: _Findings, on: date, last_on: date | None, interval_days: int, code: str
+) -> None:
+    """Record an interval finding when the last donation is too recent."""
+    if last_on is not None:
+        earliest = last_on + timedelta(days=interval_days)
+        if on < earliest:
+            findings.add(code, reassess_on=earliest)
 
 
 def _check_intervals(
-    *,
-    on: date,
-    policy: EligibilityPolicy,
-    last_whole_blood_on: date | None,
-    last_platelet_on: date | None,
-    platelet_donations_last_year: int,
-    for_platelets: bool,
+    *, on: date, policy: EligibilityPolicy, last_whole_blood_on: date | None,
+    last_platelet_on: date | None, platelet_donations_last_year: int, for_platelets: bool,
     findings: _Findings,
 ) -> None:
     if for_platelets:
-        if last_platelet_on is not None:
-            earliest = last_platelet_on + timedelta(days=policy.platelet_interval_days)
-            if on < earliest:
-                findings.add("platelet_interval_not_met", reassess_on=earliest)
+        _interval_finding(
+            findings, on, last_platelet_on, policy.platelet_interval_days,
+            "platelet_interval_not_met",
+        )
         if platelet_donations_last_year >= policy.max_platelet_donations_per_year:
             findings.add("platelet_annual_limit_reached")
-    elif last_whole_blood_on is not None:
-        earliest = last_whole_blood_on + timedelta(days=policy.whole_blood_interval_days)
-        if on < earliest:
-            findings.add("whole_blood_interval_not_met", reassess_on=earliest)
+    else:
+        _interval_finding(
+            findings, on, last_whole_blood_on, policy.whole_blood_interval_days,
+            "whole_blood_interval_not_met",
+        )
 
 
 def evaluate_eligibility(
-    donor: Donor,
-    *,
-    on: date,
-    policy: EligibilityPolicy | None = None,
-    haemoglobin_g_l: int | None = None,
-    last_whole_blood_on: date | None = None,
-    last_platelet_on: date | None = None,
-    platelet_donations_last_year: int = 0,
+    donor: Donor, *, on: date, policy: EligibilityPolicy | None = None,
+    haemoglobin_g_l: int | None = None, last_whole_blood_on: date | None = None,
+    last_platelet_on: date | None = None, platelet_donations_last_year: int = 0,
     for_platelets: bool = False,
 ) -> Eligibility:
     """Assess whether ``donor`` may donate on ``on``.
@@ -201,20 +186,14 @@ def evaluate_eligibility(
     _check_deferral_and_age(donor, on, policy, findings)
     _check_measurements(donor, policy, haemoglobin_g_l, findings)
     _check_intervals(
-        on=on,
-        policy=policy,
-        last_whole_blood_on=last_whole_blood_on,
-        last_platelet_on=last_platelet_on,
+        on=on, policy=policy, last_whole_blood_on=last_whole_blood_on,
+        last_platelet_on=last_platelet_on, for_platelets=for_platelets, findings=findings,
         platelet_donations_last_year=platelet_donations_last_year,
-        for_platelets=for_platelets,
-        findings=findings,
     )
     reassess_on = (
         max(findings.reassess) if findings.reassess and not donor.permanently_deferred else None
     )
     return Eligibility(
-        eligible=not findings.reasons,
-        reason_codes=tuple(findings.reasons),
-        reassess_on=reassess_on,
-        notes=tuple(findings.notes),
+        eligible=not findings.reasons, reason_codes=tuple(findings.reasons),
+        reassess_on=reassess_on, notes=tuple(findings.notes),
     )

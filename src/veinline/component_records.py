@@ -14,9 +14,9 @@ from typing import NoReturn
 from veinline.blood import BloodGroup, ComponentType
 from veinline.components import ComponentStatus, ComponentUnit, DiscardReason, Units
 from veinline.failures import block, missing
-from veinline.records import from_row, render_values
-from veinline.repository import chosen, page
-from veinline.store import Repository, Store
+from veinline.records import from_row
+from veinline.repository import Repository, chosen, insert_record, page
+from veinline.store import Store
 from veinline.timeutil import format_datetime, require_aware
 
 UNIT_COLUMNS = (
@@ -28,8 +28,8 @@ UNIT_COLUMNS = (
 MAX_UNIT_ID_LENGTH = 64
 
 
-def _units_from_rows(rows: list[sqlite3.Row]) -> Units:
-    return tuple(from_row(ComponentUnit, row) for row in rows)
+def _units_from_rows(unit_rows: list[sqlite3.Row]) -> Units:
+    return tuple(from_row(ComponentUnit, unit_row) for unit_row in unit_rows)
 
 
 def unit_not_found(unit_id: str) -> NoReturn:
@@ -41,12 +41,11 @@ def donation_not_found(donation_id: str) -> NoReturn:
 
 
 def fetch_unit(store: Store, unit_id: str) -> ComponentUnit:
-    row = store.query_one(
-        f"SELECT {UNIT_COLUMNS} FROM component_units WHERE unit_id = ?", (unit_id,)
-    )
-    if row is None:
+    unit_row = store.query_one(
+        f"SELECT {UNIT_COLUMNS} FROM component_units WHERE unit_id = ?", (unit_id,))
+    if unit_row is None:
         unit_not_found(unit_id)
-    return from_row(ComponentUnit, row)
+    return from_row(ComponentUnit, unit_row)
 
 
 def ensure_new_unit_id(store: Store, unit_id: str) -> str:
@@ -59,25 +58,9 @@ def ensure_new_unit_id(store: Store, unit_id: str) -> str:
 
 
 def insert_unit(store: Store, unit: ComponentUnit) -> None:
-    # ComponentUnit field order mirrors UNIT_COLUMNS by design.
-    values = render_values(unit, storage=True)
-    values["discard_reason"] = values["discard_reason"] or ""
-    placeholders = ", ".join(["?"] * len(values))
-    sql = f"INSERT INTO component_units ({UNIT_COLUMNS}) VALUES ({placeholders})"
-    store.execute(sql, tuple(values.values()))
-
-
-def set_status(store: Store, unit: ComponentUnit, target: ComponentStatus) -> ComponentUnit:
-    """Persist a guarded transition; the domain object checks legality."""
-    moved = unit.transition_to(target)
-    sql = "UPDATE component_units SET status = ? WHERE unit_id = ?"
-    store.execute(sql, (target.value, unit.unit_id))
-    return moved
-
-
-def link_parent(store: Store, child_id: str, parent_id: str, relation: str) -> None:
-    sql = "INSERT INTO component_parents (child_unit_id, parent_unit_id, relation) VALUES (?, ?, ?)"
-    store.execute(sql, (child_id, parent_id, relation))
+    # discard_reason is stored as '' rather than NULL when unset.
+    insert_record(store, "component_units", unit,
+                  discard_reason=unit.discard_reason.value if unit.discard_reason else "")
 
 
 class ComponentRepository(Repository):
@@ -86,14 +69,18 @@ class ComponentRepository(Repository):
     def _fetch(self, unit_id: str) -> ComponentUnit:
         return fetch_unit(self._store, unit_id)
 
-    def _insert(self, unit: ComponentUnit) -> None:
+    def _insert_unit(self, unit: ComponentUnit) -> None:
         insert_unit(self._store, unit)
 
     def _link(self, child_id: str, parent_id: str, relation: str) -> None:
-        link_parent(self._store, child_id, parent_id, relation)
+        self._execute("INSERT INTO component_parents (child_unit_id, parent_unit_id, relation)"
+                      " VALUES (?, ?, ?)", (child_id, parent_id, relation))
 
     def _move(self, unit: ComponentUnit, target: ComponentStatus) -> ComponentUnit:
-        return set_status(self._store, unit, target)
+        """Persist a guarded transition; the domain object checks legality."""
+        moved = unit.transition_to(target)
+        self._update("component_units", unit.unit_id, {"status": target.value})
+        return moved
 
     def _audit_unit(self, actor: str, action: str, unit_id: str, detail: str) -> None:
         self._audit(actor, action, "component_unit", unit_id, detail)
@@ -102,40 +89,22 @@ class ComponentRepository(Repository):
         return ensure_new_unit_id(self._store, candidate)
 
 
-def list_units(
-    store: Store,
-    *,
-    component_type: ComponentType | None = None,
-    blood_group: BloodGroup | None = None,
-    status: ComponentStatus | None = None,
-    donation_id: str | None = None,
-    expiring_before: datetime | None = None,
-    limit: int = 100,
-    offset: int = 0,
-) -> Units:
+def list_units(store: Store, *, component_type: ComponentType | None = None,
+               blood_group: BloodGroup | None = None, status: ComponentStatus | None = None,
+               donation_id: str | None = None, expiring_before: datetime | None = None,
+               limit: int = 100, offset: int = 0) -> Units:
     """Units matching every given filter, earliest expiry first."""
     if expiring_before is not None:
         require_aware(expiring_before)
-    listed = page(
-        store,
-        "component_units",
-        chosen(
-            [
-                ("component_type = ?", component_type.value if component_type else None),
-                ("blood_group = ?", blood_group.value if blood_group else None),
-                ("status = ?", status.value if status else None),
-                ("donation_id = ?", donation_id),
-                (
-                    "expires_at < ?",
-                    format_datetime(expiring_before) if expiring_before else None,
-                ),
-            ]
-        ),
-        "expires_at, unit_id",
-        (limit, offset),
-        columns=UNIT_COLUMNS,
-    )
-    return _units_from_rows(listed)
+    # The expires_at < ? filter does not fit _page's equality filters.
+    listed_rows = page(store, "component_units", chosen([
+        ("component_type = ?", component_type.value if component_type else None),
+        ("blood_group = ?", blood_group.value if blood_group else None),
+        ("status = ?", status.value if status else None),
+        ("donation_id = ?", donation_id),
+        ("expires_at < ?", format_datetime(expiring_before) if expiring_before else None),
+    ]), "expires_at, unit_id", (limit, offset), columns=UNIT_COLUMNS)
+    return _units_from_rows(listed_rows)
 
 
 def units_for_donation(store: Store, donation_id: str) -> Units:
@@ -147,12 +116,10 @@ def units_for_donation(store: Store, donation_id: str) -> Units:
     """
     if not store.exists("SELECT 1 FROM donations WHERE donation_id = ?", (donation_id,)):
         donation_not_found(donation_id)
-    direct = store.query(
+    donation_rows = store.query(
         f"SELECT {UNIT_COLUMNS} FROM component_units WHERE donation_id = ?"
-        " ORDER BY created_at, unit_id",
-        (donation_id,),
-    )
-    return _units_from_rows(direct)
+        " ORDER BY created_at, unit_id", (donation_id,))
+    return _units_from_rows(donation_rows)
 
 
 @dataclass(frozen=True)
@@ -180,9 +147,7 @@ def _lineage(store: Store, unit_id: str, *, ancestors: bool) -> Units:
     lineage_rows = store.query(
         f"{cte} SELECT {UNIT_COLUMNS} FROM component_units"
         " WHERE unit_id IN (SELECT unit_id FROM lineage) AND unit_id != ?"
-        " ORDER BY created_at, unit_id",
-        (unit_id, unit_id),
-    )
+        " ORDER BY created_at, unit_id", (unit_id, unit_id))
     return _units_from_rows(lineage_rows)
 
 
@@ -190,17 +155,10 @@ def trace_unit(store: Store, unit_id: str) -> UnitTrace:
     unit = fetch_unit(store, unit_id)
     ancestors = _lineage(store, unit_id, ancestors=True)
     descendants = _lineage(store, unit_id, ancestors=False)
-    donations = {
-        candidate.donation_id
-        for candidate in (unit, *ancestors)
-        if candidate.donation_id is not None
-    }
-    return UnitTrace(
-        unit=unit,
-        ancestors=ancestors,
-        descendants=descendants,
-        source_donation_ids=tuple(sorted(donations)),
-    )
+    source_donations = {candidate.donation_id for candidate in (unit, *ancestors)
+                        if candidate.donation_id is not None}
+    return UnitTrace(unit=unit, ancestors=ancestors, descendants=descendants,
+                     source_donation_ids=tuple(sorted(source_donations)))
 
 
 @dataclass(frozen=True)
@@ -221,34 +179,25 @@ class ComponentSummary:
 
 def yield_summary(store: Store) -> ComponentSummary:
     """Grouped counts and volumes; arithmetic stays in SQL."""
-    grouped = store.query(
+    grouped_rows = store.query(
         "SELECT component_type, status, COUNT(*) AS unit_count,"
         " COALESCE(SUM(volume_ml), 0) AS volume_ml FROM component_units"
-        " GROUP BY component_type, status ORDER BY component_type, status"
-    )
-    rows = tuple(
-        YieldSummaryRow(
-            component_type=ComponentType.parse(str(row["component_type"])),
-            status=ComponentStatus.parse(str(row["status"])),
-            unit_count=int(row["unit_count"]),
-            volume_ml=int(row["volume_ml"]),
-        )
-        for row in grouped
-    )
+        " GROUP BY component_type, status ORDER BY component_type, status")
+    summary_rows = tuple(
+        YieldSummaryRow(ComponentType.parse(str(grouped_row["component_type"])),
+                        ComponentStatus.parse(str(grouped_row["status"])),
+                        int(grouped_row["unit_count"]), int(grouped_row["volume_ml"]))
+        for grouped_row in grouped_rows)
     discard_rows = store.query(
         "SELECT discard_reason, COUNT(*) AS unit_count FROM component_units"
-        " WHERE status = 'discarded' GROUP BY discard_reason ORDER BY discard_reason"
-    )
-    totals = store.query_one(
+        " WHERE status = 'discarded' GROUP BY discard_reason ORDER BY discard_reason")
+    totals_row = store.query_one(
         "SELECT COUNT(*) AS unit_count, COALESCE(SUM(volume_ml), 0) AS volume_ml"
-        " FROM component_units"
-    )
+        " FROM component_units")
     return ComponentSummary(
-        by_type_and_status=rows,
+        by_type_and_status=summary_rows,
         discards_by_reason=tuple(
-            (DiscardReason.parse(str(row["discard_reason"])), int(row["unit_count"]))
-            for row in discard_rows
-        ),
-        total_units=int(totals["unit_count"]) if totals else 0,
-        total_volume_ml=int(totals["volume_ml"]) if totals else 0,
-    )
+            (DiscardReason.parse(str(discard_row["discard_reason"])),
+             int(discard_row["unit_count"])) for discard_row in discard_rows),
+        total_units=int(totals_row["unit_count"]) if totals_row else 0,
+        total_volume_ml=int(totals_row["volume_ml"]) if totals_row else 0)

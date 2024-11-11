@@ -4,7 +4,6 @@
 uv sync --locked
 uv run pytest
 uv run ruff check src tests scripts
-uv run ruff format --check src tests scripts
 uv run mypy src/veinline
 uv run python scripts/duplication.py
 ```
@@ -16,6 +15,9 @@ Rules that keep the codebase honest:
   shapes or counts.
 - Invalid input fails loudly with a typed error; never clamp, default,
   or silently skip.
+- Style is compact: calls packed onto one or two lines within 100
+  characters. There is deliberately no `ruff format` gate; its
+  one-argument-per-line output fights the duplication ratchet.
 - No duplicated logic: search for an existing helper before adding one,
   and delete superseded code in the commit that replaces it.
 - Documentation must match the parser and the code; if a flag changes,

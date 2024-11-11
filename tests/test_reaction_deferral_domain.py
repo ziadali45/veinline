@@ -21,19 +21,13 @@ def test_validate_reaction_normalises_text() -> None:
     assert not cleaned.needs_follow_up
 
 
-@pytest.mark.parametrize(
-    ("overrides", "code"),
-    [
-        ({"reaction_id": "bad id"}, "invalid_reaction_id"),
-        ({"symptoms": "  "}, "blank_symptoms"),
-        ({"occurred_at": NOW + timedelta(hours=2)}, "future_occurred_at"),
-        ({"severity": ReactionSeverity.SEVERE}, "severe_reaction_needs_follow_up"),
-        ({"donation_id": "bad donation"}, "invalid_donation_id"),
-    ],
-)
-def test_validate_reaction_refuses_inconsistent_records(
-    overrides: dict[str, object], code: str
-) -> None:
+@pytest.mark.parametrize(("overrides", "code"), [
+    ({"reaction_id": "bad id"}, "invalid_reaction_id"), ({"symptoms": "  "}, "blank_symptoms"),
+    ({"occurred_at": NOW + timedelta(hours=2)}, "future_occurred_at"),
+    ({"severity": ReactionSeverity.SEVERE}, "severe_reaction_needs_follow_up"),
+    ({"donation_id": "bad donation"}, "invalid_donation_id")])
+def test_validate_reaction_refuses_inconsistent_records(overrides: dict[str, object],
+                                                        code: str) -> None:
     refused(code, lambda: validate_reaction(make_reaction(**overrides), now=NOW))
 
 
@@ -50,14 +44,9 @@ def test_resolved_before_occurred_is_refused() -> None:
     refused("resolved_before_occurred", lambda: validate_reaction(resolved, now=NOW))
 
 
-@pytest.mark.parametrize(
-    ("severity", "follow_up", "due_days"),
-    [
-        (ReactionSeverity.SEVERE, True, 1),
-        (ReactionSeverity.MODERATE, True, 3),
-        (ReactionSeverity.MILD, True, 7),
-    ],
-)
+@pytest.mark.parametrize(("severity", "follow_up", "due_days"), [
+    (ReactionSeverity.SEVERE, True, 1), (ReactionSeverity.MODERATE, True, 3),
+    (ReactionSeverity.MILD, True, 7)])
 def test_follow_up_due_timing(severity: ReactionSeverity, follow_up: bool, due_days: int) -> None:
     reaction = make_reaction(severity=severity, follow_up_required=follow_up)
     due_at = COLLECTED_AT + timedelta(days=due_days)
@@ -83,23 +72,15 @@ def test_validate_deferral_normalises_reason() -> None:
     assert cleaned.kind is DeferralKind.TEMPORARY
 
 
-@pytest.mark.parametrize(
-    ("overrides", "code"),
-    [
-        ({"deferred_until": None}, "temporary_deferral_without_date"),
-        ({"deferred_until": TODAY}, "deferred_until_not_future"),
-        ({"deferred_until": TODAY - timedelta(days=1)}, "deferred_until_not_future"),
-        ({"reason": " "}, "blank_deferral_reason"),
-        ({"deferral_id": "bad id"}, "invalid_deferral_id"),
-        (
-            {"kind": DeferralKind.PERMANENT, "deferred_until": TODAY + timedelta(days=9)},
-            "permanent_deferral_with_date",
-        ),
-    ],
-)
-def test_validate_deferral_refuses_incomplete_instructions(
-    overrides: dict[str, object], code: str
-) -> None:
+@pytest.mark.parametrize(("overrides", "code"), [
+    ({"deferred_until": None}, "temporary_deferral_without_date"),
+    ({"deferred_until": TODAY}, "deferred_until_not_future"),
+    ({"deferred_until": TODAY - timedelta(days=1)}, "deferred_until_not_future"),
+    ({"reason": " "}, "blank_deferral_reason"), ({"deferral_id": "bad id"}, "invalid_deferral_id"),
+    ({"kind": DeferralKind.PERMANENT, "deferred_until": TODAY + timedelta(days=9)},
+     "permanent_deferral_with_date")])
+def test_validate_deferral_refuses_incomplete_instructions(overrides: dict[str, object],
+                                                           code: str) -> None:
     refused(code, lambda: validate_deferral(make_deferral(**overrides)))
 
 
@@ -111,16 +92,9 @@ def test_permanent_deferral_without_date_is_accepted() -> None:
     assert not cleaned.is_active_on(TODAY - timedelta(days=1))
 
 
-@pytest.mark.parametrize(
-    ("day", "active"),
-    [
-        (TODAY - timedelta(days=1), False),
-        (TODAY, True),
-        (TODAY + timedelta(days=29), True),
-        (TODAY + timedelta(days=30), False),
-        (TODAY + timedelta(days=31), False),
-    ],
-)
+@pytest.mark.parametrize(("day", "active"), [
+    (TODAY - timedelta(days=1), False), (TODAY, True), (TODAY + timedelta(days=29), True),
+    (TODAY + timedelta(days=30), False), (TODAY + timedelta(days=31), False)])
 def test_temporary_deferral_active_window(day: date, active: bool) -> None:
     deferral = make_deferral(deferred_until=TODAY + timedelta(days=30))
     assert deferral.is_active_on(day) is active

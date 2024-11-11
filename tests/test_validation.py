@@ -35,20 +35,16 @@ def test_require_identifier_accepts_labels_and_refuses_punctuation() -> None:
 def test_parse_enum_normalises_separators() -> None:
     assert parse_enum(ComponentType, "Red-Cells", field="component_type") is ComponentType.RED_CELLS
     assert parse_enum(ComponentType, " plasma ", field="component_type") is ComponentType.PLASMA
-    refused(
-        "unknown_component_type", lambda: parse_enum(ComponentType, "serum", field="component_type")
-    )
+    refused("unknown_component_type",
+            lambda: parse_enum(ComponentType, "serum", field="component_type"))
 
 
 def test_numeric_ranges_refuse_outside_and_nan() -> None:
     assert require_int_range(450, "volume_ml", minimum=1, maximum=1000) == 450
-    refused(
-        "volume_ml_out_of_range", lambda: require_int_range(0, "volume_ml", minimum=1, maximum=1000)
-    )
-    refused(
-        "celsius_out_of_range",
-        lambda: require_float_range(float("nan"), "celsius", minimum=-50.0, maximum=50.0),
-    )
+    refused("volume_ml_out_of_range",
+            lambda: require_int_range(0, "volume_ml", minimum=1, maximum=1000))
+    refused("celsius_out_of_range",
+            lambda: require_float_range(float("nan"), "celsius", minimum=-50.0, maximum=50.0))
     assert require_float_range(-30.5, "celsius", minimum=-50.0, maximum=50.0) == -30.5
 
 
@@ -75,16 +71,10 @@ def test_format_and_stored_round_trip_and_ordering() -> None:
     assert format_datetime(moment) == "2026-12-24T09:30:05+00:00"
     assert stored_datetime(format_datetime(moment)) == moment
     refused("naive_datetime", lambda: format_datetime(datetime(2026, 12, 24, 9, 30)))
-    require_ordered(
-        moment,
-        datetime(2026, 12, 24, 10, 0, tzinfo=timezone.utc),
-        start_field="starts_at",
-        end_field="ends_at",
-    )
-    refused(
-        "end_not_after_start",
-        lambda: require_ordered(moment, moment, start_field="starts_at", end_field="ends_at"),
-    )
+    require_ordered(moment, datetime(2026, 12, 24, 10, tzinfo=timezone.utc),
+                    start_field="starts_at", end_field="ends_at")
+    refused("end_not_after_start", lambda: require_ordered(
+        moment, moment, start_field="starts_at", end_field="ends_at"))
 
 
 def test_missing_guard_raises_not_found_with_code() -> None:

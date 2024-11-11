@@ -6,18 +6,17 @@ field cannot silently go missing from the JSON output.
 
 from __future__ import annotations
 
+import argparse
+from collections.abc import Sequence
+from typing import TextIO
+
+from veinline.cli.common import emit_scoped_listing
 from veinline.inventory_rows import Movement
 from veinline.locations import StorageLocation
 from veinline.placement import StockUnit
 from veinline.records import render_values
 from veinline.stock import StockAssessment
-from veinline.stock_store import StockCellCounts
-from veinline.target_store import StockTarget
-from veinline.temperature import Excursion, TemperatureReading
-
-
-def location_payload(location: StorageLocation) -> dict[str, object]:
-    return render_values(location)
+from veinline.temperature import Excursion
 
 
 def location_line(location: StorageLocation) -> str:
@@ -28,10 +27,6 @@ def location_line(location: StorageLocation) -> str:
     )
 
 
-def unit_payload(unit: StockUnit) -> dict[str, object]:
-    return render_values(unit)
-
-
 def unit_line(unit: StockUnit) -> str:
     return (
         f"{unit.unit_id}\t{unit.component_type.value}\t{unit.blood_group.value}"
@@ -40,8 +35,13 @@ def unit_line(unit: StockUnit) -> str:
     )
 
 
-def movement_payload(movement: Movement) -> dict[str, object]:
-    return render_values(movement)
+def emit_stock_units(
+    args: argparse.Namespace, units: Sequence[StockUnit], empty_text: str, *, out: TextIO,
+    **scope: object,
+) -> None:
+    """Emit a scoped listing of stock units (FEFO, expiring, held)."""
+    emit_scoped_listing(args, "units", [render_values(unit) for unit in units],
+                        [unit_line(unit) for unit in units], empty_text, out=out, **scope)
 
 
 def movement_line(movement: Movement) -> str:
@@ -50,10 +50,6 @@ def movement_line(movement: Movement) -> str:
         f"\t{movement.from_location_id or 'unplaced'} -> {movement.to_location_id}"
         f"\t{movement.actor}\t{movement.reason}"
     )
-
-
-def reading_payload(reading: TemperatureReading) -> dict[str, object]:
-    return render_values(reading)
 
 
 def excursion_payload(excursion: Excursion) -> dict[str, object]:
@@ -68,21 +64,10 @@ def excursion_line(excursion: Excursion) -> str:
     )
 
 
-def stock_cell_payload(cell: StockCellCounts) -> dict[str, object]:
-    return render_values(cell)
-
-
-def target_payload(target: StockTarget) -> dict[str, object]:
-    return render_values(target)
-
-
 def assessment_payload(assessment: StockAssessment) -> dict[str, object]:
     return render_values(
-        assessment,
-        status=assessment.status,
-        has_shortage=assessment.has_shortage,
-        total_shortage=assessment.total_shortage,
-        total_surplus=assessment.total_surplus,
+        assessment, status=assessment.status, has_shortage=assessment.has_shortage,
+        total_shortage=assessment.total_shortage, total_surplus=assessment.total_surplus,
     )
 
 
@@ -93,8 +78,6 @@ def assessment_lines(assessment: StockAssessment) -> list[str]:
         f"\tshortage {cell.shortage}\tsurplus {cell.surplus}"
         for cell in assessment.cells
     ]
-    lines.append(
-        f"status {assessment.status}: shortage {assessment.total_shortage}, "
-        f"surplus {assessment.total_surplus}"
-    )
+    shortage, surplus = assessment.total_shortage, assessment.total_surplus
+    lines.append(f"status {assessment.status}: shortage {shortage}, surplus {surplus}")
     return lines
