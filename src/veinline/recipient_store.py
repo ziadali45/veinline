@@ -90,10 +90,9 @@ class RecipientStore(Repository):
     """Recipients and their transfusion records over a shared store."""
 
     def register_recipient(self, recipient: Recipient, *, actor: str) -> Recipient:
-        cleaned = validate_recipient(recipient)
-        with self._write(actor, at=cleaned.registered_at) as registrar:
-            self._require_new("recipients", cleaned.recipient_ref, "duplicate_recipient")
-            stored = replace(cleaned, registered_by=registrar)
+        with self._write(actor, at=recipient.registered_at) as registrar:
+            stored = validate_recipient(replace(recipient, registered_by=registrar))
+            self._require_new("recipients", stored.recipient_ref, "duplicate_recipient")
             self._insert("recipients", stored)
             antibodies = ",".join(stored.known_antibodies) or "none recorded"
             self._audit_event(registrar, "recipient.register", stored.recipient_ref,
