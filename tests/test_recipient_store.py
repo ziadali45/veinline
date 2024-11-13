@@ -4,9 +4,9 @@ from datetime import timedelta
 
 import pytest
 
-from conftest import ACTOR, refused
+from conftest import ACTOR, TODAY, make_donor, refused
 from order_helpers import PLACED_AT, issued_order, seed_available_unit
-from veinline.blood import BloodGroup
+from veinline.blood import BloodGroup, ComponentType
 from veinline.recipient_store import RecipientStore
 from veinline.recipients import Recipient, TransfusionOutcome, TransfusionRecord
 from veinline.store import Store
@@ -114,3 +114,45 @@ def test_adverse_outcome_recorded_with_notes(store: Store) -> None:
     assert history[0].volume_ml == 60
     refused("recipient_not_found",
             lambda: RecipientStore(store).recipient_history("PAT-404"))
+
+
+def test_unit_trace_full_chain(store: Store) -> None:
+    issued_order(store)
+    seed_available_unit(store, "U-1B")
+    store.execute("UPDATE component_units SET donation_id = 'DON-U-1' WHERE unit_id = 'U-1B'")
+    register(store)
+    record(store)
+    trace = RecipientStore(store).unit_trace("U-1")
+    assert (trace.donation_id, trace.donor_id) == ("DON-U-1", "D-1")
+    assert trace.donation_components == ("U-1", "U-1B")
+    assert trace.component_type is ComponentType.RED_CELLS
+    assert (trace.allocation_id, trace.order_id, trace.hospital_id) == \
+        ("AL-ORD-1-L1-1", "ORD-1", "H-1")
+    assert trace.issue_id == "ISS-1" and trace.issued_at == PLACED_AT + timedelta(hours=2)
+    assert (trace.recipient_ref, trace.transfusion_id) == ("PAT-77", "TXN-U-1")
+    assert trace.transfused_at == TRANSFUSED_AT
+    assert trace.outcome is TransfusionOutcome.COMPLETED
+
+
+def test_unit_trace_partial_chain_and_unknown(store: Store) -> None:
+    seed_available_unit(store, "U-9")
+    trace = RecipientStore(store).unit_trace("U-9")
+    assert trace.donor_id == "D-1" and trace.allocation_id is None
+    assert trace.issue_id is None and trace.recipient_ref is None
+    refused("unit_not_found", lambda: RecipientStore(store).unit_trace("U-404"))
+
+
+def test_donor_trace_forward_to_recipients(store: Store) -> None:
+    issued_order(store)
+    register(store)
+    record(store)
+    trace = RecipientStore(store).donor_trace("D-1")
+    assert [(entry.unit_id, entry.recipient_ref) for entry in trace.entries] == \
+        [("U-1", "PAT-77"), ("U-2", None)]
+    assert trace.entries[0].hospital_id == "H-1"
+    assert trace.entries[0].transfused_at == TRANSFUSED_AT
+    assert trace.entries[1].outcome is None
+    store.add_donor(make_donor("D-2"), actor=ACTOR, today=TODAY)
+    assert RecipientStore(store).donor_trace("D-2").entries == ()
+    refused("donor_not_found", lambda: RecipientStore(store).donor_trace("D-404"))
+    refused("bad_page", lambda: RecipientStore(store).donor_trace("D-1", limit=0))
