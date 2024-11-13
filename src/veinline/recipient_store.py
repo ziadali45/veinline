@@ -11,13 +11,13 @@ named, and only when group-compatible with the registered recipient
 from __future__ import annotations
 
 import sqlite3
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import datetime
 
-from veinline.blood import BloodGroup, compatible
+from veinline.blood import BloodGroup, ComponentType, compatible
 from veinline.component_records import fetch_unit
 from veinline.components import ComponentStatus
-from veinline.failures import block, reject
+from veinline.failures import block, missing, reject
 from veinline.recipients import (
     Recipient,
     TransfusionOutcome,
@@ -25,8 +25,65 @@ from veinline.recipients import (
     validate_recipient,
     validate_transfusion,
 )
+from veinline.records import from_row
 from veinline.repository import Repository
 from veinline.timeutil import stored_datetime, utc_now
+from veinline.validation import validate_page
+
+
+@dataclass(frozen=True)
+class UnitTrace:
+    """Vein-to-vein chain for one unit; absent links are ``None``."""
+
+    unit_id: str
+    donation_id: str | None
+    donor_id: str | None
+    component_type: ComponentType
+    blood_group: BloodGroup
+    status: ComponentStatus
+    parent_unit_id: str | None
+    donation_components: tuple[str, ...]
+    allocation_id: str | None = None
+    order_id: str | None = None
+    hospital_id: str | None = None
+    issue_id: str | None = None
+    issued_at: datetime | None = None
+    recipient_ref: str | None = None
+    transfusion_id: str | None = None
+    transfused_at: datetime | None = None
+    outcome: TransfusionOutcome | None = None
+
+
+@dataclass(frozen=True)
+class DonorTraceEntry:
+    """One unit from one donation, and where it ended up."""
+
+    donation_id: str
+    unit_id: str
+    component_type: ComponentType
+    blood_group: BloodGroup
+    status: ComponentStatus
+    hospital_id: str | None = None
+    recipient_ref: str | None = None
+    transfused_at: datetime | None = None
+    outcome: TransfusionOutcome | None = None
+
+
+@dataclass(frozen=True)
+class DonorTrace:
+    """Forward trace from a donor for lookback: donations to recipients."""
+
+    donor_id: str
+    entries: tuple[DonorTraceEntry, ...]
+
+
+def _text_or_none(row: sqlite3.Row | None, key: str) -> str | None:
+    return None if row is None or row[key] is None else str(row[key])
+
+
+def _moment_or_none(row: sqlite3.Row | None, key: str) -> datetime | None:
+    text = _text_or_none(row, key)
+    return stored_datetime(text) if text else None
 
 
 class RecipientStore(Repository):
@@ -120,3 +177,56 @@ class RecipientStore(Repository):
     def recipient_history(self, recipient_ref: str) -> tuple[TransfusionRecord, ...]:
         self.get_recipient(recipient_ref)
         return self.list_transfusions(recipient_ref=recipient_ref, limit=1000)
+
+    def unit_trace(self, unit_id: str) -> UnitTrace:
+        unit = fetch_unit(self._store, unit_id)
+        donation = self._query_one(
+            "SELECT donor_id FROM donations WHERE donation_id = ?", (unit.donation_id,))
+        siblings = self._query(
+            "SELECT unit_id FROM component_units WHERE donation_id = ? ORDER BY unit_id",
+            (unit.donation_id,)) if unit.donation_id else []
+        issue = self._latest_issue(unit_id)
+        allocation = issue or self._query_one(
+            "SELECT a.allocation_id, a.order_id, o.hospital_id FROM allocations a"
+            " JOIN hospital_orders o ON o.order_id = a.order_id WHERE a.unit_id = ?"
+            " ORDER BY a.allocated_at DESC, a.allocation_id DESC LIMIT 1", (unit_id,))
+        transfusion_row = self._query_one(
+            "SELECT * FROM transfusions WHERE unit_id = ?", (unit_id,))
+        transfusion = (from_row(TransfusionRecord, transfusion_row)
+                       if transfusion_row is not None else None)
+        return UnitTrace(
+            unit_id=unit.unit_id, donation_id=unit.donation_id,
+            donor_id=_text_or_none(donation, "donor_id"), component_type=unit.component_type,
+            blood_group=unit.blood_group, status=unit.status,
+            parent_unit_id=unit.parent_unit_id,
+            donation_components=tuple(str(row["unit_id"]) for row in siblings) or (unit_id,),
+            allocation_id=_text_or_none(allocation, "allocation_id"),
+            order_id=_text_or_none(allocation, "order_id"),
+            hospital_id=_text_or_none(allocation, "hospital_id"),
+            issue_id=_text_or_none(issue, "issue_id"),
+            issued_at=_moment_or_none(issue, "issued_at"),
+            recipient_ref=transfusion.recipient_ref if transfusion else None,
+            transfusion_id=transfusion.transfusion_id if transfusion else None,
+            transfused_at=transfusion.transfused_at if transfusion else None,
+            outcome=transfusion.outcome if transfusion else None)
+
+    def donor_trace(self, donor_id: str, *, limit: int = 1000) -> DonorTrace:
+        if not self._exists("SELECT 1 FROM donors WHERE donor_id = ?", (donor_id,)):
+            missing(f"donor_id {donor_id} not found", "donor_not_found")
+        rows = self._query(
+            "SELECT d.donation_id, u.unit_id, u.component_type, u.blood_group, u.status,"
+            " t.hospital_id, t.recipient_ref, t.transfused_at, t.outcome FROM donations d"
+            " JOIN component_units u ON u.donation_id = d.donation_id"
+            " LEFT JOIN transfusions t ON t.unit_id = u.unit_id WHERE d.donor_id = ?"
+            " ORDER BY d.collected_at, u.unit_id LIMIT ?", (donor_id, validate_page(limit, 0)[0]))
+        entries = tuple(DonorTraceEntry(
+            donation_id=str(row["donation_id"]), unit_id=str(row["unit_id"]),
+            component_type=ComponentType.parse(str(row["component_type"])),
+            blood_group=BloodGroup.parse(str(row["blood_group"])),
+            status=ComponentStatus.parse(str(row["status"])),
+            hospital_id=_text_or_none(row, "hospital_id"),
+            recipient_ref=_text_or_none(row, "recipient_ref"),
+            transfused_at=_moment_or_none(row, "transfused_at"),
+            outcome=(TransfusionOutcome.parse(str(row["outcome"]))
+                     if row["outcome"] is not None else None)) for row in rows)
+        return DonorTrace(donor_id=donor_id, entries=entries)
