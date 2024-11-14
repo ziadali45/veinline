@@ -4,7 +4,7 @@ Veinline is a command-line operations system for a blood transfusion
 service. It follows a unit of blood from donor registration through
 donation, component preparation, laboratory testing, storage,
 hospital ordering, allocation, crossmatching, issue, cold-chain
-transport, and returns — with an audit record for every mutation.
+transport, returns, transfusion, and vein-to-vein traceability — with an audit record for every mutation.
 
 ## Install
 
@@ -59,6 +59,9 @@ written to the audit trail), and `--version`.
 | `hospital`  | Hospital customers and their ordering status                  |
 | `order`     | Hospital orders, allocation, crossmatch, antigen typing       |
 | `dispatch`  | Issue notes, transport shipments, custody, unit returns       |
+| `recipient` | Opaque recipient references and antibody history              |
+| `transfusion` | Transfusion records for issued units                       |
+| `trace`     | Vein-to-vein trace by unit or donor (lookback)                |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -71,6 +74,8 @@ guides live in `docs/`:
 - `docs/inventory.md` — locations, stock, temperature.
 - `docs/orders-and-dispatch.md` — hospital orders, allocation,
   crossmatch, issue, transport, returns.
+- `docs/traceability.md` — recipients, transfusion records,
+  vein-to-vein trace and lookback.
 
 ## Configuration
 
