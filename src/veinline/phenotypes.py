@@ -16,6 +16,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from datetime import datetime
 
+from veinline.blood import BloodGroup
 from veinline.failures import reject
 from veinline.orders import KNOWN_ANTIGENS, normalise_antigens
 from veinline.timeutil import require_aware
@@ -125,3 +126,121 @@ def matches_antigen_requirements(phenotype: DonorPhenotype, required: tuple[str,
     antibody needs a tested absence, not an absence of testing.
     """
     return set(normalise_antigens(required)) <= set(phenotype.negative_antigens)
+
+
+# A donor negative for this many panel antigens is registry-worthy on
+# breadth alone, whatever the particular combination: such donors can
+# cover patients with several antibodies at once.
+EXTENSIVE_NEGATIVE_COUNT = 5
+
+
+@dataclass(frozen=True)
+class RareRule:
+    """One documented rare-donor rule over tested-negative antigens.
+
+    ``required`` antigens must all be negative; when ``any_of`` is
+    given, at least one of those must be negative as well. Untyped
+    antigens satisfy neither part.
+    """
+
+    code: str
+    label: str
+    required: frozenset[str]
+    any_of: frozenset[str] = frozenset()
+
+    def matches(self, negative: frozenset[str]) -> bool:
+        return self.required <= negative and (not self.any_of or bool(self.any_of & negative))
+
+
+# The registry rules, in reporting order. Double-negative Duffy, Kidd,
+# and MNS phenotypes are the classic rare combinations; K-negative
+# paired with a negative Rh antigen (c or E) is the multiply-negative
+# combination hospitals most often request. Bombay is classified from
+# its explicit marker, before these rules.
+RARE_RULES = (
+    RareRule("fy_a_b_negative", "Fy(a-b-)", frozenset({"Fya", "Fyb"})),
+    RareRule("jk_a_b_negative", "Jk(a-b-)", frozenset({"Jka", "Jkb"})),
+    RareRule("s_s_negative", "S-s-", frozenset({"S", "s"})),
+    RareRule("k_negative_rh_pattern", "K-negative with c- or E-",
+             frozenset({"K"}), frozenset({"c", "E"})),
+)
+
+BOMBAY_CODE, BOMBAY_LABEL = "bombay", "Bombay (Oh)"
+EXTENSIVE_CODE = "multiple_antigen_negative"
+EXTENSIVE_LABEL = f"{EXTENSIVE_NEGATIVE_COUNT}+ antigens negative"
+
+
+@dataclass(frozen=True)
+class RareClassification:
+    """Whether a phenotype belongs on the rare-donor registry, and why."""
+
+    reasons: tuple[str, ...] = ()
+    labels: tuple[str, ...] = ()
+
+    @property
+    def is_rare(self) -> bool:
+        return bool(self.reasons)
+
+
+def classify_rare(phenotype: DonorPhenotype) -> RareClassification:
+    """Apply the registry rules to one phenotype, in reporting order."""
+    negative = frozenset(phenotype.negative_antigens)
+    found = [(BOMBAY_CODE, BOMBAY_LABEL)] if phenotype.bombay else []
+    found += [(rule.code, rule.label) for rule in RARE_RULES if rule.matches(negative)]
+    if len(negative) >= EXTENSIVE_NEGATIVE_COUNT:
+        found.append((EXTENSIVE_CODE, EXTENSIVE_LABEL))
+    return RareClassification(reasons=tuple(code for code, _ in found),
+                              labels=tuple(label for _, label in found))
+
+
+@dataclass(frozen=True)
+class PhenotypedDonor:
+    """A donor with their phenotype, as registry and match lists show them.
+
+    ``active`` means recruitable today: not permanently deferred and
+    not inside a temporary deferral. Registry listings may include
+    inactive donors (their typing still matters when they return);
+    recruitment matches never do.
+    """
+
+    donor_id: str
+    blood_group: BloodGroup
+    active: bool
+    phenotype: DonorPhenotype
+    classification: RareClassification
+
+    @property
+    def is_rare(self) -> bool:
+        return self.classification.is_rare
+
+
+@dataclass(frozen=True)
+class AntigenCoverage:
+    """Typing coverage for one antigen across the active donor base."""
+
+    antigen: str
+    typed_donors: int
+    negative_donors: int
+    active_donors: int
+
+    @property
+    def percent_typed(self) -> float:
+        if not self.active_donors:
+            return 0.0
+        return round(100.0 * self.typed_donors / self.active_donors, 1)
+
+
+@dataclass(frozen=True)
+class PhenotypeCoverage:
+    """How far phenotyping has reached into the active donor base."""
+
+    active_donors: int
+    typed_donors: int
+    rare_donors: int
+    by_antigen: tuple[AntigenCoverage, ...]
+
+    @property
+    def percent_typed(self) -> float:
+        if not self.active_donors:
+            return 0.0
+        return round(100.0 * self.typed_donors / self.active_donors, 1)
