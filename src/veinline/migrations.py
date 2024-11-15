@@ -122,6 +122,7 @@ _LINE_REF = _ref("line_id", "order_lines", "line_id")
 _ALLOCATION_REF = _ref("allocation_id", "allocations", "allocation_id")
 _ISSUE_REF = _ref("issue_id", "issues", "issue_id")
 _SHIPMENT_REF = _ref("shipment_id", "shipments", "shipment_id")
+_RECIPIENT_REF = _ref("recipient_ref", "recipients", "recipient_ref")
 
 MIGRATIONS: tuple[tuple[int, str], ...] = (
     (
@@ -477,6 +478,38 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
                 _NOTES,
             ),
             _index("unit_returns_unit_idx", "unit_returns", "unit_id, returned_at"),
+        ),
+    ),
+    (
+        9,
+        _migration(
+            _table(
+                "recipients",
+                _pk("recipient_ref"),
+                _text("blood_group"),
+                _texts("registered_at registered_by"),
+                _flag("antibody_history"),
+                _text_default("known_antibodies", "[]"),
+                _NOTES,
+            ),
+            _table(
+                "transfusions",
+                _pk("transfusion_id"),
+                "unit_id TEXT NOT NULL UNIQUE REFERENCES component_units (unit_id)",
+                _RECIPIENT_REF,
+                _HOSPITAL_REF,
+                _ORDER_REF,
+                _ISSUE_REF,
+                _ALLOCATION_REF,
+                _text("transfused_at"),
+                _text("outcome"),
+                _VOLUME_ML,
+                _text("recorded_by"),
+                _NOTES,
+            ),
+            _index("transfusions_recipient_idx", "transfusions",
+                   "recipient_ref, transfused_at"),
+            _index("transfusions_hospital_idx", "transfusions", "hospital_id, transfused_at"),
         ),
     ),
 )
