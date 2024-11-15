@@ -92,12 +92,12 @@ def validate_transfusion(record: TransfusionRecord) -> TransfusionRecord:
         # is useless to haemovigilance follow-up.
         reject(f"a {record.outcome.value} transfusion requires notes",
                "outcome_notes_required")
-    return replace(
-        record, transfusion_id=require_identifier(record.transfusion_id, "transfusion_id"),
-        unit_id=require_identifier(record.unit_id, "unit_id"),
-        recipient_ref=require_identifier(record.recipient_ref, "recipient_ref"),
-        hospital_id=require_identifier(record.hospital_id, "hospital_id"),
-        order_id=require_identifier(record.order_id, "order_id"),
-        issue_id=require_identifier(record.issue_id, "issue_id"),
-        allocation_id=require_identifier(record.allocation_id, "allocation_id"),
-        recorded_by=require_text(record.recorded_by, "recorded_by"), notes=notes)
+    ident = require_identifier
+    return replace(record, transfusion_id=ident(record.transfusion_id, "transfusion_id"),
+                   unit_id=ident(record.unit_id, "unit_id"),
+                   recipient_ref=ident(record.recipient_ref, "recipient_ref"),
+                   hospital_id=ident(record.hospital_id, "hospital_id"),
+                   order_id=ident(record.order_id, "order_id"),
+                   issue_id=ident(record.issue_id, "issue_id"),
+                   allocation_id=ident(record.allocation_id, "allocation_id"),
+                   recorded_by=require_text(record.recorded_by, "recorded_by"), notes=notes)
