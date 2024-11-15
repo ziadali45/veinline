@@ -479,4 +479,25 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
             _index("unit_returns_unit_idx", "unit_returns", "unit_id, returned_at"),
         ),
     ),
+    (
+        9,
+        _migration(
+            _table(
+                "donor_phenotypes",
+                "donor_id TEXT PRIMARY KEY REFERENCES donors (donor_id)",
+                _texts("tested_at method"),
+                _flag("bombay"),
+                _NOTES,
+            ),
+            _table(
+                "donor_phenotype_results",
+                _ref("donor_id", "donor_phenotypes", "donor_id"),
+                _text("antigen"),
+                _int("negative"),
+                _composite_pk("donor_id", "antigen"),
+            ),
+            _index("phenotype_results_antigen_idx", "donor_phenotype_results",
+                   "antigen, negative"),
+        ),
+    ),
 )
