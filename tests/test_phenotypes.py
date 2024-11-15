@@ -7,11 +7,16 @@ from datetime import datetime
 import pytest
 
 from conftest import NOW, refused
+from veinline.blood import BloodGroup
 from veinline.orders import KNOWN_ANTIGENS
 from veinline.phenotypes import (
     ANTIGEN_ORDER,
+    AntigenCoverage,
     DonorPhenotype,
+    PhenotypeCoverage,
+    PhenotypedDonor,
     PhenotypeMethod,
+    classify_rare,
     matches_antigen_requirements,
     phenotype_completeness,
     validate_phenotype,
@@ -81,3 +86,43 @@ def test_matching_requires_tested_negatives() -> None:
     assert not matches_antigen_requirements(checked, ("K", "Jka"))  # untyped never matches
     assert not matches_antigen_requirements(checked, ("E",))  # typed positive
     refused("unknown_antigen", lambda: matches_antigen_requirements(checked, ("Xg",)))
+
+
+@pytest.mark.parametrize(("negative", "positive", "bombay", "reasons"), [
+    (("Fya", "Fyb"), (), False, ("fy_a_b_negative",)),
+    (("Jka", "Jkb"), (), False, ("jk_a_b_negative",)),
+    (("S", "s"), (), False, ("s_s_negative",)),
+    (("K", "c"), ("E",), False, ("k_negative_rh_pattern",)),
+    (("K", "E"), ("c",), False, ("k_negative_rh_pattern",)),
+    (("K",), ("c", "E"), False, ()),  # K-negative alone is common, not rare
+    (("Fya",), (), False, ()),  # Fyb untyped: double-negative not established
+    ((), (), True, ("bombay",)),
+    (("C", "e", "k", "M", "N"), (), False, ("multiple_antigen_negative",)),
+    (("Fya", "Fyb", "Jka", "Jkb", "K", "c"), (), True,
+     ("bombay", "fy_a_b_negative", "jk_a_b_negative", "k_negative_rh_pattern",
+      "multiple_antigen_negative")),
+])
+def test_rare_classification_rules(negative: tuple[str, ...], positive: tuple[str, ...],
+                                   bombay: bool, reasons: tuple[str, ...]) -> None:
+    result = classify_rare(validate_phenotype(phenotype(negative, positive, bombay=bombay)))
+    assert result.reasons == reasons
+    assert result.is_rare is bool(reasons)
+    assert len(result.labels) == len(reasons)
+
+
+def test_rare_labels_are_clinical_spellings() -> None:
+    result = classify_rare(validate_phenotype(phenotype(("Fya", "Fyb", "S", "s"), ())))
+    assert result.labels == ("Fy(a-b-)", "S-s-")
+
+
+def test_phenotyped_donor_and_coverage_percents() -> None:
+    checked = validate_phenotype(phenotype(("Fya", "Fyb"), ()))
+    entry = PhenotypedDonor("D-1", BloodGroup.O_NEG, True, checked, classify_rare(checked))
+    assert entry.is_rare and entry.active
+    antigen = AntigenCoverage("K", typed_donors=3, negative_donors=2, active_donors=8)
+    assert antigen.percent_typed == 37.5
+    assert AntigenCoverage("K", 0, 0, 0).percent_typed == 0.0
+    coverage = PhenotypeCoverage(active_donors=8, typed_donors=2, rare_donors=1,
+                                 by_antigen=(antigen,))
+    assert coverage.percent_typed == 25.0
+    assert PhenotypeCoverage(0, 0, 0, ()).percent_typed == 0.0
