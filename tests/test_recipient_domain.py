@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 from datetime import datetime, timezone
+from typing import TypeVar
 
 import pytest
 
@@ -19,15 +20,21 @@ AT = datetime(2026, 12, 24, 14, 0, tzinfo=timezone.utc)
 NAIVE = datetime(2026, 12, 24, 14, 0)
 
 
+RecordT = TypeVar("RecordT")
+
+
+def _variant(base: RecordT, changes: dict[str, object]) -> RecordT:
+    return replace(base, **changes)  # type: ignore[type-var]
+
+
 def recipient(**changes: object) -> Recipient:
-    base = Recipient("PAT-77", BloodGroup.A_POS, AT, "nurse-1")
-    return replace(base, **changes)  # type: ignore[arg-type]
+    return _variant(Recipient("PAT-77", BloodGroup.A_POS, AT, "nurse-1"), changes)
 
 
 def transfusion(**changes: object) -> TransfusionRecord:
-    base = TransfusionRecord("TXN-U-1", "U-1", "PAT-77", "H-1", "ORD-1", "ISS-1",
-                             "AL-ORD-1-L1-1", AT, TransfusionOutcome.COMPLETED, 250, "nurse-1")
-    return replace(base, **changes)  # type: ignore[arg-type]
+    return _variant(TransfusionRecord("TXN-U-1", "U-1", "PAT-77", "H-1", "ORD-1", "ISS-1",
+                                      "AL-ORD-1-L1-1", AT, TransfusionOutcome.COMPLETED, 250,
+                                      "nurse-1"), changes)
 
 
 def test_recipient_normalises_reference_and_antibodies() -> None:
