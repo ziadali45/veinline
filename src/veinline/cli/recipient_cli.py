@@ -11,6 +11,7 @@ answer is a negative one haemovigilance must see.
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable, Mapping
 from typing import TextIO
 
 from veinline.blood import BloodGroup
@@ -28,7 +29,7 @@ from veinline.cli.common import (
     log,
     moment_or_now,
 )
-from veinline.recipient_store import DonorTrace, RecipientStore, UnitTrace
+from veinline.recipient_store import DonorTrace, RecipientStore, UnitChain
 from veinline.recipients import Recipient, TransfusionOutcome, TransfusionRecord
 from veinline.records import render_values
 from veinline.store import Store
@@ -47,6 +48,13 @@ def _transfusion_line(record: TransfusionRecord) -> str:
             f"\t{record.transfused_at.isoformat()}")
 
 
+def _listing(commands: argparse._SubParsersAction[argparse.ArgumentParser],
+             help_text: str) -> argparse.ArgumentParser:
+    listing = commands.add_parser("list", help=help_text)
+    add_page_arguments(listing)
+    return listing
+
+
 def register_recipient(sub: SubParsers) -> None:
     recipient = sub.add_parser("recipient", help="opaque recipient references")
     commands = recipient.add_subparsers(dest="recipient_command", required=True)
@@ -59,11 +67,10 @@ def register_recipient(sub: SubParsers) -> None:
                      help="known antibody specificity, for example K (repeatable)")
     add_at_argument(add)
     add_notes_argument(add)
-    listing = commands.add_parser("list", help="list recipients")
+    listing = _listing(commands, "list recipients")
     listing.add_argument("--blood-group", default=None)
     listing.add_argument("--antibody-history", action=argparse.BooleanOptionalAction,
                          default=None)
-    add_page_arguments(listing)
     show = commands.add_parser("show", help="show a recipient and transfusion history")
     show.add_argument("recipient_ref")
 
@@ -80,11 +87,10 @@ def register_transfusion(sub: SubParsers) -> None:
     record.add_argument("--volume-ml", type=int, required=True)
     record.add_argument("--id", default=None, help="transfusion identifier (default TXN-<unit>)")
     add_notes_argument(record)
-    listing = commands.add_parser("list", help="list transfusion records")
+    listing = _listing(commands, "list transfusion records")
     listing.add_argument("--recipient", default=None)
     listing.add_argument("--hospital", default=None)
     listing.add_argument("--outcome", default=None)
-    add_page_arguments(listing)
 
 
 def register_trace(sub: SubParsers) -> None:
@@ -151,14 +157,15 @@ def _list_transfusions(args: argparse.Namespace, store: Store, out: TextIO) -> i
     return 0
 
 
-def _unit_trace_line(trace: UnitTrace) -> str:
+def _unit_trace_line(trace: UnitChain) -> str:
     chain = [f"donor {trace.donor_id or '-'}", f"donation {trace.donation_id or '-'}",
              f"components {','.join(trace.donation_components)}",
              f"allocation {trace.allocation_id or '-'}", f"issue {trace.issue_id or '-'}",
              f"hospital {trace.hospital_id or '-'}",
-             f"recipient {trace.recipient_ref or '-'}"]
-    header = f"{trace.unit_id}\t{trace.component_type.value}\t{trace.blood_group.value}"
-    return f"{header}\t{trace.status.value}\n" + " -> ".join(chain)
+             f"recipient {trace.transfusion.recipient_ref if trace.transfusion else '-'}"]
+    unit = trace.unit
+    header = f"{unit.unit_id}\t{unit.component_type.value}\t{unit.blood_group.value}"
+    return f"{header}\t{unit.status.value}\n" + " -> ".join(chain)
 
 
 def _trace_unit(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -169,8 +176,10 @@ def _trace_unit(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 
 def _donor_trace_line(trace: DonorTrace) -> str:
     lines = [f"{entry.donation_id}\t{entry.unit_id}\t{entry.component_type.value}"
-             f"\t{entry.status.value}\t{entry.hospital_id or '-'}"
-             f"\t{entry.recipient_ref or '-'}" for entry in trace.entries]
+             f"\t{entry.status.value}"
+             f"\t{entry.transfusion.hospital_id if entry.transfusion else '-'}"
+             f"\t{entry.transfusion.recipient_ref if entry.transfusion else '-'}"
+             for entry in trace.entries]
     return "\n".join(lines) or f"no units traced for donor {trace.donor_id}"
 
 
@@ -185,16 +194,24 @@ _TRANSFUSION_HANDLERS = {"record": _record_transfusion, "list": _list_transfusio
 _TRACE_HANDLERS = {"unit": _trace_unit, "donor": _trace_donor}
 
 
+Handler = Callable[[argparse.Namespace, Store, TextIO], int]
+
+
+def _run(handlers: Mapping[str, Handler], command: str, args: argparse.Namespace,
+         store: Store, out: TextIO) -> int:
+    return handlers[command](args, store, out)
+
+
 def run_recipient(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    return _RECIPIENT_HANDLERS[args.recipient_command](args, store, out)
+    return _run(_RECIPIENT_HANDLERS, args.recipient_command, args, store, out)
 
 
 def run_transfusion(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    return _TRANSFUSION_HANDLERS[args.transfusion_command](args, store, out)
+    return _run(_TRANSFUSION_HANDLERS, args.transfusion_command, args, store, out)
 
 
 def run_trace(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    return _TRACE_HANDLERS[args.trace_command](args, store, out)
+    return _run(_TRACE_HANDLERS, args.trace_command, args, store, out)
 
 
 AREAS = (DbArea("recipient", register_recipient, run_recipient),
