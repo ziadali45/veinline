@@ -41,6 +41,7 @@ _KEY_COLUMNS = {
     "allocations": "allocation_id", "crossmatches": "crossmatch_id",
     "issues": "issue_id", "shipments": "shipment_id",
     "custody_events": "event_id", "unit_returns": "return_id",
+    "recipients": "recipient_ref", "transfusions": "transfusion_id",
     "shipment_temperatures": "reading_id",
 }
 
