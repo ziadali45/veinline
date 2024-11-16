@@ -9,15 +9,26 @@ trail in the same transaction as the change it explains.
 
 from __future__ import annotations
 
-from veinline.failures import block, missing
+import sqlite3
+from datetime import date
+
+from veinline.blood import BloodGroup, ComponentType, compatible
+from veinline.failures import block, missing, reject
+from veinline.orders import normalise_antigens
 from veinline.phenotypes import (
     ANTIGEN_ORDER,
+    AntigenCoverage,
     DonorPhenotype,
+    PhenotypeCoverage,
+    PhenotypedDonor,
     PhenotypeMethod,
+    classify_rare,
+    matches_antigen_requirements,
     validate_phenotype,
 )
 from veinline.repository import Repository
 from veinline.timeutil import format_datetime, stored_datetime
+from veinline.validation import validate_page
 
 
 def _summary(phenotype: DonorPhenotype) -> str:
@@ -42,6 +53,14 @@ def _corrections(old: DonorPhenotype, new: DonorPhenotype) -> list[str]:
     if old.bombay is not new.bombay:
         changes.append(f"Bombay marker {'set' if new.bombay else 'cleared'}")
     return changes
+
+
+def _is_active(row: sqlite3.Row, on: date) -> bool:
+    """Recruitable on ``on``: no permanent or current temporary deferral."""
+    if row["permanently_deferred"]:
+        return False
+    deferred_until = row["deferred_until"]
+    return deferred_until is None or date.fromisoformat(str(deferred_until)) <= on
 
 
 class PhenotypeStore(Repository):
@@ -104,3 +123,80 @@ class PhenotypeStore(Repository):
             tested_at=stored_datetime(str(header["tested_at"])),
             method=PhenotypeMethod.parse(str(header["method"])),
             bombay=bool(header["bombay"]), notes=str(header["notes"]))
+
+    def rare_donors(self, *, required_antigens: tuple[str, ...] = (),
+                    blood_group: BloodGroup | None = None, active_only: bool = False,
+                    on: date | None = None, limit: int = 100,
+                    offset: int = 0) -> tuple[PhenotypedDonor, ...]:
+        """The rare-donor registry, optionally narrowed for a request.
+
+        ``required_antigens`` keeps only rare donors typed negative
+        for every one of them; inactive donors stay listed unless
+        ``active_only`` asks for recruitable donors only.
+        """
+        validate_page(limit, offset)
+        required = normalise_antigens(required_antigens)
+        entries = [entry for entry in self._entries(on or date.today()) if entry.is_rare
+                   and matches_antigen_requirements(entry.phenotype, required)
+                   and (blood_group is None or entry.blood_group is blood_group)
+                   and (entry.active or not active_only)]
+        return tuple(entries[offset:offset + limit])
+
+    def match_donors(self, required_antigens: tuple[str, ...], *,
+                     blood_group: BloodGroup | None = None, on: date | None = None,
+                     limit: int = 100, offset: int = 0) -> tuple[PhenotypedDonor, ...]:
+        """Active donors to recruit for a patient's antigen-negative need.
+
+        Unlike the registry this is not limited to rare donors: any
+        active donor typed negative for every required antigen
+        qualifies. With ``blood_group`` (the patient's group) only
+        red-cell-compatible donors qualify, exact group first.
+        """
+        validate_page(limit, offset)
+        required = normalise_antigens(required_antigens)
+        if not required:
+            reject("matching needs at least one required antigen-negative",
+                   "match_without_requirements")
+        entries = [entry for entry in self._entries(on or date.today()) if entry.active
+                   and matches_antigen_requirements(entry.phenotype, required)
+                   and (blood_group is None or compatible(
+                       entry.blood_group, blood_group, ComponentType.RED_CELLS))]
+        entries.sort(key=lambda entry: (entry.blood_group is not blood_group, entry.donor_id))
+        return tuple(entries[offset:offset + limit])
+
+    def coverage(self, *, on: date | None = None) -> PhenotypeCoverage:
+        """Typing coverage across the active donor base, per antigen."""
+        day = on or date.today()
+        donor_rows = self._query(
+            "SELECT permanently_deferred, deferred_until FROM donors")
+        active_donors = sum(1 for row in donor_rows if _is_active(row, day))
+        entries = [entry for entry in self._entries(day) if entry.active]
+        by_antigen = tuple(
+            AntigenCoverage(
+                antigen=name,
+                typed_donors=sum(name in entry.phenotype.typed_antigens for entry in entries),
+                negative_donors=sum(entry.phenotype.is_negative(name) for entry in entries),
+                active_donors=active_donors)
+            for name in ANTIGEN_ORDER)
+        return PhenotypeCoverage(active_donors=active_donors, typed_donors=len(entries),
+                                 rare_donors=sum(entry.is_rare for entry in entries),
+                                 by_antigen=by_antigen)
+
+    def _entries(self, on: date) -> tuple[PhenotypedDonor, ...]:
+        """Every phenotyped donor with group, activity, classification."""
+        donor_rows = self._query(
+            "SELECT donors.donor_id, donors.blood_group, donors.permanently_deferred,"
+            " donors.deferred_until FROM donors"
+            " JOIN donor_phenotypes ON donor_phenotypes.donor_id = donors.donor_id"
+            " ORDER BY donors.donor_id")
+        entries = []
+        for row in donor_rows:
+            phenotype = self._load(str(row["donor_id"]))
+            if phenotype is None:  # joined above, so this cannot be missing
+                continue
+            entries.append(PhenotypedDonor(
+                donor_id=phenotype.donor_id,
+                blood_group=BloodGroup.parse(str(row["blood_group"])),
+                active=_is_active(row, on), phenotype=phenotype,
+                classification=classify_rare(phenotype)))
+        return tuple(entries)
