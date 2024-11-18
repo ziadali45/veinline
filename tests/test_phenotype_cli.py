@@ -12,11 +12,16 @@ def record(db: Path, expect: int = 0, *extra: str) -> dict[str, object]:
                     "--tested-at", "2026-12-20T09:30", *extra)
 
 
+def phenotype_of(payload: dict[str, object]) -> dict[str, object]:
+    phenotype = payload["phenotype"]
+    assert isinstance(phenotype, dict)
+    return phenotype
+
+
 def test_record_and_show_phenotype(db_with_donor: Path) -> None:
     payload = record(db_with_donor, 0, "--negative", "Fya", "--negative", "Fyb",
                      "--positive", "K", "--method", "genotype", "--notes", "panel A")
-    phenotype = payload["phenotype"]
-    assert isinstance(phenotype, dict)
+    phenotype = phenotype_of(payload)
     assert phenotype["negative_antigens"] == ["Fya", "Fyb"]
     assert phenotype["method"] == "genotype" and phenotype["bombay"] is False
     assert phenotype["rare"] == {"is_rare": True, "reasons": ["fy_a_b_negative"],
@@ -32,8 +37,7 @@ def test_record_and_show_phenotype(db_with_donor: Path) -> None:
 
 
 def test_record_bombay_marker(db_with_donor: Path) -> None:
-    phenotype = record(db_with_donor, 0, "--bombay")["phenotype"]
-    assert isinstance(phenotype, dict)
+    phenotype = phenotype_of(record(db_with_donor, 0, "--bombay"))
     assert phenotype["bombay"] is True
     assert phenotype["rare"] == {"is_rare": True, "reasons": ["bombay"],
                                  "labels": ["Bombay (Oh)"]}
@@ -61,8 +65,7 @@ def test_correction_via_cli_needs_reason(db_with_donor: Path) -> None:
     assert refused_payload["error"] == "correction_reason_required"
     corrected = record(db_with_donor, 0, "--positive", "K", "--positive", "E",
                        "--correction-reason", "repeat serology")
-    phenotype = corrected["phenotype"]
-    assert isinstance(phenotype, dict) and phenotype["negative_antigens"] == []
+    assert phenotype_of(corrected)["negative_antigens"] == []
 
 
 

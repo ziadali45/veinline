@@ -31,10 +31,11 @@ if TYPE_CHECKING:
     from veinline.store import Store
 
 
-def _phenotype_payload(phenotype: DonorPhenotype) -> dict[str, object]:
+def _phenotype_view(phenotype: DonorPhenotype) -> tuple[dict[str, object], str]:
+    """JSON payload and text line for one phenotype, computed together."""
     completeness = phenotype_completeness(phenotype)
     classification = classify_rare(phenotype)
-    return {
+    payload = {
         "donor_id": phenotype.donor_id,
         "negative_antigens": list(phenotype.negative_antigens),
         "positive_antigens": list(phenotype.positive_antigens),
@@ -49,21 +50,17 @@ def _phenotype_payload(phenotype: DonorPhenotype) -> dict[str, object]:
         "rare": {"is_rare": classification.is_rare, "reasons": list(classification.reasons),
                  "labels": list(classification.labels)},
     }
-
-
-def _phenotype_line(phenotype: DonorPhenotype) -> str:
-    completeness = phenotype_completeness(phenotype)
-    classification = classify_rare(phenotype)
     rare = f" rare {', '.join(classification.labels)}" if classification.is_rare else ""
     bombay = " Bombay" if phenotype.bombay else ""
-    return (f"{phenotype.donor_id}\tnegative {','.join(phenotype.negative_antigens) or '-'}"
+    line = (f"{phenotype.donor_id}\tnegative {','.join(phenotype.negative_antigens) or '-'}"
             f"\tpositive {','.join(phenotype.positive_antigens) or '-'}"
             f"\t{phenotype.method.value}\ttyped {completeness.typed}/{completeness.total}"
             f"{bombay}{rare}")
+    return payload, line
 
 
 def _entry_payload(entry: PhenotypedDonor) -> dict[str, object]:
-    return {**_phenotype_payload(entry.phenotype), "blood_group": entry.blood_group.value,
+    return {**_phenotype_view(entry.phenotype)[0], "blood_group": entry.blood_group.value,
             "active": entry.active}
 
 
@@ -121,12 +118,12 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
                            notes=args.notes),
             actor=args.actor, correction_reason=args.correction_reason)
         log.info("phenotype.recorded", donor_id=recorded.donor_id, actor=args.actor)
-        emit(args, {"phenotype": _phenotype_payload(recorded)},
-             f"recorded phenotype {_phenotype_line(recorded)}", out)
+        payload, line = _phenotype_view(recorded)
+        emit(args, {"phenotype": payload}, f"recorded phenotype {line}", out)
         return 0
     if args.phenotype_command == "show":
-        phenotype = phenotypes.get_phenotype(args.donor_id)
-        emit(args, {"phenotype": _phenotype_payload(phenotype)}, _phenotype_line(phenotype), out)
+        payload, line = _phenotype_view(phenotypes.get_phenotype(args.donor_id))
+        emit(args, {"phenotype": payload}, line, out)
         return 0
     if args.phenotype_command == "coverage":
         return _run_coverage(args, phenotypes, out)
@@ -144,7 +141,7 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     # the same payload, so callers can script the shortage.
     entries = phenotypes.match_donors(tuple(args.antigen), blood_group=group, on=on,
                                       limit=args.limit, offset=args.offset)
-    payload: dict[str, object] = {
+    payload = {
         "required_antigens": list(args.antigen),
         "blood_group": group.value if group else None,
         "donors": [_entry_payload(entry) for entry in entries], "count": len(entries),
@@ -156,15 +153,15 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 
 def _run_coverage(args: argparse.Namespace, phenotypes: PhenotypeStore, out: TextIO) -> int:
     coverage = phenotypes.coverage(on=parse_date_or_none(args.on, "on"))
-    payload: dict[str, object] = {
+    payload = {
         "active_donors": coverage.active_donors, "typed_donors": coverage.typed_donors,
-        "rare_donors": coverage.rare_donors, "percent_typed": coverage.percent_typed,
+        "rare_donors": coverage.rare_donors, "percent_typed": coverage.percent,
         "by_antigen": [{"antigen": item.antigen, "typed_donors": item.typed_donors,
                         "negative_donors": item.negative_donors,
                         "percent_typed": item.percent_typed} for item in coverage.by_antigen],
     }
     header = (f"typed {coverage.typed_donors}/{coverage.active_donors} active donors"
-              f" ({coverage.percent_typed}%), {coverage.rare_donors} rare")
+              f" ({coverage.percent}%), {coverage.rare_donors} rare")
     lines = [header] + [f"{item.antigen}\ttyped {item.typed_donors}"
                         f"\tnegative {item.negative_donors}\t{item.percent_typed}%"
                         for item in coverage.by_antigen]
