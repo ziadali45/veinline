@@ -23,12 +23,13 @@ from veinline.phenotypes import (
 )
 
 
-def phenotype(negative: tuple[str, ...] = ("K", "c"), positive: tuple[str, ...] = ("E",),
-              **overrides: object) -> DonorPhenotype:
-    fields: dict[str, object] = {"donor_id": "D-1", "negative_antigens": negative,
-                                 "positive_antigens": positive, "tested_at": NOW}
-    fields.update(overrides)
-    return DonorPhenotype(**fields)  # type: ignore[arg-type]
+def phenotype(negative: tuple[str, ...] = ("K", "c"), positive: tuple[str, ...] = ("E",), *,
+              donor_id: str = "D-1", tested_at: datetime = NOW,
+              method: PhenotypeMethod = PhenotypeMethod.SEROLOGY, bombay: bool = False,
+              notes: str = "") -> DonorPhenotype:
+    return DonorPhenotype(donor_id=donor_id, negative_antigens=negative,
+                          positive_antigens=positive, tested_at=tested_at, method=method,
+                          bombay=bombay, notes=notes)
 
 
 def test_antigen_order_covers_exactly_the_known_list() -> None:
@@ -118,11 +119,11 @@ def test_rare_labels_are_clinical_spellings() -> None:
 def test_phenotyped_donor_and_coverage_percents() -> None:
     checked = validate_phenotype(phenotype(("Fya", "Fyb"), ()))
     entry = PhenotypedDonor("D-1", BloodGroup.O_NEG, True, checked, classify_rare(checked))
-    assert entry.is_rare and entry.active
+    assert entry.classification.is_rare and entry.active
     antigen = AntigenCoverage("K", typed_donors=3, negative_donors=2, active_donors=8)
     assert antigen.percent_typed == 37.5
     assert AntigenCoverage("K", 0, 0, 0).percent_typed == 0.0
     coverage = PhenotypeCoverage(active_donors=8, typed_donors=2, rare_donors=1,
                                  by_antigen=(antigen,))
-    assert coverage.percent_typed == 25.0
-    assert PhenotypeCoverage(0, 0, 0, ()).percent_typed == 0.0
+    assert coverage.percent == 25.0
+    assert PhenotypeCoverage(0, 0, 0, ()).percent == 0.0

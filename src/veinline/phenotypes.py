@@ -96,6 +96,11 @@ def validate_phenotype(phenotype: DonorPhenotype) -> DonorPhenotype:
                    positive_antigens=positive, notes=phenotype.notes.strip())
 
 
+def _percent(part: int, whole: int) -> float:
+    """One-decimal percentage; an empty base is 0%, never a division error."""
+    return round(100.0 * part / whole, 1) if whole else 0.0
+
+
 @dataclass(frozen=True)
 class PhenotypeCompleteness:
     """How much of the known-antigen panel has been typed."""
@@ -106,7 +111,7 @@ class PhenotypeCompleteness:
 
     @property
     def percent(self) -> float:
-        return round(100.0 * self.typed / self.total, 1)
+        return _percent(self.typed, self.total)
 
     @property
     def complete(self) -> bool:
@@ -209,10 +214,6 @@ class PhenotypedDonor:
     phenotype: DonorPhenotype
     classification: RareClassification
 
-    @property
-    def is_rare(self) -> bool:
-        return self.classification.is_rare
-
 
 @dataclass(frozen=True)
 class AntigenCoverage:
@@ -225,9 +226,7 @@ class AntigenCoverage:
 
     @property
     def percent_typed(self) -> float:
-        if not self.active_donors:
-            return 0.0
-        return round(100.0 * self.typed_donors / self.active_donors, 1)
+        return _percent(self.typed_donors, self.active_donors)
 
 
 @dataclass(frozen=True)
@@ -240,7 +239,6 @@ class PhenotypeCoverage:
     by_antigen: tuple[AntigenCoverage, ...]
 
     @property
-    def percent_typed(self) -> float:
-        if not self.active_donors:
-            return 0.0
-        return round(100.0 * self.typed_donors / self.active_donors, 1)
+    def percent(self) -> float:
+        """Share of active donors with any recorded phenotype."""
+        return _percent(self.typed_donors, self.active_donors)

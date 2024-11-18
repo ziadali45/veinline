@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 
+import pytest
+
 from conftest import ACTOR, NOW, TODAY, make_donor, refused
 from test_phenotypes import phenotype
 from veinline.blood import BloodGroup
@@ -12,8 +14,13 @@ from veinline.phenotypes import PhenotypedDonor, PhenotypeMethod
 from veinline.store import Store
 
 
-def test_record_and_lookup_round_trip(store_with_donor: Store) -> None:
-    phenotypes = PhenotypeStore(store_with_donor)
+@pytest.fixture()
+def phenotypes(store_with_donor: Store) -> PhenotypeStore:
+    return PhenotypeStore(store_with_donor)
+
+
+def test_record_and_lookup_round_trip(phenotypes: PhenotypeStore,
+                                      store_with_donor: Store) -> None:
     recorded = phenotypes.record_phenotype(
         phenotype(("K", "c"), ("E", "Fya"), notes="panel A"), actor=ACTOR)
     loaded = phenotypes.get_phenotype("D-1")
@@ -24,8 +31,7 @@ def test_record_and_lookup_round_trip(store_with_donor: Store) -> None:
     assert "negative c,K" in trail[0]["detail"]
 
 
-def test_lookup_refusals_distinguish_donor_and_phenotype(store_with_donor: Store) -> None:
-    phenotypes = PhenotypeStore(store_with_donor)
+def test_lookup_refusals_distinguish_donor_and_phenotype(phenotypes: PhenotypeStore) -> None:
     refused("phenotype_not_found", lambda: phenotypes.get_phenotype("D-1"))
     refused("donor_not_found", lambda: phenotypes.get_phenotype("D-404"))
     refused("donor_not_found", lambda: phenotypes.record_phenotype(
@@ -33,8 +39,8 @@ def test_lookup_refusals_distinguish_donor_and_phenotype(store_with_donor: Store
     refused("blank_actor", lambda: phenotypes.record_phenotype(phenotype(), actor=" "))
 
 
-def test_extending_the_panel_needs_no_correction_reason(store_with_donor: Store) -> None:
-    phenotypes = PhenotypeStore(store_with_donor)
+def test_extending_the_panel_needs_no_correction_reason(phenotypes: PhenotypeStore,
+                                                        store_with_donor: Store) -> None:
     phenotypes.record_phenotype(phenotype(("K",), ("E",)), actor=ACTOR)
     later = NOW + timedelta(days=30)
     extended = phenotypes.record_phenotype(
@@ -45,8 +51,8 @@ def test_extending_the_panel_needs_no_correction_reason(store_with_donor: Store)
     assert actions == ["phenotype.recorded", "phenotype.recorded"]
 
 
-def test_correction_requires_reason_and_is_audited(store_with_donor: Store) -> None:
-    phenotypes = PhenotypeStore(store_with_donor)
+def test_correction_requires_reason_and_is_audited(phenotypes: PhenotypeStore,
+                                                   store_with_donor: Store) -> None:
     phenotypes.record_phenotype(phenotype(("K", "c"), ("E",), bombay=True), actor=ACTOR)
     flipped = phenotype(("c",), ("E", "K"))
     refused("correction_reason_required",
@@ -65,8 +71,8 @@ def test_correction_requires_reason_and_is_audited(store_with_donor: Store) -> N
     assert "reason: repeat serology" in trail[-1]["detail"]
 
 
-def test_dropping_a_result_is_also_a_correction(store_with_donor: Store) -> None:
-    phenotypes = PhenotypeStore(store_with_donor)
+def test_dropping_a_result_is_also_a_correction(phenotypes: PhenotypeStore,
+                                                store_with_donor: Store) -> None:
     phenotypes.record_phenotype(phenotype(("K", "c"), ("E",)), actor=ACTOR)
     refused("correction_reason_required", lambda: phenotypes.record_phenotype(
         phenotype(("K",), ("E",)), actor=ACTOR))
@@ -148,7 +154,7 @@ def test_match_recruits_active_typed_negative_donors(store: Store) -> None:
 def test_coverage_counts_active_donors_only(store: Store) -> None:
     coverage = seed_registry(store).coverage(on=TODAY)
     assert (coverage.active_donors, coverage.typed_donors, coverage.rare_donors) == (4, 3, 2)
-    assert coverage.percent_typed == 75.0
+    assert coverage.percent == 75.0
     by_antigen = {item.antigen: item for item in coverage.by_antigen}
     assert len(by_antigen) == 16
     assert (by_antigen["K"].typed_donors, by_antigen["K"].negative_donors,
@@ -159,5 +165,5 @@ def test_coverage_counts_active_donors_only(store: Store) -> None:
 
 def test_coverage_with_no_donors(store: Store) -> None:
     coverage = PhenotypeStore(store).coverage(on=TODAY)
-    assert (coverage.active_donors, coverage.typed_donors, coverage.percent_typed) == (0, 0, 0.0)
+    assert (coverage.active_donors, coverage.typed_donors, coverage.percent) == (0, 0, 0.0)
     assert all(item.percent_typed == 0.0 for item in coverage.by_antigen)
