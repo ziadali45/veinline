@@ -10,6 +10,7 @@ trail in the same transaction as the change it explains.
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Callable
 from datetime import date
 
 from veinline.blood import BloodGroup, ComponentType, compatible
@@ -134,13 +135,11 @@ class PhenotypeStore(Repository):
         for every one of them; inactive donors stay listed unless
         ``active_only`` asks for recruitable donors only.
         """
-        validate_page(limit, offset)
-        required = normalise_antigens(required_antigens)
-        entries = [entry for entry in self._entries(on or date.today()) if entry.is_rare
-                   and matches_antigen_requirements(entry.phenotype, required)
-                   and (blood_group is None or entry.blood_group is blood_group)
-                   and (entry.active or not active_only)]
-        return tuple(entries[offset:offset + limit])
+        return self._select(
+            on, required_antigens, limit, offset,
+            keep=lambda entry: entry.classification.is_rare
+            and (entry.active or not active_only)
+            and (blood_group is None or entry.blood_group is blood_group))
 
     def match_donors(self, required_antigens: tuple[str, ...], *,
                      blood_group: BloodGroup | None = None, on: date | None = None,
@@ -152,24 +151,33 @@ class PhenotypeStore(Repository):
         qualifies. With ``blood_group`` (the patient's group) only
         red-cell-compatible donors qualify, exact group first.
         """
-        validate_page(limit, offset)
-        required = normalise_antigens(required_antigens)
-        if not required:
+        if not required_antigens:
             reject("matching needs at least one required antigen-negative",
                    "match_without_requirements")
-        entries = [entry for entry in self._entries(on or date.today()) if entry.active
-                   and matches_antigen_requirements(entry.phenotype, required)
-                   and (blood_group is None or compatible(
-                       entry.blood_group, blood_group, ComponentType.RED_CELLS))]
-        entries.sort(key=lambda entry: (entry.blood_group is not blood_group, entry.donor_id))
+        return self._select(
+            on, required_antigens, limit, offset,
+            keep=lambda entry: entry.active and (blood_group is None or compatible(
+                entry.blood_group, blood_group, ComponentType.RED_CELLS)),
+            sort_key=lambda entry: (entry.blood_group is not blood_group, entry.donor_id))
+
+    def _select(self, on: date | None, required_antigens: tuple[str, ...], limit: int,
+                offset: int, *, keep: Callable[[PhenotypedDonor], bool],
+                sort_key: Callable[[PhenotypedDonor], tuple[bool, str]] | None = None,
+                ) -> tuple[PhenotypedDonor, ...]:
+        """One page of phenotyped donors meeting requirements and ``keep``."""
+        validate_page(limit, offset)
+        required = normalise_antigens(required_antigens)
+        entries = [entry for entry in self._entries(on or date.today())
+                   if matches_antigen_requirements(entry.phenotype, required) and keep(entry)]
+        if sort_key is not None:
+            entries.sort(key=sort_key)
         return tuple(entries[offset:offset + limit])
 
     def coverage(self, *, on: date | None = None) -> PhenotypeCoverage:
         """Typing coverage across the active donor base, per antigen."""
         day = on or date.today()
-        donor_rows = self._query(
-            "SELECT permanently_deferred, deferred_until FROM donors")
-        active_donors = sum(1 for row in donor_rows if _is_active(row, day))
+        deferral_rows = self._query("SELECT permanently_deferred, deferred_until FROM donors")
+        active_donors = sum(1 for row in deferral_rows if _is_active(row, day))
         entries = [entry for entry in self._entries(day) if entry.active]
         by_antigen = tuple(
             AntigenCoverage(
@@ -179,7 +187,7 @@ class PhenotypeStore(Repository):
                 active_donors=active_donors)
             for name in ANTIGEN_ORDER)
         return PhenotypeCoverage(active_donors=active_donors, typed_donors=len(entries),
-                                 rare_donors=sum(entry.is_rare for entry in entries),
+                                 rare_donors=sum(e.classification.is_rare for e in entries),
                                  by_antigen=by_antigen)
 
     def _entries(self, on: date) -> tuple[PhenotypedDonor, ...]:
@@ -189,14 +197,14 @@ class PhenotypeStore(Repository):
             " donors.deferred_until FROM donors"
             " JOIN donor_phenotypes ON donor_phenotypes.donor_id = donors.donor_id"
             " ORDER BY donors.donor_id")
-        entries = []
-        for row in donor_rows:
-            phenotype = self._load(str(row["donor_id"]))
-            if phenotype is None:  # joined above, so this cannot be missing
-                continue
-            entries.append(PhenotypedDonor(
-                donor_id=phenotype.donor_id,
-                blood_group=BloodGroup.parse(str(row["blood_group"])),
-                active=_is_active(row, on), phenotype=phenotype,
-                classification=classify_rare(phenotype)))
-        return tuple(entries)
+        # The join guarantees a phenotype row, so _load cannot miss.
+        return tuple(self._entry(row, on) for row in donor_rows)
+
+    def _entry(self, row: sqlite3.Row, on: date) -> PhenotypedDonor:
+        phenotype = self._load(str(row["donor_id"]))
+        if phenotype is None:  # joined in _entries, so this is defensive
+            missing(f"donor {row['donor_id']} has no recorded phenotype", "phenotype_not_found")
+        return PhenotypedDonor(
+            donor_id=phenotype.donor_id, blood_group=BloodGroup.parse(str(row["blood_group"])),
+            active=_is_active(row, on), phenotype=phenotype,
+            classification=classify_rare(phenotype))
