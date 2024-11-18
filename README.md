@@ -62,6 +62,7 @@ written to the audit trail), and `--version`.
 | `recipient` | Opaque recipient references and antibody history              |
 | `transfusion` | Transfusion records for issued units                       |
 | `trace`     | Vein-to-vein trace by unit or donor (lookback)                |
+| `phenotype` | Donor phenotyping, rare-donor registry, recruitment match     |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -76,6 +77,8 @@ guides live in `docs/`:
   crossmatch, issue, transport, returns.
 - `docs/traceability.md` — recipients, transfusion records,
   vein-to-vein trace and lookback.
+- `docs/rare-donors.md` — donor phenotyping, rare-donor registry,
+  recruitment matching, typing coverage.
 
 ## Configuration
 
@@ -92,7 +95,8 @@ Exit codes are stable and safe to script against:
 - `0` — answered (including "compatible" and empty lists).
 - `1` — negative or partial answer: incompatible, panel incomplete,
   stock shortage, excursion found, no FEFO match, allocation
-  shortfall, delivery excursion, refused return.
+  shortfall, delivery excursion, refused return, no matching donor
+  for a phenotype recruitment match.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database. The error line
   carries a stable machine-readable code, for example
