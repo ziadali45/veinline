@@ -139,3 +139,77 @@ def validate_adverse_event(event: AdverseEvent, *, now: datetime) -> AdverseEven
     return replace(event, event_id=event.event_id.strip(), unit_id=event.unit_id.strip(),
                    hospital_id=event.hospital_id.strip(), description=description,
                    findings=event.findings.strip())
+
+
+@dataclass(frozen=True)
+class RecallDecision:
+    """Whether sibling units are recalled, with a stable reason code."""
+
+    required: bool
+    reason: str
+
+
+# Reaction types whose cause can sit in the donation itself (donor
+# antibody, bacterial contamination, incompatible material), so
+# sibling components share the risk. Febrile, allergic, and TACO
+# reactions are recipient-side: quarantining siblings protects no one.
+_PRODUCT_REACTIONS = frozenset({
+    AdverseReactionType.HAEMOLYTIC, AdverseReactionType.TRALI,
+    AdverseReactionType.BACTERIAL,
+})
+_BLAMED = frozenset({Imputability.DEFINITE, Imputability.PROBABLE})
+
+
+def recall_decision(event: AdverseEvent) -> RecallDecision:
+    """Decide sibling-unit recall from imputability, type, severity.
+
+    Definite/probable product-side reactions always recall; a merely
+    possible one recalls only when severe, as a precaution while the
+    investigation runs. An unclassified (``other``) severe reaction
+    recalls on any live imputability because its mechanism is by
+    definition not yet known to be recipient-side. Unlikely/excluded
+    never recalls: the transfusion has been cleared.
+    """
+    kind, blame = event.reaction_type, event.imputability
+    severe = event.severity is ReactionSeverity.SEVERE
+    if blame in (Imputability.UNLIKELY, Imputability.EXCLUDED):
+        return RecallDecision(False, f"imputability_{blame.value}")
+    if kind in _PRODUCT_REACTIONS:
+        if blame in _BLAMED:
+            return RecallDecision(True, f"{blame.value}_{kind.value}")
+        if severe:
+            return RecallDecision(True, f"possible_severe_{kind.value}")
+        return RecallDecision(False, f"possible_non_severe_{kind.value}")
+    if kind is AdverseReactionType.OTHER:
+        reason = f"{blame.value}_severe_other" if severe else "other_not_severe"
+        return RecallDecision(severe, reason)
+    return RecallDecision(False, f"recipient_side_{kind.value}")
+
+
+@dataclass(frozen=True)
+class Recall:
+    """One initiated sibling-unit recall, mirroring ``recalls``."""
+
+    recall_id: str
+    event_id: str
+    initiated_at: datetime
+    initiated_by: str
+    reason: str
+
+
+@dataclass(frozen=True)
+class RecalledUnit:
+    """One quarantined sibling, mirroring ``recall_units``.
+
+    ``allocation_id``/``order_id``/``hospital_id`` record the
+    reservation the quarantine cancelled, when the sibling was
+    reserved; they are the affected order and hospital to notify.
+    """
+
+    recall_id: str
+    unit_id: str
+    previous_status: str
+    quarantined_at: datetime
+    allocation_id: str | None = None
+    order_id: str | None = None
+    hospital_id: str | None = None

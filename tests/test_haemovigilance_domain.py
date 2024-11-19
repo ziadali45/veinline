@@ -14,6 +14,7 @@ from veinline.haemovigilance import (
     Imputability,
     InvestigationStatus,
     OnsetTiming,
+    recall_decision,
     validate_adverse_event,
 )
 from veinline.reactions import ReactionSeverity
@@ -90,3 +91,35 @@ def test_enum_parsers_accept_stored_values() -> None:
     assert Imputability.parse("probable") is Imputability.PROBABLE
     assert InvestigationStatus.parse("under-investigation") is (
         InvestigationStatus.UNDER_INVESTIGATION)
+
+
+@pytest.mark.parametrize(("kind", "blame", "severity", "required", "reason"), [
+    (AdverseReactionType.HAEMOLYTIC, Imputability.DEFINITE, ReactionSeverity.MILD,
+     True, "definite_haemolytic"),
+    (AdverseReactionType.BACTERIAL, Imputability.PROBABLE, ReactionSeverity.MODERATE,
+     True, "probable_bacterial"),
+    (AdverseReactionType.TRALI, Imputability.POSSIBLE, ReactionSeverity.SEVERE,
+     True, "possible_severe_trali"),
+    (AdverseReactionType.TRALI, Imputability.POSSIBLE, ReactionSeverity.MODERATE,
+     False, "possible_non_severe_trali"),
+    (AdverseReactionType.HAEMOLYTIC, Imputability.EXCLUDED, ReactionSeverity.SEVERE,
+     False, "imputability_excluded"),
+    (AdverseReactionType.BACTERIAL, Imputability.UNLIKELY, ReactionSeverity.SEVERE,
+     False, "imputability_unlikely"),
+    (AdverseReactionType.OTHER, Imputability.POSSIBLE, ReactionSeverity.SEVERE,
+     True, "possible_severe_other"),
+    (AdverseReactionType.OTHER, Imputability.DEFINITE, ReactionSeverity.MODERATE,
+     False, "other_not_severe"),
+    (AdverseReactionType.FEBRILE, Imputability.DEFINITE, ReactionSeverity.SEVERE,
+     False, "recipient_side_febrile"),
+    (AdverseReactionType.ALLERGIC, Imputability.PROBABLE, ReactionSeverity.SEVERE,
+     False, "recipient_side_allergic"),
+    (AdverseReactionType.TACO, Imputability.DEFINITE, ReactionSeverity.SEVERE,
+     False, "recipient_side_taco"),
+])
+def test_recall_decision_matrix(kind: AdverseReactionType, blame: Imputability,
+                                severity: ReactionSeverity, required: bool,
+                                reason: str) -> None:
+    event = make_event(reaction_type=kind, imputability=blame, severity=severity)
+    decision = recall_decision(event)
+    assert (decision.required, decision.reason) == (required, reason)
