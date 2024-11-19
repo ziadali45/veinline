@@ -41,7 +41,8 @@ _KEY_COLUMNS = {
     "allocations": "allocation_id", "crossmatches": "crossmatch_id",
     "issues": "issue_id", "shipments": "shipment_id",
     "custody_events": "event_id", "unit_returns": "return_id",
-    "shipment_temperatures": "reading_id",
+    "shipment_temperatures": "reading_id", "adverse_events": "event_id",
+    "recalls": "recall_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and
