@@ -14,10 +14,11 @@ from datetime import datetime
 
 from veinline.component_records import fetch_unit
 from veinline.components import ComponentStatus
-from veinline.failures import block
+from veinline.failures import block, reject
 from veinline.haemovigilance import (
     AdverseEvent,
     AdverseReactionType,
+    EventOutcome,
     Imputability,
     InvestigationStatus,
     validate_adverse_event,
@@ -25,7 +26,8 @@ from veinline.haemovigilance import (
 from veinline.hospital_store import HospitalStore
 from veinline.repository import Repository
 from veinline.store import Store
-from veinline.timeutil import stored_datetime, utc_now
+from veinline.timeutil import format_datetime, stored_datetime, utc_now
+from veinline.validation import require_text
 
 
 class HaemovigilanceStore(Repository):
@@ -84,3 +86,56 @@ class HaemovigilanceStore(Repository):
         }
         return self._page("adverse_events", filters, "reported_at, event_id", AdverseEvent,
                           limit=limit, offset=offset)
+
+    def investigate_event(
+        self, event_id: str, *, actor: str, notes: str = ""
+    ) -> AdverseEvent:
+        """Open the investigation, appending any interim notes."""
+        with self._write(actor) as investigator:
+            current = self.get_event(event_id)
+            moved = current.transition_to(InvestigationStatus.UNDER_INVESTIGATION)
+            findings = _append_notes(current.findings, notes)
+            self._update("adverse_events", event_id,
+                         {"status": moved.status.value, "findings": findings})
+            self._audit_event(investigator, "vigilance.investigate", event_id, findings)
+            return self.get_event(event_id)
+
+    def conclude_event(
+        self, event_id: str, *, findings: str, actor: str,
+        imputability: Imputability | None = None, outcome: EventOutcome | None = None,
+        at: datetime | None = None,
+    ) -> AdverseEvent:
+        """Conclude with findings and the final imputability/outcome.
+
+        The investigation may revise both from the hospital's initial
+        assessment; omitted values keep the reported assessment.
+        """
+        concluded_at = at or utc_now()
+        with self._write(actor, at=concluded_at) as concluder:
+            current = self.get_event(event_id)
+            moved = current.transition_to(InvestigationStatus.CONCLUDED)
+            if concluded_at < current.reported_at:
+                reject("concluded_at cannot be before reported_at", "concluded_before_reported")
+            final = validate_adverse_event(
+                AdverseEvent(
+                    current.event_id, current.unit_id, current.hospital_id,
+                    current.reported_at, current.onset_timing, current.reaction_type,
+                    current.severity, imputability or current.imputability,
+                    outcome or current.outcome, current.description,
+                    status=moved.status,
+                    findings=_append_notes(current.findings, require_text(findings, "findings")),
+                    concluded_at=concluded_at),
+                now=concluded_at)
+            self._update("adverse_events", event_id, {
+                "status": final.status.value, "findings": final.findings,
+                "imputability": final.imputability.value, "outcome": final.outcome.value,
+                "concluded_at": format_datetime(concluded_at)})
+            detail = f"{final.imputability.value} {final.outcome.value}: {final.findings}"
+            self._audit_event(concluder, "vigilance.conclude", event_id, detail)
+            return self.get_event(event_id)
+
+
+def _append_notes(existing: str, extra: str) -> str:
+    """Append investigation notes without losing earlier entries."""
+    cleaned = extra.strip()
+    return f"{existing}; {cleaned}" if existing and cleaned else existing or cleaned

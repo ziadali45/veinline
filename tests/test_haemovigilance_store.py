@@ -6,11 +6,12 @@ from datetime import timedelta
 
 import pytest
 
-from conftest import NOW, refused, seed_unit
+from conftest import ACTOR, NOW, refused, seed_unit
 from haemovigilance_helpers import ISSUED_AT, make_event, report, seed_issue
 from order_helpers import make_hospital
 from veinline.haemovigilance import (
     AdverseReactionType,
+    EventOutcome,
     Imputability,
     InvestigationStatus,
 )
@@ -87,3 +88,52 @@ def test_list_events_filters(store: Store) -> None:
 def test_report_refuses_each_unissued_status(store: Store, status: str) -> None:
     seed_issue(store, "U-1", status=status)
     refused("unit_not_issued", lambda: report(store))
+
+
+def test_investigate_then_conclude_revises_assessment(store: Store) -> None:
+    seed_issue(store, "U-1")
+    report(store)
+    vigilance = HaemovigilanceStore(store)
+    investigating = vigilance.investigate_event("AE-1", actor=ACTOR, notes="samples requested")
+    assert investigating.status is InvestigationStatus.UNDER_INVESTIGATION
+    concluded = vigilance.conclude_event(
+        "AE-1", findings="DAT positive, clerical error excluded", actor=ACTOR,
+        imputability=Imputability.DEFINITE, outcome=EventOutcome.RECOVERED,
+        at=NOW + timedelta(days=2))
+    assert concluded.is_concluded and concluded.concluded_at == NOW + timedelta(days=2)
+    assert concluded.imputability is Imputability.DEFINITE
+    assert concluded.outcome is EventOutcome.RECOVERED
+    assert concluded.findings == "samples requested; DAT positive, clerical error excluded"
+    actions = [row["action"] for row in store.audit_trail("vigilance", "AE-1")]
+    assert actions == ["vigilance.report", "vigilance.investigate", "vigilance.conclude"]
+
+
+def test_investigation_guards(store: Store) -> None:
+    seed_issue(store, "U-1")
+    report(store)
+    vigilance = HaemovigilanceStore(store)
+    refused("invalid_adverse_event_transition", lambda: vigilance.conclude_event(
+        "AE-1", findings="too soon", actor=ACTOR, at=NOW))
+    refused("adverse_event_not_found", lambda: vigilance.investigate_event("AE-404", actor=ACTOR))
+    refused("blank_actor", lambda: vigilance.investigate_event("AE-1", actor=""))
+    vigilance.investigate_event("AE-1", actor=ACTOR)
+    refused("invalid_adverse_event_transition",
+            lambda: vigilance.investigate_event("AE-1", actor=ACTOR))
+    refused("blank_findings", lambda: vigilance.conclude_event(
+        "AE-1", findings="  ", actor=ACTOR, at=NOW))
+    refused("concluded_before_reported", lambda: vigilance.conclude_event(
+        "AE-1", findings="backdated", actor=ACTOR, at=NOW - timedelta(hours=1)))
+    vigilance.conclude_event("AE-1", findings="done", actor=ACTOR, at=NOW)
+    refused("invalid_adverse_event_transition", lambda: vigilance.conclude_event(
+        "AE-1", findings="again", actor=ACTOR, at=NOW))
+
+
+def test_conclude_keeps_reported_assessment_when_omitted(store: Store) -> None:
+    seed_issue(store, "U-1")
+    report(store)
+    vigilance = HaemovigilanceStore(store)
+    vigilance.investigate_event("AE-1", actor=ACTOR)
+    concluded = vigilance.conclude_event("AE-1", findings="no new evidence",
+                                         actor=ACTOR, at=NOW)
+    assert concluded.imputability is Imputability.PROBABLE
+    assert concluded.findings == "no new evidence"
