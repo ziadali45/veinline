@@ -119,9 +119,6 @@ def validate_adverse_event(event: AdverseEvent, *, now: datetime) -> AdverseEven
     require_identifier(event.hospital_id, "hospital_id")
     description = require_text(event.description, "description")
     require_aware(event.reported_at, message="reported_at must carry a timezone")
-    if event.reported_at > now:
-        reject(f"reported_at {event.reported_at.isoformat()} is in the future",
-               "future_reported_at")
     # A death is the gravest severity by definition; recording it as
     # mild or moderate would hide it from every severity chase list.
     if event.outcome is EventOutcome.FATAL and event.severity is not ReactionSeverity.SEVERE:
@@ -136,6 +133,11 @@ def validate_adverse_event(event: AdverseEvent, *, now: datetime) -> AdverseEven
             reject("concluded_at cannot be before reported_at", "concluded_before_reported")
     elif event.concluded_at is not None:
         reject("only a concluded event carries concluded_at", "concluded_at_on_open_event")
+    # Checked after the conclusion ordering above, so a conclusion
+    # backdated before its report reports that, not a future report.
+    if event.reported_at > now:
+        reject(f"reported_at {event.reported_at.isoformat()} is in the future",
+               "future_reported_at")
     return replace(event, event_id=event.event_id.strip(), unit_id=event.unit_id.strip(),
                    hospital_id=event.hospital_id.strip(), description=description,
                    findings=event.findings.strip())

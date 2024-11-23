@@ -7,8 +7,8 @@ from datetime import timedelta
 import pytest
 
 from conftest import NOW, refused
+from haemovigilance_helpers import make_event
 from veinline.haemovigilance import (
-    AdverseEvent,
     AdverseReactionType,
     EventOutcome,
     Imputability,
@@ -18,18 +18,6 @@ from veinline.haemovigilance import (
     validate_adverse_event,
 )
 from veinline.reactions import ReactionSeverity
-
-
-def make_event(**overrides: object) -> AdverseEvent:
-    fields: dict[str, object] = {
-        "event_id": "AE-1", "unit_id": "DON-1-RC1", "hospital_id": "H-1",
-        "reported_at": NOW, "onset_timing": OnsetTiming.IMMEDIATE,
-        "reaction_type": AdverseReactionType.HAEMOLYTIC,
-        "severity": ReactionSeverity.SEVERE, "imputability": Imputability.PROBABLE,
-        "outcome": EventOutcome.RECOVERING, "description": "rigors and dark urine",
-    }
-    fields.update(overrides)
-    return AdverseEvent(**fields)  # type: ignore[arg-type]
 
 
 def test_validate_normalises_text_fields() -> None:
@@ -67,12 +55,18 @@ def test_investigation_moves_reported_to_concluded_in_order() -> None:
     investigating = make_event().transition_to(InvestigationStatus.UNDER_INVESTIGATION)
     concluded = investigating.transition_to(InvestigationStatus.CONCLUDED)
     assert concluded.is_concluded
-    refused("invalid_adverse_event_transition",
-            lambda: make_event().transition_to(InvestigationStatus.CONCLUDED))
-    refused("invalid_adverse_event_transition",
-            lambda: concluded.transition_to(InvestigationStatus.UNDER_INVESTIGATION))
-    refused("invalid_adverse_event_transition",
-            lambda: investigating.transition_to(InvestigationStatus.REPORTED))
+
+
+@pytest.mark.parametrize(("start", "target"), [
+    (InvestigationStatus.REPORTED, InvestigationStatus.CONCLUDED),
+    (InvestigationStatus.CONCLUDED, InvestigationStatus.UNDER_INVESTIGATION),
+    (InvestigationStatus.UNDER_INVESTIGATION, InvestigationStatus.REPORTED),
+    (InvestigationStatus.REPORTED, InvestigationStatus.REPORTED),
+])
+def test_investigation_refuses_skips_and_reopens(start: InvestigationStatus,
+                                                 target: InvestigationStatus) -> None:
+    event = make_event(status=start)
+    refused("invalid_adverse_event_transition", lambda: event.transition_to(target))
 
 
 @pytest.mark.parametrize(("parse", "text", "code"), [

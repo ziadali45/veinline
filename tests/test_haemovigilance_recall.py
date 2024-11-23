@@ -3,7 +3,13 @@
 from __future__ import annotations
 
 from conftest import ACTOR, NOW, refused, seed_donation, seed_unit
-from haemovigilance_helpers import make_event, report, seed_issue
+from haemovigilance_helpers import (
+    recall,
+    reported,
+    seed_allocation,
+    seed_issue,
+    seed_stock_sibling,
+)
 from order_helpers import make_hospital
 from veinline.haemovigilance import AdverseReactionType, Imputability
 from veinline.haemovigilance_store import HaemovigilanceStore
@@ -19,27 +25,21 @@ def unit_status(store: Store, unit_id: str) -> str:
 def seed_reserved_sibling(store: Store, unit_id: str = "U-RES") -> None:
     """A sibling reserved for ORD-9 at H-9, with a live allocation."""
     make_hospital(store, "H-9")
-    store.execute(
-        "INSERT INTO hospital_orders (order_id, hospital_id, status, urgency, placed_at,"
-        " required_by, placed_by) VALUES ('ORD-9', 'H-9', 'placed', 'urgent', ?, ?, 'lab-9')",
-        (format_datetime(NOW), format_datetime(NOW)))
-    store.execute(
-        "INSERT INTO order_lines (line_id, order_id, component_type, patient_group,"
-        " patient_ref, quantity, required_by)"
-        " VALUES ('ORD-9-L1', 'ORD-9', 'red_cells', 'A+', 'PAT-9', 1, ?)",
-        (format_datetime(NOW),))
+    store.execute("INSERT INTO hospital_orders (order_id, hospital_id, status, urgency,"
+                  " placed_at, required_by, placed_by)"
+                  " VALUES ('ORD-9', 'H-9', 'placed', 'urgent', ?, ?, 'lab-9')",
+                  (format_datetime(NOW), format_datetime(NOW)))
+    store.execute("INSERT INTO order_lines (line_id, order_id, component_type, patient_group,"
+                  " patient_ref, quantity, required_by)"
+                  " VALUES ('ORD-9-L1', 'ORD-9', 'red_cells', 'A+', 'PAT-9', 1, ?)",
+                  (format_datetime(NOW),))
     seed_unit(store, unit_id, "DON-1", blood_group="A+", status="reserved")
-    store.execute(
-        "INSERT INTO allocations (allocation_id, line_id, order_id, unit_id, status,"
-        " exact_group, allocated_at, reservation_expires_at, allocated_by)"
-        " VALUES (?, 'ORD-9-L1', 'ORD-9', ?, 'reserved', 1, ?, ?, ?)",
-        (f"AL-{unit_id}", unit_id, format_datetime(NOW), format_datetime(NOW), ACTOR))
+    seed_allocation(store, unit_id, line_id="ORD-9-L1", order_id="ORD-9", status="reserved")
 
 
 def test_recall_quarantines_stock_and_reserved_siblings(store: Store) -> None:
-    seed_issue(store, "U-1")
-    seed_unit(store, "U-STOCK", "DON-1", component_type="plasma", blood_group="A+",
-              status="available")
+    reported(store)
+    seed_stock_sibling(store, "U-STOCK")
     seed_reserved_sibling(store)
     seed_unit(store, "U-HELD", "DON-1", blood_group="A+", status="quarantined")
     seed_unit(store, "U-GONE", "DON-1", blood_group="A+", status="discarded")
@@ -47,9 +47,8 @@ def test_recall_quarantines_stock_and_reserved_siblings(store: Store) -> None:
     seed_issue(store, "U-ELSEWHERE", hospital_id="H-2", order_id="ORD-2")
     seed_donation(store, "DON-OTHER", blood_group="A+")
     seed_unit(store, "U-UNRELATED", "DON-OTHER", blood_group="A+", status="available")
-    report(store)
 
-    outcome = HaemovigilanceStore(store).recall_siblings("AE-1", actor=ACTOR, at=NOW)
+    outcome = recall(store)
 
     assert outcome.decision.required and outcome.decision.reason == "probable_haemolytic"
     assert outcome.recall is not None and outcome.recall.recall_id == "REC-AE-1"
@@ -76,16 +75,15 @@ def test_recall_quarantines_stock_and_reserved_siblings(store: Store) -> None:
 
 
 def test_recall_reads_back_and_refuses_second_recall(store: Store) -> None:
-    seed_issue(store, "U-1")
-    seed_unit(store, "U-STOCK", "DON-1", blood_group="A+", status="available")
-    report(store)
+    reported(store)
+    seed_stock_sibling(store)
     vigilance = HaemovigilanceStore(store)
     assert vigilance.find_recall("AE-1") is None
-    vigilance.recall_siblings("AE-1", actor=ACTOR, recall_id="REC-77", at=NOW)
+    recall(store, recall_id="REC-77")
     stored = vigilance.find_recall("AE-1")
     assert stored is not None
-    recall, units = stored
-    assert (recall.recall_id, recall.reason) == ("REC-77", "probable_haemolytic")
+    stored_recall, units = stored
+    assert (stored_recall.recall_id, stored_recall.reason) == ("REC-77", "probable_haemolytic")
     assert [unit.unit_id for unit in units] == ["U-STOCK"]
     refused("recall_already_initiated",
             lambda: vigilance.recall_siblings("AE-1", actor=ACTOR, at=NOW))
@@ -95,21 +93,31 @@ def test_recall_reads_back_and_refuses_second_recall(store: Store) -> None:
 
 
 def test_recall_not_required_moves_nothing_but_audits(store: Store) -> None:
-    seed_issue(store, "U-1")
-    seed_unit(store, "U-STOCK", "DON-1", blood_group="A+", status="available")
-    report(store, make_event(reaction_type=AdverseReactionType.FEBRILE,
-                             imputability=Imputability.DEFINITE))
-    outcome = HaemovigilanceStore(store).recall_siblings("AE-1", actor=ACTOR, at=NOW)
-    assert not outcome.decision.required
-    assert outcome.decision.reason == "recipient_side_febrile"
-    assert outcome.recall is None and outcome.quarantined == ()
+    reported(store, reaction_type=AdverseReactionType.FEBRILE,
+             imputability=Imputability.DEFINITE)
+    seed_stock_sibling(store)
+    febrile_outcome = recall(store)
+    assert not febrile_outcome.decision.required
+    assert febrile_outcome.decision.reason == "recipient_side_febrile"
+    assert febrile_outcome.recall is None and febrile_outcome.quarantined == ()
     assert unit_status(store, "U-STOCK") == "available"
     trail = store.audit_trail("vigilance", "AE-1")
     assert trail[-1]["action"] == "vigilance.recall_not_required"
 
 
+def test_recall_with_no_siblings_still_records_decision(store: Store) -> None:
+    reported(store)
+    empty_outcome = recall(store)
+    assert empty_outcome.decision.required
+    assert empty_outcome.quarantined == () and empty_outcome.issued_siblings == ()
+    assert empty_outcome.affected_order_ids == ()
+    assert empty_outcome.affected_hospital_ids == ()
+    stored = HaemovigilanceStore(store).find_recall("AE-1")
+    assert stored is not None and stored[1] == ()
+
+
 def test_recall_follows_pool_lineage(store: Store) -> None:
-    seed_issue(store, "U-1")
+    reported(store)
     seed_unit(store, "U-PARENT", "DON-1", component_type="platelets", blood_group="A+",
               status="pooled")
     seed_donation(store, "DON-2", blood_group="A+")
@@ -118,10 +126,8 @@ def test_recall_follows_pool_lineage(store: Store) -> None:
     seed_unit(store, "U-POOL", None, component_type="platelets", blood_group="A+",
               status="available")
     for parent in ("U-PARENT", "U-PARENT-2"):
-        store.execute(
-            "INSERT INTO component_parents (child_unit_id, parent_unit_id, relation)"
-            " VALUES ('U-POOL', ?, 'pool')", (parent,))
-    report(store)
-    outcome = HaemovigilanceStore(store).recall_siblings("AE-1", actor=ACTOR, at=NOW)
-    assert [unit.unit_id for unit in outcome.quarantined] == ["U-POOL"]
+        store.execute("INSERT INTO component_parents (child_unit_id, parent_unit_id, relation)"
+                      " VALUES ('U-POOL', ?, 'pool')", (parent,))
+    pool_outcome = recall(store)
+    assert [unit.unit_id for unit in pool_outcome.quarantined] == ["U-POOL"]
     assert unit_status(store, "U-POOL") == "quarantined"
