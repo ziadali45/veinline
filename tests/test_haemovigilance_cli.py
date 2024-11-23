@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from conftest import ACTOR, cli_json, cli_text, seed_unit
-from haemovigilance_helpers import seed_issue
+from conftest import ACTOR, cli_json, cli_text
+from haemovigilance_helpers import seed_issue, seed_stock_sibling
 from veinline.store import Store
 
 REPORT = ("vigilance", "report", "--id", "AE-1", "--unit", "U-1", "--hospital", "H-1",
@@ -21,8 +21,7 @@ def vigilance_db(db: Path) -> Path:
     """Database with U-1 issued to H-1 and a plasma sibling in stock."""
     with Store(db) as store:
         seed_issue(store, "U-1")
-        seed_unit(store, "U-STOCK", "DON-1", component_type="plasma", blood_group="A+",
-                  status="available")
+        seed_stock_sibling(store)
     return db
 
 
