@@ -3,20 +3,18 @@
 from __future__ import annotations
 
 import argparse
-from typing import TextIO
+from typing import TextIO, TypeVar
 
 from veinline.cli.common import (
     DbArea,
     SubParsers,
     add_at_argument,
     add_datetime_argument,
-    add_notes_argument,
     add_page_arguments,
     at_moment,
     emit,
     emit_listing,
     log,
-    moment_or_now,
 )
 from veinline.haemovigilance import (
     AdverseEvent,
@@ -32,6 +30,14 @@ from veinline.reactions import ReactionSeverity
 from veinline.records import render_values
 from veinline.store import Store
 from veinline.timeutil import parse_datetime
+from veinline.validation import ParseableEnum
+
+EnumT = TypeVar("EnumT", bound=ParseableEnum)
+
+
+def _optional(enum_type: type[EnumT], text: str | None) -> EnumT | None:
+    """Parse an optional enum flag; absent stays absent."""
+    return enum_type.parse(text) if text else None
 
 
 def event_payload(event: AdverseEvent) -> dict[str, object]:
@@ -98,19 +104,19 @@ def register(sub: SubParsers) -> None:
     report.add_argument("--outcome", required=True,
                         help="recovered, recovering, sequelae, fatal, or unknown")
     report.add_argument("--description", required=True)
-    listing = vigilance_sub.add_parser("list", help="list adverse events")
-    listing.add_argument("--status", default=None,
-                         help="reported, under_investigation, or concluded")
-    listing.add_argument("--hospital", default=None)
-    listing.add_argument("--unit", default=None)
-    listing.add_argument("--type", default=None)
-    listing.add_argument("--imputability", default=None)
-    add_page_arguments(listing)
+    events_listing = vigilance_sub.add_parser("list", help="list adverse events")
+    events_listing.add_argument("--status", default=None,
+                                help="reported, under_investigation, or concluded")
+    events_listing.add_argument("--hospital", default=None)
+    events_listing.add_argument("--unit", default=None)
+    events_listing.add_argument("--type", default=None)
+    events_listing.add_argument("--imputability", default=None)
+    add_page_arguments(events_listing)
     show = vigilance_sub.add_parser("show", help="show one adverse event and its recall")
     show.add_argument("event_id")
     investigate = vigilance_sub.add_parser("investigate", help="open the investigation")
     investigate.add_argument("event_id")
-    add_notes_argument(investigate)
+    investigate.add_argument("--notes", default="", help="interim investigation notes")
     conclude = vigilance_sub.add_parser("conclude", help="conclude with findings")
     conclude.add_argument("event_id")
     conclude.add_argument("--findings", required=True)
@@ -138,10 +144,9 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         return 0
     if args.vigilance_command == "list":
         listed = vigilance.list_events(
-            status=InvestigationStatus.parse(args.status) if args.status else None,
-            hospital_id=args.hospital, unit_id=args.unit,
-            reaction_type=AdverseReactionType.parse(args.type) if args.type else None,
-            imputability=Imputability.parse(args.imputability) if args.imputability else None,
+            status=_optional(InvestigationStatus, args.status), hospital_id=args.hospital,
+            unit_id=args.unit, reaction_type=_optional(AdverseReactionType, args.type),
+            imputability=_optional(Imputability, args.imputability),
             limit=args.limit, offset=args.offset)
         emit_listing(args, "events", [event_payload(item) for item in listed],
                      [_event_line(item) for item in listed], "no adverse events found", out=out)
@@ -162,12 +167,11 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
             args.event_id, actor=args.actor, notes=args.notes), out)
         return 0
     if args.vigilance_command == "conclude":
-        concluded = vigilance.conclude_event(
+        final_event = vigilance.conclude_event(
             args.event_id, findings=args.findings, actor=args.actor,
-            imputability=Imputability.parse(args.imputability) if args.imputability else None,
-            outcome=EventOutcome.parse(args.outcome) if args.outcome else None,
-            at=moment_or_now(args.at, "at"))
-        _emit_event(args, concluded, out)
+            imputability=_optional(Imputability, args.imputability),
+            outcome=_optional(EventOutcome, args.outcome), at=at_moment(args))
+        _emit_event(args, final_event, out)
         return 0
     # recall: finding siblings in stock (or already issued elsewhere)
     # is a partial/negative answer, exit 1 with the full payload.

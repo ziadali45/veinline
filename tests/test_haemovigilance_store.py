@@ -7,7 +7,16 @@ from datetime import timedelta
 import pytest
 
 from conftest import ACTOR, NOW, refused, seed_unit
-from haemovigilance_helpers import ISSUED_AT, make_event, report, seed_issue
+from haemovigilance_helpers import (
+    ISSUED_AT,
+    conclude,
+    investigate,
+    make_event,
+    report,
+    reported,
+    seed_issue,
+    seed_stock_sibling,
+)
 from order_helpers import make_hospital
 from veinline.haemovigilance import (
     AdverseReactionType,
@@ -20,8 +29,7 @@ from veinline.store import Store
 
 
 def test_report_event_against_issued_unit(store: Store) -> None:
-    seed_issue(store, "U-1")
-    recorded = report(store)
+    recorded = reported(store)
     assert recorded.status is InvestigationStatus.REPORTED
     assert HaemovigilanceStore(store).get_event("AE-1") == recorded
     trail = store.audit_trail("vigilance", "AE-1")
@@ -31,7 +39,7 @@ def test_report_event_against_issued_unit(store: Store) -> None:
 
 def test_report_refuses_unknown_and_unissued_units(store: Store) -> None:
     seed_issue(store, "U-1")
-    seed_unit(store, "U-STOCK", "DON-1", blood_group="A+", status="available")
+    seed_stock_sibling(store)
     refused("unit_not_found", lambda: report(store, unit_id="U-404"))
     refused("unit_not_issued", lambda: report(store, unit_id="U-STOCK"))
     seed_unit(store, "U-ORPHAN", "DON-1", blood_group="A+", status="issued")
@@ -48,8 +56,7 @@ def test_report_refuses_wrong_hospital_and_early_report(store: Store) -> None:
 
 
 def test_report_refuses_duplicate_and_preconcluded(store: Store) -> None:
-    seed_issue(store, "U-1")
-    report(store)
+    reported(store)
     refused("duplicate_adverse_event", lambda: report(store))
     refused("blank_actor", lambda: HaemovigilanceStore(store).report_event(
         make_event("AE-2"), actor=" ", now=NOW))
@@ -62,9 +69,8 @@ def test_get_event_unknown_id(store: Store) -> None:
 
 
 def test_list_events_filters(store: Store) -> None:
-    seed_issue(store, "U-1")
+    reported(store)
     seed_issue(store, "U-2", donation_id="DON-2", hospital_id="H-2", order_id="ORD-2")
-    report(store)
     report(store, make_event("AE-2", unit_id="U-2", hospital_id="H-2",
                              reaction_type=AdverseReactionType.FEBRILE,
                              imputability=Imputability.POSSIBLE,
@@ -91,15 +97,12 @@ def test_report_refuses_each_unissued_status(store: Store, status: str) -> None:
 
 
 def test_investigate_then_conclude_revises_assessment(store: Store) -> None:
-    seed_issue(store, "U-1")
-    report(store)
-    vigilance = HaemovigilanceStore(store)
-    investigating = vigilance.investigate_event("AE-1", actor=ACTOR, notes="samples requested")
+    reported(store)
+    investigating = investigate(store, notes="samples requested")
     assert investigating.status is InvestigationStatus.UNDER_INVESTIGATION
-    concluded = vigilance.conclude_event(
-        "AE-1", findings="DAT positive, clerical error excluded", actor=ACTOR,
-        imputability=Imputability.DEFINITE, outcome=EventOutcome.RECOVERED,
-        at=NOW + timedelta(days=2))
+    concluded = conclude(store, "DAT positive, clerical error excluded",
+                         imputability=Imputability.DEFINITE, outcome=EventOutcome.RECOVERED,
+                         at=NOW + timedelta(days=2))
     assert concluded.is_concluded and concluded.concluded_at == NOW + timedelta(days=2)
     assert concluded.imputability is Imputability.DEFINITE
     assert concluded.outcome is EventOutcome.RECOVERED
@@ -109,8 +112,7 @@ def test_investigate_then_conclude_revises_assessment(store: Store) -> None:
 
 
 def test_investigation_guards(store: Store) -> None:
-    seed_issue(store, "U-1")
-    report(store)
+    reported(store)
     vigilance = HaemovigilanceStore(store)
     refused("invalid_adverse_event_transition", lambda: vigilance.conclude_event(
         "AE-1", findings="too soon", actor=ACTOR, at=NOW))
@@ -129,11 +131,8 @@ def test_investigation_guards(store: Store) -> None:
 
 
 def test_conclude_keeps_reported_assessment_when_omitted(store: Store) -> None:
-    seed_issue(store, "U-1")
-    report(store)
-    vigilance = HaemovigilanceStore(store)
-    vigilance.investigate_event("AE-1", actor=ACTOR)
-    concluded = vigilance.conclude_event("AE-1", findings="no new evidence",
-                                         actor=ACTOR, at=NOW)
+    reported(store)
+    investigate(store)
+    concluded = conclude(store, "no new evidence")
     assert concluded.imputability is Imputability.PROBABLE
     assert concluded.findings == "no new evidence"
