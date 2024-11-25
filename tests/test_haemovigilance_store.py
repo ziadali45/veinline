@@ -56,8 +56,8 @@ def test_report_refuses_wrong_hospital_and_early_report(store: Store) -> None:
 
 
 def test_report_refuses_duplicate_and_preconcluded(store: Store) -> None:
-    reported(store)
-    refused("duplicate_adverse_event", lambda: report(store))
+    original_event = reported(store)
+    refused("duplicate_adverse_event", lambda: report(store, make_event(original_event.event_id)))
     refused("blank_actor", lambda: HaemovigilanceStore(store).report_event(
         make_event("AE-2"), actor=" ", now=NOW))
     investigating = make_event("AE-3", status=InvestigationStatus.UNDER_INVESTIGATION)
@@ -69,24 +69,25 @@ def test_get_event_unknown_id(store: Store) -> None:
 
 
 def test_list_events_filters(store: Store) -> None:
-    reported(store)
+    first_listed = reported(store)
     seed_issue(store, "U-2", donation_id="DON-2", hospital_id="H-2", order_id="ORD-2")
     report(store, make_event("AE-2", unit_id="U-2", hospital_id="H-2",
                              reaction_type=AdverseReactionType.FEBRILE,
                              imputability=Imputability.POSSIBLE,
                              reported_at=NOW + timedelta(hours=1)))
-    vigilance = HaemovigilanceStore(store)
-    assert [event.event_id for event in vigilance.list_events()] == ["AE-1", "AE-2"]
-    by_hospital = vigilance.list_events(hospital_id="H-2")
+    listing_store = HaemovigilanceStore(store)
+    assert [event.event_id for event in listing_store.list_events()] == [first_listed.event_id,
+                                                                          "AE-2"]
+    by_hospital = listing_store.list_events(hospital_id="H-2")
     assert [event.event_id for event in by_hospital] == ["AE-2"]
-    assert [event.event_id for event in vigilance.list_events(unit_id="U-1")] == ["AE-1"]
-    febrile = vigilance.list_events(reaction_type=AdverseReactionType.FEBRILE)
+    assert [e.event_id for e in listing_store.list_events(unit_id="U-1")] == [first_listed.event_id]
+    febrile = listing_store.list_events(reaction_type=AdverseReactionType.FEBRILE)
     assert [event.event_id for event in febrile] == ["AE-2"]
-    possible = vigilance.list_events(imputability=Imputability.POSSIBLE)
+    possible = listing_store.list_events(imputability=Imputability.POSSIBLE)
     assert [event.event_id for event in possible] == ["AE-2"]
-    assert vigilance.list_events(status=InvestigationStatus.CONCLUDED) == ()
-    assert [event.event_id for event in vigilance.list_events(limit=1, offset=1)] == ["AE-2"]
-    refused("bad_page", lambda: vigilance.list_events(limit=0))
+    assert listing_store.list_events(status=InvestigationStatus.CONCLUDED) == ()
+    assert [event.event_id for event in listing_store.list_events(limit=1, offset=1)] == ["AE-2"]
+    refused("bad_page", lambda: listing_store.list_events(limit=0))
 
 
 @pytest.mark.parametrize(
@@ -97,8 +98,8 @@ def test_report_refuses_each_unissued_status(store: Store, status: str) -> None:
 
 
 def test_investigate_then_conclude_revises_assessment(store: Store) -> None:
-    reported(store)
-    investigating = investigate(store, notes="samples requested")
+    assessed_event = reported(store)
+    investigating = investigate(store, assessed_event.event_id, notes="samples requested")
     assert investigating.status is InvestigationStatus.UNDER_INVESTIGATION
     concluded = conclude(store, "DAT positive, clerical error excluded",
                          imputability=Imputability.DEFINITE, outcome=EventOutcome.RECOVERED,
@@ -107,32 +108,35 @@ def test_investigate_then_conclude_revises_assessment(store: Store) -> None:
     assert concluded.imputability is Imputability.DEFINITE
     assert concluded.outcome is EventOutcome.RECOVERED
     assert concluded.findings == "samples requested; DAT positive, clerical error excluded"
-    actions = [row["action"] for row in store.audit_trail("vigilance", "AE-1")]
+    actions = [row["action"] for row in store.audit_trail("vigilance", assessed_event.event_id)]
     assert actions == ["vigilance.report", "vigilance.investigate", "vigilance.conclude"]
 
 
 def test_investigation_guards(store: Store) -> None:
-    reported(store)
-    vigilance = HaemovigilanceStore(store)
-    refused("invalid_adverse_event_transition", lambda: vigilance.conclude_event(
-        "AE-1", findings="too soon", actor=ACTOR, at=NOW))
-    refused("adverse_event_not_found", lambda: vigilance.investigate_event("AE-404", actor=ACTOR))
-    refused("blank_actor", lambda: vigilance.investigate_event("AE-1", actor=""))
-    vigilance.investigate_event("AE-1", actor=ACTOR)
+    guarded_event = reported(store)
+    guard_store = HaemovigilanceStore(store)
+    refused("invalid_adverse_event_transition", lambda: guard_store.conclude_event(
+        guarded_event.event_id, findings="too soon", actor=ACTOR, at=NOW))
+    refused("adverse_event_not_found",
+            lambda: guard_store.investigate_event("AE-404", actor=ACTOR))
+    refused("blank_actor", lambda: guard_store.investigate_event(guarded_event.event_id,
+                                                                  actor=""))
+    guard_store.investigate_event(guarded_event.event_id, actor=ACTOR)
     refused("invalid_adverse_event_transition",
-            lambda: vigilance.investigate_event("AE-1", actor=ACTOR))
-    refused("blank_findings", lambda: vigilance.conclude_event(
-        "AE-1", findings="  ", actor=ACTOR, at=NOW))
-    refused("concluded_before_reported", lambda: vigilance.conclude_event(
-        "AE-1", findings="backdated", actor=ACTOR, at=NOW - timedelta(hours=1)))
-    vigilance.conclude_event("AE-1", findings="done", actor=ACTOR, at=NOW)
-    refused("invalid_adverse_event_transition", lambda: vigilance.conclude_event(
-        "AE-1", findings="again", actor=ACTOR, at=NOW))
+            lambda: guard_store.investigate_event(guarded_event.event_id, actor=ACTOR))
+    refused("blank_findings", lambda: guard_store.conclude_event(
+        guarded_event.event_id, findings="  ", actor=ACTOR, at=NOW))
+    refused("concluded_before_reported", lambda: guard_store.conclude_event(
+        guarded_event.event_id, findings="backdated", actor=ACTOR,
+        at=NOW - timedelta(hours=1)))
+    guard_store.conclude_event(guarded_event.event_id, findings="done", actor=ACTOR, at=NOW)
+    refused("invalid_adverse_event_transition", lambda: guard_store.conclude_event(
+        guarded_event.event_id, findings="again", actor=ACTOR, at=NOW))
 
 
 def test_conclude_keeps_reported_assessment_when_omitted(store: Store) -> None:
-    reported(store)
-    investigate(store)
-    concluded = conclude(store, "no new evidence")
+    kept_assessment = reported(store)
+    investigate(store, kept_assessment.event_id)
+    concluded = conclude(store, "no new evidence", kept_assessment.event_id)
     assert concluded.imputability is Imputability.PROBABLE
     assert concluded.findings == "no new evidence"
