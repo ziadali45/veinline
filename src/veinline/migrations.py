@@ -533,4 +533,43 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
                    "antigen, negative"),
         ),
     ),
+    (
+        11,
+        _migration(
+            _table(
+                "adverse_events",
+                _pk("event_id"),
+                _UNIT_REF,
+                _HOSPITAL_REF,
+                _texts("reported_at onset_timing reaction_type severity imputability outcome"),
+                _text_default("status", "reported"),
+                _text("description"),
+                _text_default("findings", ""),
+                _optional_text("concluded_at"),
+            ),
+            _index("adverse_events_unit_idx", "adverse_events", "unit_id, reported_at"),
+            _wrapped_index(
+                "adverse_events_status_idx", "adverse_events", "status, reported_at"
+            ),
+            _table(
+                "recalls",
+                _pk("recall_id"),
+                _ref("event_id", "adverse_events", "event_id"),
+                _texts("initiated_at initiated_by reason"),
+            ),
+            _index("recalls_event_idx", "recalls", "event_id"),
+            _table(
+                "recall_units",
+                _ref("recall_id", "recalls", "recall_id"),
+                _UNIT_REF,
+                _text("previous_status"),
+                _text("quarantined_at"),
+                _optional_ref("allocation_id", "allocations", "allocation_id"),
+                _optional_ref("order_id", "hospital_orders", "order_id"),
+                _optional_ref("hospital_id", "hospitals", "hospital_id"),
+                _composite_pk("recall_id", "unit_id"),
+            ),
+            _index("recall_units_unit_idx", "recall_units", "unit_id"),
+        ),
+    ),
 )

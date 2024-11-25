@@ -63,6 +63,7 @@ written to the audit trail), and `--version`.
 | `transfusion` | Transfusion records for issued units                       |
 | `trace`     | Vein-to-vein trace by unit or donor (lookback)                |
 | `phenotype` | Donor phenotyping, rare-donor registry, recruitment match     |
+| `vigilance` | Adverse transfusion reactions, investigation, sibling recall  |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -79,6 +80,8 @@ guides live in `docs/`:
   vein-to-vein trace and lookback.
 - `docs/rare-donors.md` — donor phenotyping, rare-donor registry,
   recruitment matching, typing coverage.
+- `docs/haemovigilance.md` — adverse transfusion reactions,
+  investigation, sibling-unit recall.
 
 ## Configuration
 
@@ -96,7 +99,8 @@ Exit codes are stable and safe to script against:
 - `1` — negative or partial answer: incompatible, panel incomplete,
   stock shortage, excursion found, no FEFO match, allocation
   shortfall, delivery excursion, refused return, no matching donor
-  for a phenotype recruitment match.
+  for a phenotype recruitment match, recall finding sibling units
+  in stock or already issued.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database. The error line
   carries a stable machine-readable code, for example
