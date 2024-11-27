@@ -45,8 +45,7 @@ def _phenotype_view(phenotype: DonorPhenotype) -> tuple[dict[str, object], str]:
         "bombay": phenotype.bombay,
         "notes": phenotype.notes,
         "completeness": {"typed": completeness.typed, "total": completeness.total,
-                         "percent": completeness.percent,
-                         "missing": list(completeness.missing)},
+                         "percent": completeness.percent, "missing": list(completeness.missing)},
         "rare": {"is_rare": classification.is_rare, "reasons": list(classification.reasons),
                  "labels": list(classification.labels)},
     }
@@ -108,42 +107,43 @@ def register(sub: SubParsers) -> None:
 
 
 def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    phenotypes = PhenotypeStore(store)
+    phenotype_store = PhenotypeStore(store)
     if args.phenotype_command == "record":
-        recorded = phenotypes.record_phenotype(
+        recorded_phenotype = phenotype_store.record_phenotype(
             DonorPhenotype(donor_id=args.donor_id, negative_antigens=tuple(args.negative),
                            positive_antigens=tuple(args.positive),
                            tested_at=moment_or_now(args.tested_at, "tested-at"),
                            method=PhenotypeMethod.parse(args.method), bombay=args.bombay,
                            notes=args.notes),
             actor=args.actor, correction_reason=args.correction_reason)
-        log.info("phenotype.recorded", donor_id=recorded.donor_id, actor=args.actor)
-        payload, line = _phenotype_view(recorded)
+        log.info("phenotype.recorded", donor_id=recorded_phenotype.donor_id, actor=args.actor)
+        payload, line = _phenotype_view(recorded_phenotype)
         emit(args, {"phenotype": payload}, f"recorded phenotype {line}", out)
         return 0
     if args.phenotype_command == "show":
-        payload, line = _phenotype_view(phenotypes.get_phenotype(args.donor_id))
+        payload, line = _phenotype_view(phenotype_store.get_phenotype(args.donor_id))
         emit(args, {"phenotype": payload}, line, out)
         return 0
     if args.phenotype_command == "coverage":
-        return _run_coverage(args, phenotypes, out)
-    group = BloodGroup.parse(args.blood_group) if args.blood_group else None
+        return _run_coverage(args, phenotype_store, out)
+    requested_group = BloodGroup.parse(args.blood_group) if args.blood_group else None
     on = parse_date_or_none(args.on, "on")
     if args.phenotype_command == "rare-donors":
-        entries = phenotypes.rare_donors(required_antigens=tuple(args.antigen),
-                                         blood_group=group, active_only=args.active_only,
-                                         on=on, limit=args.limit, offset=args.offset)
+        entries = phenotype_store.rare_donors(
+            required_antigens=tuple(args.antigen), blood_group=requested_group,
+            active_only=args.active_only, on=on, limit=args.limit, offset=args.offset)
         emit_listing(args, "rare_donors", [_entry_payload(entry) for entry in entries],
                      [_entry_line(entry) for entry in entries], "no rare donors registered",
                      out=out)
         return 0
     # match: no recruitable donor is a negative answer (exit 1) with
     # the same payload, so callers can script the shortage.
-    entries = phenotypes.match_donors(tuple(args.antigen), blood_group=group, on=on,
-                                      limit=args.limit, offset=args.offset)
+    entries = phenotype_store.match_donors(
+        tuple(args.antigen), blood_group=requested_group, on=on, limit=args.limit,
+        offset=args.offset)
     payload = {
         "required_antigens": list(args.antigen),
-        "blood_group": group.value if group else None,
+        "blood_group": requested_group.value if requested_group else None,
         "donors": [_entry_payload(entry) for entry in entries], "count": len(entries),
     }
     lines = [_entry_line(entry) for entry in entries]
@@ -151,8 +151,9 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     return 0 if entries else 1
 
 
-def _run_coverage(args: argparse.Namespace, phenotypes: PhenotypeStore, out: TextIO) -> int:
-    coverage = phenotypes.coverage(on=parse_date_or_none(args.on, "on"))
+def _run_coverage(args: argparse.Namespace, phenotype_store: PhenotypeStore,
+                  out: TextIO) -> int:
+    coverage = phenotype_store.coverage(on=parse_date_or_none(args.on, "on"))
     payload = {
         "active_donors": coverage.active_donors, "typed_donors": coverage.typed_donors,
         "rare_donors": coverage.rare_donors, "percent_typed": coverage.percent,
