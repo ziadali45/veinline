@@ -116,17 +116,16 @@ def _add_recipient(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 
 def _list_recipients(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     group = BloodGroup.parse(args.blood_group) if args.blood_group else None
-    found = RecipientStore(store).list_recipients(
-        blood_group=group, antibody_history=args.antibody_history,
-        limit=args.limit, offset=args.offset)
+    found = RecipientStore(store).list_recipients(blood_group=group,
+        antibody_history=args.antibody_history, limit=args.limit, offset=args.offset)
     emit_records(args, "recipients", found, _recipient_line, "no recipients found", out=out)
     return 0
 
 
 def _show_recipient(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    recipients = RecipientStore(store)
-    recipient = recipients.get_recipient(args.recipient_ref)
-    history = recipients.recipient_history(args.recipient_ref)
+    recipient_store = RecipientStore(store)
+    recipient = recipient_store.get_recipient(args.recipient_ref)
+    history = recipient_store.recipient_history(args.recipient_ref)
     payload = {"recipient": render_values(recipient),
                "transfusions": [render_values(item) for item in history],
                "count": len(history)}
@@ -149,9 +148,8 @@ def _record_transfusion(args: argparse.Namespace, store: Store, out: TextIO) -> 
 
 def _list_transfusions(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     outcome = TransfusionOutcome.parse(args.outcome) if args.outcome else None
-    found = RecipientStore(store).list_transfusions(
-        recipient_ref=args.recipient, hospital_id=args.hospital, outcome=outcome,
-        limit=args.limit, offset=args.offset)
+    found = RecipientStore(store).list_transfusions(recipient_ref=args.recipient,
+        hospital_id=args.hospital, outcome=outcome, limit=args.limit, offset=args.offset)
     emit_records(args, "transfusions", found, _transfusion_line,
                  "no transfusion records found", out=out)
     return 0
