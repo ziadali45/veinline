@@ -10,7 +10,8 @@ quarantines every sibling still in stock or reserved.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 from datetime import datetime
 
 from veinline.component_records import fetch_unit, trace_unit, units_for_donation
@@ -55,17 +56,19 @@ class RecallReport:
     already_quarantined: tuple[str, ...] = ()
     issued_siblings: tuple[IssuedSibling, ...] = ()
 
+    def _affected(self, pick: Callable[[RecalledUnit | IssuedSibling], str | None],
+                  ) -> tuple[str, ...]:
+        picked = {pick(unit) for unit in self.quarantined}
+        picked |= {pick(sibling) for sibling in self.issued_siblings}
+        return tuple(sorted(value for value in picked if value))
+
     @property
     def affected_order_ids(self) -> tuple[str, ...]:
-        orders = {unit.order_id for unit in self.quarantined if unit.order_id}
-        orders |= {sibling.order_id for sibling in self.issued_siblings if sibling.order_id}
-        return tuple(sorted(orders))
+        return self._affected(lambda unit: unit.order_id)
 
     @property
     def affected_hospital_ids(self) -> tuple[str, ...]:
-        hospitals = {unit.hospital_id for unit in self.quarantined if unit.hospital_id}
-        hospitals |= {s.hospital_id for s in self.issued_siblings if s.hospital_id}
-        return tuple(sorted(hospitals))
+        return self._affected(lambda unit: unit.hospital_id)
 
 
 class HaemovigilanceStore(Repository):
@@ -83,8 +86,8 @@ class HaemovigilanceStore(Repository):
                 block("a new adverse event starts as reported", "event_must_start_reported")
             unit = fetch_unit(self._store, cleaned.unit_id)
             if unit.status is not ComponentStatus.ISSUED:
-                block(f"unit {cleaned.unit_id} is {unit.status.value}, not issued",
-                      "unit_not_issued")
+                block(f"unit {cleaned.unit_id} is {unit.status.value}, "
+                      "not issued", "unit_not_issued")
             HospitalStore(self._store).get_hospital(cleaned.hospital_id)
             self._check_issue(cleaned)
             self._require_new("adverse_events", cleaned.event_id, "duplicate_adverse_event")
@@ -108,25 +111,23 @@ class HaemovigilanceStore(Repository):
         if event.reported_at < stored_datetime(str(issue_row["issued_at"])):
             block("reported_at cannot be before the unit was issued", "reported_before_issue")
 
-    def list_events(
-        self, *, status: InvestigationStatus | None = None, hospital_id: str | None = None,
-        unit_id: str | None = None, reaction_type: AdverseReactionType | None = None,
-        imputability: Imputability | None = None, limit: int = 100, offset: int = 0,
-    ) -> tuple[AdverseEvent, ...]:
-        filters: dict[str, object] = {
-            "status": status, "hospital_id": hospital_id, "unit_id": unit_id,
-            "reaction_type": reaction_type, "imputability": imputability,
-        }
-        return self._page("adverse_events", filters, "reported_at, event_id",
-                          AdverseEvent, limit=limit, offset=offset)
+    def list_events(self, *, status: InvestigationStatus | None = None,
+                    hospital_id: str | None = None, unit_id: str | None = None,
+                    reaction_type: AdverseReactionType | None = None,
+                    imputability: Imputability | None = None, limit: int = 100,
+                    offset: int = 0) -> tuple[AdverseEvent, ...]:
+        filters: dict[str, object] = {"status": status, "hospital_id": hospital_id,
+                                      "unit_id": unit_id, "reaction_type": reaction_type,
+                                      "imputability": imputability}
+        return self._page("adverse_events", filters, "reported_at, event_id", AdverseEvent,
+                          limit=limit, offset=offset)
 
-    def investigate_event(self, event_id: str, *, actor: str,
-                          notes: str = "") -> AdverseEvent:
+    def investigate_event(self, event_id: str, *, actor: str, notes: str = "") -> AdverseEvent:
         """Open the investigation, appending any interim notes."""
         with self._write(actor) as investigator:
-            current = self.get_event(event_id)
-            moved = current.transition_to(InvestigationStatus.UNDER_INVESTIGATION)
-            findings = _append_notes(current.findings, notes)
+            reported_event = self.get_event(event_id)
+            moved = reported_event.transition_to(InvestigationStatus.UNDER_INVESTIGATION)
+            findings = _append_notes(reported_event.findings, notes)
             self._update("adverse_events", event_id,
                          {"status": moved.status.value, "findings": findings})
             self._audit_event(investigator, "vigilance.investigate", event_id, findings)
@@ -134,8 +135,8 @@ class HaemovigilanceStore(Repository):
 
     def conclude_event(self, event_id: str, *, findings: str, actor: str,
                        imputability: Imputability | None = None,
-                       outcome: EventOutcome | None = None,
-                       at: datetime | None = None) -> AdverseEvent:
+                       outcome: EventOutcome | None = None, at: datetime | None = None,
+                       ) -> AdverseEvent:
         """Conclude with findings and the final imputability/outcome.
 
         The investigation may revise both from the hospital's initial
@@ -143,19 +144,15 @@ class HaemovigilanceStore(Repository):
         """
         concluded_at = at or utc_now()
         with self._write(actor, at=concluded_at) as concluder:
-            current = self.get_event(event_id)
-            moved = current.transition_to(InvestigationStatus.CONCLUDED)
+            concluding_event = self.get_event(event_id)
+            moved = concluding_event.transition_to(InvestigationStatus.CONCLUDED)
             # validate_adverse_event refuses a conclusion backdated
             # before the report, and findings that are blank.
-            final = validate_adverse_event(
-                AdverseEvent(
-                    current.event_id, current.unit_id, current.hospital_id,
-                    current.reported_at, current.onset_timing, current.reaction_type,
-                    current.severity, imputability or current.imputability,
-                    outcome or current.outcome, current.description,
-                    status=moved.status,
-                    findings=_append_notes(current.findings, require_text(findings, "findings")),
-                    concluded_at=concluded_at),
+            appended = _append_notes(concluding_event.findings, require_text(findings, "findings"))
+            final = validate_adverse_event(replace(
+                concluding_event, status=moved.status, findings=appended,
+                imputability=imputability or concluding_event.imputability,
+                outcome=outcome or concluding_event.outcome, concluded_at=concluded_at),
                 now=concluded_at)
             self._update("adverse_events", event_id, {
                 "status": final.status.value, "findings": final.findings,
@@ -165,10 +162,8 @@ class HaemovigilanceStore(Repository):
             self._audit_event(concluder, "vigilance.conclude", event_id, detail)
             return self.get_event(event_id)
 
-    def recall_siblings(
-        self, event_id: str, *, actor: str, recall_id: str | None = None,
-        at: datetime | None = None,
-    ) -> RecallReport:
+    def recall_siblings(self, event_id: str, *, actor: str, recall_id: str | None = None,
+                        at: datetime | None = None) -> RecallReport:
         """Apply the recall decision to sibling units of the donation.
 
         Available/reserved siblings are quarantined (a reservation is
@@ -231,9 +226,8 @@ class HaemovigilanceStore(Repository):
         siblings.pop(event.unit_id, None)
         return sorted(siblings.items())
 
-    def _quarantine_siblings(
-        self, event: AdverseEvent, recall: Recall, actor: str
-    ) -> tuple[list[RecalledUnit], list[str], list[IssuedSibling]]:
+    def _quarantine_siblings(self, event: AdverseEvent, recall: Recall, actor: str,
+                             ) -> tuple[list[RecalledUnit], list[str], list[IssuedSibling]]:
         quarantined: list[RecalledUnit] = []
         already_held: list[str] = []
         issued: list[IssuedSibling] = []
@@ -246,9 +240,8 @@ class HaemovigilanceStore(Repository):
                 issued.append(self._issued_sibling(unit_id))
         return quarantined, already_held, issued
 
-    def _quarantine_one(
-        self, recall: Recall, unit_id: str, previous_status: str, actor: str
-    ) -> RecalledUnit:
+    def _quarantine_one(self, recall: Recall, unit_id: str, previous_status: str,
+                        actor: str) -> RecalledUnit:
         allocation_id = order_id = hospital_id = None
         if previous_status == "reserved":
             allocation_id, order_id, hospital_id = self._cancel_reservation(
@@ -269,9 +262,8 @@ class HaemovigilanceStore(Repository):
                     f"recall={recall.recall_id} event={recall.event_id} {recall.reason}")
         return recalled
 
-    def _cancel_reservation(
-        self, recall: Recall, unit_id: str, actor: str
-    ) -> tuple[str | None, str | None, str | None]:
+    def _cancel_reservation(self, recall: Recall, unit_id: str, actor: str,
+                            ) -> tuple[str | None, str | None, str | None]:
         allocation_row = self._query_one(
             "SELECT a.allocation_id, a.order_id, o.hospital_id FROM allocations a"
             " JOIN hospital_orders o ON o.order_id = a.order_id"
@@ -288,12 +280,13 @@ class HaemovigilanceStore(Repository):
         return allocation_id, order_id, str(allocation_row["hospital_id"])
 
     def _issued_sibling(self, unit_id: str) -> IssuedSibling:
-        issue_row = self._query_one(
+        sibling_issue = self._query_one(
             "SELECT i.order_id, i.hospital_id FROM issue_units iu"
             " JOIN issues i ON i.issue_id = iu.issue_id WHERE iu.unit_id = ?", (unit_id,))
-        if issue_row is None:
+        if sibling_issue is None:
             return IssuedSibling(unit_id, None, None)
-        return IssuedSibling(unit_id, str(issue_row["order_id"]), str(issue_row["hospital_id"]))
+        return IssuedSibling(unit_id, str(sibling_issue["order_id"]),
+                             str(sibling_issue["hospital_id"]))
 
 
 def _append_notes(existing: str, extra: str) -> str:

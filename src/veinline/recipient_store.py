@@ -95,9 +95,10 @@ class RecipientStore(Repository):
     def list_recipients(self, *, blood_group: BloodGroup | None = None,
                         antibody_history: bool | None = None, limit: int = 100,
                         offset: int = 0) -> tuple[Recipient, ...]:
-        return self._page("recipients", {"blood_group": blood_group,
-                                         "antibody_history": antibody_history},
-                          "recipient_ref", Recipient, limit=limit, offset=offset)
+        filters: dict[str, object] = {"blood_group": blood_group,
+                                      "antibody_history": antibody_history}
+        return self._page("recipients", filters, "recipient_ref", Recipient,
+                          limit=limit, offset=offset)
 
     def _latest_issue(self, unit_id: str) -> sqlite3.Row | None:
         return self._query_one(
@@ -158,10 +159,10 @@ class RecipientStore(Repository):
                           hospital_id: str | None = None,
                           outcome: TransfusionOutcome | None = None, limit: int = 100,
                           offset: int = 0) -> tuple[TransfusionRecord, ...]:
-        return self._page("transfusions", {"recipient_ref": recipient_ref,
-                                           "hospital_id": hospital_id, "outcome": outcome},
-                          "transfused_at, transfusion_id", TransfusionRecord,
-                          limit=limit, offset=offset)
+        filters: dict[str, object] = {"recipient_ref": recipient_ref,
+                                      "hospital_id": hospital_id, "outcome": outcome}
+        return self._page("transfusions", filters, "transfused_at, transfusion_id",
+                          TransfusionRecord, limit=limit, offset=offset)
 
     def recipient_history(self, recipient_ref: str) -> tuple[TransfusionRecord, ...]:
         self.get_recipient(recipient_ref)
@@ -176,11 +177,12 @@ class RecipientStore(Repository):
         siblings = self._query(
             "SELECT unit_id FROM component_units WHERE donation_id = ? ORDER BY unit_id",
             (source_donation,)) if source_donation else []
-        issue = self._latest_issue(unit_id)
-        allocation = issue or self._query_one(
-            "SELECT a.allocation_id, a.order_id, o.hospital_id FROM allocations a"
-            " JOIN hospital_orders o ON o.order_id = a.order_id WHERE a.unit_id = ?"
-            " ORDER BY a.allocated_at DESC, a.allocation_id DESC LIMIT 1", (unit_id,))
+        traced_issue = self._latest_issue(unit_id)
+        allocation = traced_issue or self._query_one(
+            "SELECT a.allocation_id, a.order_id, o.hospital_id"
+            " FROM allocations a JOIN hospital_orders o ON o.order_id = a.order_id"
+            " WHERE a.unit_id = ? ORDER BY a.allocated_at DESC, a.allocation_id DESC LIMIT 1",
+            (unit_id,))
         transfusion_row = self._query_one(
             "SELECT * FROM transfusions WHERE unit_id = ?", (unit_id,))
         transfusion = (from_row(TransfusionRecord, transfusion_row)
@@ -192,8 +194,8 @@ class RecipientStore(Repository):
             allocation_id=_text_or_none(allocation, "allocation_id"),
             order_id=_text_or_none(allocation, "order_id"),
             hospital_id=_text_or_none(allocation, "hospital_id"),
-            issue_id=_text_or_none(issue, "issue_id"),
-            issued_at=_moment_or_none(issue, "issued_at"),
+            issue_id=_text_or_none(traced_issue, "issue_id"),
+            issued_at=_moment_or_none(traced_issue, "issued_at"),
             transfusion=transfusion)
 
     def donor_trace(self, donor_id: str, *, limit: int = 1000) -> DonorTrace:
@@ -212,6 +214,7 @@ class RecipientStore(Repository):
             component_type=ComponentType.parse(str(row["component_type"])),
             blood_group=BloodGroup.parse(str(row["blood_group"])),
             status=ComponentStatus.parse(str(row["status"])),
-            transfusion=(from_row(TransfusionRecord, row)
-                         if row["transfusion_id"] is not None else None)) for row in rows)
+            transfusion=from_row(TransfusionRecord, row)
+            if row["transfusion_id"] is not None else None)
+            for row in rows)
         return DonorTrace(donor_id=donor_id, entries=entries)

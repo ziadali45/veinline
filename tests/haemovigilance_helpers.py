@@ -103,6 +103,13 @@ def reported(store: Store, **overrides: object) -> AdverseEvent:
     return report(store, **overrides)
 
 
+def reported_with_stock_sibling(store: Store, **overrides: object) -> AdverseEvent:
+    """Reported event whose donation still has U-STOCK in stock."""
+    event = reported(store, **overrides)
+    seed_stock_sibling(store)
+    return event
+
+
 def recall(store: Store, event_id: str = "AE-1", **kwargs: object) -> RecallReport:
     return HaemovigilanceStore(store).recall_siblings(
         event_id, actor=ACTOR, at=NOW, **kwargs)  # type: ignore[arg-type]

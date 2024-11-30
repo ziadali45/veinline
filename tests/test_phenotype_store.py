@@ -19,10 +19,9 @@ def phenotypes(store_with_donor: Store) -> PhenotypeStore:
     return PhenotypeStore(store_with_donor)
 
 
-def test_record_and_lookup_round_trip(phenotypes: PhenotypeStore,
-                                      store_with_donor: Store) -> None:
-    recorded = phenotypes.record_phenotype(
-        phenotype(("K", "c"), ("E", "Fya"), notes="panel A"), actor=ACTOR)
+def test_record_and_lookup_round_trip(phenotypes: PhenotypeStore, store_with_donor: Store) -> None:
+    recorded = phenotypes.record_phenotype(phenotype(("K", "c"), ("E", "Fya"), notes="panel A"),
+                                           actor=ACTOR)
     loaded = phenotypes.get_phenotype("D-1")
     assert loaded == recorded
     assert store_with_donor.schema_version >= 9
@@ -85,11 +84,11 @@ def test_dropping_a_result_is_also_a_correction(phenotypes: PhenotypeStore,
 def test_phenotypes_are_per_donor(store: Store) -> None:
     store.add_donor(make_donor("D-1", BloodGroup.O_NEG), actor=ACTOR)
     store.add_donor(make_donor("D-2", BloodGroup.A_POS), actor=ACTOR)
-    phenotypes = PhenotypeStore(store)
-    phenotypes.record_phenotype(phenotype(("K",), ()), actor=ACTOR)
-    phenotypes.record_phenotype(phenotype(("Fya", "Fyb"), (), donor_id="D-2"), actor=ACTOR)
-    assert phenotypes.get_phenotype("D-2").negative_antigens == ("Fya", "Fyb")
-    assert phenotypes.get_phenotype("D-1").negative_antigens == ("K",)
+    per_donor_store = PhenotypeStore(store)
+    per_donor_store.record_phenotype(phenotype(("K",), ()), actor=ACTOR)
+    per_donor_store.record_phenotype(phenotype(("Fya", "Fyb"), (), donor_id="D-2"), actor=ACTOR)
+    assert per_donor_store.get_phenotype("D-2").negative_antigens == ("Fya", "Fyb")
+    assert per_donor_store.get_phenotype("D-1").negative_antigens == ("K",)
 
 
 
@@ -99,18 +98,18 @@ def seed_registry(store: Store) -> PhenotypeStore:
               "D-4": BloodGroup.B_NEG, "D-5": BloodGroup.AB_POS, "D-6": BloodGroup.A_NEG}
     for donor_id, group in groups.items():
         store.add_donor(make_donor(donor_id, group), actor=ACTOR, today=TODAY)
-    phenotypes = PhenotypeStore(store)
+    registry_store = PhenotypeStore(store)
     panels = {"D-1": (("Fya", "Fyb"), ("K",)), "D-2": (("K", "c"), ("E",)),
               "D-3": (("K",), ("c", "E")), "D-4": (("Jka", "Jkb"), ()),
               "D-6": (("S", "s"), ())}
     for donor_id, (negative, positive) in panels.items():
-        phenotypes.record_phenotype(phenotype(negative, positive, donor_id=donor_id),
-                                    actor=ACTOR)
+        registry_store.record_phenotype(phenotype(negative, positive, donor_id=donor_id),
+                                        actor=ACTOR)
     store.update_donor_deferral("D-4", deferred_until=None, reason="medical",
                                 permanently_deferred=True, actor=ACTOR)
     store.update_donor_deferral("D-6", deferred_until=date(2027, 1, 1), reason="travel",
                                 permanently_deferred=False, actor=ACTOR)
-    return phenotypes
+    return registry_store
 
 
 def ids(entries: tuple[PhenotypedDonor, ...]) -> list[str]:
