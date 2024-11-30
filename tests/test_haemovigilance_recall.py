@@ -6,9 +6,9 @@ from conftest import ACTOR, NOW, refused, seed_donation, seed_unit
 from haemovigilance_helpers import (
     recall,
     reported,
+    reported_with_stock_sibling,
     seed_allocation,
     seed_issue,
-    seed_stock_sibling,
 )
 from order_helpers import make_hospital
 from veinline.haemovigilance import AdverseReactionType, Imputability
@@ -38,8 +38,7 @@ def seed_reserved_sibling(store: Store, unit_id: str = "U-RES") -> None:
 
 
 def test_recall_quarantines_stock_and_reserved_siblings(store: Store) -> None:
-    reported(store)
-    seed_stock_sibling(store, "U-STOCK")
+    trigger_event = reported_with_stock_sibling(store)
     seed_reserved_sibling(store)
     seed_unit(store, "U-HELD", "DON-1", blood_group="A+", status="quarantined")
     seed_unit(store, "U-GONE", "DON-1", blood_group="A+", status="discarded")
@@ -48,7 +47,7 @@ def test_recall_quarantines_stock_and_reserved_siblings(store: Store) -> None:
     seed_donation(store, "DON-OTHER", blood_group="A+")
     seed_unit(store, "U-UNRELATED", "DON-OTHER", blood_group="A+", status="available")
 
-    outcome = recall(store)
+    outcome = recall(store, trigger_event.event_id)
 
     assert outcome.decision.required and outcome.decision.reason == "probable_haemolytic"
     assert outcome.recall is not None and outcome.recall.recall_id == "REC-AE-1"
@@ -75,28 +74,27 @@ def test_recall_quarantines_stock_and_reserved_siblings(store: Store) -> None:
 
 
 def test_recall_reads_back_and_refuses_second_recall(store: Store) -> None:
-    reported(store)
-    seed_stock_sibling(store)
-    vigilance = HaemovigilanceStore(store)
-    assert vigilance.find_recall("AE-1") is None
-    recall(store, recall_id="REC-77")
-    stored = vigilance.find_recall("AE-1")
+    read_back_event = reported_with_stock_sibling(store)
+    recall_store = HaemovigilanceStore(store)
+    assert recall_store.find_recall(read_back_event.event_id) is None
+    recall(store, read_back_event.event_id, recall_id="REC-77")
+    stored = recall_store.find_recall(read_back_event.event_id)
     assert stored is not None
     stored_recall, units = stored
     assert (stored_recall.recall_id, stored_recall.reason) == ("REC-77", "probable_haemolytic")
     assert [unit.unit_id for unit in units] == ["U-STOCK"]
     refused("recall_already_initiated",
-            lambda: vigilance.recall_siblings("AE-1", actor=ACTOR, at=NOW))
+            lambda: recall_store.recall_siblings(read_back_event.event_id, actor=ACTOR, at=NOW))
     refused("adverse_event_not_found",
-            lambda: vigilance.recall_siblings("AE-404", actor=ACTOR, at=NOW))
-    refused("blank_actor", lambda: vigilance.recall_siblings("AE-1", actor=" ", at=NOW))
+            lambda: recall_store.recall_siblings("AE-404", actor=ACTOR, at=NOW))
+    refused("blank_actor",
+            lambda: recall_store.recall_siblings(read_back_event.event_id, actor=" ", at=NOW))
 
 
 def test_recall_not_required_moves_nothing_but_audits(store: Store) -> None:
-    reported(store, reaction_type=AdverseReactionType.FEBRILE,
-             imputability=Imputability.DEFINITE)
-    seed_stock_sibling(store)
-    febrile_outcome = recall(store)
+    febrile_event = reported_with_stock_sibling(
+        store, reaction_type=AdverseReactionType.FEBRILE, imputability=Imputability.DEFINITE)
+    febrile_outcome = recall(store, febrile_event.event_id)
     assert not febrile_outcome.decision.required
     assert febrile_outcome.decision.reason == "recipient_side_febrile"
     assert febrile_outcome.recall is None and febrile_outcome.quarantined == ()
@@ -106,18 +104,18 @@ def test_recall_not_required_moves_nothing_but_audits(store: Store) -> None:
 
 
 def test_recall_with_no_siblings_still_records_decision(store: Store) -> None:
-    reported(store)
-    empty_outcome = recall(store)
+    siblingless_event = reported(store)
+    empty_outcome = recall(store, siblingless_event.event_id)
     assert empty_outcome.decision.required
     assert empty_outcome.quarantined == () and empty_outcome.issued_siblings == ()
     assert empty_outcome.affected_order_ids == ()
     assert empty_outcome.affected_hospital_ids == ()
-    stored = HaemovigilanceStore(store).find_recall("AE-1")
+    stored = HaemovigilanceStore(store).find_recall(siblingless_event.event_id)
     assert stored is not None and stored[1] == ()
 
 
 def test_recall_follows_pool_lineage(store: Store) -> None:
-    reported(store)
+    pool_trigger = reported(store)
     seed_unit(store, "U-PARENT", "DON-1", component_type="platelets", blood_group="A+",
               status="pooled")
     seed_donation(store, "DON-2", blood_group="A+")
@@ -128,6 +126,6 @@ def test_recall_follows_pool_lineage(store: Store) -> None:
     for parent in ("U-PARENT", "U-PARENT-2"):
         store.execute("INSERT INTO component_parents (child_unit_id, parent_unit_id, relation)"
                       " VALUES ('U-POOL', ?, 'pool')", (parent,))
-    pool_outcome = recall(store)
+    pool_outcome = recall(store, pool_trigger.event_id)
     assert [unit.unit_id for unit in pool_outcome.quarantined] == ["U-POOL"]
     assert unit_status(store, "U-POOL") == "quarantined"

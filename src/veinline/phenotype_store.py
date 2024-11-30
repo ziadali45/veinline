@@ -88,10 +88,9 @@ class PhenotypeStore(Repository):
             self._execute("DELETE FROM donor_phenotype_results WHERE donor_id = ?",
                           (checked.donor_id,))
             for antigen in checked.typed_antigens:
-                self._execute(
-                    "INSERT INTO donor_phenotype_results (donor_id, antigen, negative)"
-                    " VALUES (?, ?, ?)",
-                    (checked.donor_id, antigen, int(checked.is_negative(antigen))))
+                self._execute("INSERT INTO donor_phenotype_results (donor_id, antigen, negative)"
+                              " VALUES (?, ?, ?)",
+                              (checked.donor_id, antigen, int(checked.is_negative(antigen))))
             detail = _summary(checked)
             if changes:
                 detail += f"; corrected {'; '.join(changes)}; reason: {reason}"
@@ -107,14 +106,12 @@ class PhenotypeStore(Repository):
         return phenotype
 
     def _load(self, donor_id: str) -> DonorPhenotype | None:
-        header = self._query_one(
-            "SELECT tested_at, method, bombay, notes FROM donor_phenotypes WHERE donor_id = ?",
-            (donor_id,))
+        header = self._query_one("SELECT tested_at, method, bombay, notes FROM donor_phenotypes"
+                                 " WHERE donor_id = ?", (donor_id,))
         if header is None:
             return None
-        rows = self._query(
-            "SELECT antigen, negative FROM donor_phenotype_results WHERE donor_id = ?",
-            (donor_id,))
+        rows = self._query("SELECT antigen, negative FROM donor_phenotype_results"
+                           " WHERE donor_id = ?", (donor_id,))
         verdicts = {str(row["antigen"]): bool(row["negative"]) for row in rows}
         ordered = [name for name in ANTIGEN_ORDER if name in verdicts]
         return DonorPhenotype(
@@ -135,11 +132,10 @@ class PhenotypeStore(Repository):
         for every one of them; inactive donors stay listed unless
         ``active_only`` asks for recruitable donors only.
         """
-        return self._select(
-            on, required_antigens, limit, offset,
-            keep=lambda entry: entry.classification.is_rare
-            and (entry.active or not active_only)
-            and (blood_group is None or entry.blood_group is blood_group))
+        return self._select(on, required_antigens, limit, offset,
+                            keep=lambda entry: entry.classification.is_rare
+                            and (entry.active or not active_only)
+                            and (blood_group is None or entry.blood_group is blood_group))
 
     def match_donors(self, required_antigens: tuple[str, ...], *,
                      blood_group: BloodGroup | None = None, on: date | None = None,
@@ -154,11 +150,11 @@ class PhenotypeStore(Repository):
         if not required_antigens:
             reject("matching needs at least one required antigen-negative",
                    "match_without_requirements")
-        return self._select(
-            on, required_antigens, limit, offset,
-            keep=lambda entry: entry.active and (blood_group is None or compatible(
-                entry.blood_group, blood_group, ComponentType.RED_CELLS)),
-            sort_key=lambda entry: (entry.blood_group is not blood_group, entry.donor_id))
+        return self._select(on, required_antigens, limit, offset,
+                            keep=lambda entry: entry.active and (blood_group is None or compatible(
+                                entry.blood_group, blood_group, ComponentType.RED_CELLS)),
+                            sort_key=lambda entry: (entry.blood_group is not blood_group,
+                                                    entry.donor_id))
 
     def _select(self, on: date | None, required_antigens: tuple[str, ...], limit: int,
                 offset: int, *, keep: Callable[[PhenotypedDonor], bool],
@@ -179,12 +175,10 @@ class PhenotypeStore(Repository):
         deferral_rows = self._query("SELECT permanently_deferred, deferred_until FROM donors")
         active_donors = sum(1 for row in deferral_rows if _is_active(row, day))
         entries = [entry for entry in self._entries(day) if entry.active]
-        by_antigen = tuple(
-            AntigenCoverage(
-                antigen=name,
-                typed_donors=sum(name in entry.phenotype.typed_antigens for entry in entries),
-                negative_donors=sum(entry.phenotype.is_negative(name) for entry in entries),
-                active_donors=active_donors)
+        by_antigen = tuple(AntigenCoverage(
+            antigen=name, active_donors=active_donors,
+            typed_donors=sum(name in entry.phenotype.typed_antigens for entry in entries),
+            negative_donors=sum(entry.phenotype.is_negative(name) for entry in entries))
             for name in ANTIGEN_ORDER)
         return PhenotypeCoverage(active_donors=active_donors, typed_donors=len(entries),
                                  rare_donors=sum(e.classification.is_rare for e in entries),
@@ -204,7 +198,7 @@ class PhenotypeStore(Repository):
         phenotype = self._load(str(row["donor_id"]))
         if phenotype is None:  # joined in _entries, so this is defensive
             missing(f"donor {row['donor_id']} has no recorded phenotype", "phenotype_not_found")
-        return PhenotypedDonor(
-            donor_id=phenotype.donor_id, blood_group=BloodGroup.parse(str(row["blood_group"])),
-            active=_is_active(row, on), phenotype=phenotype,
-            classification=classify_rare(phenotype))
+        return PhenotypedDonor(donor_id=phenotype.donor_id, phenotype=phenotype,
+                               blood_group=BloodGroup.parse(str(row["blood_group"])),
+                               active=_is_active(row, on),
+                               classification=classify_rare(phenotype))
