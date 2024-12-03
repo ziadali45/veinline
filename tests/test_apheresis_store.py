@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from apheresis_helpers import make_machine, register
-from conftest import ACTOR, refused
-from veinline.apheresis import MachineStatus, Procedure
+from datetime import timedelta
+
+from apheresis_helpers import NOW, START, book, make_machine, register
+from conftest import ACTOR, TODAY, make_donor, refused, seed_donation
+from veinline.apheresis import AppointmentStatus, MachineStatus, Procedure
 from veinline.apheresis_store import ApheresisStore
 from veinline.store import Store
 
@@ -42,3 +44,81 @@ def test_list_machines_filters(store: Store) -> None:
         status=MachineStatus.MAINTENANCE)] == ["APH-3"]
     assert [m.machine_id for m in apheresis.list_machines(limit=1, offset=2)] == ["APH-2"]
     refused("bad_page", lambda: apheresis.list_machines(limit=0))
+
+
+def test_book_appointment_and_audit(store_with_donor: Store) -> None:
+    register(store_with_donor)
+    booked = book(store_with_donor)
+    assert ApheresisStore(store_with_donor).get_appointment("APT-1") == booked
+    trail = store_with_donor.audit_trail("apheresis_appointment", "APT-1")
+    assert [row["action"] for row in trail] == ["apheresis_appointment.book"]
+    assert "D-1 platelet" in trail[0]["detail"]
+
+
+def test_booking_refuses_unknowns_and_inactive_machine(store_with_donor: Store) -> None:
+    register(store_with_donor)
+    refused("duplicate_appointment", lambda: (book(store_with_donor), book(store_with_donor)))
+    refused("donor_not_found", lambda: book(store_with_donor, "APT-2", donor_id="D-404"))
+    refused("machine_not_found", lambda: book(store_with_donor, "APT-3", machine_id="APH-404"))
+    refused("procedure_not_supported",
+            lambda: book(store_with_donor, "APT-4", procedure=Procedure.RED_CELL_EXCHANGE))
+    refused("machine_has_bookings", lambda: ApheresisStore(store_with_donor).transition_machine(
+        "APH-1", MachineStatus.MAINTENANCE, actor=ACTOR, at=NOW))
+    register(store_with_donor, "APH-2")
+    ApheresisStore(store_with_donor).transition_machine(
+        "APH-2", MachineStatus.MAINTENANCE, actor=ACTOR, at=NOW)
+    refused("machine_not_active", lambda: book(store_with_donor, "APT-5", machine_id="APH-2"))
+
+
+def test_booking_slot_conflict_includes_turnover(store_with_donor: Store) -> None:
+    register(store_with_donor)
+    store_with_donor.add_donor(make_donor("D-2"), actor=ACTOR, today=TODAY)
+    book(store_with_donor)
+    inside = START + timedelta(minutes=105)
+    refused("slot_conflict",
+            lambda: book(store_with_donor, "APT-2", donor_id="D-2", starts_at=inside))
+    clear = START + timedelta(minutes=120)
+    assert book(store_with_donor, "APT-3", donor_id="D-2", starts_at=clear).starts_at == clear
+
+
+def test_booking_donor_double_booked_across_machines(store_with_donor: Store) -> None:
+    register(store_with_donor)
+    register(store_with_donor, "APH-2")
+    book(store_with_donor)
+    overlap = START + timedelta(minutes=30)
+    refused("donor_double_booked",
+            lambda: book(store_with_donor, "APT-2", machine_id="APH-2",
+                         procedure=Procedure.PLASMA, starts_at=overlap))
+
+
+def test_booking_horizon_and_start_status(store_with_donor: Store) -> None:
+    register(store_with_donor)
+    refused("appointment_in_past",
+            lambda: book(store_with_donor, starts_at=NOW - timedelta(hours=1)))
+    refused("beyond_booking_horizon",
+            lambda: book(store_with_donor, "APT-2", starts_at=NOW + timedelta(days=91)))
+    refused("appointment_must_start_booked",
+            lambda: book(store_with_donor, "APT-3", status=AppointmentStatus.CHECKED_IN))
+
+
+def test_booking_interval_against_last_donations(store_with_donor: Store) -> None:
+    register(store_with_donor, procedures=("platelet", "plasma", "red_cell_exchange"))
+    seed_donation(store_with_donor, "DON-P", donation_type="platelet_apheresis",
+                  collected_at=NOW - timedelta(days=5), volume_ml=300)
+    refused("platelet_interval_not_met", lambda: book(store_with_donor))
+    seed_donation(store_with_donor, "DON-PL", donation_type="plasma_apheresis",
+                  collected_at=NOW - timedelta(days=3), volume_ml=650)
+    refused("plasma_interval_not_met",
+            lambda: book(store_with_donor, "APT-2", procedure=Procedure.PLASMA))
+    seed_donation(store_with_donor, "DON-W", donation_type="whole_blood",
+                  collected_at=NOW - timedelta(days=30))
+    refused("whole_blood_interval_not_met",
+            lambda: book(store_with_donor, "APT-3", procedure=Procedure.RED_CELL_EXCHANGE))
+
+
+def test_booking_interval_against_booked_neighbour(store_with_donor: Store) -> None:
+    register(store_with_donor)
+    book(store_with_donor, starts_at=START + timedelta(days=10))
+    refused("platelet_interval_not_met", lambda: book(store_with_donor, "APT-2"))
+    later = START + timedelta(days=24)
+    assert book(store_with_donor, "APT-3", starts_at=later).starts_at == later
