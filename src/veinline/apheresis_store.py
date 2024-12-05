@@ -16,8 +16,10 @@ from veinline.apheresis import (
     IntervalFacts,
     MachineStatus,
     Procedure,
+    check_appointment_timing,
     check_booking_horizon,
     donor_clash,
+    ensure_appointment_transition,
     ensure_machine_transition,
     interval_days_for,
     interval_refusal,
@@ -176,3 +178,31 @@ class ApheresisStore(Repository):
             self._audit_event(booker, "apheresis_appointment.book", candidate.appointment_id,
                               detail)
         return candidate
+
+    def _move(self, appointment_id: str, target: AppointmentStatus, *, actor: str,
+              at: datetime | None) -> Appointment:
+        moment = at or utc_now()
+        with self._write(actor, moment) as mover:
+            current = self.get_appointment(appointment_id)
+            ensure_appointment_transition(current.status, target)
+            check_appointment_timing(current, target, moment)
+            self._update("apheresis_appointments", appointment_id, {"status": target.value})
+            self._audit_event(mover, f"apheresis_appointment.{target.value}", appointment_id,
+                              f"{current.status.value}->{target.value} at {moment.isoformat()}")
+        return self.get_appointment(appointment_id)
+
+    def cancel_appointment(self, appointment_id: str, *, actor: str,
+                           at: datetime | None = None) -> Appointment:
+        return self._move(appointment_id, AppointmentStatus.CANCELLED, actor=actor, at=at)
+
+    def check_in_appointment(self, appointment_id: str, *, actor: str,
+                             at: datetime | None = None) -> Appointment:
+        return self._move(appointment_id, AppointmentStatus.CHECKED_IN, actor=actor, at=at)
+
+    def complete_appointment(self, appointment_id: str, *, actor: str,
+                             at: datetime | None = None) -> Appointment:
+        return self._move(appointment_id, AppointmentStatus.COMPLETED, actor=actor, at=at)
+
+    def mark_no_show(self, appointment_id: str, *, actor: str,
+                     at: datetime | None = None) -> Appointment:
+        return self._move(appointment_id, AppointmentStatus.NO_SHOW, actor=actor, at=at)

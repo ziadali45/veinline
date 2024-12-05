@@ -122,3 +122,57 @@ def test_booking_interval_against_booked_neighbour(store_with_donor: Store) -> N
     refused("platelet_interval_not_met", lambda: book(store_with_donor, "APT-2"))
     later = START + timedelta(days=24)
     assert book(store_with_donor, "APT-3", starts_at=later).starts_at == later
+
+
+def test_appointment_lifecycle_and_audit(store_with_donor: Store) -> None:
+    register(store_with_donor)
+    book(store_with_donor)
+    apheresis = ApheresisStore(store_with_donor)
+    refused("invalid_apheresis_appointment_transition",
+            lambda: apheresis.complete_appointment("APT-1", actor=ACTOR, at=START))
+    refused("check_in_too_early",
+            lambda: apheresis.check_in_appointment("APT-1", actor=ACTOR, at=NOW))
+    checked = apheresis.check_in_appointment("APT-1", actor=ACTOR, at=START)
+    assert checked.status is AppointmentStatus.CHECKED_IN
+    done = apheresis.complete_appointment("APT-1", actor=ACTOR, at=START + timedelta(hours=2))
+    assert done.status is AppointmentStatus.COMPLETED
+    actions = [row["action"] for row in store_with_donor.audit_trail("apheresis_appointment",
+                                                                     "APT-1")]
+    assert actions == ["apheresis_appointment.book", "apheresis_appointment.checked_in",
+                       "apheresis_appointment.completed"]
+
+
+def test_cancel_window_and_slot_freed(store_with_donor: Store) -> None:
+    register(store_with_donor)
+    book(store_with_donor)
+    apheresis = ApheresisStore(store_with_donor)
+    refused("cancellation_window_closed",
+            lambda: apheresis.cancel_appointment("APT-1", actor=ACTOR,
+                                                 at=START - timedelta(hours=2)))
+    cancelled = apheresis.cancel_appointment("APT-1", actor=ACTOR, at=NOW)
+    assert cancelled.status is AppointmentStatus.CANCELLED
+    assert book(store_with_donor, "APT-2").appointment_id == "APT-2"
+
+
+def test_no_show_timing_and_unknown(store_with_donor: Store) -> None:
+    register(store_with_donor)
+    book(store_with_donor)
+    apheresis = ApheresisStore(store_with_donor)
+    refused("no_show_before_start",
+            lambda: apheresis.mark_no_show("APT-1", actor=ACTOR, at=NOW))
+    assert apheresis.mark_no_show("APT-1", actor=ACTOR, at=START).status is (
+        AppointmentStatus.NO_SHOW)
+    refused("appointment_not_found",
+            lambda: apheresis.cancel_appointment("APT-404", actor=ACTOR, at=NOW))
+    refused("blank_actor", lambda: apheresis.mark_no_show("APT-1", actor="", at=START))
+
+
+def test_booking_refuses_deferred_donor(store_with_donor: Store) -> None:
+    register(store_with_donor)
+    store_with_donor.execute(
+        "UPDATE donors SET deferred_until = '2027-01-15', deferral_reason = 'travel'"
+        " WHERE donor_id = 'D-1'")
+    refused("donor_temporarily_deferred", lambda: book(store_with_donor))
+    store_with_donor.execute(
+        "UPDATE donors SET permanently_deferred = 1 WHERE donor_id = 'D-1'")
+    refused("donor_permanently_deferred", lambda: book(store_with_donor, "APT-2"))
