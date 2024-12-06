@@ -7,6 +7,7 @@ and a landed one is always audited.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
 from veinline.apheresis import (
@@ -24,6 +25,7 @@ from veinline.apheresis import (
     interval_days_for,
     interval_refusal,
     slots_clash,
+    utilisation_percent,
     validate_appointment,
     validate_machine,
 )
@@ -33,6 +35,18 @@ from veinline.failures import block
 from veinline.records import from_row
 from veinline.repository import Repository, chosen, page_records
 from veinline.timeutil import format_datetime, utc_now
+
+
+@dataclass(frozen=True)
+class MachineUtilisation:
+    machine_id: str
+    site: str
+    day: date
+    appointments: int
+    booked_minutes: int
+    available_minutes: int
+    percent: float
+
 
 _HOLDING = "status IN ('booked', 'checked_in', 'completed')"
 
@@ -206,3 +220,53 @@ class ApheresisStore(Repository):
     def mark_no_show(self, appointment_id: str, *, actor: str,
                      at: datetime | None = None) -> Appointment:
         return self._move(appointment_id, AppointmentStatus.NO_SHOW, actor=actor, at=at)
+
+    def day_schedule(self, day: date, *, machine_id: str | None = None,
+                     site: str | None = None) -> tuple[Appointment, ...]:
+        """One day's held appointments, optionally for a machine or site."""
+        if machine_id is not None:
+            self.get_machine(machine_id)
+        candidates: list[tuple[str, object]] = [
+            ("substr(a.starts_at, 1, 10) = ?", day.isoformat()),
+            ("a.machine_id = ?", machine_id), ("lower(m.site) = lower(?)", site),
+        ]
+        filters = chosen(candidates)
+        where = " AND ".join(condition for condition, _ in filters)
+        rows = self._query(
+            "SELECT a.* FROM apheresis_appointments a"
+            " JOIN apheresis_machines m ON m.machine_id = a.machine_id"
+            f" WHERE a.{_HOLDING} AND {where} ORDER BY a.starts_at, a.machine_id,"
+            " a.appointment_id", tuple(value for _, value in filters))
+        return tuple(from_row(Appointment, row) for row in rows)
+
+    def donor_upcoming(self, donor_id: str, *, now: datetime | None = None,
+                       limit: int = 100) -> tuple[Appointment, ...]:
+        """A donor's booked or checked-in appointments from ``now`` on."""
+        self._store.get_donor(donor_id)
+        moment = now or utc_now()
+        return page_records(
+            self._store, "apheresis_appointments",
+            [("donor_id = ?", donor_id), ("status IN (?, ?)", ("booked", "checked_in")),
+             ("starts_at >= ?", format_datetime(moment))],
+            "starts_at, appointment_id", (limit, 0), record_type=Appointment)
+
+    def utilisation(self, day: date, *, machine_id: str | None = None, site: str | None = None,
+                    available_minutes: int = 480) -> tuple[MachineUtilisation, ...]:
+        """Booked minutes against the available day, per machine.
+
+        Held appointments (booked, checked-in, completed) count their
+        procedure minutes; turnover is excluded, so a fully packed
+        day can still read under 100 percent.
+        """
+        utilisation_percent(0, available_minutes)
+        machines = ([self.get_machine(machine_id)] if machine_id
+                    else list(self.list_machines(site=site, limit=1000)))
+        schedule = self.day_schedule(day, site=site)
+        rows = []
+        for machine in machines:
+            mine = [a for a in schedule if a.machine_id == machine.machine_id]
+            booked_minutes = sum(a.duration_minutes for a in mine)
+            rows.append(MachineUtilisation(
+                machine.machine_id, machine.site, day, len(mine), booked_minutes,
+                available_minutes, utilisation_percent(booked_minutes, available_minutes)))
+        return tuple(rows)

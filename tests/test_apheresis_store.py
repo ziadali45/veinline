@@ -176,3 +176,54 @@ def test_booking_refuses_deferred_donor(store_with_donor: Store) -> None:
     store_with_donor.execute(
         "UPDATE donors SET permanently_deferred = 1 WHERE donor_id = 'D-1'")
     refused("donor_permanently_deferred", lambda: book(store_with_donor, "APT-2"))
+
+
+def test_day_schedule_scopes_and_excludes_cancelled(store_with_donor: Store) -> None:
+    register(store_with_donor)
+    register(store_with_donor, "APH-2", site="South Hall")
+    store_with_donor.add_donor(make_donor("D-2"), actor=ACTOR, today=TODAY)
+    book(store_with_donor)
+    book(store_with_donor, "APT-2", donor_id="D-2", machine_id="APH-2",
+         procedure=Procedure.PLASMA)
+    book(store_with_donor, "APT-3", donor_id="D-2", starts_at=START + timedelta(days=1))
+    apheresis = ApheresisStore(store_with_donor)
+    day = START.date()
+    assert [a.appointment_id for a in apheresis.day_schedule(day)] == ["APT-1", "APT-2"]
+    assert [a.appointment_id for a in apheresis.day_schedule(day, site="south hall")] == ["APT-2"]
+    assert [a.appointment_id for a in apheresis.day_schedule(day, machine_id="APH-1")] == ["APT-1"]
+    apheresis.cancel_appointment("APT-1", actor=ACTOR, at=NOW)
+    assert [a.appointment_id for a in apheresis.day_schedule(day)] == ["APT-2"]
+    refused("machine_not_found", lambda: apheresis.day_schedule(day, machine_id="APH-404"))
+
+
+def test_donor_upcoming_from_now(store_with_donor: Store) -> None:
+    register(store_with_donor)
+    book(store_with_donor, starts_at=START + timedelta(days=14))
+    book(store_with_donor, "APT-2")
+    apheresis = ApheresisStore(store_with_donor)
+    assert [a.appointment_id for a in apheresis.donor_upcoming("D-1", now=NOW)] == ["APT-2",
+                                                                                    "APT-1"]
+    assert [a.appointment_id for a in apheresis.donor_upcoming(
+        "D-1", now=START + timedelta(days=1))] == ["APT-1"]
+    refused("donor_not_found", lambda: apheresis.donor_upcoming("D-404", now=NOW))
+
+
+def test_utilisation_per_machine(store_with_donor: Store) -> None:
+    register(store_with_donor)
+    register(store_with_donor, "APH-2", site="South Hall")
+    store_with_donor.add_donor(make_donor("D-2"), actor=ACTOR, today=TODAY)
+    book(store_with_donor)
+    book(store_with_donor, "APT-2", donor_id="D-2", starts_at=START + timedelta(hours=2),
+         procedure=Procedure.PLASMA)
+    apheresis = ApheresisStore(store_with_donor)
+    rows = apheresis.utilisation(START.date())
+    assert [(r.machine_id, r.appointments, r.booked_minutes, r.percent) for r in rows] == [
+        ("APH-1", 2, 150, 31.2), ("APH-2", 0, 0, 0.0)]
+    single = apheresis.utilisation(START.date(), machine_id="APH-1", available_minutes=300)
+    assert single[0].percent == 50.0 and single[0].available_minutes == 300
+    assert [r.machine_id for r in apheresis.utilisation(START.date(), site="South Hall")] == [
+        "APH-2"]
+    refused("bad_available_minutes",
+            lambda: apheresis.utilisation(START.date(), available_minutes=0))
+    refused("machine_not_found",
+            lambda: apheresis.utilisation(START.date(), machine_id="APH-404"))
