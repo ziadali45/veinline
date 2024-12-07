@@ -205,21 +205,17 @@ class ApheresisStore(Repository):
                               f"{current.status.value}->{target.value} at {moment.isoformat()}")
         return self.get_appointment(appointment_id)
 
-    def cancel_appointment(self, appointment_id: str, *, actor: str,
-                           at: datetime | None = None) -> Appointment:
-        return self._move(appointment_id, AppointmentStatus.CANCELLED, actor=actor, at=at)
+    def cancel(self, appt_id: str, *, actor: str, at: datetime | None = None) -> Appointment:
+        return self._move(appt_id, AppointmentStatus.CANCELLED, actor=actor, at=at)
 
-    def check_in_appointment(self, appointment_id: str, *, actor: str,
-                             at: datetime | None = None) -> Appointment:
-        return self._move(appointment_id, AppointmentStatus.CHECKED_IN, actor=actor, at=at)
+    def check_in(self, appt_id: str, *, actor: str, at: datetime | None = None) -> Appointment:
+        return self._move(appt_id, AppointmentStatus.CHECKED_IN, actor=actor, at=at)
 
-    def complete_appointment(self, appointment_id: str, *, actor: str,
-                             at: datetime | None = None) -> Appointment:
-        return self._move(appointment_id, AppointmentStatus.COMPLETED, actor=actor, at=at)
+    def complete(self, appt_id: str, *, actor: str, at: datetime | None = None) -> Appointment:
+        return self._move(appt_id, AppointmentStatus.COMPLETED, actor=actor, at=at)
 
-    def mark_no_show(self, appointment_id: str, *, actor: str,
-                     at: datetime | None = None) -> Appointment:
-        return self._move(appointment_id, AppointmentStatus.NO_SHOW, actor=actor, at=at)
+    def no_show(self, appt_id: str, *, actor: str, at: datetime | None = None) -> Appointment:
+        return self._move(appt_id, AppointmentStatus.NO_SHOW, actor=actor, at=at)
 
     def day_schedule(self, day: date, *, machine_id: str | None = None,
                      site: str | None = None) -> tuple[Appointment, ...]:
