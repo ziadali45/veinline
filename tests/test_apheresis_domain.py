@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta
 
 import pytest
 
+from apheresis_helpers import START
 from conftest import NOW, refused
 from veinline.apheresis import (
     ApheresisMachine,
@@ -27,8 +28,6 @@ from veinline.apheresis import (
     validate_appointment,
     validate_machine,
 )
-
-START = datetime(2026, 12, 25, 9, 0, tzinfo=timezone.utc)
 
 
 def appt(starts_at: datetime = START, procedure: Procedure = Procedure.PLATELET,
