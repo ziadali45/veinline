@@ -23,11 +23,12 @@ from veinline.cli.common import (
     emit,
     emit_record,
     emit_records,
+    emit_scoped_listing,
     log,
 )
 from veinline.records import render_values
 from veinline.store import Store
-from veinline.timeutil import parse_datetime
+from veinline.timeutil import parse_date, parse_datetime
 
 
 def _machine_line(machine: ApheresisMachine) -> str:
@@ -76,10 +77,26 @@ def register(sub: SubParsers) -> None:
     add_datetime_argument(book, "--starts-at", required=True)
     add_at_argument(book)
     add_notes_argument(book)
+    for name, help_text in (("cancel", "cancel a booked appointment"),
+                            ("check-in", "check a donor in for their appointment"),
+                            ("complete", "complete a checked-in appointment"),
+                            ("no-show", "mark a booked donor as not attending")):
+        move = commands.add_parser(name, help=help_text)
+        move.add_argument("appointment_id")
+        add_at_argument(move)
+    schedule = commands.add_parser("schedule", help="one day's apheresis schedule")
+    schedule.add_argument("--date", required=True, help="schedule date, YYYY-MM-DD")
+    schedule.add_argument("--machine", default=None)
+    schedule.add_argument("--site", default=None)
+    utilisation = commands.add_parser("utilisation", help="booked minutes per machine for a day")
+    utilisation.add_argument("--date", required=True, help="utilisation date, YYYY-MM-DD")
+    utilisation.add_argument("--machine", default=None)
+    utilisation.add_argument("--site", default=None)
+    utilisation.add_argument("--available-minutes", type=int, default=480,
+                             help="available machine minutes that day (default: 480)")
 
 
-def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    apheresis = ApheresisStore(store)
+def _run_machine(args: argparse.Namespace, apheresis: ApheresisStore, out: TextIO) -> int:
     command: str = args.apheresis_command
     if command == "machine-add":
         procedures = tuple(part.strip() for part in args.procedures.split(",") if part.strip())
@@ -100,6 +117,37 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
                                              actor=args.actor, at=at_moment(args))
         emit_record(args, "machine", moved, _machine_line(moved), out)
         return 0
+    raise AssertionError(f"unhandled machine command {command}")
+
+
+def _run_appointment(args: argparse.Namespace, apheresis: ApheresisStore, out: TextIO) -> int:
+    command: str = args.apheresis_command
+    if command in ("cancel", "check-in", "complete", "no-show"):
+        moves = {"cancel": apheresis.cancel, "check-in": apheresis.check_in,
+                 "complete": apheresis.complete, "no-show": apheresis.no_show}
+        moved_appt = moves[command](args.appointment_id, actor=args.actor, at=at_moment(args))
+        emit(args, {"appointment": _appointment_payload(moved_appt)},
+             _appointment_line(moved_appt), out)
+        return 0
+    if command == "schedule":
+        day = parse_date(args.date, "date")
+        entries = apheresis.day_schedule(day, machine_id=args.machine, site=args.site)
+        emit_scoped_listing(args, "appointments", [_appointment_payload(a) for a in entries],
+                            [_appointment_line(a) for a in entries],
+                            f"no apheresis appointments on {day.isoformat()}", out=out,
+                            date=day.isoformat(), machine_id=args.machine, site=args.site)
+        return 0
+    if command == "utilisation":
+        use_day = parse_date(args.date, "date")
+        rows = apheresis.utilisation(use_day, machine_id=args.machine, site=args.site,
+                                     available_minutes=args.available_minutes)
+        lines = [f"{row.machine_id}\t{row.site}\t{row.booked_minutes}/{row.available_minutes}"
+                 f" minutes\t{row.percent:.1f}%\t{row.appointments} appointments"
+                 for row in rows]
+        emit_scoped_listing(args, "utilisation", [render_values(row) for row in rows], lines,
+                            f"no machines to report on {use_day.isoformat()}", out=out,
+                            date=use_day.isoformat())
+        return 0
     procedure = Procedure.parse(args.procedure)
     appointment = Appointment(args.id, args.donor, args.machine, procedure,
                               parse_datetime(args.starts_at, "starts-at"),
@@ -108,6 +156,13 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     log.info("apheresis.booked", appointment_id=booked.appointment_id, actor=args.actor)
     emit(args, {"appointment": _appointment_payload(booked)}, _appointment_line(booked), out)
     return 0
+
+
+def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    apheresis = ApheresisStore(store)
+    if str(args.apheresis_command).startswith("machine-"):
+        return _run_machine(args, apheresis, out)
+    return _run_appointment(args, apheresis, out)
 
 
 AREA = DbArea("apheresis", register, run)
