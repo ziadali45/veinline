@@ -78,3 +78,70 @@ def test_book_conflicts_exit_one_unusable_exit_two(db: Path) -> None:
                            "--procedure", "red_cell_exchange",
                            "--starts-at", "2026-12-26T09:00", "--at", "2026-12-24T09:30")
     assert unsupported["error"] == "procedure_not_supported"
+
+
+def test_lifecycle_commands(db: Path) -> None:
+    seeded(db)
+    assert run_cli(db, "--actor", ACTOR, *BOOK)[0] == 0
+    early = cli_json(db, 1, "--actor", ACTOR, "apheresis", "check-in", "APT-1",
+                     "--at", "2026-12-24T09:30")
+    assert early["error"] == "check_in_too_early"
+    checked = cli_json(db, 0, "--actor", ACTOR, "apheresis", "check-in", "APT-1",
+                       "--at", "2026-12-25T08:45")
+    assert isinstance(checked["appointment"], dict)
+    assert checked["appointment"]["status"] == "checked_in"
+    done = cli_text(db, 0, "--actor", ACTOR, "apheresis", "complete", "APT-1",
+                    "--at", "2026-12-25T10:35")
+    assert "APT-1" in done and "completed" in done
+    again = cli_json(db, 1, "--actor", ACTOR, "apheresis", "cancel", "APT-1",
+                     "--at", "2026-12-25T11:00")
+    assert again["error"] == "invalid_apheresis_appointment_transition"
+
+
+def test_cancel_and_no_show_commands(db: Path) -> None:
+    seeded(db)
+    assert run_cli(db, "--actor", ACTOR, *BOOK)[0] == 0
+    late = cli_json(db, 1, "--actor", ACTOR, "apheresis", "cancel", "APT-1",
+                    "--at", "2026-12-25T07:00")
+    assert late["error"] == "cancellation_window_closed"
+    cancelled = cli_json(db, 0, "--actor", ACTOR, "apheresis", "cancel", "APT-1",
+                         "--at", "2026-12-24T12:00")
+    assert isinstance(cancelled["appointment"], dict)
+    assert cancelled["appointment"]["status"] == "cancelled"
+    assert run_cli(db, "--actor", ACTOR, *BOOK)[0] == 1  # same id stays taken
+    rebook = ("apheresis", "book", "--id", "APT-2", "--donor", "D-1", "--machine", "APH-1",
+              "--procedure", "platelet", "--starts-at", "2026-12-25T09:00",
+              "--at", "2026-12-24T12:00")
+    assert run_cli(db, "--actor", ACTOR, *rebook)[0] == 0
+    absent = cli_json(db, 0, "--actor", ACTOR, "apheresis", "no-show", "APT-2",
+                      "--at", "2026-12-25T09:20")
+    assert isinstance(absent["appointment"], dict)
+    assert absent["appointment"]["status"] == "no_show"
+    missing = cli_json(db, 1, "--actor", ACTOR, "apheresis", "no-show", "APT-404",
+                       "--at", "2026-12-25T09:20")
+    assert missing["error"] == "appointment_not_found"
+
+
+def test_schedule_and_utilisation_commands(db: Path) -> None:
+    seeded(db)
+    assert run_cli(db, "--actor", ACTOR, *BOOK)[0] == 0
+    schedule = cli_json(db, 0, "apheresis", "schedule", "--date", "2026-12-25",
+                        "--machine", "APH-1")
+    assert schedule["count"] == 1 and schedule["date"] == "2026-12-25"
+    appointments = schedule["appointments"]
+    assert isinstance(appointments, list) and appointments[0]["appointment_id"] == "APT-1"
+    empty = cli_text(db, 0, "apheresis", "schedule", "--date", "2026-12-27")
+    assert "no apheresis appointments on 2026-12-27" in empty
+    use = cli_json(db, 0, "apheresis", "utilisation", "--date", "2026-12-25")
+    rows = use["utilisation"]
+    assert isinstance(rows, list) and rows[0]["booked_minutes"] == 90
+    assert rows[0]["percent"] == 18.8 and rows[0]["available_minutes"] == 480
+    text = cli_text(db, 0, "apheresis", "utilisation", "--date", "2026-12-25", "--site",
+                    "North Hall", "--available-minutes", "180")
+    assert "90/180 minutes\t50.0%" in text
+    bad = cli_json(db, 2, "apheresis", "utilisation", "--date", "2026-12-25",
+                   "--available-minutes", "0")
+    assert bad["error"] == "bad_available_minutes"
+    unknown = cli_json(db, 1, "apheresis", "schedule", "--date", "2026-12-25",
+                       "--machine", "APH-404")
+    assert unknown["error"] == "machine_not_found"
