@@ -43,10 +43,10 @@ def _appointment_line(appointment: Appointment) -> str:
 
 
 def _appointment_payload(appointment: Appointment) -> dict[str, object]:
-    payload = render_values(appointment)
-    payload["ends_at"] = appointment.ends_at.isoformat()
-    payload["buffered_until"] = appointment.buffered_end.isoformat()
-    return payload
+    rendered = render_values(appointment)
+    rendered["ends_at"] = appointment.ends_at.isoformat()
+    rendered["buffered_until"] = appointment.buffered_end.isoformat()
+    return rendered
 
 
 def register(sub: SubParsers) -> None:
@@ -96,8 +96,8 @@ def register(sub: SubParsers) -> None:
                              help="available machine minutes that day (default: 480)")
 
 
-def _run_machine(args: argparse.Namespace, apheresis: ApheresisStore, out: TextIO) -> int:
-    command: str = args.apheresis_command
+def _run_machine(args: argparse.Namespace, apheresis: ApheresisStore, command: str,
+                 out: TextIO) -> int:
     if command == "machine-add":
         procedures = tuple(part.strip() for part in args.procedures.split(",") if part.strip())
         machine = ApheresisMachine(args.id, args.site, procedures, notes=args.notes)
@@ -120,8 +120,8 @@ def _run_machine(args: argparse.Namespace, apheresis: ApheresisStore, out: TextI
     raise AssertionError(f"unhandled machine command {command}")
 
 
-def _run_appointment(args: argparse.Namespace, apheresis: ApheresisStore, out: TextIO) -> int:
-    command: str = args.apheresis_command
+def _run_appointment(args: argparse.Namespace, apheresis: ApheresisStore, command: str,
+                     out: TextIO) -> int:
     if command in ("cancel", "check-in", "complete", "no-show"):
         moves = {"cancel": apheresis.cancel, "check-in": apheresis.check_in,
                  "complete": apheresis.complete, "no-show": apheresis.no_show}
@@ -160,9 +160,10 @@ def _run_appointment(args: argparse.Namespace, apheresis: ApheresisStore, out: T
 
 def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     apheresis = ApheresisStore(store)
-    if str(args.apheresis_command).startswith("machine-"):
-        return _run_machine(args, apheresis, out)
-    return _run_appointment(args, apheresis, out)
+    command: str = args.apheresis_command
+    if command.startswith("machine-"):
+        return _run_machine(args, apheresis, command, out)
+    return _run_appointment(args, apheresis, command, out)
 
 
 AREA = DbArea("apheresis", register, run)
