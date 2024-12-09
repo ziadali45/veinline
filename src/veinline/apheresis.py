@@ -158,7 +158,7 @@ def slots_clash(first: Appointment, second: Appointment) -> bool:
 
 def donor_clash(first: Appointment, second: Appointment) -> bool:
     """A donor cannot be in two chairs at once; no buffer applies."""
-    return first.starts_at < second.ends_at and second.starts_at < first.ends_at
+    return max(first.starts_at, second.starts_at) < min(first.ends_at, second.ends_at)
 
 
 def check_booking_horizon(starts_at: datetime, now: datetime) -> None:
@@ -215,7 +215,7 @@ def interval_refusal(procedure: Procedure, on: date, facts: IntervalFacts,
     cells like a whole-blood donation); plasma follows this module's
     repeat gap. The platelet annual cap comes from the policy too.
     """
-    rules = policy or EligibilityPolicy()
+    rules = policy if policy is not None else EligibilityPolicy()
     if procedure is Procedure.PLATELET:
         if _too_recent(on, facts.last_platelet_on, rules.platelet_interval_days):
             return "platelet_interval_not_met"

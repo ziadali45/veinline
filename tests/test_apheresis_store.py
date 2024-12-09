@@ -21,6 +21,11 @@ def ready(store_with_donor: Store) -> Store:
     return store_with_donor
 
 
+@pytest.fixture()
+def scheduling(ready: Store) -> ApheresisStore:
+    return ApheresisStore(ready)
+
+
 def test_register_and_get_machine(store: Store) -> None:
     created = register(store)
     assert ApheresisStore(store).get_machine("APH-1") == created
@@ -127,16 +132,15 @@ def test_booking_interval_against_booked_neighbour(ready: Store) -> None:
     assert book(ready, "APT-3", starts_at=later).starts_at == later
 
 
-def test_appointment_lifecycle_and_audit(ready: Store) -> None:
+def test_appointment_lifecycle_and_audit(ready: Store, scheduling: ApheresisStore) -> None:
     book(ready)
-    apheresis = ApheresisStore(ready)
     refused("invalid_apheresis_appointment_transition",
-            lambda: apheresis.complete("APT-1", actor=ACTOR, at=START))
+            lambda: scheduling.complete("APT-1", actor=ACTOR, at=START))
     refused("check_in_too_early",
-            lambda: apheresis.check_in("APT-1", actor=ACTOR, at=NOW))
-    checked = apheresis.check_in("APT-1", actor=ACTOR, at=START)
+            lambda: scheduling.check_in("APT-1", actor=ACTOR, at=NOW))
+    checked = scheduling.check_in("APT-1", actor=ACTOR, at=START)
     assert checked.status is AppointmentStatus.CHECKED_IN
-    done = apheresis.complete("APT-1", actor=ACTOR, at=START + timedelta(hours=2))
+    done = scheduling.complete("APT-1", actor=ACTOR, at=START + timedelta(hours=2))
     assert done.status is AppointmentStatus.COMPLETED
     actions = [row["action"] for row in ready.audit_trail("apheresis_appointment",
                                                                      "APT-1")]
@@ -144,27 +148,25 @@ def test_appointment_lifecycle_and_audit(ready: Store) -> None:
                        "apheresis_appointment.completed"]
 
 
-def test_cancel_window_and_slot_freed(ready: Store) -> None:
+def test_cancel_window_and_slot_freed(ready: Store, scheduling: ApheresisStore) -> None:
     book(ready)
-    apheresis = ApheresisStore(ready)
     refused("cancellation_window_closed",
-            lambda: apheresis.cancel("APT-1", actor=ACTOR,
+            lambda: scheduling.cancel("APT-1", actor=ACTOR,
                                                  at=START - timedelta(hours=2)))
-    cancelled = apheresis.cancel("APT-1", actor=ACTOR, at=NOW)
+    cancelled = scheduling.cancel("APT-1", actor=ACTOR, at=NOW)
     assert cancelled.status is AppointmentStatus.CANCELLED
     assert book(ready, "APT-2").appointment_id == "APT-2"
 
 
-def test_no_show_timing_and_unknown(ready: Store) -> None:
+def test_no_show_timing_and_unknown(ready: Store, scheduling: ApheresisStore) -> None:
     book(ready)
-    apheresis = ApheresisStore(ready)
     refused("no_show_before_start",
-            lambda: apheresis.no_show("APT-1", actor=ACTOR, at=NOW))
-    assert apheresis.no_show("APT-1", actor=ACTOR, at=START).status is (
+            lambda: scheduling.no_show("APT-1", actor=ACTOR, at=NOW))
+    assert scheduling.no_show("APT-1", actor=ACTOR, at=START).status is (
         AppointmentStatus.NO_SHOW)
     refused("appointment_not_found",
-            lambda: apheresis.cancel("APT-404", actor=ACTOR, at=NOW))
-    refused("blank_actor", lambda: apheresis.no_show("APT-1", actor="", at=START))
+            lambda: scheduling.cancel("APT-404", actor=ACTOR, at=NOW))
+    refused("blank_actor", lambda: scheduling.no_show("APT-1", actor="", at=START))
 
 
 def test_booking_refuses_deferred_donor(ready: Store) -> None:
@@ -177,47 +179,45 @@ def test_booking_refuses_deferred_donor(ready: Store) -> None:
     refused("donor_permanently_deferred", lambda: book(ready, "APT-2"))
 
 
-def test_day_schedule_scopes_and_excludes_cancelled(ready: Store) -> None:
+def test_day_schedule_scopes_and_excludes_cancelled(
+        ready: Store, scheduling: ApheresisStore) -> None:
     register(ready, "APH-2", site="South Hall")
     book(ready)
     book(ready, "APT-2", donor_id="D-2", machine_id="APH-2",
          procedure=Procedure.PLASMA)
     book(ready, "APT-3", donor_id="D-2", starts_at=START + timedelta(days=1))
-    apheresis = ApheresisStore(ready)
     day = START.date()
-    assert [a.appointment_id for a in apheresis.day_schedule(day)] == ["APT-1", "APT-2"]
-    assert [a.appointment_id for a in apheresis.day_schedule(day, site="south hall")] == ["APT-2"]
-    assert [a.appointment_id for a in apheresis.day_schedule(day, machine_id="APH-1")] == ["APT-1"]
-    apheresis.cancel("APT-1", actor=ACTOR, at=NOW)
-    assert [a.appointment_id for a in apheresis.day_schedule(day)] == ["APT-2"]
-    refused("machine_not_found", lambda: apheresis.day_schedule(day, machine_id="APH-404"))
+    assert [a.appointment_id for a in scheduling.day_schedule(day)] == ["APT-1", "APT-2"]
+    assert [a.appointment_id for a in scheduling.day_schedule(day, site="south hall")] == ["APT-2"]
+    assert [a.appointment_id for a in scheduling.day_schedule(day, machine_id="APH-1")] == ["APT-1"]
+    scheduling.cancel("APT-1", actor=ACTOR, at=NOW)
+    assert [a.appointment_id for a in scheduling.day_schedule(day)] == ["APT-2"]
+    refused("machine_not_found", lambda: scheduling.day_schedule(day, machine_id="APH-404"))
 
 
-def test_donor_upcoming_from_now(ready: Store) -> None:
+def test_donor_upcoming_from_now(ready: Store, scheduling: ApheresisStore) -> None:
     book(ready, starts_at=START + timedelta(days=14))
     book(ready, "APT-2")
-    apheresis = ApheresisStore(ready)
-    assert [a.appointment_id for a in apheresis.donor_upcoming("D-1", now=NOW)] == ["APT-2",
+    assert [a.appointment_id for a in scheduling.donor_upcoming("D-1", now=NOW)] == ["APT-2",
                                                                                     "APT-1"]
-    assert [a.appointment_id for a in apheresis.donor_upcoming(
+    assert [a.appointment_id for a in scheduling.donor_upcoming(
         "D-1", now=START + timedelta(days=1))] == ["APT-1"]
-    refused("donor_not_found", lambda: apheresis.donor_upcoming("D-404", now=NOW))
+    refused("donor_not_found", lambda: scheduling.donor_upcoming("D-404", now=NOW))
 
 
-def test_utilisation_per_machine(ready: Store) -> None:
+def test_utilisation_per_machine(ready: Store, scheduling: ApheresisStore) -> None:
     register(ready, "APH-2", site="South Hall")
     book(ready)
     book(ready, "APT-2", donor_id="D-2", starts_at=START + timedelta(hours=2),
          procedure=Procedure.PLASMA)
-    apheresis = ApheresisStore(ready)
-    rows = apheresis.utilisation(START.date())
+    rows = scheduling.utilisation(START.date())
     assert [(r.machine_id, r.appointments, r.booked_minutes, r.percent) for r in rows] == [
         ("APH-1", 2, 150, 31.2), ("APH-2", 0, 0, 0.0)]
-    single = apheresis.utilisation(START.date(), machine_id="APH-1", available_minutes=300)
+    single = scheduling.utilisation(START.date(), machine_id="APH-1", available_minutes=300)
     assert single[0].percent == 50.0 and single[0].available_minutes == 300
-    assert [r.machine_id for r in apheresis.utilisation(START.date(), site="South Hall")] == [
+    assert [r.machine_id for r in scheduling.utilisation(START.date(), site="South Hall")] == [
         "APH-2"]
     refused("bad_available_minutes",
-            lambda: apheresis.utilisation(START.date(), available_minutes=0))
+            lambda: scheduling.utilisation(START.date(), available_minutes=0))
     refused("machine_not_found",
-            lambda: apheresis.utilisation(START.date(), machine_id="APH-404"))
+            lambda: scheduling.utilisation(START.date(), machine_id="APH-404"))

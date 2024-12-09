@@ -18,6 +18,12 @@ def seeded(db: Path) -> Path:
     return db
 
 
+def booked_db(db: Path) -> Path:
+    seeded(db)
+    assert run_cli(db, "--actor", ACTOR, *BOOK)[0] == 0
+    return db
+
+
 def test_machine_add_list_and_status(db: Path) -> None:
     payload = cli_json(db, 0, "--actor", ACTOR, *MACHINE)
     machine = payload["machine"]
@@ -59,8 +65,7 @@ def test_book_appointment_payload(db: Path) -> None:
 
 
 def test_book_conflicts_exit_one_unusable_exit_two(db: Path) -> None:
-    seeded(db)
-    assert run_cli(db, "--actor", ACTOR, *BOOK)[0] == 0
+    booked_db(db)
     clash = cli_json(db, 1, "--actor", ACTOR, "apheresis", "book", "--id", "APT-2",
                      "--donor", "D-1", "--machine", "APH-1", "--procedure", "plasma",
                      "--starts-at", "2026-12-25T10:45", "--at", "2026-12-24T09:30")
@@ -81,8 +86,7 @@ def test_book_conflicts_exit_one_unusable_exit_two(db: Path) -> None:
 
 
 def test_lifecycle_commands(db: Path) -> None:
-    seeded(db)
-    assert run_cli(db, "--actor", ACTOR, *BOOK)[0] == 0
+    booked_db(db)
     early = cli_json(db, 1, "--actor", ACTOR, "apheresis", "check-in", "APT-1",
                      "--at", "2026-12-24T09:30")
     assert early["error"] == "check_in_too_early"
@@ -99,8 +103,7 @@ def test_lifecycle_commands(db: Path) -> None:
 
 
 def test_cancel_and_no_show_commands(db: Path) -> None:
-    seeded(db)
-    assert run_cli(db, "--actor", ACTOR, *BOOK)[0] == 0
+    booked_db(db)
     late = cli_json(db, 1, "--actor", ACTOR, "apheresis", "cancel", "APT-1",
                     "--at", "2026-12-25T07:00")
     assert late["error"] == "cancellation_window_closed"
@@ -123,8 +126,7 @@ def test_cancel_and_no_show_commands(db: Path) -> None:
 
 
 def test_schedule_and_utilisation_commands(db: Path) -> None:
-    seeded(db)
-    assert run_cli(db, "--actor", ACTOR, *BOOK)[0] == 0
+    booked_db(db)
     schedule = cli_json(db, 0, "apheresis", "schedule", "--date", "2026-12-25",
                         "--machine", "APH-1")
     assert schedule["count"] == 1 and schedule["date"] == "2026-12-25"
