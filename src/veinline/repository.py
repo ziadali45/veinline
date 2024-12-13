@@ -43,7 +43,8 @@ _KEY_COLUMNS = {
     "custody_events": "event_id", "unit_returns": "return_id",
     "recipients": "recipient_ref", "transfusions": "transfusion_id",
     "shipment_temperatures": "reading_id", "adverse_events": "event_id",
-    "recalls": "recall_id",
+    "recalls": "recall_id", "apheresis_machines": "machine_id",
+    "apheresis_appointments": "appointment_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and
