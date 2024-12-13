@@ -572,4 +572,32 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
             _index("recall_units_unit_idx", "recall_units", "unit_id"),
         ),
     ),
+    (
+        12,
+        _migration(
+            _table(
+                "apheresis_machines",
+                _pk("machine_id"),
+                _text("site"),
+                _text_default("procedures", "[]"),
+                _text_default("status", "active"),
+                _NOTES,
+            ),
+            _index("apheresis_machines_site_idx", "apheresis_machines", "site, status"),
+            _table(
+                "apheresis_appointments",
+                _pk("appointment_id"),
+                _DONOR_REF,
+                _ref("machine_id", "apheresis_machines", "machine_id"),
+                _texts("procedure starts_at"),
+                "duration_minutes INTEGER NOT NULL CHECK (duration_minutes > 0)",
+                _text_default("status", "booked"),
+                _NOTES,
+            ),
+            _wrapped_index("apheresis_appointments_machine_idx", "apheresis_appointments",
+                           "machine_id, starts_at"),
+            _wrapped_index("apheresis_appointments_donor_idx", "apheresis_appointments",
+                           "donor_id, starts_at"),
+        ),
+    ),
 )
