@@ -12,11 +12,15 @@ from veinline.quality import (
     CapaAction,
     CapaKind,
     CapaStatus,
+    DocumentRecord,
+    DocumentStatus,
     Nonconformance,
     NonconformanceSeverity,
     NonconformanceStatus,
     QualityArea,
+    closure_refusal,
     validate_capa_action,
+    validate_document,
     validate_nonconformance,
 )
 
@@ -116,3 +120,61 @@ def test_capa_state_details_must_match_status() -> None:
     refused("verified_by_required", lambda: validate_capa_action(checked))
     refused("verification_on_unverified_action",
             lambda: validate_capa_action(make_capa(verified_by="quality-2")))
+
+
+def verified_capa(**changes: object) -> CapaAction:
+    return make_capa(status=CapaStatus.VERIFIED, completed_at=NOW,
+                     effectiveness_check="audited", verified_at=NOW,
+                     verified_by="quality-2", **changes)
+
+
+def test_closure_refused_until_every_action_is_verified() -> None:
+    record = make_nc(status=NonconformanceStatus.CAPA_PLANNED, root_cause="rota gap")
+    assert closure_refusal(record, (make_capa(),)) == "capa_actions_unverified"
+    done = make_capa(status=CapaStatus.DONE, completed_at=NOW)
+    assert closure_refusal(record, (done,)) == "capa_actions_unverified"
+    assert closure_refusal(record, (verified_capa(),)) is None
+    assert closure_refusal(record, ()) is None  # major may close on investigation alone
+
+
+def test_critical_closure_needs_a_corrective_action() -> None:
+    critical = make_nc(severity=NonconformanceSeverity.CRITICAL,
+                       status=NonconformanceStatus.CAPA_PLANNED, root_cause="rota gap")
+    preventive = verified_capa(kind=CapaKind.PREVENTIVE)
+    assert closure_refusal(critical, (preventive,)) == "critical_requires_corrective_action"
+    assert closure_refusal(critical, ()) == "critical_requires_corrective_action"
+    assert closure_refusal(critical, (preventive, verified_capa())) is None
+    closed = replace(critical, status=NonconformanceStatus.CLOSED, closed_at=NOW)
+    assert closure_refusal(closed, ()) == "nonconformance_already_closed"
+
+
+def make_document(**changes: object) -> DocumentRecord:
+    document = DocumentRecord("SOP-QC-01", "Analyser QC", "2.1", date(2027, 6, 1),
+                              effective_date=date(2026, 12, 1))
+    return replace(document, **changes)  # type: ignore[arg-type]
+
+
+def test_document_review_overdue_only_while_effective() -> None:
+    document = make_document()
+    assert not document.review_overdue(date(2027, 6, 1))
+    assert document.review_overdue(date(2027, 6, 11))
+    assert document.days_review_overdue(date(2027, 6, 11)) == 10
+    superseded = document.transition_to(DocumentStatus.SUPERSEDED)
+    assert not superseded.review_overdue(date(2027, 6, 11))
+    refused("invalid_document_transition",
+            lambda: superseded.transition_to(DocumentStatus.EFFECTIVE))
+
+
+def test_document_validation_rules() -> None:
+    assert validate_document(make_document(title="  Analyser QC ")).title == "Analyser QC"
+    refused("invalid_document_version",
+            lambda: validate_document(make_document(version="v2")))
+    refused("document_supersedes_itself",
+            lambda: validate_document(make_document(supersedes_id="SOP-QC-01")))
+    refused("effective_date_required",
+            lambda: validate_document(make_document(effective_date=None)))
+    draft = make_document(status=DocumentStatus.DRAFT)
+    refused("effective_date_on_draft", lambda: validate_document(draft))
+    assert validate_document(replace(draft, effective_date=None)).status is DocumentStatus.DRAFT
+    refused("review_due_not_after_effective",
+            lambda: validate_document(make_document(review_due_date=date(2026, 12, 1))))

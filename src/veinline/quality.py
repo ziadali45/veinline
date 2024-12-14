@@ -219,3 +219,118 @@ def validate_capa_action(action: CapaAction) -> CapaAction:
         effectiveness_check=action.effectiveness_check.strip(),
         verified_by=action.verified_by.strip(),
     )
+
+
+def closure_refusal(record: Nonconformance, actions: tuple[CapaAction, ...]) -> str | None:
+    """Stable code refusing closure, or None when it may close.
+
+    Every action must be verified, not merely done, and a critical
+    nonconformance must have at least one corrective action: a
+    preventive-only answer to a critical failure leaves the actual
+    harm unaddressed. Root cause and lifecycle order are enforced
+    by ``validate_nonconformance`` and the transition table.
+    """
+    if record.is_closed:
+        return "nonconformance_already_closed"
+    if any(action.status is not CapaStatus.VERIFIED for action in actions):
+        return "capa_actions_unverified"
+    if record.severity is NonconformanceSeverity.CRITICAL and not any(
+            action.kind is CapaKind.CORRECTIVE for action in actions):
+        return "critical_requires_corrective_action"
+    return None
+
+
+class DocumentStatus(ParseableEnum):
+    DRAFT = "draft"
+    EFFECTIVE = "effective"
+    SUPERSEDED = "superseded"
+
+    @classmethod
+    def parse(cls, text: str) -> DocumentStatus:
+        return parse_enum(cls, text, field="document_status")
+
+
+# A document is drafted, takes effect, and is eventually replaced by
+# a newer version; the superseded copy stays on record so work done
+# under it can still be traced to the procedure then in force.
+DOCUMENT_TRANSITIONS: dict[DocumentStatus, frozenset[DocumentStatus]] = {
+    DocumentStatus.DRAFT: frozenset({DocumentStatus.EFFECTIVE}),
+    DocumentStatus.EFFECTIVE: frozenset({DocumentStatus.SUPERSEDED}),
+    DocumentStatus.SUPERSEDED: frozenset(),
+}
+
+
+@dataclass(frozen=True)
+class DocumentRecord:
+    """One version of a controlled document (SOP, form, policy)."""
+
+    document_id: str
+    title: str
+    version: str
+    review_due_date: date
+    status: DocumentStatus = DocumentStatus.EFFECTIVE
+    effective_date: date | None = None
+    supersedes_id: str | None = None
+
+    def transition_to(self, target: DocumentStatus) -> DocumentRecord:
+        ensure_transition(self.status, target, DOCUMENT_TRANSITIONS, entity="document")
+        return replace(self, status=target)
+
+    def review_overdue(self, on: date) -> bool:
+        """Effective past its review date; drafts and old versions do not chase."""
+        return self.status is DocumentStatus.EFFECTIVE and self.review_due_date < on
+
+    def days_review_overdue(self, on: date) -> int:
+        return max(0, (on - self.review_due_date).days) if self.review_overdue(on) else 0
+
+
+def validate_document(document: DocumentRecord) -> DocumentRecord:
+    """Return a normalised document record, refusing inconsistent state."""
+    version = document.version.strip()
+    if not version or not all(part.isdigit() for part in version.split(".")):
+        reject(f"document version {document.version!r} is not dotted numbers",
+               "invalid_document_version")
+    if document.supersedes_id is not None \
+            and document.supersedes_id.strip() == document.document_id.strip():
+        reject("a document cannot supersede itself", "document_supersedes_itself")
+    if document.status is DocumentStatus.DRAFT and document.effective_date is not None:
+        reject("a draft has no effective date yet", "effective_date_on_draft")
+    if document.status is not DocumentStatus.DRAFT and document.effective_date is None:
+        reject("an effective or superseded document records its effective date",
+               "effective_date_required")
+    if document.effective_date is not None \
+            and document.review_due_date <= document.effective_date:
+        reject("review_due_date must be after effective_date", "review_due_not_after_effective")
+    return replace(
+        document,
+        document_id=require_identifier(document.document_id, "document_id"),
+        title=require_text(document.title, "title"),
+        version=version,
+        supersedes_id=require_optional_identifier(document.supersedes_id, "supersedes_id"),
+    )
+
+
+@dataclass(frozen=True)
+class OverdueReport:
+    """Everything quality is chasing on one date: CAPA and reviews."""
+
+    on: date
+    capa_actions: tuple[CapaAction, ...]
+    documents: tuple[DocumentRecord, ...]
+
+    @property
+    def total(self) -> int:
+        return len(self.capa_actions) + len(self.documents)
+
+
+@dataclass(frozen=True)
+class QualitySummary:
+    """Counts for the quality review: where problems sit, what is late."""
+
+    by_area: dict[str, int]
+    by_severity: dict[str, int]
+    by_status: dict[str, int]
+    unverified_capa: int
+    overdue_capa: int
+    effective_documents: int
+    overdue_document_reviews: int
