@@ -30,7 +30,7 @@ def make_capa(capa_id: str = "CAPA-1", **changes: object) -> CapaAction:
 
 
 def verified_capa(**changes: object) -> CapaAction:
-    return make_capa(status=CapaStatus.VERIFIED, completed_at=NOW,
+    return make_capa("CAPA-1", status=CapaStatus.VERIFIED, completed_at=NOW,
                      effectiveness_check="audited", verified_at=NOW,
                      verified_by="quality-2", **changes)
 
