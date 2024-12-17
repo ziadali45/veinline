@@ -48,7 +48,7 @@ class QualityStore(Repository):
         self, *, area: QualityArea | None = None, severity: NonconformanceSeverity | None = None,
         status: NonconformanceStatus | None = None, limit: int = 100, offset: int = 0,
     ) -> tuple[Nonconformance, ...]:
-        filters = {"area": area, "severity": severity, "status": status}
+        filters: dict[str, object] = {"area": area, "severity": severity, "status": status}
         return self._page("nonconformances", filters, "reported_at, nonconformance_id",
                           Nonconformance, limit=limit, offset=offset)
 
