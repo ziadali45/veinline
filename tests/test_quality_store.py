@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import timedelta
+from datetime import date, timedelta
 
 import pytest
 
 from conftest import ACTOR, NOW, refused
 from veinline.quality import (
+    CapaAction,
+    CapaKind,
+    CapaStatus,
     Nonconformance,
     NonconformanceSeverity,
     NonconformanceStatus,
@@ -87,3 +90,75 @@ def test_investigate_then_close_minor_without_capa(
     actions = [row["action"] for row in store.audit_trail("nonconformance", "NC-1")]
     assert actions == ["nonconformance.raise", "nonconformance.investigate",
                        "nonconformance.close"]
+
+
+def make_capa(capa_id: str = "CAPA-1", **changes: object) -> CapaAction:
+    action = CapaAction(capa_id, "NC-1", CapaKind.CORRECTIVE, "retrain bench staff",
+                        "quality-1", date(2027, 1, 15))
+    return replace(action, **changes)  # type: ignore[arg-type]
+
+
+def investigated(
+        quality: QualityStore,
+        severity: NonconformanceSeverity = NonconformanceSeverity.MAJOR) -> None:
+    quality.raise_nonconformance(make_nc(severity=severity), actor=ACTOR)
+    quality.investigate_nonconformance("NC-1", actor=ACTOR, root_cause="rota gap")
+
+
+def test_capa_needs_root_cause_and_plans_the_record(
+        quality: QualityStore, store: Store) -> None:
+    quality.raise_nonconformance(make_nc(), actor=ACTOR)
+    refused("root_cause_required", lambda: quality.add_capa_action(make_capa(), actor=ACTOR))
+    quality.investigate_nonconformance("NC-1", actor=ACTOR, root_cause="rota gap")
+    added = quality.add_capa_action(make_capa(), actor=ACTOR)
+    assert added.status is CapaStatus.PLANNED
+    assert quality.get_nonconformance("NC-1").status is NonconformanceStatus.CAPA_PLANNED
+    refused("duplicate_capa_action",
+            lambda: quality.add_capa_action(make_capa(), actor=ACTOR))
+    refused("capa_due_before_reported", lambda: quality.add_capa_action(
+        make_capa("CAPA-2", due_date=date(2026, 12, 1)), actor=ACTOR))
+    actions = [row["action"] for row in store.audit_trail("nonconformance", "NC-1")]
+    assert actions[-1] == "nonconformance.plan"
+    assert [row["action"] for row in store.audit_trail("capa", "CAPA-1")] == ["capa.add"]
+
+
+def test_capa_progress_verify_then_critical_close(
+        quality: QualityStore, store: Store) -> None:
+    investigated(quality, severity=NonconformanceSeverity.CRITICAL)
+    quality.add_capa_action(make_capa(), actor=ACTOR)
+    refused("capa_actions_unverified", lambda: quality.close_nonconformance(
+        "NC-1", actor=ACTOR, at=NOW + timedelta(days=3)))
+    refused("capa_verify_required", lambda: quality.progress_capa_action(
+        "CAPA-1", CapaStatus.VERIFIED, actor=ACTOR, at=NOW + timedelta(days=3)))
+    refused("invalid_capa_transition", lambda: quality.verify_capa_action(
+        "CAPA-1", actor=ACTOR, at=NOW + timedelta(days=3), effectiveness_check="audited"))
+    working = quality.progress_capa_action(
+        "CAPA-1", CapaStatus.IN_PROGRESS, actor=ACTOR, at=NOW + timedelta(days=3))
+    assert working.completed_at is None
+    done = quality.progress_capa_action(
+        "CAPA-1", CapaStatus.DONE, actor=ACTOR, at=NOW + timedelta(days=10))
+    assert done.completed_at == NOW + timedelta(days=10)
+    refused("effectiveness_check_required", lambda: quality.verify_capa_action(
+        "CAPA-1", actor=ACTOR, at=NOW + timedelta(days=20), effectiveness_check=" "))
+    verified = quality.verify_capa_action(
+        "CAPA-1", actor=ACTOR, at=NOW + timedelta(days=20),
+        effectiveness_check="QC log complete for 30 days")
+    assert verified.verified_by == ACTOR
+    assert quality.close_nonconformance(
+        "NC-1", actor=ACTOR, at=NOW + timedelta(days=21)).is_closed
+    refused("capa_on_closed_nonconformance",
+            lambda: quality.add_capa_action(make_capa("CAPA-9"), actor=ACTOR))
+    capa_actions = [row["action"] for row in store.audit_trail("capa", "CAPA-1")]
+    assert capa_actions == ["capa.add", "capa.progress", "capa.progress", "capa.verify"]
+
+
+def test_critical_with_only_preventive_action_cannot_close(quality: QualityStore) -> None:
+    investigated(quality, severity=NonconformanceSeverity.CRITICAL)
+    quality.add_capa_action(make_capa(kind=CapaKind.PREVENTIVE), actor=ACTOR)
+    quality.progress_capa_action("CAPA-1", CapaStatus.DONE, actor=ACTOR,
+                                 at=NOW + timedelta(days=5))
+    quality.verify_capa_action("CAPA-1", actor=ACTOR, at=NOW + timedelta(days=6),
+                               effectiveness_check="rota audited")
+    refused("critical_requires_corrective_action", lambda: quality.close_nonconformance(
+        "NC-1", actor=ACTOR, at=NOW + timedelta(days=7)))
+    refused("capa_action_not_found", lambda: quality.get_capa_action("CAPA-404"))
