@@ -42,7 +42,8 @@ def test_nonconformance_normalises_text_and_link() -> None:
 @pytest.mark.parametrize("changes", [
     {"linked_entity_type": "component_unit"}, {"linked_entity_id": "U-9"}])
 def test_linked_entity_needs_both_halves(changes: dict[str, object]) -> None:
-    refused("linked_entity_incomplete", lambda: validate_nonconformance(make_nc(**changes)))
+    refused("linked_entity_incomplete",
+            lambda: validate_nonconformance(make_nc("NC-1", **changes)))
 
 
 def test_blank_description_and_bad_id_are_refused() -> None:
