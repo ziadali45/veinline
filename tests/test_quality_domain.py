@@ -8,13 +8,11 @@ from datetime import date, datetime, timezone
 import pytest
 
 from conftest import NOW, refused
+from quality_helpers import make_capa, make_document, make_nc, verified_capa
 from veinline.quality import (
-    CapaAction,
     CapaKind,
     CapaStatus,
-    DocumentRecord,
     DocumentStatus,
-    Nonconformance,
     NonconformanceSeverity,
     NonconformanceStatus,
     QualityArea,
@@ -23,18 +21,6 @@ from veinline.quality import (
     validate_document,
     validate_nonconformance,
 )
-
-
-def make_nc(**changes: object) -> Nonconformance:
-    record = Nonconformance("NC-1", QualityArea.TESTING, NonconformanceSeverity.MAJOR,
-                            "analyser QC skipped", NOW, "tech-1")
-    return replace(record, **changes)  # type: ignore[arg-type]
-
-
-def make_capa(**changes: object) -> CapaAction:
-    action = CapaAction("CAPA-1", "NC-1", CapaKind.CORRECTIVE, "retrain bench staff",
-                        "quality-1", date(2027, 1, 15))
-    return replace(action, **changes)  # type: ignore[arg-type]
 
 
 def test_area_and_severity_parse_with_short_field_codes() -> None:
@@ -122,12 +108,6 @@ def test_capa_state_details_must_match_status() -> None:
             lambda: validate_capa_action(make_capa(verified_by="quality-2")))
 
 
-def verified_capa(**changes: object) -> CapaAction:
-    return make_capa(status=CapaStatus.VERIFIED, completed_at=NOW,
-                     effectiveness_check="audited", verified_at=NOW,
-                     verified_by="quality-2", **changes)
-
-
 def test_closure_refused_until_every_action_is_verified() -> None:
     record = make_nc(status=NonconformanceStatus.CAPA_PLANNED, root_cause="rota gap")
     assert closure_refusal(record, (make_capa(),)) == "capa_actions_unverified"
@@ -146,12 +126,6 @@ def test_critical_closure_needs_a_corrective_action() -> None:
     assert closure_refusal(critical, (preventive, verified_capa())) is None
     closed = replace(critical, status=NonconformanceStatus.CLOSED, closed_at=NOW)
     assert closure_refusal(closed, ()) == "nonconformance_already_closed"
-
-
-def make_document(**changes: object) -> DocumentRecord:
-    document = DocumentRecord("SOP-QC-01", "Analyser QC", "2.1", date(2027, 6, 1),
-                              effective_date=date(2026, 12, 1))
-    return replace(document, **changes)  # type: ignore[arg-type]
 
 
 def test_document_review_overdue_only_while_effective() -> None:

@@ -2,31 +2,22 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
 from datetime import date, timedelta
 
 import pytest
 
 from conftest import ACTOR, NOW, refused
+from quality_helpers import make_capa, make_document, make_nc
 from veinline.quality import (
-    CapaAction,
     CapaKind,
     CapaStatus,
-    DocumentRecord,
     DocumentStatus,
-    Nonconformance,
     NonconformanceSeverity,
     NonconformanceStatus,
     QualityArea,
 )
 from veinline.quality_store import QualityStore
 from veinline.store import Store
-
-
-def make_nc(nc_id: str = "NC-1", **changes: object) -> Nonconformance:
-    record = Nonconformance(nc_id, QualityArea.TESTING, NonconformanceSeverity.MAJOR,
-                            "analyser QC skipped", NOW, "tech-1")
-    return replace(record, **changes)  # type: ignore[arg-type]
 
 
 @pytest.fixture()
@@ -94,12 +85,6 @@ def test_investigate_then_close_minor_without_capa(
                        "nonconformance.close"]
 
 
-def make_capa(capa_id: str = "CAPA-1", **changes: object) -> CapaAction:
-    action = CapaAction(capa_id, "NC-1", CapaKind.CORRECTIVE, "retrain bench staff",
-                        "quality-1", date(2027, 1, 15))
-    return replace(action, **changes)  # type: ignore[arg-type]
-
-
 def investigated(
         quality: QualityStore,
         severity: NonconformanceSeverity = NonconformanceSeverity.MAJOR) -> None:
@@ -164,12 +149,6 @@ def test_critical_with_only_preventive_action_cannot_close(quality: QualityStore
     refused("critical_requires_corrective_action", lambda: quality.close_nonconformance(
         "NC-1", actor=ACTOR, at=NOW + timedelta(days=7)))
     refused("capa_action_not_found", lambda: quality.get_capa_action("CAPA-404"))
-
-
-def make_document(document_id: str = "SOP-QC-01", **changes: object) -> DocumentRecord:
-    document = DocumentRecord(document_id, "Analyser QC", "2.1", date(2027, 6, 1),
-                              effective_date=date(2026, 12, 1))
-    return replace(document, **changes)  # type: ignore[arg-type]
 
 
 def test_register_and_supersede_document_chain(
