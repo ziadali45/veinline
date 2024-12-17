@@ -9,21 +9,27 @@ caller can close a nonconformance by asserting the actions are done.
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import datetime
+from datetime import date, datetime
 
 from veinline.failures import block, reject
 from veinline.quality import (
     CapaAction,
     CapaStatus,
+    DocumentRecord,
+    DocumentStatus,
     Nonconformance,
     NonconformanceSeverity,
     NonconformanceStatus,
+    OverdueReport,
     QualityArea,
+    QualitySummary,
     closure_refusal,
     validate_capa_action,
+    validate_document,
     validate_nonconformance,
 )
-from veinline.repository import Repository
+from veinline.records import from_row
+from veinline.repository import Repository, page, sum_by
 from veinline.timeutil import format_datetime
 
 
@@ -154,3 +160,93 @@ class QualityStore(Repository):
                 "verified_at": format_datetime(at), "verified_by": verifier})
             self._audit_event(verifier, "capa.verify", capa_id, checked.effectiveness_check)
         return self.get_capa_action(capa_id)
+
+    def register_document(self, document: DocumentRecord, *, actor: str) -> DocumentRecord:
+        checked = validate_document(document)
+        if checked.status is DocumentStatus.SUPERSEDED:
+            block("a new document starts draft or effective",
+                  "document_must_not_start_superseded")
+        if checked.supersedes_id is not None:
+            block("supersede the old version so it leaves effect in the same step",
+                  "document_supersedes_via_supersede")
+        with self._write(actor) as registrar:
+            self._require_new("quality_documents", checked.document_id, "duplicate_document")
+            self._insert("quality_documents", checked)
+            self._audit_event(registrar, "document.add", checked.document_id,
+                              f"{checked.title} v{checked.version}")
+        return self.get_document(checked.document_id)
+
+    def get_document(self, document_id: str) -> DocumentRecord:
+        return self._get("quality_documents", document_id, "document_not_found", DocumentRecord)
+
+    def list_documents(
+        self, *, status: DocumentStatus | None = None, limit: int = 100, offset: int = 0,
+    ) -> tuple[DocumentRecord, ...]:
+        return self._page("quality_documents", {"status": status},
+                          "review_due_date, document_id", DocumentRecord,
+                          limit=limit, offset=offset)
+
+    def supersede_document(
+        self, document_id: str, replacement: DocumentRecord, *, actor: str,
+    ) -> DocumentRecord:
+        checked = validate_document(replace(replacement, supersedes_id=document_id))
+        if checked.status is not DocumentStatus.EFFECTIVE:
+            block("the superseding version takes effect immediately",
+                  "superseding_document_must_be_effective")
+        with self._write(actor) as registrar:
+            current = self.get_document(document_id)
+            retired = current.transition_to(DocumentStatus.SUPERSEDED)
+            if current.effective_date is not None and checked.effective_date is not None \
+                    and checked.effective_date < current.effective_date:
+                reject("the new version cannot take effect before the version it replaces",
+                       "superseding_effective_before_current")
+            self._require_new("quality_documents", checked.document_id, "duplicate_document")
+            self._insert("quality_documents", checked)
+            self._update("quality_documents", document_id, {"status": retired.status.value})
+            self._audit_event(registrar, "document.supersede", document_id, checked.document_id)
+            self._audit_event(registrar, "document.add", checked.document_id,
+                              f"{checked.title} v{checked.version} supersedes {document_id}")
+        return self.get_document(checked.document_id)
+
+    def overdue_report(self, on: date) -> OverdueReport:
+        """CAPA past due unverified plus effective documents past review."""
+        capa_rows = page(self._store, "capa_actions",
+                         [("status != ?", CapaStatus.VERIFIED.value),
+                          ("due_date < ?", on.isoformat())],
+                         "due_date, capa_id", (1000, 0))
+        document_rows = page(self._store, "quality_documents",
+                             [("status = ?", DocumentStatus.EFFECTIVE.value),
+                              ("review_due_date < ?", on.isoformat())],
+                             "review_due_date, document_id", (1000, 0))
+        return OverdueReport(
+            on=on,
+            capa_actions=tuple(from_row(CapaAction, row) for row in capa_rows),
+            documents=tuple(from_row(DocumentRecord, row) for row in document_rows))
+
+    def quality_summary(self, on: date) -> QualitySummary:
+        grouped_queries = {
+            "area": "SELECT area, COUNT(*) AS n FROM nonconformances GROUP BY area",
+            "severity": "SELECT severity, COUNT(*) AS n FROM nonconformances GROUP BY severity",
+            "status": "SELECT status, COUNT(*) AS n FROM nonconformances GROUP BY status",
+        }
+
+        def grouped(column: str) -> dict[str, int]:
+            return sum_by(self._query(grouped_queries[column]), column)
+
+        def filled(counts: dict[str, int], values: list[str]) -> dict[str, int]:
+            return {value: counts.get(value, 0) for value in values}
+
+        overdue = self.overdue_report(on)
+        return QualitySummary(
+            by_area=filled(grouped("area"), [area.value for area in QualityArea]),
+            by_severity=filled(grouped("severity"),
+                               [level.value for level in NonconformanceSeverity]),
+            by_status=filled(grouped("status"),
+                             [state.value for state in NonconformanceStatus]),
+            unverified_capa=self._count(
+                "SELECT COUNT(*) FROM capa_actions WHERE status != ?",
+                (CapaStatus.VERIFIED.value,)),
+            overdue_capa=len(overdue.capa_actions),
+            effective_documents=self._count_where(
+                "quality_documents", "status", DocumentStatus.EFFECTIVE.value),
+            overdue_document_reviews=len(overdue.documents))
