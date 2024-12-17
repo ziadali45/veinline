@@ -12,6 +12,8 @@ from veinline.quality import (
     CapaAction,
     CapaKind,
     CapaStatus,
+    DocumentRecord,
+    DocumentStatus,
     Nonconformance,
     NonconformanceSeverity,
     NonconformanceStatus,
@@ -162,3 +164,66 @@ def test_critical_with_only_preventive_action_cannot_close(quality: QualityStore
     refused("critical_requires_corrective_action", lambda: quality.close_nonconformance(
         "NC-1", actor=ACTOR, at=NOW + timedelta(days=7)))
     refused("capa_action_not_found", lambda: quality.get_capa_action("CAPA-404"))
+
+
+def make_document(document_id: str = "SOP-QC-01", **changes: object) -> DocumentRecord:
+    document = DocumentRecord(document_id, "Analyser QC", "2.1", date(2027, 6, 1),
+                              effective_date=date(2026, 12, 1))
+    return replace(document, **changes)  # type: ignore[arg-type]
+
+
+def test_register_and_supersede_document_chain(
+        quality: QualityStore, store: Store) -> None:
+    quality.register_document(make_document(), actor=ACTOR)
+    refused("duplicate_document",
+            lambda: quality.register_document(make_document(), actor=ACTOR))
+    refused("document_must_not_start_superseded", lambda: quality.register_document(
+        make_document("SOP-OLD", status=DocumentStatus.SUPERSEDED), actor=ACTOR))
+    refused("document_supersedes_via_supersede", lambda: quality.register_document(
+        make_document("SOP-QC-02", supersedes_id="SOP-QC-01"), actor=ACTOR))
+    replacement = make_document("SOP-QC-02", version="3.0", review_due_date=date(2028, 1, 1),
+                                effective_date=date(2027, 1, 1))
+    superseding = quality.supersede_document("SOP-QC-01", replacement, actor=ACTOR)
+    assert superseding.supersedes_id == "SOP-QC-01"
+    assert quality.get_document("SOP-QC-01").status is DocumentStatus.SUPERSEDED
+    effective = quality.list_documents(status=DocumentStatus.EFFECTIVE)
+    assert [doc.document_id for doc in effective] == ["SOP-QC-02"]
+    refused("invalid_document_transition",
+            lambda: quality.supersede_document("SOP-QC-01", make_document("SOP-QC-03"),
+                                               actor=ACTOR))
+    refused("document_not_found", lambda: quality.get_document("SOP-404"))
+    old_actions = [row["action"] for row in store.audit_trail("document", "SOP-QC-01")]
+    assert old_actions == ["document.add", "document.supersede"]
+
+
+def test_superseding_version_must_be_effective_and_not_backdated(
+        quality: QualityStore) -> None:
+    quality.register_document(make_document(), actor=ACTOR)
+    draft = make_document("SOP-QC-02", status=DocumentStatus.DRAFT, effective_date=None)
+    refused("superseding_document_must_be_effective",
+            lambda: quality.supersede_document("SOP-QC-01", draft, actor=ACTOR))
+    backdated = make_document("SOP-QC-02", effective_date=date(2026, 11, 1))
+    refused("superseding_effective_before_current",
+            lambda: quality.supersede_document("SOP-QC-01", backdated, actor=ACTOR))
+    assert quality.get_document("SOP-QC-01").status is DocumentStatus.EFFECTIVE
+
+
+def test_overdue_report_and_summary_counts(quality: QualityStore) -> None:
+    investigated(quality, severity=NonconformanceSeverity.CRITICAL)
+    quality.add_capa_action(make_capa(due_date=date(2027, 1, 10)), actor=ACTOR)
+    quality.add_capa_action(make_capa("CAPA-2", kind=CapaKind.PREVENTIVE,
+                                      due_date=date(2027, 3, 1)), actor=ACTOR)
+    quality.register_document(make_document(review_due_date=date(2027, 1, 5)), actor=ACTOR)
+    quality.register_document(make_document(
+        "SOP-DRAFT", status=DocumentStatus.DRAFT, effective_date=None,
+        review_due_date=date(2027, 1, 5)), actor=ACTOR)
+    assert quality.overdue_report(date(2027, 1, 10)).total == 1  # document only; CAPA due today
+    report = quality.overdue_report(date(2027, 1, 20))
+    assert [action.capa_id for action in report.capa_actions] == ["CAPA-1"]
+    assert [doc.document_id for doc in report.documents] == ["SOP-QC-01"]
+    summary = quality.quality_summary(date(2027, 1, 20))
+    assert summary.by_area["testing"] == 1 and summary.by_area["dispatch"] == 0
+    assert summary.by_severity["critical"] == 1
+    assert summary.by_status["capa_planned"] == 1
+    assert summary.unverified_capa == 2 and summary.overdue_capa == 1
+    assert summary.effective_documents == 1 and summary.overdue_document_reviews == 1
