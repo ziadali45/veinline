@@ -64,6 +64,7 @@ written to the audit trail), and `--version`.
 | `trace`     | Vein-to-vein trace by unit or donor (lookback)                |
 | `phenotype` | Donor phenotyping, rare-donor registry, recruitment match     |
 | `vigilance` | Adverse transfusion reactions, investigation, sibling recall  |
+| `quality`   | Nonconformances, CAPA actions, controlled documents, overdue  |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -82,6 +83,8 @@ guides live in `docs/`:
   recruitment matching, typing coverage.
 - `docs/haemovigilance.md` — adverse transfusion reactions,
   investigation, sibling-unit recall.
+- `docs/quality.md` — nonconformances, CAPA, controlled documents,
+  overdue chase, quality summary.
 
 ## Configuration
 
