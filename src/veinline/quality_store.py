@@ -170,11 +170,13 @@ class QualityStore(Repository):
             block("supersede the old version so it leaves effect in the same step",
                   "document_supersedes_via_supersede")
         with self._write(actor) as registrar:
-            self._require_new("quality_documents", checked.document_id, "duplicate_document")
-            self._insert("quality_documents", checked)
-            self._audit_event(registrar, "document.add", checked.document_id,
-                              f"{checked.title} v{checked.version}")
+            self._insert_document(registrar, checked, f"{checked.title} v{checked.version}")
         return self.get_document(checked.document_id)
+
+    def _insert_document(self, actor: str, checked: DocumentRecord, detail: str) -> None:
+        self._require_new("quality_documents", checked.document_id, "duplicate_document")
+        self._insert("quality_documents", checked)
+        self._audit_event(actor, "document.add", checked.document_id, detail)
 
     def get_document(self, document_id: str) -> DocumentRecord:
         return self._get("quality_documents", document_id, "document_not_found", DocumentRecord)
@@ -200,12 +202,10 @@ class QualityStore(Repository):
                     and checked.effective_date < current.effective_date:
                 reject("the new version cannot take effect before the version it replaces",
                        "superseding_effective_before_current")
-            self._require_new("quality_documents", checked.document_id, "duplicate_document")
-            self._insert("quality_documents", checked)
+            detail = f"{checked.title} v{checked.version} supersedes {document_id}"
+            self._insert_document(registrar, checked, detail)
             self._update("quality_documents", document_id, {"status": retired.status.value})
             self._audit_event(registrar, "document.supersede", document_id, checked.document_id)
-            self._audit_event(registrar, "document.add", checked.document_id,
-                              f"{checked.title} v{checked.version} supersedes {document_id}")
         return self.get_document(checked.document_id)
 
     def overdue_report(self, on: date) -> OverdueReport:

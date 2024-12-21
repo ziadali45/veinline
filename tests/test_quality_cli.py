@@ -15,6 +15,25 @@ def raise_nc(db: Path) -> dict[str, object]:
     return cli_json(db, 0, "--actor", ACTOR, *RAISE)
 
 
+def investigated_nc(db: Path) -> None:
+    raise_nc(db)
+    cli_json(db, 0, "--actor", ACTOR, "quality", "investigate", "NC-1",
+             "--root-cause", "rota gap")
+
+
+def plan_capa(db: Path, due: str) -> dict[str, object]:
+    return cli_json(db, 0, "--actor", ACTOR, "quality", "capa-add", "--id", "CAPA-1",
+                    "--nonconformance", "NC-1", "--kind", "corrective",
+                    "--description", "retrain bench staff", "--owner", "quality-1",
+                    "--due", due)
+
+
+def add_qc_document(db: Path, review_due: str) -> dict[str, object]:
+    return cli_json(db, 0, "--actor", ACTOR, "quality", "document-add", "--id", "SOP-QC-01",
+                    "--title", "Analyser QC", "--version", "2.1",
+                    "--effective", "2026-12-01", "--review-due", review_due)
+
+
 def test_raise_list_show_and_investigate(db: Path) -> None:
     payload = raise_nc(db)
     record = payload["nonconformance"]
@@ -66,13 +85,8 @@ def test_close_refused_before_investigation_then_succeeds(db: Path) -> None:
 
 
 def test_capa_flow_blocks_close_until_verified(db: Path) -> None:
-    raise_nc(db)
-    cli_json(db, 0, "--actor", ACTOR, "quality", "investigate", "NC-1",
-             "--root-cause", "rota gap")
-    added = cli_json(db, 0, "--actor", ACTOR, "quality", "capa-add", "--id", "CAPA-1",
-                     "--nonconformance", "NC-1", "--kind", "corrective",
-                     "--description", "retrain bench staff", "--owner", "quality-1",
-                     "--due", "2027-01-15")
+    investigated_nc(db)
+    added = plan_capa(db, "2027-01-15")
     action = added["capa_action"]
     assert isinstance(action, dict) and action["status"] == "planned"
     refused_close = cli_json(db, 1, "--actor", ACTOR, "quality", "close", "NC-1",
@@ -97,9 +111,7 @@ def test_capa_flow_blocks_close_until_verified(db: Path) -> None:
 
 
 def test_documents_supersede_and_listing(db: Path) -> None:
-    added = cli_json(db, 0, "--actor", ACTOR, "quality", "document-add", "--id", "SOP-QC-01",
-                     "--title", "Analyser QC", "--version", "2.1",
-                     "--effective", "2026-12-01", "--review-due", "2027-06-01")
+    added = add_qc_document(db, "2027-06-01")
     document = added["document"]
     assert isinstance(document, dict) and document["status"] == "effective"
     bad_version = cli_json(db, 2, "--actor", ACTOR, "quality", "document-add",
@@ -120,16 +132,9 @@ def test_documents_supersede_and_listing(db: Path) -> None:
 
 
 def test_overdue_exit_one_with_payload_and_summary(db: Path) -> None:
-    raise_nc(db)
-    cli_json(db, 0, "--actor", ACTOR, "quality", "investigate", "NC-1",
-             "--root-cause", "rota gap")
-    cli_json(db, 0, "--actor", ACTOR, "quality", "capa-add", "--id", "CAPA-1",
-             "--nonconformance", "NC-1", "--kind", "corrective",
-             "--description", "retrain bench staff", "--owner", "quality-1",
-             "--due", "2027-01-10")
-    cli_json(db, 0, "--actor", ACTOR, "quality", "document-add", "--id", "SOP-QC-01",
-             "--title", "Analyser QC", "--version", "2.1",
-             "--effective", "2026-12-01", "--review-due", "2027-01-05")
+    investigated_nc(db)
+    plan_capa(db, "2027-01-10")
+    add_qc_document(db, "2027-01-05")
     clean = cli_json(db, 0, "quality", "overdue", "--on", "2027-01-05")
     assert clean["count"] == 0
     late = cli_json(db, 1, "quality", "overdue", "--on", "2027-01-20")

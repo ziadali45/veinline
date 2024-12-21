@@ -25,6 +25,10 @@ def quality(store: Store) -> QualityStore:
     return QualityStore(store)
 
 
+def audit_actions(store: Store, entity_type: str, entity_id: str) -> list[str]:
+    return [row["action"] for row in store.audit_trail(entity_type, entity_id)]
+
+
 def test_raise_and_read_back_with_audit(quality: QualityStore, store: Store) -> None:
     raised = quality.raise_nonconformance(make_nc(linked_entity_type="donation",
                                                   linked_entity_id="DON-1"), actor=ACTOR)
@@ -37,7 +41,7 @@ def test_raise_and_read_back_with_audit(quality: QualityStore, store: Store) -> 
 
 def test_raise_refuses_duplicates_and_non_open_start(quality: QualityStore) -> None:
     quality.raise_nonconformance(make_nc(), actor=ACTOR)
-    refused("duplicate_nonconformance",
+    refused("duplicate_nonconformance",  # same identifier twice
             lambda: quality.raise_nonconformance(make_nc(), actor=ACTOR))
     refused("nonconformance_must_start_open", lambda: quality.raise_nonconformance(
         make_nc("NC-2", status=NonconformanceStatus.UNDER_INVESTIGATION), actor=ACTOR))
@@ -62,8 +66,7 @@ def test_list_filters_by_area_severity_and_status(quality: QualityStore) -> None
     assert quality.list_nonconformances(status=NonconformanceStatus.CLOSED) == ()
 
 
-def test_investigate_then_close_minor_without_capa(
-        quality: QualityStore, store: Store) -> None:
+def test_investigate_then_close_minor(quality: QualityStore, store: Store) -> None:
     quality.raise_nonconformance(
         make_nc(severity=NonconformanceSeverity.MINOR), actor=ACTOR)
     refused("invalid_nonconformance_transition", lambda: quality.close_nonconformance(
@@ -80,9 +83,8 @@ def test_investigate_then_close_minor_without_capa(
     assert closed.is_closed and closed.closed_at == NOW + timedelta(days=2)
     refused("nonconformance_already_closed", lambda: quality.close_nonconformance(
         "NC-1", actor=ACTOR, at=NOW + timedelta(days=3)))
-    actions = [row["action"] for row in store.audit_trail("nonconformance", "NC-1")]
-    assert actions == ["nonconformance.raise", "nonconformance.investigate",
-                       "nonconformance.close"]
+    assert audit_actions(store, "nonconformance", "NC-1") == [
+        "nonconformance.raise", "nonconformance.investigate", "nonconformance.close"]
 
 
 def investigated(
@@ -92,8 +94,7 @@ def investigated(
     quality.investigate_nonconformance("NC-1", actor=ACTOR, root_cause="rota gap")
 
 
-def test_capa_needs_root_cause_and_plans_the_record(
-        quality: QualityStore, store: Store) -> None:
+def test_capa_needs_root_cause(quality: QualityStore, store: Store) -> None:
     quality.raise_nonconformance(make_nc(), actor=ACTOR)
     refused("root_cause_required", lambda: quality.add_capa_action(make_capa(), actor=ACTOR))
     quality.investigate_nonconformance("NC-1", actor=ACTOR, root_cause="rota gap")
@@ -104,13 +105,11 @@ def test_capa_needs_root_cause_and_plans_the_record(
             lambda: quality.add_capa_action(make_capa(), actor=ACTOR))
     refused("capa_due_before_reported", lambda: quality.add_capa_action(
         make_capa("CAPA-2", due_date=date(2026, 12, 1)), actor=ACTOR))
-    actions = [row["action"] for row in store.audit_trail("nonconformance", "NC-1")]
-    assert actions[-1] == "nonconformance.plan"
+    assert audit_actions(store, "nonconformance", "NC-1")[-1] == "nonconformance.plan"
     assert [row["action"] for row in store.audit_trail("capa", "CAPA-1")] == ["capa.add"]
 
 
-def test_capa_progress_verify_then_critical_close(
-        quality: QualityStore, store: Store) -> None:
+def test_capa_verify_then_close(quality: QualityStore, store: Store) -> None:
     investigated(quality, severity=NonconformanceSeverity.CRITICAL)
     quality.add_capa_action(make_capa(), actor=ACTOR)
     refused("capa_actions_unverified", lambda: quality.close_nonconformance(
@@ -135,8 +134,8 @@ def test_capa_progress_verify_then_critical_close(
         "NC-1", actor=ACTOR, at=NOW + timedelta(days=21)).is_closed
     refused("capa_on_closed_nonconformance",
             lambda: quality.add_capa_action(make_capa("CAPA-9"), actor=ACTOR))
-    capa_actions = [row["action"] for row in store.audit_trail("capa", "CAPA-1")]
-    assert capa_actions == ["capa.add", "capa.progress", "capa.progress", "capa.verify"]
+    assert audit_actions(store, "capa", "CAPA-1") == [
+        "capa.add", "capa.progress", "capa.progress", "capa.verify"]
 
 
 def test_critical_with_only_preventive_action_cannot_close(quality: QualityStore) -> None:
@@ -151,8 +150,7 @@ def test_critical_with_only_preventive_action_cannot_close(quality: QualityStore
     refused("capa_action_not_found", lambda: quality.get_capa_action("CAPA-404"))
 
 
-def test_register_and_supersede_document_chain(
-        quality: QualityStore, store: Store) -> None:
+def test_supersede_document_chain(quality: QualityStore, store: Store) -> None:
     quality.register_document(make_document(), actor=ACTOR)
     refused("duplicate_document",
             lambda: quality.register_document(make_document(), actor=ACTOR))
@@ -171,8 +169,8 @@ def test_register_and_supersede_document_chain(
             lambda: quality.supersede_document("SOP-QC-01", make_document("SOP-QC-03"),
                                                actor=ACTOR))
     refused("document_not_found", lambda: quality.get_document("SOP-404"))
-    old_actions = [row["action"] for row in store.audit_trail("document", "SOP-QC-01")]
-    assert old_actions == ["document.add", "document.supersede"]
+    assert audit_actions(store, "document", "SOP-QC-01") == [
+        "document.add", "document.supersede"]
 
 
 def test_superseding_version_must_be_effective_and_not_backdated(
@@ -206,3 +204,11 @@ def test_overdue_report_and_summary_counts(quality: QualityStore) -> None:
     assert summary.by_status["capa_planned"] == 1
     assert summary.unverified_capa == 2 and summary.overdue_capa == 1
     assert summary.effective_documents == 1 and summary.overdue_document_reviews == 1
+
+
+def test_capa_must_start_planned(quality: QualityStore) -> None:
+    investigated(quality)
+    started = make_capa(status=CapaStatus.IN_PROGRESS)
+    refused("capa_must_start_planned",
+            lambda: quality.add_capa_action(started, actor=ACTOR))
+    assert quality.capa_actions_for("NC-1") == ()
