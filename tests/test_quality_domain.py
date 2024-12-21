@@ -58,12 +58,12 @@ def test_naive_reported_at_is_refused() -> None:
 
 
 def test_investigation_must_precede_closure() -> None:
-    refused("invalid_nonconformance_transition",
+    refused("invalid_nonconformance_transition",  # open cannot jump to closed
             lambda: make_nc().transition_to(NonconformanceStatus.CLOSED))
     investigating = make_nc().transition_to(NonconformanceStatus.UNDER_INVESTIGATION)
     assert investigating.transition_to(NonconformanceStatus.CLOSED).is_closed
     closed = replace(investigating, status=NonconformanceStatus.CLOSED, closed_at=NOW)
-    refused("invalid_nonconformance_transition",
+    refused("invalid_nonconformance_transition",  # closed never reopens
             lambda: closed.transition_to(NonconformanceStatus.OPEN))
 
 
@@ -153,3 +153,10 @@ def test_document_validation_rules() -> None:
     assert validate_document(replace(draft, effective_date=None)).status is DocumentStatus.DRAFT
     refused("review_due_not_after_effective",
             lambda: validate_document(make_document(review_due_date=date(2026, 12, 1))))
+
+
+def test_verification_cannot_predate_completion() -> None:
+    early = replace(verified_capa(),
+                    verified_at=datetime(2026, 12, 20, tzinfo=timezone.utc))
+    refused("verified_before_completed", lambda: validate_capa_action(early))
+    assert validate_capa_action(verified_capa()).status is CapaStatus.VERIFIED
