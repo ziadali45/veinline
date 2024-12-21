@@ -65,6 +65,7 @@ written to the audit trail), and `--version`.
 | `phenotype` | Donor phenotyping, rare-donor registry, recruitment match     |
 | `vigilance` | Adverse transfusion reactions, investigation, sibling recall  |
 | `apheresis` | Machine registry, appointment booking, schedule, utilisation |
+| `quality`   | Nonconformances, CAPA actions, controlled documents, overdue  |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -85,6 +86,8 @@ guides live in `docs/`:
   investigation, sibling-unit recall.
 - `docs/apheresis.md` — machines, appointment booking rules,
   lifecycle, schedule, utilisation.
+- `docs/quality.md` — nonconformances, CAPA, controlled documents,
+  overdue chase, quality summary.
 
 ## Configuration
 
