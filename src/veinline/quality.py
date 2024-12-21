@@ -118,8 +118,7 @@ def validate_nonconformance(record: Nonconformance) -> Nonconformance:
             reject("closed_at cannot be before reported_at", "closed_before_reported")
     elif record.closed_at is not None:
         reject("only a closed nonconformance carries closed_at", "closed_at_on_open_record")
-    return replace(
-        record,
+    return replace(record,
         nonconformance_id=require_identifier(record.nonconformance_id, "nonconformance_id"),
         description=require_text(record.description, "description"),
         reported_by=require_text(record.reported_by, "reported_by"),
@@ -210,8 +209,7 @@ def validate_capa_action(action: CapaAction) -> CapaAction:
     elif action.verified_at is not None or action.verified_by.strip():
         reject("only a verified CAPA action carries verification details",
                "verification_on_unverified_action")
-    return replace(
-        action,
+    return replace(action,
         capa_id=require_identifier(action.capa_id, "capa_id"),
         nonconformance_id=require_identifier(action.nonconformance_id, "nonconformance_id"),
         description=require_text(action.description, "description"),
@@ -301,8 +299,7 @@ def validate_document(document: DocumentRecord) -> DocumentRecord:
     if document.effective_date is not None \
             and document.review_due_date <= document.effective_date:
         reject("review_due_date must be after effective_date", "review_due_not_after_effective")
-    return replace(
-        document,
+    return replace(document,
         document_id=require_identifier(document.document_id, "document_id"),
         title=require_text(document.title, "title"),
         version=version,
