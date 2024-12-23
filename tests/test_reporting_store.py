@@ -1,0 +1,151 @@
+"""Seeded reporting queries: exact grouped counts, no approximations."""
+
+from __future__ import annotations
+
+from datetime import date, datetime, timezone
+from fractions import Fraction
+from pathlib import Path
+
+import pytest
+
+from conftest import ACTOR, refused, seed_donation, seed_unit
+from veinline.blood import BloodGroup, ComponentType
+from veinline.donations import DonationType
+from veinline.reporting_store import PeriodGranularity, ReportingStore
+from veinline.store import Store
+from veinline.timeutil import format_datetime
+
+FROM, TO = date(2026, 12, 1), date(2026, 12, 31)
+
+
+def at(day: int, hour: int = 10) -> datetime:
+    return datetime(2026, 12, day, hour, tzinfo=timezone.utc)
+
+
+def seed_session(store: Store, session_id: str, site: str, day: int) -> None:
+    store.execute(
+        "INSERT INTO collection_sessions (session_id, site_name, session_date, starts_at,"
+        " ends_at, capacity) VALUES (?, ?, ?, ?, ?, 20)",
+        (session_id, site, f"2026-12-{day:02d}", format_datetime(at(day, 9)),
+         format_datetime(at(day, 17))))
+
+
+def seed_issue(store: Store, suffix: str, unit_id: str, *, hospital: str = "H-1",
+               issued_day: int = 10) -> None:
+    """One issued unit with its full order/allocation/issue chain."""
+    if not store.exists("SELECT 1 FROM hospitals WHERE hospital_id = ?", (hospital,)):
+        store.execute("INSERT INTO hospitals (hospital_id, name) VALUES (?, ?)",
+                      (hospital, f"Hospital {hospital}"))
+    store.execute(
+        "INSERT INTO hospital_orders (order_id, hospital_id, urgency, placed_at, required_by,"
+        " placed_by) VALUES (?, ?, 'routine', ?, ?, ?)",
+        (f"ORD-{suffix}", hospital, format_datetime(at(issued_day, 8)),
+         format_datetime(at(issued_day, 20)), ACTOR))
+    store.execute(
+        "INSERT INTO order_lines (line_id, order_id, component_type, patient_group, patient_ref,"
+        " quantity, required_by) VALUES (?, ?, 'red_cells', 'O-', 'PAT-1', 1, ?)",
+        (f"LINE-{suffix}", f"ORD-{suffix}", format_datetime(at(issued_day, 20))))
+    store.execute(
+        "INSERT INTO allocations (allocation_id, line_id, order_id, unit_id, exact_group,"
+        " allocated_at, reservation_expires_at, allocated_by) VALUES (?, ?, ?, ?, 1, ?, ?, ?)",
+        (f"AL-{suffix}", f"LINE-{suffix}", f"ORD-{suffix}", unit_id,
+         format_datetime(at(issued_day, 8)), format_datetime(at(issued_day, 20)), ACTOR))
+    store.execute(
+        "INSERT INTO issues (issue_id, order_id, hospital_id, issued_at, issued_by)"
+        " VALUES (?, ?, ?, ?, ?)",
+        (f"ISS-{suffix}", f"ORD-{suffix}", hospital, format_datetime(at(issued_day)), ACTOR))
+    store.execute(
+        "INSERT INTO issue_units (issue_id, allocation_id, unit_id, line_id) VALUES (?, ?, ?, ?)",
+        (f"ISS-{suffix}", f"AL-{suffix}", unit_id, f"LINE-{suffix}"))
+
+
+def audit(store: Store, action: str, unit_id: str, day: int) -> None:
+    store.audit(ACTOR, action, "component_unit", unit_id, "seeded")
+    store.execute("UPDATE audit_log SET occurred_at = ? WHERE audit_id ="
+                  " (SELECT MAX(audit_id) FROM audit_log)", (format_datetime(at(day)),))
+
+
+@pytest.fixture()
+def seeded(store: Store) -> Store:
+    seed_session(store, "SES-1", "North Hall", 2)
+    seed_donation(store, "DON-1", donor_id="D-1", collected_at=at(2))
+    seed_donation(store, "DON-2", donor_id="D-1", collected_at=at(2, 11))
+    seed_donation(store, "DON-3", donor_id="D-2", blood_group="A+",
+                  donation_type="platelet_apheresis", volume_ml=300, collected_at=at(3))
+    seed_donation(store, "DON-OLD", donor_id="D-3", collected_at=datetime(
+        2026, 11, 30, 10, tzinfo=timezone.utc))
+    store.execute("UPDATE donations SET session_id = 'SES-1'"
+                  " WHERE donation_id IN ('DON-1', 'DON-2')")
+    for unit_id, group in (("U-1", "O-"), ("U-2", "O-"), ("U-3", "A+")):
+        seed_unit(store, unit_id, "DON-1", blood_group=group, status="issued")
+    seed_issue(store, "1", "U-1")
+    seed_issue(store, "2", "U-2")
+    seed_issue(store, "3", "U-3", hospital="H-2", issued_day=11)
+    seed_unit(store, "U-EXP", "DON-1", status="expired")
+    seed_unit(store, "U-DISC", "DON-1", status="discarded")
+    seed_unit(store, "U-PLT", "DON-3", component_type="platelets", blood_group="A+",
+              status="expired")
+    audit(store, "inventory.expire", "U-EXP", 12)
+    audit(store, "component.discard", "U-DISC", 12)
+    audit(store, "component.expire", "U-PLT", 13)
+    audit(store, "component.expire", "U-PLT", 13)  # duplicate event must not double-count
+    return store
+
+
+def test_collections_by_day_site_and_type(seeded: Store) -> None:
+    rows = ReportingStore(seeded).collections(FROM, TO)
+    assert [(r.period, r.site, r.donation_type, r.donations, r.donors, r.volume_ml)
+            for r in rows] == [
+        ("2026-12-02", "North Hall", DonationType.WHOLE_BLOOD, 2, 1, 900),
+        ("2026-12-03", "(no session)", DonationType.PLATELET_APHERESIS, 1, 1, 300)]
+    monthly = ReportingStore(seeded).collections(FROM, TO, granularity=PeriodGranularity.MONTH)
+    assert [r.period for r in monthly] == ["2026-12", "2026-12"]
+    weekly = ReportingStore(seeded).collections(FROM, TO, granularity=PeriodGranularity.WEEK)
+    assert all(r.period.startswith("2026-W") for r in weekly)
+    assert PeriodGranularity.parse("week") is PeriodGranularity.WEEK
+
+
+def test_issues_by_hospital_component_group(seeded: Store) -> None:
+    rows = ReportingStore(seeded).issues(FROM, TO)
+    assert [(r.hospital_id, r.hospital_name, r.component_type, r.blood_group, r.issue_notes,
+             r.units) for r in rows] == [
+        ("H-1", "Hospital H-1", ComponentType.RED_CELLS, BloodGroup.O_NEG, 2, 2),
+        ("H-2", "Hospital H-2", ComponentType.RED_CELLS, BloodGroup.A_POS, 1, 1)]
+    assert ReportingStore(seeded).issues(date(2026, 12, 11), TO)[0].hospital_id == "H-2"
+
+
+def test_wastage_exact_rates(seeded: Store) -> None:
+    rows = ReportingStore(seeded).wastage(FROM, TO)
+    by_cell = {(r.component_type, r.blood_group): r for r in rows}
+    red_o = by_cell[(ComponentType.RED_CELLS, BloodGroup.O_NEG)]
+    assert (red_o.issued, red_o.expired, red_o.discarded, red_o.rate) == (2, 1, 1, Fraction(1, 2))
+    plt_a = by_cell[(ComponentType.PLATELETS, BloodGroup.A_POS)]
+    assert (plt_a.issued, plt_a.expired, plt_a.rate) == (0, 1, Fraction(1))
+    assert by_cell[(ComponentType.RED_CELLS, BloodGroup.A_POS)].rate == Fraction(0)
+
+
+def test_collection_balance_by_group(seeded: Store) -> None:
+    rows = ReportingStore(seeded).collection_balance(FROM, TO)
+    by_group = {r.blood_group: r for r in rows}
+    assert (by_group[BloodGroup.O_NEG].collected_donations,
+            by_group[BloodGroup.O_NEG].issued_units) == (2, 2)
+    assert by_group[BloodGroup.O_NEG].balance.ratio == Fraction(1)
+    assert by_group[BloodGroup.A_POS].balance.net == 0
+
+
+def test_period_validation(seeded: Store) -> None:
+    reports = ReportingStore(seeded)
+    refused("bad_report_range", lambda: reports.collections(TO, FROM))
+    refused("report_range_too_long", lambda: reports.issues(date(2000, 1, 1), TO))
+    assert reports.collections(date(2027, 1, 1), date(2027, 1, 31)) == ()
+
+
+def test_reports_do_not_mutate(seeded: Store, tmp_path: Path) -> None:
+    before = seeded.scalar("SELECT COUNT(*) FROM audit_log")
+    reports = ReportingStore(seeded)
+    reports.collections(FROM, TO)
+    reports.issues(FROM, TO)
+    reports.wastage(FROM, TO)
+    reports.collection_balance(FROM, TO)
+    assert seeded.scalar("SELECT COUNT(*) FROM audit_log") == before
+    assert tmp_path  # fixture parity with CLI tests; no files written by reports
