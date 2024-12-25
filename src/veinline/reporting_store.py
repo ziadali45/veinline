@@ -13,7 +13,7 @@ issue note's ``issued_at``.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from fractions import Fraction
 
 from veinline.blood import BloodGroup, ComponentType
@@ -21,11 +21,19 @@ from veinline.donations import DonationType
 from veinline.failures import reject
 from veinline.forecasting import (
     CollectionBalance,
+    DemandSeries,
+    ForecastMethod,
     collection_balance,
+    daily_forecast,
+    days_of_cover,
+    horizon_demand,
     median_fraction,
+    reorder_suggestion,
     wastage_rate,
+    zero_filled,
 )
 from veinline.repository import Repository
+from veinline.timeutil import format_datetime
 from veinline.validation import ParseableEnum, require_int_range, validate_page
 
 MAX_PERIOD_DAYS = 3662  # ten years of daily reporting, leap days included
@@ -114,6 +122,34 @@ class TurnaroundReport:
     mean_seconds: Fraction | None
     fastest_seconds: int | None
     slowest_seconds: int | None
+
+
+@dataclass(frozen=True)
+class CoverRow:
+    """One cell's shelf, target, and forecast demand, exactly."""
+
+    component_type: ComponentType
+    blood_group: BloodGroup
+    available: int
+    target: int
+    history_units: int
+    forecast_daily: Fraction
+    horizon_demand_units: int
+    cover: Fraction | None  # exact days of cover; None at zero demand
+    desired_units: int
+    reorder_units: int
+
+    @property
+    def below_target(self) -> bool:
+        return self.available < self.target
+
+    @property
+    def forecast_shortage(self) -> bool:
+        return self.horizon_demand_units > self.available
+
+    @property
+    def flagged(self) -> bool:
+        return self.below_target or self.forecast_shortage
 
 
 @dataclass(frozen=True)
@@ -280,3 +316,80 @@ class ReportingStore(Repository):
         return TurnaroundReport(len(durations), median_fraction(durations), mean,
                                 durations[0] if durations else None,
                                 durations[-1] if durations else None)
+
+    def demand_series(self, component_type: ComponentType, blood_group: BloodGroup, *,
+                      now: datetime, history_days: int = 28) -> DemandSeries:
+        """Zero-filled daily issued units over complete past days.
+
+        The window ends yesterday: today's partial demand would drag
+        every forecast down each morning and up each evening.
+        """
+        start, span = _history_window(now, history_days)
+        rows = self._query(
+            "SELECT substr(i.issued_at, 1, 10) AS day, COUNT(*) AS units FROM issues i"
+            " JOIN issue_units iu ON iu.issue_id = i.issue_id"
+            " JOIN component_units u ON u.unit_id = iu.unit_id"
+            " WHERE u.component_type = ? AND u.blood_group = ?"
+            " AND substr(i.issued_at, 1, 10) BETWEEN ? AND ? GROUP BY day",
+            (component_type.value, blood_group.value, start.isoformat(),
+             (start + timedelta(days=span - 1)).isoformat()))
+        issued = {date.fromisoformat(str(r["day"])): int(r["units"]) for r in rows}
+        return DemandSeries(component_type, blood_group, zero_filled(start, span, issued))
+
+    def cover_report(self, *, now: datetime, history_days: int = 28, horizon_days: int = 7,
+                     method: ForecastMethod = ForecastMethod.MOVING_AVERAGE, window: int = 7,
+                     alpha: Fraction = Fraction(3, 10), lead_days: int = 2,
+                     cover_days: int = 5) -> tuple[CoverRow, ...]:
+        """Available vs target vs forecast for every managed cell.
+
+        Cells are the union of targeted, stocked, and recently-issued
+        cells, so a cell with demand but no target still flags its
+        forecast shortage instead of vanishing from the report.
+        Three grouped queries feed the whole grid; no per-cell SQL.
+        """
+        start, span = _history_window(now, history_days)
+        # Validate forecast parameters even when no cell exists yet.
+        daily_forecast(zero_filled(start, span, {}), method, window=window, alpha=alpha)
+        horizon_demand(Fraction(0), horizon_days)
+        reorder_suggestion(0, 0, Fraction(0), lead_days=lead_days, cover_days=cover_days)
+        targets = {(ComponentType.parse(str(r["component_type"])),
+                    BloodGroup.parse(str(r["blood_group"]))): int(r["target_units"])
+                   for r in self._query("SELECT component_type, blood_group, target_units"
+                                        " FROM stock_targets")}
+        available = {(ComponentType.parse(str(r["component_type"])),
+                      BloodGroup.parse(str(r["blood_group"]))): int(r["units"])
+                     for r in self._query(
+                         "SELECT component_type, blood_group, COUNT(*) AS units"
+                         " FROM component_units WHERE status = 'available' AND expires_at > ?"
+                         " GROUP BY component_type, blood_group", (format_datetime(now),))}
+        demand: dict[tuple[ComponentType, BloodGroup], dict[date, int]] = {}
+        for r in self._query(
+                "SELECT u.component_type, u.blood_group, substr(i.issued_at, 1, 10) AS day,"
+                " COUNT(*) AS units FROM issues i"
+                " JOIN issue_units iu ON iu.issue_id = i.issue_id"
+                " JOIN component_units u ON u.unit_id = iu.unit_id"
+                " WHERE substr(i.issued_at, 1, 10) BETWEEN ? AND ?"
+                " GROUP BY u.component_type, u.blood_group, day",
+                (start.isoformat(), (start + timedelta(days=span - 1)).isoformat())):
+            cell = (ComponentType.parse(str(r["component_type"])),
+                    BloodGroup.parse(str(r["blood_group"])))
+            demand.setdefault(cell, {})[date.fromisoformat(str(r["day"]))] = int(r["units"])
+        rows: list[CoverRow] = []
+        for cell in sorted(set(targets) | set(available) | set(demand),
+                           key=lambda c: (c[0].value, c[1].value)):
+            points = zero_filled(start, span, demand.get(cell, {}))
+            forecast = daily_forecast(points, method, window=window, alpha=alpha)
+            shelf, target = available.get(cell, 0), targets.get(cell, 0)
+            reorder = reorder_suggestion(shelf, target, forecast,
+                                         lead_days=lead_days, cover_days=cover_days)
+            rows.append(CoverRow(cell[0], cell[1], shelf, target,
+                                 sum(p.units for p in points), forecast,
+                                 horizon_demand(forecast, horizon_days),
+                                 days_of_cover(shelf, forecast),
+                                 reorder.desired_units, reorder.suggested_units))
+        return tuple(rows)
+
+
+def _history_window(now: datetime, history_days: int) -> tuple[date, int]:
+    span = require_int_range(history_days, "history_days", minimum=1, maximum=366)
+    return now.date() - timedelta(days=span), span
