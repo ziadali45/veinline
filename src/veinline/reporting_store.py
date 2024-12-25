@@ -13,15 +13,20 @@ issue note's ``issued_at``.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from fractions import Fraction
 
 from veinline.blood import BloodGroup, ComponentType
 from veinline.donations import DonationType
 from veinline.failures import reject
-from veinline.forecasting import CollectionBalance, collection_balance, wastage_rate
+from veinline.forecasting import (
+    CollectionBalance,
+    collection_balance,
+    median_fraction,
+    wastage_rate,
+)
 from veinline.repository import Repository
-from veinline.validation import ParseableEnum
+from veinline.validation import ParseableEnum, require_int_range, validate_page
 
 MAX_PERIOD_DAYS = 3662  # ten years of daily reporting, leap days included
 UNSITED = "(no session)"
@@ -77,6 +82,38 @@ class WastageRow:
     @property
     def rate(self) -> Fraction | None:
         return wastage_rate(issued=self.issued, expired=self.expired, discarded=self.discarded)
+
+
+@dataclass(frozen=True)
+class LapsedDonor:
+    donor_id: str
+    last_donation_on: date
+    donations: int
+
+
+@dataclass(frozen=True)
+class RetentionReport:
+    as_of: date
+    lapsed_days: int
+    total_donors: int
+    repeat_donors: int
+    lapsed_count: int
+    lapsed: tuple[LapsedDonor, ...]  # longest-lapsed first, capped by limit
+
+    @property
+    def repeat_rate(self) -> Fraction | None:
+        if self.total_donors == 0:
+            return None
+        return Fraction(self.repeat_donors, self.total_donors)
+
+
+@dataclass(frozen=True)
+class TurnaroundReport:
+    releases: int
+    median_seconds: Fraction | None
+    mean_seconds: Fraction | None
+    fastest_seconds: int | None
+    slowest_seconds: int | None
 
 
 @dataclass(frozen=True)
@@ -188,3 +225,58 @@ class ReportingStore(Repository):
             (start, end, start, end))
         return tuple(BalanceRow(BloodGroup.parse(str(r["blood_group"])), int(r["collected"]),
                                 int(r["issued"])) for r in rows)
+
+    def retention(self, *, as_of: date, lapsed_days: int = 365,
+                  limit: int = 100) -> RetentionReport:
+        """Repeat-donor rate and lapsed donors as of a date.
+
+        Only donations on or before ``as_of`` count. A donor is
+        lapsed when their last donation is at least ``lapsed_days``
+        before ``as_of``; the list is longest-lapsed first.
+        """
+        window = require_int_range(lapsed_days, "lapsed_days", minimum=1, maximum=36_500)
+        validate_page(limit, 0)
+        cutoff = (as_of - timedelta(days=window)).isoformat()
+        per_donor = ("WITH per_donor AS (SELECT donor_id, COUNT(*) AS donations,"
+                     " MAX(substr(collected_at, 1, 10)) AS last_on FROM donations"
+                     " WHERE substr(collected_at, 1, 10) <= ? GROUP BY donor_id)")
+        summary = self._query_one(
+            per_donor + " SELECT COUNT(*) AS donors,"
+            " COALESCE(SUM(donations >= 2), 0) AS repeat_donors,"
+            " COALESCE(SUM(last_on <= ?), 0) AS lapsed FROM per_donor",
+            (as_of.isoformat(), cutoff))
+        lapsed_rows = self._query(
+            per_donor + " SELECT donor_id, last_on, donations FROM per_donor"
+            " WHERE last_on <= ? ORDER BY last_on, donor_id LIMIT ?",
+            (as_of.isoformat(), cutoff, limit))
+        assert summary is not None  # aggregate without GROUP BY always returns a row
+        lapsed = tuple(LapsedDonor(str(r["donor_id"]), date.fromisoformat(str(r["last_on"])),
+                                   int(r["donations"])) for r in lapsed_rows)
+        return RetentionReport(as_of, window, int(summary["donors"]),
+                               int(summary["repeat_donors"]), int(summary["lapsed"]), lapsed)
+
+    def turnaround(self, date_from: date, date_to: date) -> TurnaroundReport:
+        """Donation-to-release duration for releases in the period.
+
+        Release timing is the first ``donation.released`` audit row
+        per donation (there is no released-at column); durations are
+        whole seconds and the median/mean stay exact fractions.
+        """
+        start, end = require_period(date_from, date_to)
+        rows = self._query(
+            "WITH released AS (SELECT entity_id AS donation_id, MIN(occurred_at) AS released_at"
+            " FROM audit_log WHERE action = 'donation.released' AND entity_type = 'donation'"
+            " GROUP BY entity_id)"
+            " SELECT CAST(ROUND((julianday(r.released_at) - julianday(d.collected_at))"
+            " * 86400) AS INTEGER) AS seconds FROM released r"
+            " JOIN donations d ON d.donation_id = r.donation_id"
+            " WHERE substr(r.released_at, 1, 10) BETWEEN ? AND ? ORDER BY seconds",
+            (start, end))
+        durations = [int(r["seconds"]) for r in rows]
+        if durations and durations[0] < 0:
+            reject("a release predates its collection; audit data is inconsistent",
+                   "negative_turnaround")
+        mean = Fraction(sum(durations), len(durations)) if durations else None
+        return TurnaroundReport(len(durations), median_fraction(durations), mean,
+                                durations[0] if durations else None,
+                                durations[-1] if durations else None)
