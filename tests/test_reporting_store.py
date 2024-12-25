@@ -133,6 +133,45 @@ def test_collection_balance_by_group(seeded: Store) -> None:
     assert by_group[BloodGroup.A_POS].balance.net == 0
 
 
+def test_retention_repeat_rate_and_lapsed(seeded: Store) -> None:
+    report = ReportingStore(seeded).retention(as_of=date(2026, 12, 31), lapsed_days=29)
+    assert (report.total_donors, report.repeat_donors, report.repeat_rate) == (3, 1, Fraction(1, 3))
+    assert report.lapsed_count == 2
+    assert [(d.donor_id, d.last_donation_on, d.donations) for d in report.lapsed] == [
+        ("D-3", date(2026, 11, 30), 1), ("D-1", date(2026, 12, 2), 2)]
+    capped = ReportingStore(seeded).retention(as_of=date(2026, 12, 31), lapsed_days=29, limit=1)
+    assert [d.donor_id for d in capped.lapsed] == ["D-3"] and capped.lapsed_count == 2
+    early = ReportingStore(seeded).retention(as_of=date(2026, 12, 2), lapsed_days=365)
+    assert (early.total_donors, early.repeat_rate, early.lapsed_count) == (2, Fraction(1, 2), 0)
+    refused("lapsed_days_out_of_range", lambda: ReportingStore(seeded).retention(
+        as_of=TO, lapsed_days=0))
+
+
+def release_audit(store: Store, donation_id: str, released: datetime) -> None:
+    store.execute(
+        "INSERT INTO audit_log (occurred_at, actor, action, entity_type, entity_id, detail)"
+        " VALUES (?, ?, 'donation.released', 'donation', ?, 'panel_complete')",
+        (format_datetime(released), ACTOR, donation_id))
+
+
+def test_turnaround_median_exact(seeded: Store) -> None:
+    release_audit(seeded, "DON-1", at(4))       # collected Dec 2 10:00 -> 48h
+    release_audit(seeded, "DON-3", at(4, 22))   # collected Dec 3 10:00 -> 36h
+    release_audit(seeded, "DON-1", at(6))       # later repeat ignored, first release wins
+    report = ReportingStore(seeded).turnaround(FROM, TO)
+    assert report.releases == 2
+    assert report.median_seconds == Fraction(151_200)  # mean of 36h and 48h, in seconds
+    assert report.mean_seconds == Fraction(151_200)
+    assert (report.fastest_seconds, report.slowest_seconds) == (129_600, 172_800)
+    empty = ReportingStore(seeded).turnaround(date(2027, 1, 1), date(2027, 1, 31))
+    assert (empty.releases, empty.median_seconds, empty.fastest_seconds) == (0, None, None)
+
+
+def test_turnaround_rejects_release_before_collection(seeded: Store) -> None:
+    release_audit(seeded, "DON-2", at(1))
+    refused("negative_turnaround", lambda: ReportingStore(seeded).turnaround(FROM, TO))
+
+
 def test_period_validation(seeded: Store) -> None:
     reports = ReportingStore(seeded)
     refused("bad_report_range", lambda: reports.collections(TO, FROM))
