@@ -11,6 +11,7 @@ import pytest
 from conftest import ACTOR, refused, seed_donation, seed_unit
 from veinline.blood import BloodGroup, ComponentType
 from veinline.donations import DonationType
+from veinline.forecasting import ForecastMethod
 from veinline.reporting_store import PeriodGranularity, ReportingStore
 from veinline.store import Store
 from veinline.timeutil import format_datetime
@@ -170,6 +171,50 @@ def test_turnaround_median_exact(seeded: Store) -> None:
 def test_turnaround_rejects_release_before_collection(seeded: Store) -> None:
     release_audit(seeded, "DON-2", at(1))
     refused("negative_turnaround", lambda: ReportingStore(seeded).turnaround(FROM, TO))
+
+
+def test_cover_report_cells_flags_and_exact_forecast(seeded: Store) -> None:
+    for unit_id in ("U-A1", "U-A2", "U-A3"):
+        seed_unit(seeded, unit_id, "DON-1", status="available")
+    seeded.execute("INSERT INTO stock_targets VALUES ('red_cells', 'O-', 5)")
+    seeded.execute("INSERT INTO stock_targets VALUES ('plasma', 'A+', 2)")
+    rows = ReportingStore(seeded).cover_report(now=at(15), history_days=7)
+    by_cell = {(r.component_type, r.blood_group): r for r in rows}
+    red_o = by_cell[(ComponentType.RED_CELLS, BloodGroup.O_NEG)]
+    assert (red_o.available, red_o.target, red_o.history_units) == (3, 5, 2)
+    assert red_o.forecast_daily == Fraction(2, 7)
+    assert (red_o.horizon_demand_units, red_o.cover) == (2, Fraction(21, 2))
+    assert (red_o.desired_units, red_o.reorder_units) == (5, 2)
+    assert red_o.below_target and not red_o.forecast_shortage and red_o.flagged
+    red_a = by_cell[(ComponentType.RED_CELLS, BloodGroup.A_POS)]
+    assert red_a.forecast_daily == Fraction(1, 7) and red_a.forecast_shortage
+    assert not red_a.below_target and red_a.cover == Fraction(0)
+    plasma_a = by_cell[(ComponentType.PLASMA, BloodGroup.A_POS)]
+    assert plasma_a.forecast_daily == Fraction(0) and plasma_a.cover is None
+    assert plasma_a.below_target and plasma_a.reorder_units == 2
+
+
+def test_demand_series_zero_filled_complete_days(seeded: Store) -> None:
+    demand = ReportingStore(seeded).demand_series(
+        ComponentType.RED_CELLS, BloodGroup.O_NEG, now=at(15), history_days=7)
+    assert demand.points[0].day.isoformat() == "2026-12-08"
+    assert [p.units for p in demand.points] == [0, 0, 2, 0, 0, 0, 0]
+    assert demand.total_units == 2 and demand.mean_daily == Fraction(2, 7)
+    refused("history_days_out_of_range", lambda: ReportingStore(seeded).demand_series(
+        ComponentType.RED_CELLS, BloodGroup.O_NEG, now=at(15), history_days=0))
+
+
+def test_cover_exponential_and_parameter_validation(seeded: Store, tmp_path: Path) -> None:
+    rows = ReportingStore(seeded).cover_report(
+        now=at(12), history_days=3, method=ForecastMethod.EXPONENTIAL, alpha=Fraction(1))
+    red_o = next(r for r in rows if r.blood_group is BloodGroup.O_NEG)
+    assert red_o.forecast_daily == Fraction(0)  # alpha 1: yesterday (Dec 11) had no O- issue
+    with Store(tmp_path / "empty.db") as empty:
+        refused("bad_alpha", lambda: ReportingStore(empty).cover_report(
+            now=at(12), method=ForecastMethod.EXPONENTIAL, alpha=Fraction(2)))
+        refused("horizon_days_out_of_range", lambda: ReportingStore(empty).cover_report(
+            now=at(12), horizon_days=0))
+        assert ReportingStore(empty).cover_report(now=at(12)) == ()
 
 
 def test_period_validation(seeded: Store) -> None:
