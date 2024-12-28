@@ -10,6 +10,8 @@ from conftest import cli_json, cli_text, seed_donation, seed_unit
 from test_reporting_store import at, audit, release_audit, seed_issue
 from veinline.store import Store
 
+DECEMBER = ("--from", "2026-12-01", "--to", "2026-12-31")
+
 
 @pytest.fixture()
 def report_db(db: Path) -> Path:
@@ -29,21 +31,21 @@ def report_db(db: Path) -> Path:
 
 def test_period_reports_exact_json(report_db: Path) -> None:
     collections = cli_json(report_db, 0, "report", "collections",
-                           "--from", "2026-12-01", "--to", "2026-12-31")
+                           *DECEMBER)
     assert collections["total_donations"] == 2 and collections["total_volume_ml"] == 900
     balance = collections["balance"]
     assert isinstance(balance, list) and balance[0]["collected_per_issued"] == {
         "fraction": "1", "numerator": 1, "denominator": 1}
     issues = cli_json(report_db, 0, "report", "issues",
-                      "--from", "2026-12-01", "--to", "2026-12-31")
+                      *DECEMBER)
     assert issues["total_units"] == 2
     wastage = cli_json(report_db, 0, "report", "wastage",
-                       "--from", "2026-12-01", "--to", "2026-12-31")
+                       *DECEMBER)
     rows = wastage["wastage"]
     assert isinstance(rows, list) and rows[0]["wastage_rate"] == {
         "fraction": "1/3", "numerator": 1, "denominator": 3}
     text = cli_text(report_db, 0, "report", "wastage",
-                    "--from", "2026-12-01", "--to", "2026-12-31")
+                    *DECEMBER)
     assert "wastage_rate 1/3" in text
 
 
@@ -54,11 +56,11 @@ def test_retention_and_turnaround_commands(report_db: Path) -> None:
         "fraction": "1", "numerator": 1, "denominator": 1}
     assert retention["lapsed_count"] == 1
     turnaround = cli_json(report_db, 0, "report", "turnaround",
-                          "--from", "2026-12-01", "--to", "2026-12-31")
+                          *DECEMBER)
     assert turnaround["releases"] == 1
     assert turnaround["median_hours"] == {"fraction": "48", "numerator": 48, "denominator": 1}
     assert "median_hours 48" in cli_text(report_db, 0, "report", "turnaround",
-                                         "--from", "2026-12-01", "--to", "2026-12-31")
+                                         *DECEMBER)
 
 
 def test_cover_and_forecast_flagged_exit_1_with_payload(report_db: Path) -> None:

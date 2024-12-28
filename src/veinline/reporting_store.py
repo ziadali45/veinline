@@ -12,6 +12,7 @@ issue note's ``issued_at``.
 
 from __future__ import annotations
 
+import sqlite3
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from fractions import Fraction
@@ -39,6 +40,12 @@ from veinline.validation import ParseableEnum, require_int_range, validate_page
 MAX_PERIOD_DAYS = 3662  # ten years of daily reporting, leap days included
 UNSITED = "(no session)"
 
+# The issued-unit join and its period bound, spelled once for every
+# report that counts demand or issues.
+_ISSUE_JOIN = (" JOIN issue_units iu ON iu.issue_id = i.issue_id"
+               " JOIN component_units u ON u.unit_id = iu.unit_id")
+_ISSUED_BETWEEN = " WHERE substr(i.issued_at, 1, 10) BETWEEN ? AND ?"
+
 
 class PeriodGranularity(ParseableEnum):
     DAY = "day"
@@ -48,6 +55,12 @@ class PeriodGranularity(ParseableEnum):
     @property
     def strftime(self) -> str:
         return {"day": "%Y-%m-%d", "week": "%Y-W%W", "month": "%Y-%m"}[self.value]
+
+
+def _cell(row: sqlite3.Row) -> tuple[ComponentType, BloodGroup]:
+    """The component/group cell a grouped row belongs to."""
+    return (ComponentType.parse(str(row["component_type"])),
+            BloodGroup.parse(str(row["blood_group"])))
 
 
 def require_period(date_from: date, date_to: date) -> tuple[str, str]:
@@ -192,14 +205,10 @@ class ReportingStore(Repository):
             "SELECT i.hospital_id, h.name AS hospital_name, u.component_type, u.blood_group,"
             " COUNT(DISTINCT i.issue_id) AS issue_notes, COUNT(*) AS units"
             " FROM issues i JOIN hospitals h ON h.hospital_id = i.hospital_id"
-            " JOIN issue_units iu ON iu.issue_id = i.issue_id"
-            " JOIN component_units u ON u.unit_id = iu.unit_id"
-            " WHERE substr(i.issued_at, 1, 10) BETWEEN ? AND ?"
-            " GROUP BY i.hospital_id, h.name, u.component_type, u.blood_group"
+            + _ISSUE_JOIN + _ISSUED_BETWEEN
+            + " GROUP BY i.hospital_id, h.name, u.component_type, u.blood_group"
             " ORDER BY i.hospital_id, u.component_type, u.blood_group", (start, end))
-        return tuple(IssueRow(str(r["hospital_id"]), str(r["hospital_name"]),
-                              ComponentType.parse(str(r["component_type"])),
-                              BloodGroup.parse(str(r["blood_group"])),
+        return tuple(IssueRow(str(r["hospital_id"]), str(r["hospital_name"]), *_cell(r),
                               int(r["issue_notes"]), int(r["units"])) for r in rows)
 
     def wastage(self, date_from: date, date_to: date) -> tuple[WastageRow, ...]:
@@ -211,10 +220,8 @@ class ReportingStore(Repository):
         start, end = require_period(date_from, date_to)
         rows = self._query(
             "WITH issued AS (SELECT u.component_type, u.blood_group, COUNT(*) AS n"
-            " FROM issues i JOIN issue_units iu ON iu.issue_id = i.issue_id"
-            " JOIN component_units u ON u.unit_id = iu.unit_id"
-            " WHERE substr(i.issued_at, 1, 10) BETWEEN ? AND ?"
-            " GROUP BY u.component_type, u.blood_group),"
+            " FROM issues i" + _ISSUE_JOIN + _ISSUED_BETWEEN
+            + " GROUP BY u.component_type, u.blood_group),"
             " wasted AS (SELECT u.component_type, u.blood_group,"
             " COUNT(DISTINCT CASE WHEN a.action IN ('inventory.expire', 'component.expire')"
             " THEN u.unit_id END) AS expired,"
@@ -234,9 +241,8 @@ class ReportingStore(Repository):
             " LEFT JOIN wasted w ON w.component_type = c.component_type"
             " AND w.blood_group = c.blood_group"
             " ORDER BY c.component_type, c.blood_group", (start, end, start, end))
-        return tuple(WastageRow(ComponentType.parse(str(r["component_type"])),
-                                BloodGroup.parse(str(r["blood_group"])), int(r["issued"]),
-                                int(r["expired"]), int(r["discarded"])) for r in rows)
+        return tuple(WastageRow(*_cell(r), int(r["issued"]), int(r["expired"]),
+                                int(r["discarded"])) for r in rows)
 
     def collection_balance(self, date_from: date, date_to: date) -> tuple[BalanceRow, ...]:
         """Donations collected vs units issued, by blood group.
@@ -250,9 +256,7 @@ class ReportingStore(Repository):
             "WITH collected AS (SELECT blood_group, COUNT(*) AS n FROM donations"
             " WHERE substr(collected_at, 1, 10) BETWEEN ? AND ? GROUP BY blood_group),"
             " issued AS (SELECT u.blood_group, COUNT(*) AS n FROM issues i"
-            " JOIN issue_units iu ON iu.issue_id = i.issue_id"
-            " JOIN component_units u ON u.unit_id = iu.unit_id"
-            " WHERE substr(i.issued_at, 1, 10) BETWEEN ? AND ? GROUP BY u.blood_group),"
+            + _ISSUE_JOIN + _ISSUED_BETWEEN + " GROUP BY u.blood_group),"
             " groups_seen AS (SELECT blood_group FROM collected"
             " UNION SELECT blood_group FROM issued)"
             " SELECT g.blood_group, COALESCE(c.n, 0) AS collected, COALESCE(i.n, 0) AS issued"
@@ -327,9 +331,7 @@ class ReportingStore(Repository):
         start, span = _history_window(now, history_days)
         rows = self._query(
             "SELECT substr(i.issued_at, 1, 10) AS day, COUNT(*) AS units FROM issues i"
-            " JOIN issue_units iu ON iu.issue_id = i.issue_id"
-            " JOIN component_units u ON u.unit_id = iu.unit_id"
-            " WHERE u.component_type = ? AND u.blood_group = ?"
+            + _ISSUE_JOIN + " WHERE u.component_type = ? AND u.blood_group = ?"
             " AND substr(i.issued_at, 1, 10) BETWEEN ? AND ? GROUP BY day",
             (component_type.value, blood_group.value, start.isoformat(),
              (start + timedelta(days=span - 1)).isoformat()))
@@ -352,12 +354,10 @@ class ReportingStore(Repository):
         daily_forecast(zero_filled(start, span, {}), method, window=window, alpha=alpha)
         horizon_demand(Fraction(0), horizon_days)
         reorder_suggestion(0, 0, Fraction(0), lead_days=lead_days, cover_days=cover_days)
-        targets = {(ComponentType.parse(str(r["component_type"])),
-                    BloodGroup.parse(str(r["blood_group"]))): int(r["target_units"])
+        targets = {_cell(r): int(r["target_units"])
                    for r in self._query("SELECT component_type, blood_group, target_units"
                                         " FROM stock_targets")}
-        available = {(ComponentType.parse(str(r["component_type"])),
-                      BloodGroup.parse(str(r["blood_group"]))): int(r["units"])
+        available = {_cell(r): int(r["units"])
                      for r in self._query(
                          "SELECT component_type, blood_group, COUNT(*) AS units"
                          " FROM component_units WHERE status = 'available' AND expires_at > ?"
@@ -365,15 +365,10 @@ class ReportingStore(Repository):
         demand: dict[tuple[ComponentType, BloodGroup], dict[date, int]] = {}
         for r in self._query(
                 "SELECT u.component_type, u.blood_group, substr(i.issued_at, 1, 10) AS day,"
-                " COUNT(*) AS units FROM issues i"
-                " JOIN issue_units iu ON iu.issue_id = i.issue_id"
-                " JOIN component_units u ON u.unit_id = iu.unit_id"
-                " WHERE substr(i.issued_at, 1, 10) BETWEEN ? AND ?"
-                " GROUP BY u.component_type, u.blood_group, day",
+                " COUNT(*) AS units FROM issues i" + _ISSUE_JOIN + _ISSUED_BETWEEN
+                + " GROUP BY u.component_type, u.blood_group, day",
                 (start.isoformat(), (start + timedelta(days=span - 1)).isoformat())):
-            cell = (ComponentType.parse(str(r["component_type"])),
-                    BloodGroup.parse(str(r["blood_group"])))
-            demand.setdefault(cell, {})[date.fromisoformat(str(r["day"]))] = int(r["units"])
+            demand.setdefault(_cell(r), {})[date.fromisoformat(str(r["day"]))] = int(r["units"])
         rows: list[CoverRow] = []
         for cell in sorted(set(targets) | set(available) | set(demand),
                            key=lambda c: (c[0].value, c[1].value)):

@@ -37,27 +37,27 @@ def seed_issue(store: Store, suffix: str, unit_id: str, *, hospital: str = "H-1"
     if not store.exists("SELECT 1 FROM hospitals WHERE hospital_id = ?", (hospital,)):
         store.execute("INSERT INTO hospitals (hospital_id, name) VALUES (?, ?)",
                       (hospital, f"Hospital {hospital}"))
-    store.execute(
-        "INSERT INTO hospital_orders (order_id, hospital_id, urgency, placed_at, required_by,"
-        " placed_by) VALUES (?, ?, 'routine', ?, ?, ?)",
-        (f"ORD-{suffix}", hospital, format_datetime(at(issued_day, 8)),
-         format_datetime(at(issued_day, 20)), ACTOR))
-    store.execute(
-        "INSERT INTO order_lines (line_id, order_id, component_type, patient_group, patient_ref,"
-        " quantity, required_by) VALUES (?, ?, 'red_cells', 'O-', 'PAT-1', 1, ?)",
-        (f"LINE-{suffix}", f"ORD-{suffix}", format_datetime(at(issued_day, 20))))
-    store.execute(
-        "INSERT INTO allocations (allocation_id, line_id, order_id, unit_id, exact_group,"
-        " allocated_at, reservation_expires_at, allocated_by) VALUES (?, ?, ?, ?, 1, ?, ?, ?)",
-        (f"AL-{suffix}", f"LINE-{suffix}", f"ORD-{suffix}", unit_id,
-         format_datetime(at(issued_day, 8)), format_datetime(at(issued_day, 20)), ACTOR))
-    store.execute(
-        "INSERT INTO issues (issue_id, order_id, hospital_id, issued_at, issued_by)"
-        " VALUES (?, ?, ?, ?, ?)",
-        (f"ISS-{suffix}", f"ORD-{suffix}", hospital, format_datetime(at(issued_day)), ACTOR))
-    store.execute(
-        "INSERT INTO issue_units (issue_id, allocation_id, unit_id, line_id) VALUES (?, ?, ?, ?)",
-        (f"ISS-{suffix}", f"AL-{suffix}", unit_id, f"LINE-{suffix}"))
+    order, line, allocation, issue = (f"ORD-{suffix}", f"LINE-{suffix}",
+                                      f"AL-{suffix}", f"ISS-{suffix}")
+    placed, required = format_datetime(at(issued_day, 8)), format_datetime(at(issued_day, 20))
+    inserts: list[tuple[str, tuple[object, ...]]] = [
+        ("INSERT INTO hospital_orders (order_id, hospital_id, urgency, placed_at, required_by,"
+         " placed_by) VALUES (?, ?, 'routine', ?, ?, ?)",
+         (order, hospital, placed, required, ACTOR)),
+        ("INSERT INTO order_lines (line_id, order_id, component_type, patient_group, patient_ref,"
+         " quantity, required_by) VALUES (?, ?, 'red_cells', 'O-', 'PAT-1', 1, ?)",
+         (line, order, required)),
+        ("INSERT INTO allocations (allocation_id, line_id, order_id, unit_id, exact_group,"
+         " allocated_at, reservation_expires_at, allocated_by) VALUES (?, ?, ?, ?, 1, ?, ?, ?)",
+         (allocation, line, order, unit_id, placed, required, ACTOR)),
+        ("INSERT INTO issues (issue_id, order_id, hospital_id, issued_at, issued_by)"
+         " VALUES (?, ?, ?, ?, ?)",
+         (issue, order, hospital, format_datetime(at(issued_day)), ACTOR)),
+        ("INSERT INTO issue_units (issue_id, allocation_id, unit_id, line_id)"
+         " VALUES (?, ?, ?, ?)", (issue, allocation, unit_id, line)),
+    ]
+    for sql, params in inserts:
+        store.execute(sql, params)
 
 
 def audit(store: Store, action: str, unit_id: str, day: int) -> None:
