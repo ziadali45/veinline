@@ -66,6 +66,7 @@ written to the audit trail), and `--version`.
 | `vigilance` | Adverse transfusion reactions, investigation, sibling recall  |
 | `apheresis` | Machine registry, appointment booking, schedule, utilisation |
 | `quality`   | Nonconformances, CAPA actions, controlled documents, overdue  |
+| `report`    | Collections, issues, wastage, cover, retention, forecasting   |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -88,6 +89,8 @@ guides live in `docs/`:
   lifecycle, schedule, utilisation.
 - `docs/quality.md` — nonconformances, CAPA, controlled documents,
   overdue chase, quality summary.
+- `docs/reporting.md` — operational reports, wastage, stock cover,
+  donor retention, turnaround, demand forecasting.
 
 ## Configuration
 
@@ -106,7 +109,8 @@ Exit codes are stable and safe to script against:
   stock shortage, excursion found, no FEFO match, allocation
   shortfall, delivery excursion, refused return, no matching donor
   for a phenotype recruitment match, recall finding sibling units
-  in stock or already issued.
+  in stock or already issued, report cover/forecast flagging a cell
+  below target or short against forecast demand.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database. The error line
   carries a stable machine-readable code, for example
