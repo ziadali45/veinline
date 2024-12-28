@@ -121,8 +121,7 @@ def daily_forecast(points: Sequence[DemandPoint], method: ForecastMethod, *,
     """
     if method is ForecastMethod.EXPONENTIAL:
         return exponential_smoothing(points, alpha)
-    series = checked_points(points)
-    return moving_average(series, min(window, len(series)))
+    return moving_average(points, min(window, len(points)))
 
 
 def horizon_demand(daily: Fraction, horizon_days: int) -> int:

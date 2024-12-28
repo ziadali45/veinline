@@ -88,7 +88,7 @@ def _collections(args: argparse.Namespace, reports: ReportingStore, out: TextIO)
     granularity = PeriodGranularity.parse(args.by)
     rows = reports.collections(date_from, date_to, granularity=granularity)
     balance = reports.collection_balance(date_from, date_to)
-    payload: dict[str, object] = {
+    payload = {
         "from": args.date_from, "to": args.date_to, "by": granularity.value,
         "collections": [render_values(row) for row in rows],
         "total_donations": sum(row.donations for row in rows),
@@ -108,7 +108,7 @@ def _collections(args: argparse.Namespace, reports: ReportingStore, out: TextIO)
 def _issues(args: argparse.Namespace, reports: ReportingStore, out: TextIO) -> int:
     date_from, date_to = _dates(args)
     rows = reports.issues(date_from, date_to)
-    payload: dict[str, object] = {"from": args.date_from, "to": args.date_to,
+    payload = {"from": args.date_from, "to": args.date_to,
                                   "issues": [render_values(row) for row in rows],
                                   "total_units": sum(row.units for row in rows)}
     lines = [f"{r.hospital_id}\t{r.hospital_name}\t{r.component_type.value}\t{r.blood_group.value}"
@@ -120,7 +120,7 @@ def _issues(args: argparse.Namespace, reports: ReportingStore, out: TextIO) -> i
 def _wastage(args: argparse.Namespace, reports: ReportingStore, out: TextIO) -> int:
     date_from, date_to = _dates(args)
     rows = reports.wastage(date_from, date_to)
-    payload: dict[str, object] = {
+    payload = {
         "from": args.date_from, "to": args.date_to,
         "wastage": [{**render_values(row), "wastage_rate": _fraction(row.rate)} for row in rows],
         "total_issued": sum(row.issued for row in rows),
@@ -174,11 +174,16 @@ def _cover_line(row: CoverRow) -> str:
             f"\treorder {row.reorder_units}" + (f"\t{flags}" if flags else ""))
 
 
+def _emit_cover(args: argparse.Namespace, rows: tuple[CoverRow, ...],
+                payload: dict[str, object], lines: list[str], out: TextIO) -> int:
+    emit(args, payload, "\n".join(lines) or "no managed stock cells", out)
+    return 1 if any(row.flagged for row in rows) else 0
+
+
 def _cover(args: argparse.Namespace, reports: ReportingStore, out: TextIO) -> int:
     rows = _cover_rows(args, reports)
-    lines = [_cover_line(row) for row in rows]
-    emit(args, _cover_payload(args, rows), "\n".join(lines) or "no managed stock cells", out)
-    return 1 if any(row.flagged for row in rows) else 0
+    return _emit_cover(args, rows, _cover_payload(args, rows),
+                       [_cover_line(row) for row in rows], out)
 
 
 def _forecast(args: argparse.Namespace, reports: ReportingStore, out: TextIO) -> int:
@@ -199,14 +204,13 @@ def _forecast(args: argparse.Namespace, reports: ReportingStore, out: TextIO) ->
                                      for p in demand.points]}
         lines = [_cover_line(row) for row in rows]
         lines += [f"{p.day.isoformat()}\tissued {p.units}" for p in demand.points]
-    emit(args, payload, "\n".join(lines) or "no managed stock cells", out)
-    return 1 if any(row.flagged for row in rows) else 0
+    return _emit_cover(args, rows, payload, lines, out)
 
 
 def _retention(args: argparse.Namespace, reports: ReportingStore, out: TextIO) -> int:
     as_of = parse_date_or_none(args.as_of, "as-of") or utc_now().date()
     report = reports.retention(as_of=as_of, lapsed_days=args.lapsed_days, limit=args.limit)
-    payload: dict[str, object] = {
+    payload = {
         "as_of": as_of.isoformat(), "lapsed_days": report.lapsed_days,
         "total_donors": report.total_donors, "repeat_donors": report.repeat_donors,
         "repeat_rate": _fraction(report.repeat_rate), "lapsed_count": report.lapsed_count,
@@ -224,7 +228,7 @@ def _turnaround(args: argparse.Namespace, reports: ReportingStore, out: TextIO) 
     date_from, date_to = _dates(args)
     report = reports.turnaround(date_from, date_to)
     median_hours = None if report.median_seconds is None else report.median_seconds / 3600
-    payload: dict[str, object] = {
+    payload = {
         "from": args.date_from, "to": args.date_to, "releases": report.releases,
         "median_seconds": _fraction(report.median_seconds), "median_hours": _fraction(median_hours),
         "mean_seconds": _fraction(report.mean_seconds),
