@@ -16,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 import sqlite3
 import stat
 import tempfile
@@ -235,3 +236,53 @@ def create_backup(store: Store, target: Path, *, actor: str, force: bool = False
         store.audit(creator, "backup.create", "backup", target.name,
                     f"schema {store.schema_version}")
     return verify_backup(target)
+
+
+def restore_backup(
+    backup_path: Path, target: Path, *, actor: str, force: bool = False
+) -> BackupReport:
+    """Restore a verified backup onto ``target`` atomically.
+
+    Verification runs first and a failed backup is refused untouched.
+    An existing target (or its WAL sidecars, which belong to the old
+    database and must never be replayed onto the restored one) is
+    refused unless ``force``. The restored file is staged beside the
+    target, checksum-checked, then renamed over it owner-only. No
+    audit row is written into the restored database: that would
+    change the very state being restored, so the actor is recorded
+    by the caller's log instead.
+    """
+    require_actor(actor)
+    if backup_path.resolve() == target.resolve():
+        block("restore target is the backup itself", "restore_target_is_backup")
+    report = verify_backup(backup_path)
+    if not report.ok:
+        block(f"backup failed verification: {'; '.join(report.problems)}", "backup_invalid")
+    sidecars = [target.with_name(target.name + suffix) for suffix in ("-wal", "-shm")]
+    if not force and (target.exists() or any(sidecar.exists() for sidecar in sidecars)):
+        block(f"restore target {target} already exists; pass --force to replace it",
+              "restore_target_exists")
+    temporary: Path | None = None
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        temporary = _temporary_sibling(target)
+        shutil.copyfile(backup_path, temporary)
+        _owner_only(temporary)
+        if _sha256(temporary) != report.sha256:
+            raise StorageError("restored copy failed its checksum", code="restore_failed")
+        for sidecar in sidecars:
+            sidecar.unlink(missing_ok=True)
+        temporary.replace(target)
+        temporary = None
+        _owner_only(target)
+    except OSError as exc:
+        raise StorageError(f"cannot restore {backup_path} to {target}: {exc}",
+                           code="restore_failed") from exc
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+    return BackupReport(
+        path=str(target), ok=True, schema_version=report.schema_version,
+        table_counts=report.table_counts, sha256=report.sha256,
+        size_bytes=report.size_bytes, created_at=report.created_at,
+        created_by=report.created_by, manifest_path=report.manifest_path)
