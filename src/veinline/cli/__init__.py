@@ -23,6 +23,7 @@ from veinline.cli import (
     backup_cli,
     compat_cli,
     component_cli,
+    data_cli,
     dispatch_cli,
     donation_cli,
     donor_cli,
@@ -50,7 +51,7 @@ AREAS: tuple[Area, ...] = (
     reaction_cli.AREA, inventory_cli.AREA, testing_cli.AREA, hospital_cli.AREA, order_cli.AREA,
     dispatch_cli.AREA, *recipient_cli.AREAS, phenotype_cli.AREA, haemovigilance_cli.AREA,
     apheresis_cli.AREA,
-    quality_cli.AREA, operator_cli.AREA, backup_cli.AREA,
+    quality_cli.AREA, operator_cli.AREA, backup_cli.AREA, data_cli.AREA,
 )
 
 
