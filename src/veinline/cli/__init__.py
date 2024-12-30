@@ -20,6 +20,7 @@ from typing import TextIO
 from veinline import __version__
 from veinline.cli import (
     apheresis_cli,
+    backup_cli,
     compat_cli,
     component_cli,
     dispatch_cli,
@@ -49,7 +50,7 @@ AREAS: tuple[Area, ...] = (
     reaction_cli.AREA, inventory_cli.AREA, testing_cli.AREA, hospital_cli.AREA, order_cli.AREA,
     dispatch_cli.AREA, *recipient_cli.AREAS, phenotype_cli.AREA, haemovigilance_cli.AREA,
     apheresis_cli.AREA,
-    quality_cli.AREA, operator_cli.AREA,
+    quality_cli.AREA, operator_cli.AREA, backup_cli.AREA,
 )
 
 
