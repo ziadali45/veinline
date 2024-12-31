@@ -66,6 +66,9 @@ written to the audit trail), and `--version`.
 | `vigilance` | Adverse transfusion reactions, investigation, sibling recall  |
 | `apheresis` | Machine registry, appointment booking, schedule, utilisation |
 | `quality`   | Nonconformances, CAPA actions, controlled documents, overdue  |
+| `operator`  | Operator registry and roles (viewer/operator/admin)           |
+| `backup`    | Consistent backup with manifest, verification, restore        |
+| `data`      | Export/import donor, hospital, and location registries        |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -88,6 +91,8 @@ guides live in `docs/`:
   lifecycle, schedule, utilisation.
 - `docs/quality.md` — nonconformances, CAPA, controlled documents,
   overdue chase, quality summary.
+- `docs/backup-and-roles.md` — operator roles and enforcement,
+  backup/verify/restore, registry export/import.
 
 ## Configuration
 
@@ -106,7 +111,8 @@ Exit codes are stable and safe to script against:
   stock shortage, excursion found, no FEFO match, allocation
   shortfall, delivery excursion, refused return, no matching donor
   for a phenotype recruitment match, recall finding sibling units
-  in stock or already issued.
+  in stock or already issued, backup verification failure,
+  permission denied for the actor's role.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database. The error line
   carries a stable machine-readable code, for example
