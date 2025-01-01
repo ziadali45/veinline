@@ -9,7 +9,14 @@ from __future__ import annotations
 import argparse
 from typing import TextIO
 
-from veinline.cli.common import DbArea, SubParsers, add_page_arguments, emit_record, emit_records
+from veinline.cli.common import (
+    DbArea,
+    SubParsers,
+    add_page_arguments,
+    area_run,
+    emit_record,
+    emit_records,
+)
 from veinline.roles import Operator, OperatorStore, Role
 from veinline.store import Store
 
@@ -31,11 +38,15 @@ def register(sub: SubParsers) -> None:
     deactivate.add_argument("actor_name")
 
 
+def _emit_operator(args: argparse.Namespace, operator: Operator, out: TextIO) -> int:
+    emit_record(args, "operator", operator, _line(operator), out)
+    return 0
+
+
 def _add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     created = OperatorStore(store).add_operator(
         Operator(args.actor_name, Role.parse(args.role)), actor=args.actor)
-    emit_record(args, "operator", created, _line(created), out)
-    return 0
+    return _emit_operator(args, created, out)
 
 
 def _list(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -46,15 +57,9 @@ def _list(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 
 def _deactivate(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     changed = OperatorStore(store).deactivate_operator(args.actor_name, actor=args.actor)
-    emit_record(args, "operator", changed, _line(changed), out)
-    return 0
+    return _emit_operator(args, changed, out)
 
 
 _HANDLERS = {"add": _add, "list": _list, "deactivate": _deactivate}
 
-
-def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    return _HANDLERS[args.operator_command](args, store, out)
-
-
-AREA = DbArea("operator", register, run)
+AREA = DbArea("operator", register, area_run(_HANDLERS, "operator_command"))

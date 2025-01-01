@@ -11,8 +11,14 @@ import argparse
 from pathlib import Path
 from typing import TextIO
 
-from veinline.backup import BackupReport, create_backup, restore_backup, verify_backup
-from veinline.cli.common import DbArea, SubParsers, emit, log
+from veinline.backup import (
+    BackupReport,
+    create_backup,
+    restore_backup,
+    same_path,
+    verify_backup,
+)
+from veinline.cli.common import DbArea, SubParsers, area_run, emit, log
 from veinline.records import render_values
 from veinline.store import Store
 
@@ -52,7 +58,7 @@ def _verify(args: argparse.Namespace, _store: Store, out: TextIO) -> int:
 
 def _restore(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     target = Path(args.to)
-    if target.resolve() == store.path.resolve():
+    if same_path(target, store.path):
         # Restoring onto the open database: close it first so the
         # atomic replace is not fighting a live WAL connection.
         # Permission was already checked by the dispatcher.
@@ -64,9 +70,4 @@ def _restore(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 
 _HANDLERS = {"create": _create, "verify": _verify, "restore": _restore}
 
-
-def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    return _HANDLERS[args.backup_command](args, store, out)
-
-
-AREA = DbArea("backup", register, run)
+AREA = DbArea("backup", register, area_run(_HANDLERS, "backup_command"))

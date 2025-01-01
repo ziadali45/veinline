@@ -12,7 +12,7 @@ import argparse
 from pathlib import Path
 from typing import TextIO
 
-from veinline.cli.common import DbArea, SubParsers, emit, log
+from veinline.cli.common import DbArea, SubParsers, area_run, emit, log
 from veinline.portability import ENTITIES, export_data, import_data
 from veinline.records import render_values
 from veinline.store import Store
@@ -37,13 +37,19 @@ def _counts_text(counts: dict[str, int]) -> str:
     return ", ".join(f"{entity}={count}" for entity, count in counts.items())
 
 
+def _emit_report(args: argparse.Namespace, key: str, report: object, text: str,
+                 out: TextIO) -> int:
+    emit(args, {key: render_values(report)}, text, out)
+    return 0
+
+
 def _export(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     report = export_data(store, Path(args.path), actor=args.actor,
                          entities=args.entity or ENTITIES, force=args.force)
     log.info("data.exported", path=report.path, actor=args.actor, total=report.total)
-    emit(args, {"export": render_values(report)},
-         f"{report.path}\t{report.total} records\t{_counts_text(report.counts)}", out)
-    return 0
+    return _emit_report(args, "export", report,
+                        f"{report.path}\t{report.total} records\t"
+                        f"{_counts_text(report.counts)}", out)
 
 
 def _import(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -51,16 +57,11 @@ def _import(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     log.info("data.imported", path=report.path, actor=args.actor,
              total=report.total, dry_run=report.dry_run)
     verb = "would import" if report.dry_run else "imported"
-    emit(args, {"import": render_values(report)},
-         f"{verb} {report.total} records from {report.path}\t{_counts_text(report.counts)}", out)
-    return 0
+    return _emit_report(args, "import", report,
+                        f"{verb} {report.total} records from {report.path}\t"
+                        f"{_counts_text(report.counts)}", out)
 
 
 _HANDLERS = {"export": _export, "import": _import}
 
-
-def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    return _HANDLERS[args.data_command](args, store, out)
-
-
-AREA = DbArea("data", register, run)
+AREA = DbArea("data", register, area_run(_HANDLERS, "data_command"))

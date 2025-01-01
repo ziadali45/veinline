@@ -24,9 +24,9 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
-from typing import NoReturn, TypeVar
+from typing import NoReturn, TypeVar, cast
 
-from veinline.backup import atomic_write_owner_only
+from veinline.backup import atomic_write_owner_only, same_path
 from veinline.blood import BloodGroup
 from veinline.donors import Donor, Sex, validate_donor
 from veinline.errors import StorageError, VeinlineError
@@ -48,10 +48,13 @@ RecordT = TypeVar("RecordT")
 
 
 @dataclass(frozen=True)
-class ExportReport:
+class PortabilityReport:
+    """Counts for one export or import; ``dry_run`` only for imports."""
+
     path: str
     counts: dict[str, int] = field(default_factory=dict)
     total: int = 0
+    dry_run: bool = False
 
 
 def _checked_entities(entities: Iterable[str]) -> tuple[str, ...]:
@@ -77,34 +80,35 @@ def _all_pages(fetch: Callable[[int, int], Sequence[RecordT]]) -> list[RecordT]:
 
 
 def _export_records(store: Store, entity: str) -> list[object]:
-    if entity == "donor":
-        return list(_all_pages(lambda limit, offset: store.list_donors(limit=limit,
-                                                                         offset=offset)))
-    if entity == "hospital":
-        hospitals = HospitalStore(store)
-        return list(_all_pages(lambda limit, offset: hospitals.list_hospitals(
-            limit=limit, offset=offset)))
-    locations = LocationStore(store)
-    return list(_all_pages(lambda limit, offset: locations.list_locations(
-        limit=limit, offset=offset)))
+    sources: dict[str, Callable[[int, int], Sequence[object]]] = {
+        "donor": lambda limit, offset: store.list_donors(limit=limit, offset=offset),
+        "hospital": lambda limit, offset: HospitalStore(store).list_hospitals(
+            limit=limit, offset=offset),
+        "location": lambda limit, offset: LocationStore(store).list_locations(
+            limit=limit, offset=offset),
+    }
+    return list(_all_pages(sources[entity]))
+
+
+def _counts_detail(counts: dict[str, int], entities: Iterable[str]) -> str:
+    return ", ".join(f"{entity}={counts[entity]}" for entity in entities)
 
 
 def export_data(
     store: Store, target: Path, *, actor: str, entities: Iterable[str] = ENTITIES,
     force: bool = False,
-) -> ExportReport:
+) -> PortabilityReport:
     """Export the selected registries to ``target`` as JSON lines."""
     exporter = require_actor(actor)
     selected = _checked_entities(entities)
-    if target.resolve() == store.path.resolve():
+    if same_path(target, store.path):
         block("export target is the live database", "export_target_is_source")
     if target.exists() and not force:
         block(f"export {target} already exists; pass --force to replace it", "export_exists")
+    exported = {entity: _export_records(store, entity) for entity in selected}
+    counts = {entity: len(records) for entity, records in exported.items()}
     lines: list[str] = []
-    counts: dict[str, int] = {}
-    for entity in selected:
-        records = _export_records(store, entity)
-        counts[entity] = len(records)
+    for entity, records in exported.items():
         for record in records:
             lines.append(json.dumps(
                 {"schema": EXPORT_SCHEMA, "entity": entity, "record": render_values(record)},
@@ -114,18 +118,9 @@ def export_data(
         atomic_write_owner_only(target, content)
     except OSError as exc:
         raise StorageError(f"cannot write export {target}: {exc}", code="export_failed") from exc
-    detail = ", ".join(f"{entity}={counts[entity]}" for entity in selected)
-    with store.transaction():
-        store.audit(exporter, "data.export", "export", target.name, detail)
-    return ExportReport(path=str(target), counts=counts, total=sum(counts.values()))
-
-
-@dataclass(frozen=True)
-class ImportReport:
-    path: str
-    counts: dict[str, int] = field(default_factory=dict)
-    total: int = 0
-    dry_run: bool = False
+    detail = _counts_detail(counts, selected)
+    store.audit_now(exporter, "data.export", "export", target.name, detail)
+    return PortabilityReport(path=str(target), counts=counts, total=sum(counts.values()))
 
 
 def _invalid(line_number: int, message: str) -> NoReturn:
@@ -145,39 +140,62 @@ def _field(record: dict[str, object], name: str, line_number: int) -> object:
     return record[name]
 
 
-def _text_field(record: dict[str, object], name: str, line_number: int) -> str:
+def _checked_field(
+    record: dict[str, object], name: str, line_number: int,
+    accept: Callable[[object], bool], label: str,
+) -> object:
+    """One record field, strictly of the expected JSON type.
+
+    Booleans are not integers here: JSON ``true`` for a capacity is
+    a type error, not the number 1, so numeric checks exclude bool.
+    """
     value = _field(record, name, line_number)
-    if not isinstance(value, str):
-        _invalid(line_number, f"field {name} must be a string")
+    if not accept(value):
+        _invalid(line_number, f"field {name} must be {label}")
     return value
+
+
+def _text_field(record: dict[str, object], name: str, line_number: int) -> str:
+    return str(_checked_field(record, name, line_number,
+                              lambda value: isinstance(value, str), "a string"))
+
+
+def _text_fields(
+    record: dict[str, object], line_number: int, *names: str
+) -> list[str]:
+    return [_text_field(record, name, line_number) for name in names]
 
 
 def _bool_field(record: dict[str, object], name: str, line_number: int) -> bool:
-    value = _field(record, name, line_number)
-    if not isinstance(value, bool):
-        _invalid(line_number, f"field {name} must be a boolean")
-    return value
+    return bool(_checked_field(record, name, line_number,
+                               lambda value: isinstance(value, bool), "a boolean"))
 
 
 def _int_field(record: dict[str, object], name: str, line_number: int) -> int:
-    value = _field(record, name, line_number)
-    if not isinstance(value, int) or isinstance(value, bool):
-        _invalid(line_number, f"field {name} must be an integer")
-    return value
+    checked = _checked_field(
+        record, name, line_number,
+        lambda value: isinstance(value, int) and not isinstance(value, bool), "an integer")
+    return cast(int, checked)
 
 
 def _number_field(record: dict[str, object], name: str, line_number: int) -> float:
-    value = _field(record, name, line_number)
-    if not isinstance(value, (int, float)) or isinstance(value, bool):
-        _invalid(line_number, f"field {name} must be a number")
-    return float(value)
+    checked = _checked_field(
+        record, name, line_number,
+        lambda value: isinstance(value, (int, float)) and not isinstance(value, bool),
+        "a number")
+    return float(cast(float, checked))
 
 
-def _optional_number_field(
-    record: dict[str, object], name: str, line_number: int
-) -> float | None:
-    return None if _field(record, name, line_number) is None else _number_field(
-        record, name, line_number)
+FieldT = TypeVar("FieldT")
+
+
+def _optional_field(
+    record: dict[str, object], name: str, line_number: int,
+    parse: Callable[[dict[str, object], str, int], FieldT],
+) -> FieldT | None:
+    if _field(record, name, line_number) is None:
+        return None
+    return parse(record, name, line_number)
 
 
 def _date_field(record: dict[str, object], name: str, line_number: int) -> date:
@@ -188,10 +206,7 @@ def _date_field(record: dict[str, object], name: str, line_number: int) -> date:
         _invalid(line_number, f"field {name} is not an ISO date: {text!r}")
 
 
-def _optional_date_field(record: dict[str, object], name: str, line_number: int) -> date | None:
-    if _field(record, name, line_number) is None:
-        return None
-    return _date_field(record, name, line_number)
+
 
 
 EnumT = TypeVar("EnumT", bound=ParseableEnum)
@@ -213,9 +228,9 @@ def _donor_from(record: dict[str, object], line_number: int, today: date) -> Don
         blood_group=_enum_field(record, "blood_group", BloodGroup, line_number),
         date_of_birth=_date_field(record, "date_of_birth", line_number),
         sex=_enum_field(record, "sex", Sex, line_number),
-        weight_kg=_optional_number_field(record, "weight_kg", line_number),
+        weight_kg=_optional_field(record, "weight_kg", line_number, _number_field),
         contact=_text_field(record, "contact", line_number),
-        deferred_until=_optional_date_field(record, "deferred_until", line_number),
+        deferred_until=_optional_field(record, "deferred_until", line_number, _date_field),
         deferral_reason=_text_field(record, "deferral_reason", line_number),
         permanently_deferred=_bool_field(record, "permanently_deferred", line_number))
     validate_donor(donor, today=today)
@@ -224,26 +239,25 @@ def _donor_from(record: dict[str, object], line_number: int, today: date) -> Don
 
 def _hospital_from(record: dict[str, object], line_number: int) -> Hospital:
     _exact_keys(record, {"hospital_id", "name", "status", "contact", "notes"}, line_number)
+    hospital_id, name, contact, notes = _text_fields(
+        record, line_number, "hospital_id", "name", "contact", "notes")
     return validate_hospital(Hospital(
-        hospital_id=_text_field(record, "hospital_id", line_number),
-        name=_text_field(record, "name", line_number),
-        status=_enum_field(record, "status", HospitalStatus, line_number),
-        contact=_text_field(record, "contact", line_number),
-        notes=_text_field(record, "notes", line_number)))
+        hospital_id=hospital_id, name=name, contact=contact, notes=notes,
+        status=_enum_field(record, "status", HospitalStatus, line_number)))
 
 
 def _location_from(record: dict[str, object], line_number: int) -> StorageLocation:
     _exact_keys(record, {"location_id", "name", "kind", "temp_min_celsius", "temp_max_celsius",
                          "capacity_units", "status", "notes"}, line_number)
+    location_id, name, notes = _text_fields(
+        record, line_number, "location_id", "name", "notes")
     return validate_location(StorageLocation(
-        location_id=_text_field(record, "location_id", line_number),
-        name=_text_field(record, "name", line_number),
+        location_id=location_id, name=name, notes=notes,
         kind=_enum_field(record, "kind", LocationKind, line_number),
         temp_min_celsius=_number_field(record, "temp_min_celsius", line_number),
         temp_max_celsius=_number_field(record, "temp_max_celsius", line_number),
         capacity_units=_int_field(record, "capacity_units", line_number),
-        status=_enum_field(record, "status", LocationStatus, line_number),
-        notes=_text_field(record, "notes", line_number)))
+        status=_enum_field(record, "status", LocationStatus, line_number)))
 
 
 # Entity -> (table, identifier column); identifiers are checked for
@@ -315,7 +329,7 @@ def _parse_import(
 
 def import_data(
     store: Store, source: Path, *, actor: str, dry_run: bool = False, today: date | None = None,
-) -> ImportReport:
+) -> PortabilityReport:
     """Import an export file all-or-nothing, or report a dry run.
 
     Every record is validated and duplicate-checked before anything
@@ -333,7 +347,8 @@ def import_data(
             block(f"{entity} {identifier} already exists", "import_duplicate")
         counts[entity] += 1
     if dry_run:
-        return ImportReport(path=str(source), counts=counts, total=len(parsed), dry_run=True)
+        return PortabilityReport(path=str(source), counts=counts, total=len(parsed),
+                                 dry_run=True)
     with store.transaction():
         for _entity, record in parsed:
             if isinstance(record, Donor):
@@ -346,6 +361,6 @@ def import_data(
                 insert_record(store, "storage_locations", record)
                 store.audit(importer, "inventory.location_add", "storage_location",
                             record.location_id, f"{record.kind.value} (imported)")
-        detail = ", ".join(f"{entity}={counts[entity]}" for entity in ENTITIES)
+        detail = _counts_detail(counts, ENTITIES)
         store.audit(importer, "data.import", "import", source.name, detail)
-    return ImportReport(path=str(source), counts=counts, total=len(parsed))
+    return PortabilityReport(path=str(source), counts=counts, total=len(parsed))

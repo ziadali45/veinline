@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import TYPE_CHECKING, TextIO, TypeAlias, TypeVar
@@ -57,6 +57,20 @@ class PureArea(_AreaBase):
 
 
 Area = DbArea | PureArea
+
+# Store is type-checking-only here, so the alias is a string at runtime.
+Handler: TypeAlias = "Callable[[argparse.Namespace, Store, TextIO], int]"
+
+
+def area_run(
+    handlers: Mapping[str, Handler], command_attr: str
+) -> Callable[[argparse.Namespace, Store, TextIO], int]:
+    """Build an area's ``run`` from its subcommand handler table."""
+
+    def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+        return handlers[getattr(args, command_attr)](args, store, out)
+
+    return run
 
 
 def emit(args: argparse.Namespace, payload: dict[str, object], text: str, out: TextIO) -> None:
