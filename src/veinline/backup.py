@@ -20,7 +20,9 @@ import shutil
 import sqlite3
 import stat
 import tempfile
-from dataclasses import dataclass, field
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from veinline.errors import StorageError
@@ -52,6 +54,11 @@ def manifest_path(backup_path: Path) -> Path:
     return backup_path.with_name(backup_path.name + ".manifest.json")
 
 
+def same_path(first: Path, second: Path) -> bool:
+    """True when two paths name the same file, links resolved."""
+    return first.resolve() == second.resolve()
+
+
 def _owner_only(path: Path) -> None:
     path.chmod(stat.S_IRUSR | stat.S_IWUSR)
 
@@ -75,6 +82,10 @@ def _table_counts(conn: sqlite3.Connection) -> dict[str, int]:
     return counts
 
 
+def _integrity_rows(conn: sqlite3.Connection) -> list[str]:
+    return [str(row[0]) for row in conn.execute("PRAGMA integrity_check")]
+
+
 def _inspect(path: Path) -> tuple[list[str], int | None, dict[str, int]]:
     """Integrity, foreign-key, schema, and count checks on a snapshot."""
     problems: list[str] = []
@@ -84,7 +95,7 @@ def _inspect(path: Path) -> tuple[list[str], int | None, dict[str, int]]:
     try:
         conn = sqlite3.connect(uri, uri=True)
         try:
-            integrity = [str(row[0]) for row in conn.execute("PRAGMA integrity_check")]
+            integrity = _integrity_rows(conn)
             if integrity != ["ok"]:
                 problems.append("integrity_check: " + "; ".join(integrity[:3]))
             violations = conn.execute("PRAGMA foreign_key_check").fetchall()
@@ -120,12 +131,16 @@ def _read_manifest(path: Path) -> tuple[dict[str, object] | None, list[str]]:
         return None, [f"manifest_invalid: {exc}"]
     if not isinstance(parsed, dict):
         return None, ["manifest_invalid: top level is not an object"]
-    problems: list[str] = []
-    if parsed.get("format") != BACKUP_FORMAT:
-        problems.append("manifest_invalid: unknown format tag")
-    if parsed.get("format_version") != BACKUP_FORMAT_VERSION:
-        problems.append("manifest_invalid: unknown format_version")
+    problems = [f"manifest_invalid: unknown {name}"
+                for name, expected in (("format", BACKUP_FORMAT),
+                                       ("format_version", BACKUP_FORMAT_VERSION))
+                if parsed.get(name) != expected]
     return parsed, problems
+
+
+def _manifest_text(manifest: dict[str, object], name: str) -> str | None:
+    value = manifest.get(name)
+    return value if isinstance(value, str) else None
 
 
 def verify_backup(path: Path) -> BackupReport:
@@ -143,18 +158,13 @@ def verify_backup(path: Path) -> BackupReport:
     problems.extend(manifest_problems)
     created_at = created_by = None
     if manifest is not None:
-        if manifest.get("sha256") != digest:
-            problems.append("sha256_mismatch: backup bytes differ from the manifest")
-        if manifest.get("schema_version") != schema_version:
-            problems.append("schema_version_mismatch: manifest disagrees with the backup")
-        if manifest.get("table_counts") != counts:
-            problems.append("table_counts_mismatch: manifest disagrees with the backup")
-        if manifest.get("size_bytes") != path.stat().st_size:
-            problems.append("size_mismatch: manifest disagrees with the backup")
-        created = manifest.get("created_at")
-        created_at = created if isinstance(created, str) else None
-        creator = manifest.get("created_by")
-        created_by = creator if isinstance(creator, str) else None
+        expected = {"sha256": digest, "schema_version": schema_version,
+                    "table_counts": counts, "size_bytes": path.stat().st_size}
+        for field_name, actual in expected.items():
+            if manifest.get(field_name) != actual:
+                problems.append(f"{field_name}_mismatch: manifest disagrees with the backup")
+        created_at, created_by = (_manifest_text(manifest, "created_at"),
+                                  _manifest_text(manifest, "created_by"))
     return BackupReport(
         path=str(path), ok=not problems, problems=tuple(problems),
         schema_version=schema_version, table_counts=counts, sha256=digest,
@@ -172,6 +182,7 @@ def _write_owner_only(path: Path, content: bytes) -> None:
 
 
 def _temporary_sibling(target: Path) -> Path:
+    target.parent.mkdir(parents=True, exist_ok=True)
     descriptor, name = tempfile.mkstemp(
         dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
     os.close(descriptor)
@@ -180,21 +191,35 @@ def _temporary_sibling(target: Path) -> Path:
     return temporary
 
 
+def _replace_owner_only(temporary: Path, target: Path) -> None:
+    temporary.replace(target)
+    _owner_only(target)
+
+
+@contextmanager
+def _staged_file(target: Path) -> Iterator[Path]:
+    """A temporary sibling of ``target``, removed whatever happens.
+
+    Callers build the file here and rename it over the target; the
+    cleanup then finds nothing, and an interrupted build leaves no
+    half-written file at the target path.
+    """
+    temporary = _temporary_sibling(target)
+    try:
+        yield temporary
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def atomic_write_owner_only(target: Path, content: bytes) -> None:
     """Write ``content`` to ``target`` atomically, owner-only (0600).
 
     Shared by backup manifests and data exports: both carry donor
     records, and neither may appear half-written at its final path.
     """
-    target.parent.mkdir(parents=True, exist_ok=True)
-    temporary = _temporary_sibling(target)
-    try:
+    with _staged_file(target) as temporary:
         _write_owner_only(temporary, content)
-        temporary.replace(target)
-        _owner_only(target)
-    except BaseException:
-        temporary.unlink(missing_ok=True)
-        raise
+        _replace_owner_only(temporary, target)
 
 
 def create_backup(store: Store, target: Path, *, actor: str, force: bool = False) -> BackupReport:
@@ -206,51 +231,35 @@ def create_backup(store: Store, target: Path, *, actor: str, force: bool = False
     file at the target path.
     """
     creator = require_actor(actor)
-    if target.resolve() == store.path.resolve():
+    if same_path(target, store.path):
         block("backup target is the live database", "backup_target_is_source")
     sidecar = manifest_path(target)
     if not force and (target.exists() or sidecar.exists()):
         block(f"backup {target} already exists; pass --force to replace it", "backup_exists")
-    temporary: Path | None = None
-    manifest_temporary: Path | None = None
     try:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        temporary = _temporary_sibling(target)
-        destination = sqlite3.connect(temporary)
-        try:
-            store.backup_into(destination)
-            destination.execute("PRAGMA journal_mode = DELETE")
-            integrity = [str(row[0]) for row in destination.execute("PRAGMA integrity_check")]
-            if integrity != ["ok"]:
-                raise StorageError("backup failed its integrity check", code="backup_failed")
-            counts = _table_counts(destination)
-        finally:
-            destination.close()
-        _owner_only(temporary)
-        manifest = {
-            "format": BACKUP_FORMAT, "format_version": BACKUP_FORMAT_VERSION,
-            "created_at": format_datetime(utc_now()), "created_by": creator,
-            "source_database": store.path.name, "schema_version": store.schema_version,
-            "sha256": _sha256(temporary), "size_bytes": temporary.stat().st_size,
-            "table_counts": counts, "integrity_check": "ok",
-        }
-        manifest_temporary = _temporary_sibling(sidecar)
-        _write_owner_only(
-            manifest_temporary, (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode())
-        temporary.replace(target)
-        temporary = None
-        manifest_temporary.replace(sidecar)
-        manifest_temporary = None
-        _owner_only(target)
-        _owner_only(sidecar)
+        with _staged_file(target) as temporary:
+            destination = sqlite3.connect(temporary)
+            try:
+                store.backup_into(destination)
+                destination.execute("PRAGMA journal_mode = DELETE")
+                if _integrity_rows(destination) != ["ok"]:
+                    raise StorageError("backup failed its integrity check", code="backup_failed")
+                counts = _table_counts(destination)
+            finally:
+                destination.close()
+            manifest = {
+                "format": BACKUP_FORMAT, "format_version": BACKUP_FORMAT_VERSION,
+                "created_at": format_datetime(utc_now()), "created_by": creator,
+                "source_database": store.path.name, "schema_version": store.schema_version,
+                "sha256": _sha256(temporary), "size_bytes": temporary.stat().st_size,
+                "table_counts": counts, "integrity_check": "ok",
+            }
+            _replace_owner_only(temporary, target)
+        atomic_write_owner_only(
+            sidecar, (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode())
     except (OSError, sqlite3.Error) as exc:
         raise StorageError(f"cannot create backup {target}: {exc}", code="backup_failed") from exc
-    finally:
-        for leftover in (temporary, manifest_temporary):
-            if leftover is not None:
-                leftover.unlink(missing_ok=True)
-    with store.transaction():
-        store.audit(creator, "backup.create", "backup", target.name,
+    store.audit_now(creator, "backup.create", "backup", target.name,
                     f"schema {store.schema_version}")
     return verify_backup(target)
 
@@ -270,7 +279,7 @@ def restore_backup(
     by the caller's log instead.
     """
     require_actor(actor)
-    if backup_path.resolve() == target.resolve():
+    if same_path(backup_path, target):
         block("restore target is the backup itself", "restore_target_is_backup")
     report = verify_backup(backup_path)
     if not report.ok:
@@ -279,27 +288,15 @@ def restore_backup(
     if not force and (target.exists() or any(sidecar.exists() for sidecar in sidecars)):
         block(f"restore target {target} already exists; pass --force to replace it",
               "restore_target_exists")
-    temporary: Path | None = None
     try:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        temporary = _temporary_sibling(target)
-        shutil.copyfile(backup_path, temporary)
-        _owner_only(temporary)
-        if _sha256(temporary) != report.sha256:
-            raise StorageError("restored copy failed its checksum", code="restore_failed")
-        for sidecar in sidecars:
-            sidecar.unlink(missing_ok=True)
-        temporary.replace(target)
-        temporary = None
-        _owner_only(target)
+        with _staged_file(target) as temporary:
+            shutil.copyfile(backup_path, temporary)
+            if _sha256(temporary) != report.sha256:
+                raise StorageError("restored copy failed its checksum", code="restore_failed")
+            for sidecar in sidecars:
+                sidecar.unlink(missing_ok=True)
+            _replace_owner_only(temporary, target)
     except OSError as exc:
         raise StorageError(f"cannot restore {backup_path} to {target}: {exc}",
                            code="restore_failed") from exc
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
-    return BackupReport(
-        path=str(target), ok=True, schema_version=report.schema_version,
-        table_counts=report.table_counts, sha256=report.sha256,
-        size_bytes=report.size_bytes, created_at=report.created_at,
-        created_by=report.created_by, manifest_path=report.manifest_path)
+    return replace(report, path=str(target))
