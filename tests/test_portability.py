@@ -6,6 +6,8 @@ import json
 import stat
 from pathlib import Path
 
+import pytest
+
 from conftest import ACTOR, TODAY, refused
 from veinline.hospital_store import HospitalStore
 from veinline.location_store import LocationStore
@@ -15,17 +17,18 @@ from veinline.portability import EXPORT_SCHEMA, export_data, import_data
 from veinline.store import Store
 
 
-def seed_registries(store: Store) -> None:
-    HospitalStore(store).create_hospital(Hospital("H-1", "General"), actor=ACTOR)
-    LocationStore(store).create_location(
+@pytest.fixture()
+def registries(store_with_donor: Store) -> Store:
+    HospitalStore(store_with_donor).create_hospital(Hospital("H-1", "General"), actor=ACTOR)
+    LocationStore(store_with_donor).create_location(
         StorageLocation("FRIDGE-1", "Main fridge", LocationKind.REFRIGERATOR,
                         2.0, 6.0, 500), actor=ACTOR)
+    return store_with_donor
 
 
-def test_export_all_entities_owner_only(store_with_donor: Store, tmp_path: Path) -> None:
-    seed_registries(store_with_donor)
+def test_export_all_entities_owner_only(registries: Store, tmp_path: Path) -> None:
     target = tmp_path / "export.jsonl"
-    report = export_data(store_with_donor, target, actor=ACTOR)
+    report = export_data(registries, target, actor=ACTOR)
     assert report.counts == {"donor": 1, "hospital": 1, "location": 1}
     assert report.total == 3
     assert stat.S_IMODE(target.stat().st_mode) == 0o600
@@ -34,7 +37,7 @@ def test_export_all_entities_owner_only(store_with_donor: Store, tmp_path: Path)
     assert all(line["schema"] == EXPORT_SCHEMA for line in lines)
     assert lines[0]["record"]["donor_id"] == "D-1"
     assert lines[0]["record"]["blood_group"] == "O-"
-    trail = store_with_donor.audit_trail("export", target.name)
+    trail = registries.audit_trail("export", target.name)
     assert trail and trail[0]["action"] == "data.export"
 
 
@@ -74,17 +77,16 @@ def donor_entry(donor_id: str = "D-9", **overrides: object) -> dict[str, object]
 
 
 def test_export_import_round_trip_preserves_statuses(
-        store_with_donor: Store, tmp_path: Path) -> None:
-    seed_registries(store_with_donor)
-    HospitalStore(store_with_donor).transition_hospital(
+        registries: Store, tmp_path: Path) -> None:
+    HospitalStore(registries).transition_hospital(
         "H-1", HospitalStatus.SUSPENDED, actor=ACTOR)
     exported = tmp_path / "export.jsonl"
-    export_data(store_with_donor, exported, actor=ACTOR)
+    export_data(registries, exported, actor=ACTOR)
     with Store(tmp_path / "fresh.db") as fresh:
         report = import_data(fresh, exported, actor=ACTOR, today=TODAY)
         assert report.counts == {"donor": 1, "hospital": 1, "location": 1}
         assert report.total == 3 and not report.dry_run
-        assert fresh.get_donor("D-1") == store_with_donor.get_donor("D-1")
+        assert fresh.get_donor("D-1") == registries.get_donor("D-1")
         hospital = HospitalStore(fresh).get_hospital("H-1")
         assert hospital.status is HospitalStatus.SUSPENDED
         location = LocationStore(fresh).get_location("FRIDGE-1")
