@@ -174,6 +174,17 @@ class Store:
         finally:
             self._depth = 0
 
+    def audit_now(
+        self, actor: str, action: str, entity_type: str, entity_id: str, detail: str
+    ) -> None:
+        """Audit a completed side effect in its own transaction.
+
+        For actions whose work happens outside the database (a backup
+        or export file written), the audit row is the only write.
+        """
+        with self.transaction():
+            self.audit(actor, action, entity_type, entity_id, detail)
+
     def audit(self, actor: str, action: str, entity_type: str, entity_id: str, detail: str) -> None:
         self.execute(
             "INSERT INTO audit_log (occurred_at, actor, action, entity_type, entity_id, detail)"

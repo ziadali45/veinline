@@ -21,6 +21,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, replace
 
 from veinline.failures import block, missing
+from veinline.records import from_row
 from veinline.repository import Repository
 from veinline.store import Store
 from veinline.validation import ParseableEnum, require_text
@@ -120,10 +121,7 @@ class OperatorStore(Repository):
 
     def find_operator(self, actor: str) -> Operator | None:
         row = self._query_one("SELECT * FROM operators WHERE actor = ?", (actor,))
-        if row is None:
-            return None
-        return Operator(actor=str(row["actor"]), role=Role.parse(str(row["role"])),
-                        active=bool(row["active"]))
+        return None if row is None else from_row(Operator, row)
 
     def get_operator(self, actor: str) -> Operator:
         operator = self.find_operator(actor)
@@ -148,7 +146,7 @@ class OperatorStore(Repository):
                 if checked.role is not Role.ADMIN:
                     block("the first operator must be an admin", "first_operator_must_be_admin")
             else:
-                require_permission(self._store, creator, "operator")
+                self._require_admin(creator)
             self._require_new("operators", checked.actor, "duplicate_operator")
             self._insert("operators", checked, active=1)
             self._audit_event(creator, "operator.add", checked.actor, checked.role.value)
@@ -162,7 +160,7 @@ class OperatorStore(Repository):
         unambiguous. Register a new name instead.
         """
         with self._write(actor) as changer:
-            require_permission(self._store, changer, "operator")
+            self._require_admin(changer)
             current = self.get_operator(actor_name.strip())
             if not current.active:
                 block(f"operator {current.actor} is already inactive", "operator_inactive")
@@ -171,6 +169,9 @@ class OperatorStore(Repository):
             self._update("operators", current.actor, {"active": 0})
             self._audit_event(changer, "operator.deactivate", current.actor, current.role.value)
         return self.get_operator(current.actor)
+
+    def _require_admin(self, actor: str) -> None:
+        require_permission(self._store, actor, "operator")
 
     def _active_admins(self) -> int:
         return self._count(
