@@ -4,12 +4,19 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from conftest import cli_json, cli_text
-from test_operator_cli import seed_cli_registry
+from test_operator_cli import assert_permission_denied, seed_cli_registry
 
 
-def test_export_import_round_trip_via_cli(db_with_donor: Path, tmp_path: Path) -> None:
-    exported = tmp_path / "export.jsonl"
+@pytest.fixture()
+def exported(tmp_path: Path) -> Path:
+    return tmp_path / "export.jsonl"
+
+
+def test_export_import_round_trip_via_cli(db_with_donor: Path, exported: Path,
+                                          tmp_path: Path) -> None:
     payload = cli_json(db_with_donor, 0, "--actor", "admin-1", "data", "export", str(exported))
     assert payload["export"]["counts"] == {"donor": 1, "hospital": 0, "location": 0}
     fresh = tmp_path / "fresh.db"
@@ -40,12 +47,11 @@ def test_export_entity_selection_and_refusals(db_with_donor: Path, tmp_path: Pat
     assert missing["error"] == "import_not_found"
 
 
-def test_data_mutations_need_admin(db_with_donor: Path, tmp_path: Path) -> None:
+def test_data_mutations_need_admin(db_with_donor: Path, exported: Path) -> None:
     seed_cli_registry(db_with_donor)
-    exported = tmp_path / "export.jsonl"
     denied = cli_json(db_with_donor, 1, "--actor", "nurse-1", "data", "export", str(exported))
-    assert denied["error"] == "permission_denied"
+    assert_permission_denied(denied)
     cli_json(db_with_donor, 0, "--actor", "admin-1", "data", "export", str(exported))
     denied = cli_json(db_with_donor, 1, "--actor", "auditor-1", "data", "import",
                       str(exported), "--dry-run")
-    assert denied["error"] == "permission_denied"
+    assert_permission_denied(denied)

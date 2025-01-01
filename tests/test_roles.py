@@ -18,7 +18,8 @@ from veinline.roles import (
 from veinline.store import Store
 
 
-def seed_registry(store: Store) -> OperatorStore:
+@pytest.fixture()
+def operators(store: Store) -> OperatorStore:
     operators = OperatorStore(store)
     operators.add_operator(Operator("admin-1", Role.ADMIN), actor="admin-1")
     operators.add_operator(Operator("nurse-1", Role.OPERATOR), actor="admin-1")
@@ -39,8 +40,7 @@ def test_first_operator_must_be_admin(store: Store) -> None:
     assert trail[0]["actor"] == "bootstrap" and trail[0]["action"] == "operator.add"
 
 
-def test_blank_and_duplicate_operators_refused(store: Store) -> None:
-    operators = seed_registry(store)
+def test_blank_and_duplicate_operators_refused(operators: OperatorStore, store: Store) -> None:
     refused("blank_operator",
             lambda: operators.add_operator(Operator("  ", Role.VIEWER), actor="admin-1"))
     refused("duplicate_operator",
@@ -48,8 +48,7 @@ def test_blank_and_duplicate_operators_refused(store: Store) -> None:
     assert [op.actor for op in operators.list_operators()] == ["admin-1", "auditor-1", "nurse-1"]
 
 
-def test_only_admin_manages_registry(store: Store) -> None:
-    operators = seed_registry(store)
+def test_only_admin_manages_registry(operators: OperatorStore, store: Store) -> None:
     refused("permission_denied",
             lambda: operators.add_operator(Operator("nurse-2", Role.OPERATOR), actor="nurse-1"))
     refused("permission_denied", lambda: operators.deactivate_operator("nurse-1", actor="ghost"))
@@ -57,8 +56,7 @@ def test_only_admin_manages_registry(store: Store) -> None:
             lambda: operators.deactivate_operator("ghost", actor="admin-1"))
 
 
-def test_deactivate_rules(store: Store) -> None:
-    operators = seed_registry(store)
+def test_deactivate_rules(operators: OperatorStore, store: Store) -> None:
     refused("last_admin", lambda: operators.deactivate_operator("admin-1", actor="admin-1"))
     gone = operators.deactivate_operator("nurse-1", actor="admin-1")
     assert not gone.active
@@ -85,8 +83,8 @@ def test_minimum_role_by_area(area: str, minimum: Role) -> None:
     ("auditor-1", "donor", False), ("auditor-1", "backup", False),
     ("ghost", "donor", False), ("", "donor", True),  # blank is the mutation's own refusal
 ])
-def test_permission_matrix(store: Store, actor: str, area: str, allowed: bool) -> None:
-    seed_registry(store)
+def test_permission_matrix(operators: OperatorStore, store: Store, actor: str,
+                           area: str, allowed: bool) -> None:
     if allowed:
         require_permission(store, actor, area)
     else:
@@ -98,8 +96,8 @@ def test_empty_registry_enforces_nothing(store: Store) -> None:
     enforce_cli_mutation(store, "donor", ["add"], "anyone")
 
 
-def test_inactive_operator_denied_and_reads_unchecked(store: Store) -> None:
-    operators = seed_registry(store)
+def test_inactive_operator_denied_and_reads_unchecked(
+        operators: OperatorStore, store: Store) -> None:
     operators.deactivate_operator("nurse-1", actor="admin-1")
     refused("permission_denied", lambda: require_permission(store, "nurse-1", "donor"))
     enforce_cli_mutation(store, "donor", ["list"], "auditor-1")
