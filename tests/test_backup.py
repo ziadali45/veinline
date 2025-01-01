@@ -6,6 +6,8 @@ import json
 import stat
 from pathlib import Path
 
+import pytest
+
 from conftest import ACTOR, refused
 from veinline.backup import create_backup, manifest_path, restore_backup, verify_backup
 from veinline.hospital_store import HospitalStore
@@ -13,7 +15,13 @@ from veinline.orders import Hospital
 from veinline.store import Store
 
 
-def seeded_backup(store_with_donor: Store, tmp_path: Path) -> Path:
+def tamper(path: Path) -> None:
+    with path.open("ab") as handle:
+        handle.write(b"tampered")
+
+
+@pytest.fixture()
+def target(store_with_donor: Store, tmp_path: Path) -> Path:
     HospitalStore(store_with_donor).create_hospital(
         Hospital("H-1", "General"), actor=ACTOR)
     target = tmp_path / "backups" / "service-backup.db"
@@ -22,8 +30,7 @@ def seeded_backup(store_with_donor: Store, tmp_path: Path) -> Path:
     return target
 
 
-def test_create_and_verify_round_trip(store_with_donor: Store, tmp_path: Path) -> None:
-    target = seeded_backup(store_with_donor, tmp_path)
+def test_create_and_verify_round_trip(target: Path, store_with_donor: Store) -> None:
     report = verify_backup(target)
     assert report.ok and report.problems == ()
     assert report.schema_version == store_with_donor.schema_version
@@ -39,8 +46,7 @@ def test_create_and_verify_round_trip(store_with_donor: Store, tmp_path: Path) -
     assert trail and trail[0]["action"] == "backup.create"
 
 
-def test_overwrite_refused_unless_forced(store_with_donor: Store, tmp_path: Path) -> None:
-    target = seeded_backup(store_with_donor, tmp_path)
+def test_overwrite_refused_unless_forced(target: Path, store_with_donor: Store) -> None:
     refused("backup_exists",
             lambda: create_backup(store_with_donor, target, actor=ACTOR))
     assert create_backup(store_with_donor, target, actor=ACTOR, force=True).ok
@@ -54,10 +60,8 @@ def test_blank_actor_and_live_database_target_refused(
             lambda: create_backup(store_with_donor, store_with_donor.path, actor=ACTOR))
 
 
-def test_corrupt_backup_fails_verification(store_with_donor: Store, tmp_path: Path) -> None:
-    target = seeded_backup(store_with_donor, tmp_path)
-    with target.open("ab") as handle:
-        handle.write(b"tampered")
+def test_corrupt_backup_fails_verification(target: Path) -> None:
+    tamper(target)
     report = verify_backup(target)
     assert not report.ok
     assert any(problem.startswith("sha256_mismatch") for problem in report.problems)
@@ -72,9 +76,7 @@ def test_garbage_and_missing_manifest_fail_verification(tmp_path: Path) -> None:
     refused("backup_not_found", lambda: verify_backup(tmp_path / "absent.db"))
 
 
-def test_tampered_manifest_counts_fail_verification(
-        store_with_donor: Store, tmp_path: Path) -> None:
-    target = seeded_backup(store_with_donor, tmp_path)
+def test_tampered_manifest_counts_fail_verification(target: Path) -> None:
     sidecar = manifest_path(target)
     manifest = json.loads(sidecar.read_text(encoding="utf-8"))
     manifest["table_counts"]["donors"] = 99
@@ -84,8 +86,7 @@ def test_tampered_manifest_counts_fail_verification(
     assert any(problem.startswith("table_counts_mismatch") for problem in report.problems)
 
 
-def test_restore_round_trip_exact_counts(store_with_donor: Store, tmp_path: Path) -> None:
-    target = seeded_backup(store_with_donor, tmp_path)
+def test_restore_round_trip_exact_counts(target: Path, tmp_path: Path) -> None:
     restored_path = tmp_path / "restored" / "service.db"
     report = restore_backup(target, restored_path, actor=ACTOR)
     assert report.ok and report.path == str(restored_path)
@@ -96,9 +97,7 @@ def test_restore_round_trip_exact_counts(store_with_donor: Store, tmp_path: Path
         assert restored.schema_version == report.schema_version
 
 
-def test_restore_refuses_existing_target_unless_forced(
-        store_with_donor: Store, tmp_path: Path) -> None:
-    target = seeded_backup(store_with_donor, tmp_path)
+def test_restore_refuses_existing_target_unless_forced(target: Path, tmp_path: Path) -> None:
     restored_path = tmp_path / "service.db"
     restored_path.write_bytes(b"old database")
     stale_wal = tmp_path / "service.db-wal"
@@ -112,11 +111,8 @@ def test_restore_refuses_existing_target_unless_forced(
         assert restored.count_donors() == 1
 
 
-def test_restore_refuses_corrupt_backup_and_itself(
-        store_with_donor: Store, tmp_path: Path) -> None:
-    target = seeded_backup(store_with_donor, tmp_path)
-    with target.open("ab") as handle:
-        handle.write(b"tampered")
+def test_restore_refuses_corrupt_backup_and_itself(target: Path, tmp_path: Path) -> None:
+    tamper(target)
     restored_path = tmp_path / "restored.db"
     refused("backup_invalid", lambda: restore_backup(target, restored_path, actor=ACTOR))
     assert not restored_path.exists()

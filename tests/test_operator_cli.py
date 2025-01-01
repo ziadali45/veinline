@@ -12,10 +12,14 @@ def add_operator(db: Path, actor: str, name: str, role: str, expect: int = 0) ->
                     "--actor-name", name, "--role", role)
 
 
+def assert_permission_denied(payload: dict[str, object]) -> None:
+    assert payload["error"] == "permission_denied"
+
+
 def seed_cli_registry(db: Path) -> None:
-    add_operator(db, "admin-1", "admin-1", "admin")
-    add_operator(db, "admin-1", "nurse-1", "operator")
-    add_operator(db, "admin-1", "auditor-1", "viewer")
+    for name, role in (("admin-1", "admin"), ("nurse-1", "operator"),
+                       ("auditor-1", "viewer")):
+        add_operator(db, "admin-1", name, role)
 
 
 def test_operator_lifecycle(db: Path) -> None:
@@ -28,7 +32,7 @@ def test_operator_lifecycle(db: Path) -> None:
     text = cli_text(db, 0, "--actor", "admin-1", "operator", "deactivate", "nurse-1")
     assert "nurse-1\toperator\tinactive" in text
     denied = add_operator(db, "nurse-1", "nurse-2", "operator", expect=1)
-    assert denied["error"] == "permission_denied"
+    assert_permission_denied(denied)
 
 
 def test_first_operator_must_be_admin_via_cli(db: Path) -> None:
@@ -50,10 +54,8 @@ def test_viewer_reads_but_cannot_mutate(db: Path) -> None:
     payload = cli_json(db, 1, "--actor", "auditor-1", "donor", "add", "--id", "D-1",
                        "--name", "Ada Example", "--blood-group", "O-",
                        "--date-of-birth", "1990-04-02")
-    assert payload["error"] == "permission_denied"
-    code, _ = run_cli(db, "--actor", "nurse-1", "donor", "add", "--id", "D-1",
-                      "--name", "Ada Example", "--blood-group", "O-",
-                      "--date-of-birth", "1990-04-02")
+    assert_permission_denied(payload)
+    code, _ = register_donor(db)  # conftest's actor is nurse-1, the operator
     assert code == 0
 
 
@@ -61,7 +63,7 @@ def test_unregistered_actor_denied_once_registry_exists(db: Path) -> None:
     seed_cli_registry(db)
     payload = cli_json(db, 1, "--actor", "ghost", "hospital", "add",
                        "--id", "H-1", "--name", "General")
-    assert payload["error"] == "permission_denied"
+    assert_permission_denied(payload)
     code, _ = run_cli(db, "--actor", "ghost", "hospital", "list")
     assert code == 0
     # A blank actor keeps the original exit-2 refusal.
