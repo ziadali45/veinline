@@ -20,14 +20,17 @@ from typing import TextIO
 from veinline import __version__
 from veinline.cli import (
     apheresis_cli,
+    backup_cli,
     compat_cli,
     component_cli,
+    data_cli,
     dispatch_cli,
     donation_cli,
     donor_cli,
     haemovigilance_cli,
     hospital_cli,
     inventory_cli,
+    operator_cli,
     order_cli,
     phenotype_cli,
     quality_cli,
@@ -39,6 +42,7 @@ from veinline.cli import (
 )
 from veinline.cli.common import Area, PureArea, emit
 from veinline.errors import StorageError, VeinlineError
+from veinline.roles import enforce_cli_mutation
 from veinline.store import Store
 
 # Command areas register here; adding an area is one module plus one
@@ -47,8 +51,8 @@ AREAS: tuple[Area, ...] = (
     donor_cli.AREA, compat_cli.AREA, session_cli.AREA, donation_cli.AREA, component_cli.AREA,
     reaction_cli.AREA, inventory_cli.AREA, testing_cli.AREA, hospital_cli.AREA, order_cli.AREA,
     dispatch_cli.AREA, *recipient_cli.AREAS, phenotype_cli.AREA, haemovigilance_cli.AREA,
-    apheresis_cli.AREA,
-    quality_cli.AREA, reporting_cli.AREA,
+    apheresis_cli.AREA, quality_cli.AREA, reporting_cli.AREA,
+    operator_cli.AREA, backup_cli.AREA, data_cli.AREA,
 )
 
 
@@ -86,6 +90,9 @@ def main(argv: Sequence[str] | None = None, *, out: TextIO | None = None) -> int
         if isinstance(area, PureArea):
             return area.run(args, stream)
         with Store(Path(args.db)) as store:
+            verbs = [str(value) for key, value in vars(args).items()
+                     if key.endswith("_command") and isinstance(value, str)]
+            enforce_cli_mutation(store, area.name, verbs, args.actor)
             return area.run(args, store, stream)
     except VeinlineError as exc:
         return _report_error(args, exc, stream)
