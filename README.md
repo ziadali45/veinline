@@ -67,6 +67,9 @@ written to the audit trail), and `--version`.
 | `apheresis` | Machine registry, appointment booking, schedule, utilisation |
 | `quality`   | Nonconformances, CAPA actions, controlled documents, overdue  |
 | `report`    | Collections, issues, wastage, cover, retention, forecasting   |
+| `operator`  | Operator registry and roles (viewer/operator/admin)           |
+| `backup`    | Consistent backup with manifest, verification, restore        |
+| `data`      | Export/import donor, hospital, and location registries        |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -91,6 +94,8 @@ guides live in `docs/`:
   overdue chase, quality summary.
 - `docs/reporting.md` — operational reports, wastage, stock cover,
   donor retention, turnaround, demand forecasting.
+- `docs/backup-and-roles.md` — operator roles and enforcement,
+  backup/verify/restore, registry export/import.
 
 ## Configuration
 
@@ -111,6 +116,8 @@ Exit codes are stable and safe to script against:
   for a phenotype recruitment match, recall finding sibling units
   in stock or already issued, report cover/forecast flagging a cell
   below target or short against forecast demand.
+  in stock or already issued, backup verification failure,
+  permission denied for the actor's role.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database. The error line
   carries a stable machine-readable code, for example

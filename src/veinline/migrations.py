@@ -637,4 +637,16 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
                    "status, review_due_date"),
         ),
     ),
+    (
+        14,
+        _migration(
+            _table(
+                "operators",
+                _pk("actor"),
+                "role TEXT NOT NULL CHECK (role IN ('viewer', 'operator', 'admin'))",
+                "active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1))",
+            ),
+            _index("operators_role_idx", "operators", "role, active"),
+        ),
+    ),
 )
