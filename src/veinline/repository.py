@@ -46,6 +46,8 @@ _KEY_COLUMNS = {
     "recalls": "recall_id", "apheresis_machines": "machine_id",
     "apheresis_appointments": "appointment_id", "nonconformances": "nonconformance_id",
     "capa_actions": "capa_id", "quality_documents": "document_id",
+    "price_lists": "price_list_id", "price_list_items": "price_list_id",
+    "contracts": "contract_id", "invoices": "invoice_id", "invoice_lines": "line_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and
