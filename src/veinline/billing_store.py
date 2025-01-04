@@ -10,23 +10,45 @@ transaction as the invoice and its audit row.
 from __future__ import annotations
 
 import sqlite3
+from dataclasses import dataclass
 from datetime import date
 
 from veinline.billing import (
     Contract,
     ContractStatus,
+    CreditNote,
+    Invoice,
+    InvoiceLine,
+    InvoiceLineKind,
+    InvoiceStatus,
     PriceList,
     PriceListItem,
+    compute_totals,
     contract_transition_refusal,
+    credit_note_for,
+    format_money,
     validate_contract,
+    validate_invoice,
+    validate_invoice_line,
     validate_price_list,
 )
 from veinline.blood import ComponentType
-from veinline.failures import block, missing
+from veinline.failures import block, missing, reject
 from veinline.hospital_store import HospitalStore
+from veinline.records import from_row
 from veinline.repository import Repository
 from veinline.store import Store
-from veinline.validation import validate_page
+from veinline.validation import require_identifier, validate_page
+
+
+@dataclass(frozen=True)
+class InvoiceDetail:
+    invoice: Invoice
+    lines: tuple[InvoiceLine, ...]
+
+    @property
+    def credit_note(self) -> CreditNote | None:
+        return credit_note_for(self.invoice, self.lines)
 
 
 class BillingStore(Repository):
@@ -146,3 +168,157 @@ class BillingStore(Repository):
         return block(f"hospital {hospital_id} has no active contract covering"
                      f" {period_start.isoformat()}..{period_end.isoformat()}",
                      "no_active_contract")
+
+    def _already_on_invoice(self, kind: InvoiceLineKind, unit_ids: list[str]) -> list[str]:
+        """Units already charged/credited on a non-cancelled invoice."""
+        if not unit_ids:
+            return []
+        marks = ", ".join("?" for _ in unit_ids)
+        rows = self._query(
+            "SELECT DISTINCT l.unit_id FROM invoice_lines l"
+            " JOIN invoices v ON v.invoice_id = l.invoice_id"
+            f" WHERE l.kind = ? AND v.status != 'cancelled' AND l.unit_id IN ({marks})"
+            " ORDER BY l.unit_id", (kind.value, *unit_ids))
+        return [str(row["unit_id"]) for row in rows]
+
+    def _charge_rows(self, hospital_id: str, start: date, end: date) -> list[sqlite3.Row]:
+        return self._query(
+            "SELECT iu.issue_id, iu.unit_id, u.component_type, u.irradiated_at, u.washed_at,"
+            " o.urgency FROM issues i"
+            " JOIN issue_units iu ON iu.issue_id = i.issue_id"
+            " JOIN component_units u ON u.unit_id = iu.unit_id"
+            " JOIN hospital_orders o ON o.order_id = i.order_id"
+            " WHERE i.hospital_id = ? AND date(i.issued_at) BETWEEN ? AND ?"
+            " ORDER BY i.issued_at, iu.issue_id, iu.unit_id",
+            (hospital_id, start.isoformat(), end.isoformat()))
+
+    def _credit_rows(self, hospital_id: str, start: date, end: date) -> list[sqlite3.Row]:
+        return self._query(
+            "SELECT r.unit_id, u.component_type, u.irradiated_at, u.washed_at, iu.issue_id"
+            " FROM unit_returns r"
+            " JOIN component_units u ON u.unit_id = r.unit_id"
+            " LEFT JOIN issue_units iu ON iu.allocation_id = r.allocation_id"
+            " WHERE r.hospital_id = ? AND r.outcome = 'accepted'"
+            " AND date(r.returned_at) BETWEEN ? AND ?"
+            " ORDER BY r.returned_at, r.unit_id",
+            (hospital_id, start.isoformat(), end.isoformat()))
+
+    def _unit_charges(
+        self, tariff: PriceList, row: sqlite3.Row
+    ) -> list[tuple[InvoiceLineKind, int, str]]:
+        """Charge elements for one unit: component plus processing done."""
+        component = ComponentType.parse(str(row["component_type"]))
+        charges = [(InvoiceLineKind.COMPONENT, tariff.price_for(component),
+                    f"{component.value} unit {row['unit_id']}")]
+        if row["irradiated_at"]:
+            charges.append((InvoiceLineKind.IRRADIATED, tariff.irradiated_surcharge_minor,
+                            f"irradiation of {row['unit_id']}"))
+        if row["washed_at"]:
+            charges.append((InvoiceLineKind.WASHED, tariff.washed_surcharge_minor,
+                            f"washing of {row['unit_id']}"))
+        return charges
+
+    def _build_lines(
+        self, invoice_id: str, tariff: PriceList,
+        charges: list[sqlite3.Row], credits: list[sqlite3.Row],
+    ) -> tuple[InvoiceLine, ...]:
+        lines: list[InvoiceLine] = []
+
+        def add(kind: InvoiceLineKind, quantity: int, price: int, description: str,
+                row: sqlite3.Row | None, *, unit: bool = True) -> None:
+            component = (ComponentType.parse(str(row["component_type"]))
+                         if row is not None and unit else None)
+            lines.append(validate_invoice_line(InvoiceLine(
+                line_id=f"{invoice_id}-L{len(lines) + 1}", invoice_id=invoice_id, kind=kind,
+                description=description, quantity=quantity, unit_price_minor=price,
+                amount_minor=quantity * price, component_type=component,
+                issue_id=str(row["issue_id"]) if row is not None and row["issue_id"] else None,
+                unit_id=str(row["unit_id"]) if row is not None and unit else None)))
+
+        emergency_issues: dict[str, sqlite3.Row] = {}
+        for row in charges:
+            for kind, price, description in self._unit_charges(tariff, row):
+                add(kind, 1, price, description, row)
+            if row["urgency"] == "emergency":
+                emergency_issues.setdefault(str(row["issue_id"]), row)
+        for issue_id in sorted(emergency_issues):
+            add(InvoiceLineKind.EMERGENCY_DELIVERY, 1, tariff.emergency_delivery_fee_minor,
+                f"emergency delivery {issue_id}", emergency_issues[issue_id], unit=False)
+        for row in credits:
+            credited = sum(price for _, price, _ in self._unit_charges(tariff, row))
+            add(InvoiceLineKind.CREDIT, -1, credited,
+                f"returned unit {row['unit_id']} credited", row)
+        return tuple(lines)
+
+    def generate_invoice(
+        self, hospital_id: str, period_start: date, period_end: date, *, actor: str,
+        invoice_id: str | None = None, notes: str = "",
+    ) -> InvoiceDetail:
+        """Draft invoice for units issued in the period, returns credited.
+
+        Refuses (exit 1) with no active contract, when any unit in the
+        period was already invoiced or credited on a non-cancelled
+        invoice, and when the period holds nothing to bill.
+        """
+        if period_end < period_start:
+            reject("invoice period_end is before period_start", "invoice_period_inverted")
+        with self._write(actor) as generator:
+            contract = self.active_contract_for(hospital_id, period_start, period_end)
+            tariff = self.get_price_list(contract.price_list_id)
+            if tariff.effective_from > period_start:
+                block(f"price list {tariff.price_list_id} is not effective until"
+                      f" {tariff.effective_from.isoformat()}", "price_list_not_effective")
+            charges = self._charge_rows(hospital_id, period_start, period_end)
+            credits = self._credit_rows(hospital_id, period_start, period_end)
+            if not charges and not credits:
+                block(f"nothing issued or returned for {hospital_id} in"
+                      f" {period_start.isoformat()}..{period_end.isoformat()}",
+                      "nothing_to_invoice")
+            billed = self._already_on_invoice(
+                InvoiceLineKind.COMPONENT, [str(row["unit_id"]) for row in charges])
+            if billed:
+                block(f"units already invoiced: {', '.join(billed)}", "double_invoice")
+            credited = self._already_on_invoice(
+                InvoiceLineKind.CREDIT, [str(row["unit_id"]) for row in credits])
+            if credited:
+                block(f"units already credited: {', '.join(credited)}", "double_credit")
+            derived = invoice_id or (f"INV-{hospital_id}-{period_start:%Y%m%d}"
+                                     f"-{period_end:%Y%m%d}")
+            checked_id = require_identifier(derived, "invoice_id")
+            self._require_new("invoices", checked_id, "duplicate_invoice")
+            lines = self._build_lines(checked_id, tariff, charges, credits)
+            totals = compute_totals(lines, discount_percent=contract.discount_percent,
+                                    tax_percent=contract.tax_percent)
+            invoice = validate_invoice(Invoice(
+                invoice_id=checked_id, hospital_id=hospital_id,
+                contract_id=contract.contract_id, period_start=period_start,
+                period_end=period_end, discount_percent=contract.discount_percent,
+                tax_percent=contract.tax_percent,
+                payment_terms_days=contract.payment_terms_days,
+                subtotal_minor=totals.subtotal_minor, discount_minor=totals.discount_minor,
+                tax_minor=totals.tax_minor, total_minor=totals.total_minor,
+                notes=notes), lines)
+            self._insert("invoices", invoice)
+            for line in lines:
+                self._insert("invoice_lines", line)
+            detail = (f"{hospital_id} {period_start.isoformat()}..{period_end.isoformat()}"
+                      f" total {format_money(invoice.total_minor)}"
+                      f" ({len(charges)} units, {len(credits)} credits)")
+            self._audit_event(generator, "invoice.generate", checked_id, detail)
+        return self.get_invoice(checked_id)
+
+    def get_invoice(self, invoice_id: str) -> InvoiceDetail:
+        invoice = self._get("invoices", invoice_id, "invoice_not_found", Invoice)
+        rows = self._query("SELECT * FROM invoice_lines WHERE invoice_id = ? ORDER BY line_id",
+                           (invoice_id,))
+        # Line ids end in -L<seq>; order numerically, not lexically.
+        lines = sorted((from_row(InvoiceLine, row) for row in rows),
+                       key=lambda line: int(line.line_id.rsplit("-L", 1)[1]))
+        return InvoiceDetail(invoice, tuple(lines))
+
+    def list_invoices(
+        self, *, hospital_id: str | None = None, status: InvoiceStatus | None = None,
+        limit: int = 100, offset: int = 0,
+    ) -> tuple[Invoice, ...]:
+        return self._page("invoices", {"hospital_id": hospital_id, "status": status},
+                          "period_start, invoice_id", Invoice, limit=limit, offset=offset)

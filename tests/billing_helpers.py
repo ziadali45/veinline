@@ -62,7 +62,7 @@ def issue_emergency_units(store: Store, quantity: int = 2) -> str:
 
 
 def return_unit(store: Store, unit_id: str = "U-2") -> None:
-    """Accepted return of an issued unit, five hours after issue."""
+    """Accepted return of an issued unit, the day after issue."""
     ReturnStore(store).record_return(
-        unit_id, actor=ACTOR, returned_at=PLACED_AT + timedelta(hours=7),
+        unit_id, actor=ACTOR, returned_at=PLACED_AT + timedelta(hours=31),
         seal_intact=True, minimum_celsius=3.0, maximum_celsius=5.0, return_id=f"RET-{unit_id}")
