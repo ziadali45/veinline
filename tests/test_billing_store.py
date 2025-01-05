@@ -163,3 +163,59 @@ def test_generate_default_id_and_unpriced_component(store: Store) -> None:
     make_contract(store)
     refused("component_not_priced", lambda: BillingStore(store).generate_invoice(
         "H-1", PERIOD_START, PERIOD_END, actor=ACTOR))
+
+
+def test_invoice_lifecycle_issue_overdue_pay(store: Store) -> None:
+    billing = billed_store(store)
+    billing.generate_invoice("H-1", PERIOD_START, PERIOD_END, actor=ACTOR, invoice_id="INV-1")
+    refused("invoice_transition_forbidden", lambda: billing.transition_invoice(
+        "INV-1", InvoiceStatus.PAID, actor=ACTOR, on=date(2027, 1, 5)))
+    issued = billing.transition_invoice("INV-1", InvoiceStatus.ISSUED, actor=ACTOR,
+                                        on=date(2027, 1, 5)).invoice
+    assert issued.issued_on == date(2027, 1, 5)
+    assert issued.due_date == date(2027, 2, 4)  # 30-day terms
+    assert billing.overdue_invoices(date(2027, 2, 4)) == ()
+    assert [item.invoice_id for item in billing.overdue_invoices(date(2027, 2, 5))] == ["INV-1"]
+    refused("invoice_not_overdue_yet", lambda: billing.transition_invoice(
+        "INV-1", InvoiceStatus.OVERDUE, actor=ACTOR, on=date(2027, 2, 4)))
+    refused("payment_before_issue", lambda: billing.transition_invoice(
+        "INV-1", InvoiceStatus.PAID, actor=ACTOR, on=date(2027, 1, 1)))
+    overdue = billing.transition_invoice("INV-1", InvoiceStatus.OVERDUE, actor=ACTOR,
+                                         on=date(2027, 2, 5)).invoice
+    assert overdue.status is InvoiceStatus.OVERDUE
+    refused("invoice_transition_forbidden", lambda: billing.transition_invoice(
+        "INV-1", InvoiceStatus.CANCELLED, actor=ACTOR, on=date(2027, 2, 6)))
+    paid = billing.transition_invoice("INV-1", InvoiceStatus.PAID, actor=ACTOR,
+                                      on=date(2027, 2, 10)).invoice
+    assert paid.paid_on == date(2027, 2, 10)
+    assert billing.overdue_invoices(date(2027, 3, 1)) == ()
+    trail = store.audit_trail("invoice", "INV-1")
+    assert [row["action"] for row in trail] == ["invoice.generate", "invoice.issued",
+                                                "invoice.overdue", "invoice.paid"]
+
+
+def test_cancelled_invoice_frees_units_for_rebilling(store: Store) -> None:
+    billing = billed_store(store)
+    billing.generate_invoice("H-1", PERIOD_START, PERIOD_END, actor=ACTOR, invoice_id="INV-1")
+    billing.transition_invoice("INV-1", InvoiceStatus.CANCELLED, actor=ACTOR,
+                               on=date(2027, 1, 5))
+    rebilled = billing.generate_invoice("H-1", PERIOD_START, PERIOD_END, actor=ACTOR,
+                                        invoice_id="INV-2")
+    assert rebilled.invoice.total_minor == 31_536
+
+
+def test_statement_balances_in_minor_units(store: Store) -> None:
+    billing = billed_store(store)
+    billing.generate_invoice("H-1", PERIOD_START, PERIOD_END, actor=ACTOR, invoice_id="INV-1")
+    draft = billing.statement("H-1", as_of=date(2027, 1, 5))
+    assert (draft.balance_minor, draft.draft_minor, draft.credited_minor) == (0, 31_536, 18_250)
+    billing.transition_invoice("INV-1", InvoiceStatus.ISSUED, actor=ACTOR, on=date(2027, 1, 5))
+    open_statement = billing.statement("H-1", as_of=date(2027, 2, 10))
+    assert open_statement.balance_minor == 31_536
+    assert open_statement.overdue_minor == 31_536
+    assert open_statement.paid_minor == 0
+    billing.transition_invoice("INV-1", InvoiceStatus.PAID, actor=ACTOR, on=date(2027, 2, 10))
+    settled = billing.statement("H-1", as_of=date(2027, 2, 11))
+    assert (settled.balance_minor, settled.overdue_minor, settled.paid_minor) == (0, 0, 31_536)
+    assert [item.invoice_id for item in settled.invoices] == ["INV-1"]
+    refused("hospital_not_found", lambda: billing.statement("H-404"))
