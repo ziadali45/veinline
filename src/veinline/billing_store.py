@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 
 from veinline.billing import (
     Contract,
@@ -27,6 +27,7 @@ from veinline.billing import (
     contract_transition_refusal,
     credit_note_for,
     format_money,
+    invoice_transition_refusal,
     validate_contract,
     validate_invoice,
     validate_invoice_line,
@@ -38,6 +39,7 @@ from veinline.hospital_store import HospitalStore
 from veinline.records import from_row
 from veinline.repository import Repository
 from veinline.store import Store
+from veinline.timeutil import utc_now
 from veinline.validation import require_identifier, validate_page
 
 
@@ -49,6 +51,24 @@ class InvoiceDetail:
     @property
     def credit_note(self) -> CreditNote | None:
         return credit_note_for(self.invoice, self.lines)
+
+
+@dataclass(frozen=True)
+class HospitalStatement:
+    """A hospital's invoices and balances in minor units, as of a date.
+
+    ``balance_minor`` is what is owed now (issued/overdue totals);
+    drafts are not yet owed and cancelled invoices owe nothing.
+    """
+
+    hospital_id: str
+    as_of: date
+    invoices: tuple[Invoice, ...]
+    balance_minor: int
+    overdue_minor: int
+    paid_minor: int
+    draft_minor: int
+    credited_minor: int
 
 
 class BillingStore(Repository):
@@ -322,3 +342,73 @@ class BillingStore(Repository):
     ) -> tuple[Invoice, ...]:
         return self._page("invoices", {"hospital_id": hospital_id, "status": status},
                           "period_start, invoice_id", Invoice, limit=limit, offset=offset)
+
+    def transition_invoice(
+        self, invoice_id: str, target: InvoiceStatus, *, actor: str, on: date | None = None
+    ) -> InvoiceDetail:
+        """Move an invoice through its guarded lifecycle.
+
+        Issuing stamps ``issued_on`` and derives ``due_date`` from the
+        snapshotted payment terms; paying stamps ``paid_on``. Marking
+        overdue by hand is refused until the due date has passed.
+        """
+        effective = on or utc_now().date()
+        with self._write(actor) as changer:
+            current = self.get_invoice(invoice_id).invoice
+            refusal = invoice_transition_refusal(current.status, target)
+            if refusal is not None:
+                block(f"{invoice_id}: {current.status.value} -> {target.value}", refusal)
+            changes: dict[str, object] = {"status": target.value}
+            if target is InvoiceStatus.ISSUED:
+                changes["issued_on"] = effective.isoformat()
+                due = effective + timedelta(days=current.payment_terms_days)
+                changes["due_date"] = due.isoformat()
+            elif target is InvoiceStatus.PAID:
+                if current.issued_on is not None and effective < current.issued_on:
+                    reject("paid_on is before the invoice was issued", "payment_before_issue")
+                changes["paid_on"] = effective.isoformat()
+            elif target is InvoiceStatus.OVERDUE and not current.is_overdue_on(effective):
+                block(f"invoice {invoice_id} is not past due on {effective.isoformat()}",
+                      "invoice_not_overdue_yet")
+            self._update("invoices", invoice_id, changes)
+            self._audit_event(changer, f"invoice.{target.value}", invoice_id,
+                              f"{current.status.value}->{target.value} on"
+                              f" {effective.isoformat()}")
+        return self.get_invoice(invoice_id)
+
+    def overdue_invoices(
+        self, on: date, *, hospital_id: str | None = None, limit: int = 100, offset: int = 0
+    ) -> tuple[Invoice, ...]:
+        """Open invoices past due on ``on`` (stored overdue included)."""
+        scope = " AND hospital_id = ?" if hospital_id else ""
+        params: tuple[object, ...] = (on.isoformat(),)
+        if hospital_id:
+            params = (*params, hospital_id)
+        rows = self._query(
+            "SELECT * FROM invoices WHERE (status = 'overdue'"
+            f" OR (status = 'issued' AND due_date < ?)){scope}"
+            " ORDER BY due_date, invoice_id LIMIT ? OFFSET ?",
+            (*params, *validate_page(limit, offset)))
+        return tuple(from_row(Invoice, row) for row in rows)
+
+    def statement(
+        self, hospital_id: str, *, as_of: date | None = None, limit: int = 1000
+    ) -> HospitalStatement:
+        effective = as_of or utc_now().date()
+        self._hospitals.get_hospital(hospital_id)
+        invoices = self.list_invoices(hospital_id=hospital_id, limit=limit)
+        credited_row = self._query_one(
+            "SELECT COALESCE(SUM(-l.amount_minor), 0) AS credited FROM invoice_lines l"
+            " JOIN invoices v ON v.invoice_id = l.invoice_id"
+            " WHERE v.hospital_id = ? AND v.status != 'cancelled' AND l.kind = 'credit'",
+            (hospital_id,))
+        return HospitalStatement(
+            hospital_id=hospital_id, as_of=effective, invoices=invoices,
+            balance_minor=sum(item.total_minor for item in invoices if item.status.is_open),
+            overdue_minor=sum(item.total_minor for item in invoices
+                              if item.is_overdue_on(effective)),
+            paid_minor=sum(item.total_minor for item in invoices
+                           if item.status is InvoiceStatus.PAID),
+            draft_minor=sum(item.total_minor for item in invoices
+                            if item.status is InvoiceStatus.DRAFT),
+            credited_minor=int(credited_row["credited"]) if credited_row else 0)
