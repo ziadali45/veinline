@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date, timedelta
 
 from conftest import ACTOR
 from order_helpers import PLACED_AT, order_line, place_order, seed_available_unit
 from veinline.allocation_store import AllocationStore
-from veinline.billing import Contract, ContractStatus, PriceList, PriceListItem
+from veinline.billing import BillingTerms, Contract, ContractStatus, PriceList, PriceListItem
 from veinline.billing_store import BillingStore
 from veinline.blood import ComponentType
 from veinline.crossmatch import CrossmatchResult
@@ -23,23 +24,37 @@ PERIOD_END = date(2026, 12, 31)
 
 
 def make_price_list(store: Store, price_list_id: str = "PL-2026") -> PriceList:
-    tariff = PriceList(
-        price_list_id, date(2026, 12, 1),
-        (PriceListItem(ComponentType.RED_CELLS, 18_250),
-         PriceListItem(ComponentType.PLASMA, 6_400),
-         PriceListItem(ComponentType.PLATELETS, 21_000)),
-        irradiated_surcharge_minor=1_150, washed_surcharge_minor=2_300,
-        emergency_delivery_fee_minor=7_500)
+    items = tuple(PriceListItem(component, price) for component, price in (
+        (ComponentType.RED_CELLS, 18_250), (ComponentType.PLASMA, 6_400),
+        (ComponentType.PLATELETS, 21_000)))
+    tariff = PriceList(price_list_id, date(2026, 12, 1), items,
+                       irradiated_surcharge_minor=1_150, washed_surcharge_minor=2_300,
+                       emergency_delivery_fee_minor=7_500)
     return BillingStore(store).create_price_list(tariff, actor=ACTOR)
 
 
-def make_contract(store: Store, contract_id: str = "CON-1", **overrides: object) -> Contract:
-    fields: dict[str, object] = {
-        "contract_id": contract_id, "hospital_id": "H-1", "price_list_id": "PL-2026",
-        "discount_percent": 10, "tax_percent": 20, "payment_terms_days": 30,
-        "starts_on": date(2026, 12, 1), "status": ContractStatus.ACTIVE}
-    fields.update(overrides)
-    return BillingStore(store).create_contract(Contract(**fields), actor=ACTOR)  # type: ignore[arg-type]
+_BASE_CONTRACT = Contract("CON-1", "H-1", "PL-2026", BillingTerms(10, 20, 30),
+                          date(2026, 12, 1), status=ContractStatus.ACTIVE)
+
+
+def make_contract(store: Store, contract_id: str = "CON-1", *, actor: str = ACTOR,
+                  **overrides: object) -> Contract:
+    contract = replace(_BASE_CONTRACT, contract_id=contract_id, **overrides)  # type: ignore[arg-type]
+    return BillingStore(store).create_contract(contract, actor=actor)
+
+
+def domain_tariff() -> PriceList:
+    """Standalone tariff for domain tests, effective 2027-01-01."""
+    return PriceList("PL-2027", date(2027, 1, 1),
+                     (PriceListItem(ComponentType.RED_CELLS, 18_250),
+                      PriceListItem(ComponentType.PLASMA, 6_400)),
+                     irradiated_surcharge_minor=1_150, washed_surcharge_minor=2_300,
+                     emergency_delivery_fee_minor=7_500)
+
+
+def tariff_and_contract(store: Store) -> Contract:
+    make_price_list(store)
+    return make_contract(store)
 
 
 def issue_emergency_units(store: Store, quantity: int = 2) -> str:
@@ -59,6 +74,12 @@ def issue_emergency_units(store: Store, quantity: int = 2) -> str:
             performed_at=at, performed_by="tech-1", actor=ACTOR, now=at)
     IssueStore(store).issue_order("ORD-1", actor=ACTOR, at=at, issue_id="ISS-1")
     return "ISS-1"
+
+
+def issue_and_return(store: Store) -> None:
+    """Emergency issue of U-1/U-2 with U-2 returned accepted next day."""
+    issue_emergency_units(store)
+    return_unit(store)
 
 
 def return_unit(store: Store, unit_id: str = "U-2") -> None:
