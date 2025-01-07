@@ -28,9 +28,16 @@ def render_values(record: object, *, storage: bool = False, **extra: object) -> 
 
     Enums, dates and datetimes become their text forms either way;
     storage additionally encodes booleans as integers and tuples as
-    JSON text, matching the schema. ``extra`` adds derived fields.
+    JSON text, matching the schema, and flattens a nested dataclass
+    field into its own columns (the inverse of ``from_row``).
+    ``extra`` adds derived fields.
     """
-    values = {key: _render(value, storage) for key, value in vars(record).items()}
+    values: dict[str, object] = {}
+    for key, value in vars(record).items():
+        if storage and is_dataclass(value) and not isinstance(value, type):
+            values.update(render_values(value, storage=True))
+        else:
+            values[key] = _render(value, storage)
     values.update(extra)
     return values
 

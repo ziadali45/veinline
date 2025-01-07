@@ -652,7 +652,6 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
                 _text("effective_from"),
                 _ints("irradiated_surcharge_minor washed_surcharge_minor"
                       " emergency_delivery_fee_minor"),
-                _NOTES,
             ),
             _index("price_lists_effective_idx", "price_lists", "effective_from"),
             _table(

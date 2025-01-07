@@ -10,8 +10,9 @@ transaction as the invoice and its audit row.
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date
 
 from veinline.billing import (
     Contract,
@@ -26,7 +27,6 @@ from veinline.billing import (
     compute_totals,
     contract_transition_refusal,
     credit_note_for,
-    format_money,
     invoice_transition_refusal,
     validate_contract,
     validate_invoice,
@@ -41,6 +41,12 @@ from veinline.repository import Repository
 from veinline.store import Store
 from veinline.timeutil import utc_now
 from veinline.validation import require_identifier, validate_page
+
+_LINES_JOIN = " JOIN invoices v ON v.invoice_id = l.invoice_id"
+
+
+def _period_text(start: date, end: date) -> str:
+    return f"{start.isoformat()}..{end.isoformat()}"
 
 
 @dataclass(frozen=True)
@@ -61,14 +67,14 @@ class HospitalStatement:
     drafts are not yet owed and cancelled invoices owe nothing.
     """
 
-    hospital_id: str
+    customer_id: str
     as_of: date
     invoices: tuple[Invoice, ...]
     balance_minor: int
     overdue_minor: int
     paid_minor: int
     draft_minor: int
-    credited_minor: int
+    credits_minor: int
 
 
 class BillingStore(Repository):
@@ -78,21 +84,31 @@ class BillingStore(Repository):
         super().__init__(store)
         self._hospitals = HospitalStore(store)
 
+    def _active_contracts(self, hospital_id: str) -> tuple[Contract, ...]:
+        return self.list_contracts(hospital_id=hospital_id, status=ContractStatus.ACTIVE,
+                                   limit=1000)
+
+    @staticmethod
+    def _guard_transition(entity_id: str, current: str, target: str,
+                          refusal: str | None) -> None:
+        if refusal is not None:
+            block(f"{entity_id}: {current} -> {target}", refusal)
+
     def create_price_list(self, price_list: PriceList, *, actor: str) -> PriceList:
         checked = validate_price_list(price_list)
-        with self._write(actor) as creator:
+        with self._write(actor) as tariff_creator:
             self._require_new("price_lists", checked.price_list_id, "duplicate_price_list")
             self._execute(
                 "INSERT INTO price_lists (price_list_id, effective_from,"
                 " irradiated_surcharge_minor, washed_surcharge_minor,"
-                " emergency_delivery_fee_minor, notes) VALUES (?, ?, ?, ?, ?, ?)",
+                " emergency_delivery_fee_minor) VALUES (?, ?, ?, ?, ?)",
                 (checked.price_list_id, checked.effective_from.isoformat(),
                  checked.irradiated_surcharge_minor, checked.washed_surcharge_minor,
-                 checked.emergency_delivery_fee_minor, checked.notes))
+                 checked.emergency_delivery_fee_minor))
             for item in checked.items:
                 self._insert("price_list_items", item, price_list_id=checked.price_list_id)
             detail = f"effective {checked.effective_from.isoformat()}, {len(checked.items)} prices"
-            self._audit_event(creator, "price_list.create", checked.price_list_id, detail)
+            self._audit_event(tariff_creator, "price_list.create", checked.price_list_id, detail)
         return self.get_price_list(checked.price_list_id)
 
     def _price_list_from(self, row: sqlite3.Row) -> PriceList:
@@ -106,8 +122,7 @@ class BillingStore(Repository):
             effective_from=date.fromisoformat(str(row["effective_from"])), items=items,
             irradiated_surcharge_minor=int(row["irradiated_surcharge_minor"]),
             washed_surcharge_minor=int(row["washed_surcharge_minor"]),
-            emergency_delivery_fee_minor=int(row["emergency_delivery_fee_minor"]),
-            notes=str(row["notes"]))
+            emergency_delivery_fee_minor=int(row["emergency_delivery_fee_minor"]))
 
     def get_price_list(self, price_list_id: str) -> PriceList:
         row = self._query_one("SELECT * FROM price_lists WHERE price_list_id = ?",
@@ -117,15 +132,13 @@ class BillingStore(Repository):
         return self._price_list_from(row)
 
     def list_price_lists(self, *, limit: int = 100, offset: int = 0) -> tuple[PriceList, ...]:
-        rows = self._query(
-            "SELECT * FROM price_lists ORDER BY effective_from, price_list_id LIMIT ? OFFSET ?",
-            validate_page(limit, offset))
+        rows = self._query("SELECT * FROM price_lists ORDER BY effective_from, price_list_id"
+                           " LIMIT ? OFFSET ?", validate_page(limit, offset))
         return tuple(self._price_list_from(row) for row in rows)
 
     def _refuse_overlapping_active(self, contract: Contract) -> None:
         """One active contract per hospital over any shared day."""
-        for other in self.list_contracts(hospital_id=contract.hospital_id,
-                                         status=ContractStatus.ACTIVE, limit=1000):
+        for other in self._active_contracts(contract.hospital_id):
             if other.contract_id == contract.contract_id:
                 continue
             starts_before_end = other.ends_on is None or contract.starts_on <= other.ends_on
@@ -138,7 +151,7 @@ class BillingStore(Repository):
         checked = validate_contract(contract)
         if checked.status not in (ContractStatus.DRAFT, ContractStatus.ACTIVE):
             block("a new contract starts draft or active", "contract_must_start_draft_or_active")
-        with self._write(actor) as creator:
+        with self._write(actor) as contract_creator:
             self._hospitals.get_hospital(checked.hospital_id)
             self.get_price_list(checked.price_list_id)
             self._require_new("contracts", checked.contract_id, "duplicate_contract")
@@ -146,48 +159,43 @@ class BillingStore(Repository):
                 self._refuse_overlapping_active(checked)
             self._insert("contracts", checked)
             detail = (f"{checked.hospital_id} on {checked.price_list_id},"
-                      f" {checked.discount_percent}% discount, {checked.tax_percent}% tax,"
-                      f" {checked.payment_terms_days} day terms")
-            self._audit_event(creator, "contract.create", checked.contract_id, detail)
+                      f" {checked.terms.discount_percent}% discount,"
+                      f" {checked.terms.tax_percent}% tax,"
+                      f" {checked.terms.payment_terms_days} day terms")
+            self._audit_event(contract_creator, "contract.create", checked.contract_id, detail)
         return self.get_contract(checked.contract_id)
 
     def get_contract(self, contract_id: str) -> Contract:
         return self._get("contracts", contract_id, "contract_not_found", Contract)
 
-    def list_contracts(
-        self, *, hospital_id: str | None = None, status: ContractStatus | None = None,
-        limit: int = 100, offset: int = 0,
-    ) -> tuple[Contract, ...]:
+    def list_contracts(self, *, hospital_id: str | None = None,
+                       status: ContractStatus | None = None, limit: int = 100,
+                       offset: int = 0) -> tuple[Contract, ...]:
         return self._page("contracts", {"hospital_id": hospital_id, "status": status},
                           "starts_on, contract_id", Contract, limit=limit, offset=offset)
 
     def transition_contract(
-        self, contract_id: str, target: ContractStatus, *, actor: str
-    ) -> Contract:
-        with self._write(actor) as changer:
+        self, contract_id: str, target: ContractStatus, *, actor: str) -> Contract:
+        with self._write(actor) as contract_changer:
             current = self.get_contract(contract_id)
-            refusal = contract_transition_refusal(current.status, target)
-            if refusal is not None:
-                block(f"{contract_id}: {current.status.value} -> {target.value}", refusal)
+            self._guard_transition(contract_id, current.status.value, target.value,
+                                   contract_transition_refusal(current.status, target))
             if target is ContractStatus.ACTIVE:
                 self._refuse_overlapping_active(current)
             self._update("contracts", contract_id, {"status": target.value})
-            self._audit_event(changer, f"contract.{target.value}", contract_id,
+            self._audit_event(contract_changer, f"contract.{target.value}", contract_id,
                               f"{current.status.value}->{target.value}")
         return self.get_contract(contract_id)
 
-    def active_contract_for(
-        self, hospital_id: str, period_start: date, period_end: date
-    ) -> Contract:
+    def active_contract_for(self, hospital_id: str, period_start: date,
+                            period_end: date) -> Contract:
         """The active contract covering a period, or a typed refusal."""
         self._hospitals.get_hospital(hospital_id)
-        for contract in self.list_contracts(hospital_id=hospital_id,
-                                            status=ContractStatus.ACTIVE, limit=1000):
+        for contract in self._active_contracts(hospital_id):
             if contract.covers(period_start, period_end):
                 return contract
         return block(f"hospital {hospital_id} has no active contract covering"
-                     f" {period_start.isoformat()}..{period_end.isoformat()}",
-                     "no_active_contract")
+                     f" {_period_text(period_start, period_end)}", "no_active_contract")
 
     def _already_on_invoice(self, kind: InvoiceLineKind, unit_ids: list[str]) -> list[str]:
         """Units already charged/credited on a non-cancelled invoice."""
@@ -195,33 +203,30 @@ class BillingStore(Repository):
             return []
         marks = ", ".join("?" for _ in unit_ids)
         rows = self._query(
-            "SELECT DISTINCT l.unit_id FROM invoice_lines l"
-            " JOIN invoices v ON v.invoice_id = l.invoice_id"
+            "SELECT DISTINCT l.unit_id FROM invoice_lines l" + _LINES_JOIN +
             f" WHERE l.kind = ? AND v.status != 'cancelled' AND l.unit_id IN ({marks})"
             " ORDER BY l.unit_id", (kind.value, *unit_ids))
         return [str(row["unit_id"]) for row in rows]
 
-    def _charge_rows(self, hospital_id: str, start: date, end: date) -> list[sqlite3.Row]:
-        return self._query(
-            "SELECT iu.issue_id, iu.unit_id, u.component_type, u.irradiated_at, u.washed_at,"
-            " o.urgency FROM issues i"
-            " JOIN issue_units iu ON iu.issue_id = i.issue_id"
-            " JOIN component_units u ON u.unit_id = iu.unit_id"
-            " JOIN hospital_orders o ON o.order_id = i.order_id"
-            " WHERE i.hospital_id = ? AND date(i.issued_at) BETWEEN ? AND ?"
-            " ORDER BY i.issued_at, iu.issue_id, iu.unit_id",
-            (hospital_id, start.isoformat(), end.isoformat()))
-
-    def _credit_rows(self, hospital_id: str, start: date, end: date) -> list[sqlite3.Row]:
-        return self._query(
-            "SELECT r.unit_id, u.component_type, u.irradiated_at, u.washed_at, iu.issue_id"
-            " FROM unit_returns r"
-            " JOIN component_units u ON u.unit_id = r.unit_id"
-            " LEFT JOIN issue_units iu ON iu.allocation_id = r.allocation_id"
-            " WHERE r.hospital_id = ? AND r.outcome = 'accepted'"
-            " AND date(r.returned_at) BETWEEN ? AND ?"
-            " ORDER BY r.returned_at, r.unit_id",
-            (hospital_id, start.isoformat(), end.isoformat()))
+    def _period_rows(
+        self, hospital_id: str, start: date, end: date, *, credits: bool
+    ) -> list[sqlite3.Row]:
+        """Issued units in the period, or accepted returns when crediting."""
+        unit_columns = "u.component_type, u.irradiated_at, u.washed_at"
+        if credits:
+            sql = (f"SELECT r.unit_id, {unit_columns}, iu.issue_id FROM unit_returns r"
+                   " JOIN component_units u ON u.unit_id = r.unit_id"
+                   " LEFT JOIN issue_units iu ON iu.allocation_id = r.allocation_id"
+                   " WHERE r.hospital_id = ? AND r.outcome = 'accepted'"
+                   " AND date(r.returned_at) BETWEEN ? AND ? ORDER BY r.returned_at, r.unit_id")
+        else:
+            sql = (f"SELECT iu.issue_id, iu.unit_id, {unit_columns}, o.urgency FROM issues i"
+                   " JOIN issue_units iu ON iu.issue_id = i.issue_id"
+                   " JOIN component_units u ON u.unit_id = iu.unit_id"
+                   " JOIN hospital_orders o ON o.order_id = i.order_id"
+                   " WHERE i.hospital_id = ? AND date(i.issued_at) BETWEEN ? AND ?"
+                   " ORDER BY i.issued_at, iu.issue_id, iu.unit_id")
+        return self._query(sql, (hospital_id, start.isoformat(), end.isoformat()))
 
     def _unit_charges(
         self, tariff: PriceList, row: sqlite3.Row
@@ -281,19 +286,19 @@ class BillingStore(Repository):
         invoice, and when the period holds nothing to bill.
         """
         if period_end < period_start:
-            reject("invoice period_end is before period_start", "invoice_period_inverted")
+            reject(f"period {_period_text(period_start, period_end)} ends before it starts",
+                   "invoice_period_inverted")
         with self._write(actor) as generator:
             contract = self.active_contract_for(hospital_id, period_start, period_end)
             tariff = self.get_price_list(contract.price_list_id)
             if tariff.effective_from > period_start:
                 block(f"price list {tariff.price_list_id} is not effective until"
                       f" {tariff.effective_from.isoformat()}", "price_list_not_effective")
-            charges = self._charge_rows(hospital_id, period_start, period_end)
-            credits = self._credit_rows(hospital_id, period_start, period_end)
+            charges = self._period_rows(hospital_id, period_start, period_end, credits=False)
+            credits = self._period_rows(hospital_id, period_start, period_end, credits=True)
             if not charges and not credits:
                 block(f"nothing issued or returned for {hospital_id} in"
-                      f" {period_start.isoformat()}..{period_end.isoformat()}",
-                      "nothing_to_invoice")
+                      f" {_period_text(period_start, period_end)}", "nothing_to_invoice")
             billed = self._already_on_invoice(
                 InvoiceLineKind.COMPONENT, [str(row["unit_id"]) for row in charges])
             if billed:
@@ -307,22 +312,16 @@ class BillingStore(Repository):
             checked_id = require_identifier(derived, "invoice_id")
             self._require_new("invoices", checked_id, "duplicate_invoice")
             lines = self._build_lines(checked_id, tariff, charges, credits)
-            totals = compute_totals(lines, discount_percent=contract.discount_percent,
-                                    tax_percent=contract.tax_percent)
             invoice = validate_invoice(Invoice(
                 invoice_id=checked_id, hospital_id=hospital_id,
                 contract_id=contract.contract_id, period_start=period_start,
-                period_end=period_end, discount_percent=contract.discount_percent,
-                tax_percent=contract.tax_percent,
-                payment_terms_days=contract.payment_terms_days,
-                subtotal_minor=totals.subtotal_minor, discount_minor=totals.discount_minor,
-                tax_minor=totals.tax_minor, total_minor=totals.total_minor,
-                notes=notes), lines)
+                period_end=period_end, terms=contract.terms,
+                totals=compute_totals(lines, contract.terms), notes=notes), lines)
             self._insert("invoices", invoice)
-            for line in lines:
-                self._insert("invoice_lines", line)
-            detail = (f"{hospital_id} {period_start.isoformat()}..{period_end.isoformat()}"
-                      f" total {format_money(invoice.total_minor)}"
+            for invoice_line in lines:
+                self._insert("invoice_lines", invoice_line)
+            detail = (f"{hospital_id} {_period_text(period_start, period_end)}"
+                      f" total {invoice.total_minor} minor units"
                       f" ({len(charges)} units, {len(credits)} credits)")
             self._audit_event(generator, "invoice.generate", checked_id, detail)
         return self.get_invoice(checked_id)
@@ -336,16 +335,14 @@ class BillingStore(Repository):
                        key=lambda line: int(line.line_id.rsplit("-L", 1)[1]))
         return InvoiceDetail(invoice, tuple(lines))
 
-    def list_invoices(
-        self, *, hospital_id: str | None = None, status: InvoiceStatus | None = None,
-        limit: int = 100, offset: int = 0,
-    ) -> tuple[Invoice, ...]:
+    def list_invoices(self, *, hospital_id: str | None = None,
+                      status: InvoiceStatus | None = None, limit: int = 100,
+                      offset: int = 0) -> tuple[Invoice, ...]:
         return self._page("invoices", {"hospital_id": hospital_id, "status": status},
                           "period_start, invoice_id", Invoice, limit=limit, offset=offset)
 
-    def transition_invoice(
-        self, invoice_id: str, target: InvoiceStatus, *, actor: str, on: date | None = None
-    ) -> InvoiceDetail:
+    def transition_invoice(self, invoice_id: str, target: InvoiceStatus, *, actor: str,
+                           on: date | None = None) -> InvoiceDetail:
         """Move an invoice through its guarded lifecycle.
 
         Issuing stamps ``issued_on`` and derives ``due_date`` from the
@@ -353,15 +350,14 @@ class BillingStore(Repository):
         overdue by hand is refused until the due date has passed.
         """
         effective = on or utc_now().date()
-        with self._write(actor) as changer:
+        with self._write(actor) as invoice_changer:
             current = self.get_invoice(invoice_id).invoice
-            refusal = invoice_transition_refusal(current.status, target)
-            if refusal is not None:
-                block(f"{invoice_id}: {current.status.value} -> {target.value}", refusal)
+            self._guard_transition(invoice_id, current.status.value, target.value,
+                                   invoice_transition_refusal(current.status, target))
             changes: dict[str, object] = {"status": target.value}
             if target is InvoiceStatus.ISSUED:
                 changes["issued_on"] = effective.isoformat()
-                due = effective + timedelta(days=current.payment_terms_days)
+                due = current.terms.due_date(effective)
                 changes["due_date"] = due.isoformat()
             elif target is InvoiceStatus.PAID:
                 if current.issued_on is not None and effective < current.issued_on:
@@ -371,7 +367,7 @@ class BillingStore(Repository):
                 block(f"invoice {invoice_id} is not past due on {effective.isoformat()}",
                       "invoice_not_overdue_yet")
             self._update("invoices", invoice_id, changes)
-            self._audit_event(changer, f"invoice.{target.value}", invoice_id,
+            self._audit_event(invoice_changer, f"invoice.{target.value}", invoice_id,
                               f"{current.status.value}->{target.value} on"
                               f" {effective.isoformat()}")
         return self.get_invoice(invoice_id)
@@ -384,11 +380,10 @@ class BillingStore(Repository):
         params: tuple[object, ...] = (on.isoformat(),)
         if hospital_id:
             params = (*params, hospital_id)
-        rows = self._query(
-            "SELECT * FROM invoices WHERE (status = 'overdue'"
-            f" OR (status = 'issued' AND due_date < ?)){scope}"
-            " ORDER BY due_date, invoice_id LIMIT ? OFFSET ?",
-            (*params, *validate_page(limit, offset)))
+        rows = self._query("SELECT * FROM invoices WHERE (status = 'overdue'"
+                           f" OR (status = 'issued' AND due_date < ?)){scope}"
+                           " ORDER BY due_date, invoice_id LIMIT ? OFFSET ?",
+                           (*params, *validate_page(limit, offset)))
         return tuple(from_row(Invoice, row) for row in rows)
 
     def statement(
@@ -399,16 +394,17 @@ class BillingStore(Repository):
         invoices = self.list_invoices(hospital_id=hospital_id, limit=limit)
         credited_row = self._query_one(
             "SELECT COALESCE(SUM(-l.amount_minor), 0) AS credited FROM invoice_lines l"
-            " JOIN invoices v ON v.invoice_id = l.invoice_id"
+            + _LINES_JOIN +
             " WHERE v.hospital_id = ? AND v.status != 'cancelled' AND l.kind = 'credit'",
             (hospital_id,))
+
+        def total_where(matches: Callable[[Invoice], bool]) -> int:
+            return sum(item.total_minor for item in invoices if matches(item))
+
         return HospitalStatement(
-            hospital_id=hospital_id, as_of=effective, invoices=invoices,
-            balance_minor=sum(item.total_minor for item in invoices if item.status.is_open),
-            overdue_minor=sum(item.total_minor for item in invoices
-                              if item.is_overdue_on(effective)),
-            paid_minor=sum(item.total_minor for item in invoices
-                           if item.status is InvoiceStatus.PAID),
-            draft_minor=sum(item.total_minor for item in invoices
-                            if item.status is InvoiceStatus.DRAFT),
-            credited_minor=int(credited_row["credited"]) if credited_row else 0)
+            customer_id=hospital_id, as_of=effective, invoices=invoices,
+            balance_minor=total_where(lambda item: item.status.is_open),
+            overdue_minor=total_where(lambda item: item.is_overdue_on(effective)),
+            paid_minor=total_where(lambda item: item.status is InvoiceStatus.PAID),
+            draft_minor=total_where(lambda item: item.status is InvoiceStatus.DRAFT),
+            credits_minor=int(credited_row["credited"]) if credited_row else 0)
