@@ -66,6 +66,7 @@ written to the audit trail), and `--version`.
 | `vigilance` | Adverse transfusion reactions, investigation, sibling recall  |
 | `apheresis` | Machine registry, appointment booking, schedule, utilisation |
 | `quality`   | Nonconformances, CAPA actions, controlled documents, overdue  |
+| `billing`   | Price lists, hospital contracts, invoices, statements, overdue |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -88,6 +89,8 @@ guides live in `docs/`:
   lifecycle, schedule, utilisation.
 - `docs/quality.md` — nonconformances, CAPA, controlled documents,
   overdue chase, quality summary.
+- `docs/billing.md` — price lists, hospital contracts, invoice
+  generation with return credits, overdue chase, statements.
 
 ## Configuration
 
