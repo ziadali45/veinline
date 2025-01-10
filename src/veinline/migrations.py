@@ -58,6 +58,10 @@ def _int(name: str) -> str:
     return f"{name} INTEGER NOT NULL"
 
 
+def _ints(names: str) -> tuple[str, ...]:
+    return tuple(_int(name) for name in names.split())
+
+
 def _flag(name: str) -> str:
     return f"{name} INTEGER NOT NULL DEFAULT 0"
 
@@ -123,6 +127,8 @@ _ALLOCATION_REF = _ref("allocation_id", "allocations", "allocation_id")
 _ISSUE_REF = _ref("issue_id", "issues", "issue_id")
 _SHIPMENT_REF = _ref("shipment_id", "shipments", "shipment_id")
 _RECIPIENT_REF = _ref("recipient_ref", "recipients", "recipient_ref")
+_PRICE_LIST_REF = _ref("price_list_id", "price_lists", "price_list_id")
+_INVOICE_REF = _ref("invoice_id", "invoices", "invoice_id")
 
 MIGRATIONS: tuple[tuple[int, str], ...] = (
     (
@@ -647,6 +653,66 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
                 "active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1))",
             ),
             _index("operators_role_idx", "operators", "role, active"),
+        ),
+    ),
+    (
+        15,
+        _migration(
+            _table(
+                "price_lists",
+                _pk("price_list_id"),
+                _text("effective_from"),
+                _ints("irradiated_surcharge_minor washed_surcharge_minor"
+                      " emergency_delivery_fee_minor"),
+            ),
+            _index("price_lists_effective_idx", "price_lists", "effective_from"),
+            _table(
+                "price_list_items",
+                _PRICE_LIST_REF,
+                _text("component_type"),
+                "unit_price_minor INTEGER NOT NULL CHECK (unit_price_minor >= 0)",
+                _composite_pk("price_list_id", "component_type"),
+            ),
+            _table(
+                "contracts",
+                _pk("contract_id"),
+                _HOSPITAL_REF,
+                _PRICE_LIST_REF,
+                _ints("discount_percent tax_percent payment_terms_days"),
+                _text("starts_on"),
+                _optional_text("ends_on"),
+                _text_default("status", "draft"),
+                _NOTES,
+            ),
+            _index("contracts_hospital_idx", "contracts", "hospital_id, status"),
+            _table(
+                "invoices",
+                _pk("invoice_id"),
+                _HOSPITAL_REF,
+                _ref("contract_id", "contracts", "contract_id"),
+                _texts("period_start period_end"),
+                _ints("discount_percent tax_percent payment_terms_days subtotal_minor"
+                      " discount_minor tax_minor total_minor"),
+                _text_default("status", "draft"),
+                _optional_texts("issued_on due_date paid_on"),
+                _NOTES,
+            ),
+            _index("invoices_hospital_idx", "invoices", "hospital_id, status"),
+            _index("invoices_due_idx", "invoices", "status, due_date"),
+            _table(
+                "invoice_lines",
+                _pk("line_id"),
+                _INVOICE_REF,
+                _text("kind"),
+                _text("description"),
+                _ints("quantity unit_price_minor amount_minor"),
+                _optional_text("component_type"),
+                _optional_ref("issue_id", "issues", "issue_id"),
+                _optional_ref("unit_id", "component_units", "unit_id"),
+            ),
+            _index("invoice_lines_invoice_idx", "invoice_lines", "invoice_id"),
+            _index("invoice_lines_unit_idx", "invoice_lines", "unit_id, kind"),
+            _index("invoice_lines_issue_idx", "invoice_lines", "issue_id, kind"),
         ),
     ),
 )
