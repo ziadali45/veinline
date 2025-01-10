@@ -70,6 +70,7 @@ written to the audit trail), and `--version`.
 | `operator`  | Operator registry and roles (viewer/operator/admin)           |
 | `backup`    | Consistent backup with manifest, verification, restore        |
 | `data`      | Export/import donor, hospital, and location registries        |
+| `billing`   | Price lists, hospital contracts, invoices, statements, overdue |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -96,6 +97,8 @@ guides live in `docs/`:
   donor retention, turnaround, demand forecasting.
 - `docs/backup-and-roles.md` — operator roles and enforcement,
   backup/verify/restore, registry export/import.
+- `docs/billing.md` — price lists, hospital contracts, invoice
+  generation with return credits, overdue chase, statements.
 
 ## Configuration
 
