@@ -73,6 +73,31 @@ def test_from_row_round_trips_render_values(store: Store) -> None:
     assert from_row(Sample, row, notes="derived").notes == "derived"
 
 
+@dataclass(frozen=True)
+class NestedTotals:
+    subtotal_minor: int
+    total_minor: int
+
+
+@dataclass(frozen=True)
+class NestedRecord:
+    record_id: str
+    totals: NestedTotals
+
+
+def test_storage_render_flattens_nested_dataclass(store: Store) -> None:
+    record = NestedRecord("R-1", NestedTotals(1_000, 1_200))
+    assert render_values(record) == {"record_id": "R-1",
+                                     "totals": {"subtotal_minor": 1_000, "total_minor": 1_200}}
+    values = render_values(record, storage=True)
+    assert values == {"record_id": "R-1", "subtotal_minor": 1_000, "total_minor": 1_200}
+    store.execute("CREATE TABLE nested (record_id TEXT, subtotal_minor INTEGER,"
+                  " total_minor INTEGER)")
+    store.execute("INSERT INTO nested VALUES (?, ?, ?)", tuple(values.values()))
+    row = store.query_one("SELECT * FROM nested")
+    assert row is not None and from_row(NestedRecord, row) == record
+
+
 def test_record_helpers_round_trip_a_session(store: Store) -> None:
     session = make_session("SES-1", "North Hall", 24, 40, "nurse-1", status=SessionStatus.PLANNED)
     insert_record(store, "collection_sessions", session)
