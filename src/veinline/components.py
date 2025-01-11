@@ -53,16 +53,19 @@ _ALLOWED_TRANSITIONS: dict[ComponentStatus, frozenset[ComponentStatus]] = {
         ComponentStatus.POOLED, ComponentStatus.SPLIT,
     }),
     # Available units are released to stock; pooling is a preparation
-    # step, so an available unit cannot go back into a pool.
+    # step, so an available unit cannot go back into a pool. A safety
+    # hold (haemovigilance recall of a sibling unit) returns it to
+    # quarantine pending investigation.
     ComponentStatus.AVAILABLE: frozenset({
-        ComponentStatus.RESERVED, ComponentStatus.DISCARDED, ComponentStatus.EXPIRED,
-        ComponentStatus.SPLIT,
+        ComponentStatus.RESERVED, ComponentStatus.QUARANTINED, ComponentStatus.DISCARDED,
+        ComponentStatus.EXPIRED, ComponentStatus.SPLIT,
     }),
-    # A reservation ends three ways: issued to the hospital, released
-    # back to available stock, or discarded/expired while held.
+    # A reservation ends issued to the hospital, released back to
+    # available stock, discarded/expired while held, or quarantined
+    # by a recall, which cancels the reservation.
     ComponentStatus.RESERVED: frozenset({
-        ComponentStatus.ISSUED, ComponentStatus.AVAILABLE, ComponentStatus.DISCARDED,
-        ComponentStatus.EXPIRED,
+        ComponentStatus.ISSUED, ComponentStatus.AVAILABLE, ComponentStatus.QUARANTINED,
+        ComponentStatus.DISCARDED, ComponentStatus.EXPIRED,
     }),
     ComponentStatus.ISSUED: frozenset({ComponentStatus.RETURN_QUARANTINE}),
     # Returned units are re-released only after the return assessment;
