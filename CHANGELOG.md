@@ -5,6 +5,39 @@ Keep a Changelog and versions follow Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.4.0] - 2024-12-24
+
+### Added
+
+- Recipients and vein-to-vein traceability: opaque recipient
+  references with antibody history, transfusion records for issued
+  units, unit trace (donation to recipient) and donor forward
+  lookback.
+- Donor phenotyping and rare-donor registry: antigen panels with
+  audited corrections, documented rare classification rules,
+  recruitment matching, typing coverage.
+- Haemovigilance: adverse transfusion reaction reporting,
+  investigation workflow, imputability-based sibling recall with
+  quarantine of stocked/reserved siblings and notification lists.
+- Apheresis scheduling: machines, appointment booking with turnover
+  buffer, donor interval and deferral checks, day schedule and
+  utilisation.
+- Quality management: nonconformances, CAPA actions with
+  effectiveness verification, controlled documents with supersede
+  chains, overdue chase and quality summary.
+- Reporting and forecasting: collections/issues/wastage/cover/
+  retention/turnaround reports and exact-arithmetic demand
+  forecasts with reorder suggestions.
+- Backup, portability, and roles: consistent snapshots with
+  manifest and verified atomic restore, owner-only JSONL
+  export/import of registries with dry run, operator registry with
+  viewer/operator/admin enforcement on CLI mutations.
+- Hospital contracts and billing: price lists, contracts, invoice
+  generation from issue records in integer minor units, credit
+  notes for accepted returns, overdue and statement reporting.
+- User guides for every new area, executed by the docs-examples
+  tests; migrations v9-v15 append-only.
+
 ## [0.3.0] - 2024-12-24
 
 ### Added
