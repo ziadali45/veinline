@@ -1,13 +1,24 @@
-"""Campaign validation and lifecycle guards."""
+"""Campaign, invitation, and contact-preference domain guards."""
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 
-from conftest import refused
-from recruitment_helpers import make_campaign
+from conftest import NOW, refused
+from recruitment_helpers import make_campaign, make_invitation
 from veinline.blood import BloodGroup, ComponentType
-from veinline.recruitment import CampaignStatus, transition_campaign, validate_campaign
+from veinline.recruitment import (
+    CampaignStatus,
+    ContactChannel,
+    ContactPreference,
+    InvitationStatus,
+    channel_for,
+    respond_invitation,
+    transition_campaign,
+    validate_campaign,
+    validate_invitation,
+    validate_preference,
+)
 
 
 def test_validate_campaign_normalises() -> None:
@@ -65,3 +76,69 @@ def test_campaign_transitions() -> None:
             lambda: transition_campaign(cancelled, CampaignStatus.ACTIVE))
     refused("invalid_campaign_transition",
             lambda: transition_campaign(active, CampaignStatus.ACTIVE))
+
+
+def test_invitation_funnel_stamps_first_answer_only() -> None:
+    invited = make_invitation()
+    answered_at = NOW + timedelta(hours=2)
+    responded = respond_invitation(invited, InvitationStatus.RESPONDED, at=answered_at)
+    assert responded.responded_at == answered_at and not responded.status.is_terminal
+    booked = respond_invitation(responded, InvitationStatus.BOOKED,
+                                at=NOW + timedelta(hours=3))
+    assert booked.responded_at == answered_at
+    donated = respond_invitation(booked, InvitationStatus.DONATED,
+                                 at=NOW + timedelta(days=6))
+    assert donated.status.is_terminal and donated.responded_at == answered_at
+    direct = respond_invitation(invited, InvitationStatus.BOOKED, at=answered_at)
+    assert direct.responded_at == answered_at
+    silent = respond_invitation(invited, InvitationStatus.NO_RESPONSE,
+                                at=NOW + timedelta(days=14))
+    assert silent.responded_at is None and silent.status.is_terminal
+    declined = respond_invitation(booked, InvitationStatus.DECLINED,
+                                  at=NOW + timedelta(days=1))
+    assert declined.responded_at == answered_at
+
+
+def test_invitation_transition_refusals() -> None:
+    invited = make_invitation()
+    refused("invalid_invitation_transition",
+            lambda: respond_invitation(invited, InvitationStatus.DONATED, at=NOW))
+    refused("invalid_invitation_transition",
+            lambda: respond_invitation(invited, InvitationStatus.INVITED, at=NOW))
+    donated = make_invitation(status=InvitationStatus.DONATED, responded_at=NOW)
+    refused("invalid_invitation_transition",
+            lambda: respond_invitation(donated, InvitationStatus.BOOKED, at=NOW))
+    refused("responded_before_invited", lambda: respond_invitation(
+        invited, InvitationStatus.RESPONDED, at=NOW - timedelta(minutes=1)))
+    refused("naive_datetime", lambda: respond_invitation(
+        invited, InvitationStatus.RESPONDED, at=datetime(2027, 1, 4, 10, 0)))
+
+
+def test_validate_invitation_timing() -> None:
+    checked = validate_invitation(make_invitation(notes="  called twice "))
+    assert checked.notes == "called twice"
+    refused("response_without_time", lambda: validate_invitation(
+        make_invitation(status=InvitationStatus.BOOKED)))
+    refused("response_time_without_response", lambda: validate_invitation(
+        make_invitation(responded_at=NOW)))
+    refused("response_time_without_response", lambda: validate_invitation(
+        make_invitation(status=InvitationStatus.NO_RESPONSE, responded_at=NOW)))
+    refused("responded_before_invited", lambda: validate_invitation(make_invitation(
+        status=InvitationStatus.DECLINED, responded_at=NOW - timedelta(hours=1))))
+    refused("invalid_donor_id", lambda: validate_invitation(make_invitation("D 1")))
+    naive = datetime(2027, 1, 4, 9, 30, tzinfo=timezone.utc).replace(tzinfo=None)
+    refused("naive_datetime", lambda: validate_invitation(make_invitation(invited_at=naive)))
+
+
+def test_contact_preference_and_channel_choice() -> None:
+    default = validate_preference(ContactPreference(" D-1 "))
+    assert default.donor_id == "D-1" and not default.opted_out
+    assert channel_for(default, None) is ContactChannel.EMAIL
+    assert channel_for(default, ContactChannel.SMS) is ContactChannel.SMS
+    postal = ContactPreference("D-1", preferred_channel=ContactChannel.POST, updated_at=NOW)
+    assert channel_for(postal, None) is ContactChannel.POST
+    assert channel_for(postal, ContactChannel.POST) is ContactChannel.POST
+    refused("channel_not_preferred", lambda: channel_for(postal, ContactChannel.SMS))
+    refused("invalid_donor_id", lambda: validate_preference(ContactPreference("")))
+    refused("naive_datetime", lambda: validate_preference(
+        ContactPreference("D-1", updated_at=datetime(2027, 1, 4))))
