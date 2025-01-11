@@ -4,7 +4,7 @@ Veinline is a command-line operations system for a blood transfusion
 service. It follows a unit of blood from donor registration through
 donation, component preparation, laboratory testing, storage,
 hospital ordering, allocation, crossmatching, issue, cold-chain
-transport, and returns — with an audit record for every mutation.
+transport, returns, transfusion, and vein-to-vein traceability — with an audit record for every mutation.
 
 ## Install
 
@@ -59,6 +59,18 @@ written to the audit trail), and `--version`.
 | `hospital`  | Hospital customers and their ordering status                  |
 | `order`     | Hospital orders, allocation, crossmatch, antigen typing       |
 | `dispatch`  | Issue notes, transport shipments, custody, unit returns       |
+| `recipient` | Opaque recipient references and antibody history              |
+| `transfusion` | Transfusion records for issued units                       |
+| `trace`     | Vein-to-vein trace by unit or donor (lookback)                |
+| `phenotype` | Donor phenotyping, rare-donor registry, recruitment match     |
+| `vigilance` | Adverse transfusion reactions, investigation, sibling recall  |
+| `apheresis` | Machine registry, appointment booking, schedule, utilisation |
+| `quality`   | Nonconformances, CAPA actions, controlled documents, overdue  |
+| `report`    | Collections, issues, wastage, cover, retention, forecasting   |
+| `operator`  | Operator registry and roles (viewer/operator/admin)           |
+| `backup`    | Consistent backup with manifest, verification, restore        |
+| `data`      | Export/import donor, hospital, and location registries        |
+| `billing`   | Price lists, hospital contracts, invoices, statements, overdue |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -71,6 +83,22 @@ guides live in `docs/`:
 - `docs/inventory.md` — locations, stock, temperature.
 - `docs/orders-and-dispatch.md` — hospital orders, allocation,
   crossmatch, issue, transport, returns.
+- `docs/traceability.md` — recipients, transfusion records,
+  vein-to-vein trace and lookback.
+- `docs/rare-donors.md` — donor phenotyping, rare-donor registry,
+  recruitment matching, typing coverage.
+- `docs/haemovigilance.md` — adverse transfusion reactions,
+  investigation, sibling-unit recall.
+- `docs/apheresis.md` — machines, appointment booking rules,
+  lifecycle, schedule, utilisation.
+- `docs/quality.md` — nonconformances, CAPA, controlled documents,
+  overdue chase, quality summary.
+- `docs/reporting.md` — operational reports, wastage, stock cover,
+  donor retention, turnaround, demand forecasting.
+- `docs/backup-and-roles.md` — operator roles and enforcement,
+  backup/verify/restore, registry export/import.
+- `docs/billing.md` — price lists, hospital contracts, invoice
+  generation with return credits, overdue chase, statements.
 
 ## Configuration
 
@@ -87,7 +115,12 @@ Exit codes are stable and safe to script against:
 - `0` — answered (including "compatible" and empty lists).
 - `1` — negative or partial answer: incompatible, panel incomplete,
   stock shortage, excursion found, no FEFO match, allocation
-  shortfall, delivery excursion, refused return.
+  shortfall, delivery excursion, refused return, no matching donor
+  for a phenotype recruitment match, recall finding sibling units
+  in stock or already issued, report cover/forecast flagging a cell
+  below target or short against forecast demand.
+  in stock or already issued, backup verification failure,
+  permission denied for the actor's role.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database. The error line
   carries a stable machine-readable code, for example

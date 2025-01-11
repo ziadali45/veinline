@@ -42,9 +42,13 @@ def documented_commands(path: Path) -> list[tuple[list[str], int]]:
 
 
 @pytest.mark.parametrize("doc", DOC_FILES, ids=lambda p: p.name)
-def test_documented_commands_run(doc: Path, tmp_path: Path) -> None:
+def test_documented_commands_run(
+        doc: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     commands = documented_commands(doc)
     assert commands, f"{doc.name} documents no veinline commands"
+    # Guides may write sibling files (backups, exports) beside the
+    # database; run in the tmp dir so they land there, not the repo.
+    monkeypatch.chdir(tmp_path)
     database = str(tmp_path / "service.db")
     for documented, expected in commands:
         argv = [database if arg == "service.db" else arg for arg in documented]

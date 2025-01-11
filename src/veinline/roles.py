@@ -1,0 +1,179 @@
+"""Operator registry and role-based permission checks.
+
+The registry maps an audit actor name to a role. It is deliberately
+opt-in: while no operator is registered the CLI keeps its original
+single-operator behaviour (any non-blank ``--actor`` may mutate, and
+the name is attribution only). Registering the first operator turns
+enforcement on, so that first operator must be an admin; from then on
+every mutating CLI command checks that its actor is a registered,
+active operator whose role meets the area's minimum. Reads are never
+checked: a viewer, and even an unregistered name, may look.
+
+Roles are ordered viewer < operator < admin. Operational mutations
+need operator; the areas that move the whole database or the registry
+itself (``backup``, ``data``, ``operator``) need admin, because a
+backup or an export carries every donor record with it.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from dataclasses import dataclass, replace
+
+from veinline.failures import block, missing
+from veinline.records import from_row
+from veinline.repository import Repository
+from veinline.store import Store
+from veinline.validation import ParseableEnum, require_text
+
+
+class Role(ParseableEnum):
+    VIEWER = "viewer"
+    OPERATOR = "operator"
+    ADMIN = "admin"
+
+    @property
+    def rank(self) -> int:
+        return _ROLE_RANKS[self]
+
+    def meets(self, minimum: Role) -> bool:
+        return self.rank >= minimum.rank
+
+
+_ROLE_RANKS = {Role.VIEWER: 0, Role.OPERATOR: 1, Role.ADMIN: 2}
+
+
+@dataclass(frozen=True)
+class Operator:
+    actor: str
+    role: Role
+    active: bool = True
+
+
+def validate_operator(operator: Operator) -> Operator:
+    actor = require_text(operator.actor, "operator", code="blank_operator",
+                         message="operator actor name must not be blank")
+    return replace(operator, actor=actor)
+
+
+# Minimum role per command area for a mutation. Areas not listed are
+# operational and need operator; listing them all would only repeat
+# that default, so only the admin areas are spelled out.
+ADMIN_AREAS = frozenset({"backup", "data", "operator"})
+
+# Subcommand verbs that only read. Anything else is treated as a
+# mutation, so a new mutating verb is enforced by default and a new
+# read verb must be added here deliberately. ``lookback`` is a
+# container whose own subcommand (list/resolve) decides.
+READ_VERBS = frozenset({
+    "list", "show", "check", "label-check", "panel", "summary", "totals", "stock",
+    "targets", "excursions", "expiring", "shortages", "fefo", "allocations", "issues",
+    "shipments", "shipment-show", "returns", "antibodies", "antigens", "coverage",
+    "donors-for", "rare-donors", "match", "history", "follow-ups", "deferrals",
+    "assessments", "units", "documents", "overdue", "schedule", "utilisation",
+    "machine-list", "location-list", "location-show", "temperature-list", "verify",
+    "unit", "donor", "lookback", "collections", "wastage", "cover", "retention",
+    "turnaround", "forecast", "price-lists", "contracts", "invoices", "statement",
+})
+
+
+def minimum_role(area: str) -> Role:
+    """Lowest role allowed to mutate through ``area``."""
+    return Role.ADMIN if area in ADMIN_AREAS else Role.OPERATOR
+
+
+def is_mutation(verbs: Iterable[str]) -> bool:
+    """True when any subcommand verb in the chain mutates."""
+    return any(verb not in READ_VERBS for verb in verbs)
+
+
+def registry_active(store: Store) -> bool:
+    """True once any operator exists and enforcement applies."""
+    counted = store.scalar("SELECT COUNT(*) FROM operators")
+    return isinstance(counted, int) and counted > 0
+
+
+def require_permission(store: Store, actor: str, area: str) -> Operator | None:
+    """Refuse ``actor`` mutating through ``area`` without the role.
+
+    Returns None while the registry is empty (enforcement off, the
+    documented bootstrap state) and the operator otherwise. A blank
+    actor is left to the mutation itself, which refuses it with
+    ``blank_actor`` (exit 2) as before.
+    """
+    if not registry_active(store) or not actor.strip():
+        return None
+    operator = OperatorStore(store).find_operator(actor.strip())
+    needed = minimum_role(area)
+    if operator is None or not operator.active or not operator.role.meets(needed):
+        block(f"actor {actor.strip()} may not perform {area} mutations; "
+              f"an active {needed.value} is required", "permission_denied")
+    return operator
+
+
+def enforce_cli_mutation(store: Store, area: str, verbs: Iterable[str], actor: str) -> None:
+    """CLI entry point: check the role only for mutating commands."""
+    if is_mutation(verbs):
+        require_permission(store, actor, area)
+
+
+class OperatorStore(Repository):
+    """Operators over a shared store; one transaction per mutation."""
+
+    def find_operator(self, actor: str) -> Operator | None:
+        row = self._query_one("SELECT * FROM operators WHERE actor = ?", (actor,))
+        return None if row is None else from_row(Operator, row)
+
+    def get_operator(self, actor: str) -> Operator:
+        operator = self.find_operator(actor)
+        if operator is None:
+            missing(f"operator {actor} is not registered", "operator_not_found")
+        return operator
+
+    def list_operators(self, *, limit: int = 100, offset: int = 0) -> tuple[Operator, ...]:
+        return self._page("operators", {}, "actor", Operator, limit=limit, offset=offset)
+
+    def add_operator(self, operator: Operator, *, actor: str) -> Operator:
+        """Register an operator; the first one must be an admin.
+
+        While the registry is empty any actor may bootstrap it (the
+        audit row records who did); afterwards only an active admin
+        may add operators, checked here as well as at the CLI so no
+        caller can widen access by skipping the command layer.
+        """
+        checked = validate_operator(operator)
+        with self._write(actor) as creator:
+            if not registry_active(self._store):
+                if checked.role is not Role.ADMIN:
+                    block("the first operator must be an admin", "first_operator_must_be_admin")
+            else:
+                self._require_admin(creator)
+            self._require_new("operators", checked.actor, "duplicate_operator")
+            self._insert("operators", checked, active=1)
+            self._audit_event(creator, "operator.add", checked.actor, checked.role.value)
+        return self.get_operator(checked.actor)
+
+    def deactivate_operator(self, actor_name: str, *, actor: str) -> Operator:
+        """Deactivate an operator; the last active admin stays.
+
+        Deactivation is one-way through this surface: a name that
+        left is never silently reused, so audit history stays
+        unambiguous. Register a new name instead.
+        """
+        with self._write(actor) as changer:
+            self._require_admin(changer)
+            current = self.get_operator(actor_name.strip())
+            if not current.active:
+                block(f"operator {current.actor} is already inactive", "operator_inactive")
+            if current.role is Role.ADMIN and self._active_admins() <= 1:
+                block("the last active admin cannot be deactivated", "last_admin")
+            self._update("operators", current.actor, {"active": 0})
+            self._audit_event(changer, "operator.deactivate", current.actor, current.role.value)
+        return self.get_operator(current.actor)
+
+    def _require_admin(self, actor: str) -> None:
+        require_permission(self._store, actor, "operator")
+
+    def _active_admins(self) -> int:
+        return self._count(
+            "SELECT COUNT(*) FROM operators WHERE role = ? AND active = 1", (Role.ADMIN.value,))

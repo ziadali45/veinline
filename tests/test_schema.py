@@ -24,7 +24,14 @@ def columns_of(store: Store, table: str) -> set[str]:
     (6, {"hospitals", "hospital_orders", "order_lines"}),
     (7, {"allocations", "unit_antigen_results", "crossmatches"}),
     (8, {"issues", "issue_units", "shipments", "shipment_units", "custody_events",
-         "shipment_temperatures", "unit_returns"})])
+         "shipment_temperatures", "unit_returns"}),
+    (9, {"recipients", "transfusions"}),
+    (10, {"donor_phenotypes", "donor_phenotype_results"}),
+    (11, {"adverse_events", "recalls", "recall_units"}),
+    (12, {"apheresis_machines", "apheresis_appointments"}),
+    (13, {"nonconformances", "capa_actions", "quality_documents"}),
+    (14, {"operators"}),
+    (15, {"price_lists", "price_list_items", "contracts", "invoices", "invoice_lines"})])
 def test_schema_tables_exist(store: Store, version: int, tables: set[str]) -> None:
     assert store.schema_version >= version
     assert tables <= table_names(store)

@@ -77,6 +77,16 @@ class Store:
             if sidecar.exists():
                 sidecar.chmod(stat.S_IRUSR | stat.S_IWUSR)
 
+    def backup_into(self, destination: sqlite3.Connection) -> None:
+        """Copy this database into ``destination`` via the backup API.
+
+        SQLite's online backup takes a consistent snapshot even while
+        the source is in WAL mode, unlike copying the file, which can
+        miss pages still living in the ``-wal`` sidecar.
+        """
+        self._check_thread()
+        self._conn.backup(destination)
+
     def close(self) -> None:
         self._conn.close()
 
@@ -163,6 +173,17 @@ class Store:
             self._conn.execute("COMMIT")
         finally:
             self._depth = 0
+
+    def audit_now(
+        self, actor: str, action: str, entity_type: str, entity_id: str, detail: str
+    ) -> None:
+        """Audit a completed side effect in its own transaction.
+
+        For actions whose work happens outside the database (a backup
+        or export file written), the audit row is the only write.
+        """
+        with self.transaction():
+            self.audit(actor, action, entity_type, entity_id, detail)
 
     def audit(self, actor: str, action: str, entity_type: str, entity_id: str, detail: str) -> None:
         self.execute(
