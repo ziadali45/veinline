@@ -13,10 +13,13 @@ conversion rates, never floats.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
+from fractions import Fraction
 
 from veinline.blood import BloodGroup, ComponentType
+from veinline.donors import Donor, EligibilityPolicy
 from veinline.failures import block, reject
 from veinline.orders import normalise_antigens
 from veinline.phenotypes import ANTIGEN_ORDER
@@ -235,3 +238,151 @@ def channel_for(preference: ContactPreference, requested: ContactChannel | None)
         block(f"donor {preference.donor_id} asked for {preferred.value} contact, "
                f"not {requested.value}", "channel_not_preferred")
     return preferred or requested or ContactChannel.EMAIL
+
+
+def _interval_refusal(campaign: Campaign, *, on: date, policy: EligibilityPolicy,
+                      last_whole_blood_on: date | None, last_platelet_on: date | None,
+                      platelet_donations_last_year: int) -> str | None:
+    """Donation-interval refusal for the campaign's component, if any.
+
+    Platelet campaigns follow the platelet interval and annual cap;
+    every other component follows the whole-blood interval, which is
+    the conservative reading for plasma and cryoprecipitate drives
+    whose donors usually give whole blood between campaigns.
+    """
+    if campaign.component_type is ComponentType.PLATELETS:
+        if platelet_donations_last_year >= policy.max_platelet_donations_per_year:
+            return "platelet_annual_limit_reached"
+        last_on, days, code = last_platelet_on, policy.platelet_interval_days, \
+            "platelet_interval_not_met"
+    else:
+        last_on, days, code = last_whole_blood_on, policy.whole_blood_interval_days, \
+            "whole_blood_interval_not_met"
+    if last_on is not None and on < last_on + timedelta(days=days):
+        return code
+    return None
+
+
+def _target_refusal(campaign: Campaign, donor: Donor,
+                    negative_antigens: tuple[str, ...] | None) -> str | None:
+    """Exact-group and typed antigen-negative target checks."""
+    if campaign.blood_group is not None and donor.blood_group is not campaign.blood_group:
+        return "blood_group_mismatch"
+    if not campaign.required_antigens:
+        return None
+    if negative_antigens is None:
+        return "phenotype_not_recorded"
+    if not set(campaign.required_antigens) <= set(negative_antigens):
+        return "antigen_not_negative"
+    return None
+
+
+def _donor_state_refusal(donor: Donor, on: date, policy: EligibilityPolicy) -> str | None:
+    """Deferral and age-band checks for the assessment date."""
+    if donor.permanently_deferred:
+        return "permanently_deferred"
+    if donor.deferred_until is not None and on < donor.deferred_until:
+        return "temporarily_deferred"
+    age = donor.age_on(on)
+    if age < policy.min_age_years:
+        return "under_minimum_age"
+    return "over_maximum_age" if age > policy.max_age_years else None
+
+
+def candidate_refusal(
+    campaign: Campaign, donor: Donor, *, on: date, opted_out: bool = False,
+    negative_antigens: tuple[str, ...] | None = None,
+    last_whole_blood_on: date | None = None, last_platelet_on: date | None = None,
+    platelet_donations_last_year: int = 0, policy: EligibilityPolicy | None = None,
+) -> str | None:
+    """Why ``donor`` must not be invited to ``campaign`` on ``on``.
+
+    Returns a stable reason code, or ``None`` for a recruitable donor.
+    Consent is checked first, then the campaign target (exact group,
+    typed antigen-negative), then the donor's own state: deferral,
+    age band, and donation interval for the target component.
+    Haemoglobin and weight are assessed at attendance, not here, so a
+    donor is never kept off a campaign by a stale measurement.
+    """
+    if opted_out:
+        return "donor_opted_out"
+    rules = policy or EligibilityPolicy()
+    refusal = _target_refusal(campaign, donor, negative_antigens)
+    if refusal is None:
+        refusal = _donor_state_refusal(donor, on, rules)
+    if refusal is not None:
+        return refusal
+    return _interval_refusal(
+        campaign, on=on, policy=rules, last_whole_blood_on=last_whole_blood_on,
+        last_platelet_on=last_platelet_on,
+        platelet_donations_last_year=platelet_donations_last_year)
+
+
+@dataclass(frozen=True)
+class RecruitmentCandidate:
+    """A donor selection may invite, with the channel to use."""
+
+    donor_id: str
+    blood_group: BloodGroup
+    channel: ContactChannel
+    last_donation_on: date | None = None
+
+
+@dataclass(frozen=True)
+class CampaignProgress:
+    """The cumulative recruitment funnel against the goal.
+
+    ``invited`` counts every invitation issued; ``responded``,
+    ``booked``, and ``donated`` count everyone who reached at least
+    that stage, so each conversion rate divides one stage by the
+    stage before it. ``declined`` and ``no_response`` are the current
+    terminal counts alongside the funnel.
+    """
+
+    campaign_id: str
+    goal_units: int
+    invited: int
+    responded: int
+    booked: int
+    donated: int
+    declined: int
+    no_response: int
+
+    @property
+    def shortfall(self) -> int:
+        return max(0, self.goal_units - self.donated)
+
+    @property
+    def goal_met(self) -> bool:
+        return self.donated >= self.goal_units
+
+    @property
+    def response_rate(self) -> Fraction | None:
+        return Fraction(self.responded, self.invited) if self.invited else None
+
+    @property
+    def booking_rate(self) -> Fraction | None:
+        return Fraction(self.booked, self.responded) if self.responded else None
+
+    @property
+    def donation_rate(self) -> Fraction | None:
+        return Fraction(self.donated, self.booked) if self.booked else None
+
+    @property
+    def goal_fraction(self) -> Fraction:
+        return Fraction(self.donated, self.goal_units)
+
+
+def campaign_progress(campaign: Campaign,
+                      statuses: Iterable[InvitationStatus]) -> CampaignProgress:
+    """Fold invitation statuses into the campaign's funnel counts."""
+    counts = dict.fromkeys(InvitationStatus, 0)
+    for status in statuses:
+        counts[status] += 1
+    booked = counts[InvitationStatus.BOOKED] + counts[InvitationStatus.DONATED]
+    responded = booked + counts[InvitationStatus.RESPONDED] + counts[InvitationStatus.DECLINED]
+    return CampaignProgress(
+        campaign_id=campaign.campaign_id, goal_units=campaign.goal_units,
+        invited=sum(counts.values()), responded=responded, booked=booked,
+        donated=counts[InvitationStatus.DONATED], declined=counts[InvitationStatus.DECLINED],
+        no_response=counts[InvitationStatus.NO_RESPONSE])

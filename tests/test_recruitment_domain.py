@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
+from fractions import Fraction
 
-from conftest import NOW, refused
+from conftest import NOW, make_donor, refused
 from recruitment_helpers import make_campaign, make_invitation
 from veinline.blood import BloodGroup, ComponentType
 from veinline.recruitment import (
@@ -12,6 +14,8 @@ from veinline.recruitment import (
     ContactChannel,
     ContactPreference,
     InvitationStatus,
+    campaign_progress,
+    candidate_refusal,
     channel_for,
     respond_invitation,
     transition_campaign,
@@ -142,3 +146,89 @@ def test_contact_preference_and_channel_choice() -> None:
     refused("invalid_donor_id", lambda: validate_preference(ContactPreference("")))
     refused("naive_datetime", lambda: validate_preference(
         ContactPreference("D-1", updated_at=datetime(2027, 1, 4))))
+
+
+ON = date(2027, 1, 10)
+
+
+def test_candidate_refusal_consent_target_and_phenotype() -> None:
+    campaign = make_campaign(required_antigens=("K", "c"))
+    donor = make_donor()
+    assert candidate_refusal(campaign, donor, on=ON, negative_antigens=("c", "K", "E")) is None
+    # Consent outranks every other reason.
+    assert candidate_refusal(campaign, make_donor(group=BloodGroup.A_POS), on=ON,
+                             opted_out=True) == "donor_opted_out"
+    assert candidate_refusal(campaign, make_donor(group=BloodGroup.O_POS), on=ON,
+                             negative_antigens=("c", "K")) == "blood_group_mismatch"
+    assert candidate_refusal(campaign, donor, on=ON) == "phenotype_not_recorded"
+    assert candidate_refusal(campaign, donor, on=ON,
+                             negative_antigens=("K",)) == "antigen_not_negative"
+    any_group = make_campaign(blood_group=None)
+    assert candidate_refusal(any_group, make_donor(group=BloodGroup.AB_POS), on=ON) is None
+
+
+def test_candidate_refusal_deferral_and_age() -> None:
+    campaign = make_campaign()
+    donor = make_donor()
+    assert candidate_refusal(campaign, replace(donor, permanently_deferred=True),
+                             on=ON) == "permanently_deferred"
+    deferred = replace(donor, deferred_until=date(2027, 2, 1), deferral_reason="travel")
+    assert candidate_refusal(campaign, deferred, on=ON) == "temporarily_deferred"
+    # The deferral lifts on its own date.
+    assert candidate_refusal(campaign, deferred, on=date(2027, 2, 1)) is None
+    young = make_donor(date_of_birth=date(2010, 6, 1))
+    assert candidate_refusal(campaign, young, on=ON) == "under_minimum_age"
+    old = make_donor(date_of_birth=date(1950, 6, 1))
+    assert candidate_refusal(campaign, old, on=ON) == "over_maximum_age"
+
+
+def test_candidate_refusal_intervals_by_component() -> None:
+    donor = make_donor()
+    recent = ON - timedelta(days=30)
+    assert candidate_refusal(make_campaign(), donor, on=ON,
+                             last_whole_blood_on=recent) == "whole_blood_interval_not_met"
+    # Exactly 84 days later the whole-blood interval is met.
+    assert candidate_refusal(make_campaign(), donor, on=ON,
+                             last_whole_blood_on=ON - timedelta(days=84)) is None
+    platelets = make_campaign(component_type=ComponentType.PLATELETS, blood_group=None)
+    assert candidate_refusal(platelets, donor, on=ON,
+                             last_platelet_on=ON - timedelta(days=13),
+                             platelet_donations_last_year=3) == "platelet_interval_not_met"
+    assert candidate_refusal(platelets, donor, on=ON,
+                             last_platelet_on=ON - timedelta(days=14),
+                             platelet_donations_last_year=23) is None
+    assert candidate_refusal(platelets, donor, on=ON,
+                             platelet_donations_last_year=24) == "platelet_annual_limit_reached"
+    # A recent whole-blood donation does not block a platelet campaign,
+    # and a plasma campaign keeps the conservative whole-blood interval.
+    assert candidate_refusal(platelets, donor, on=ON, last_whole_blood_on=recent) is None
+    plasma = make_campaign(component_type=ComponentType.PLASMA, blood_group=None)
+    assert candidate_refusal(plasma, donor, on=ON,
+                             last_whole_blood_on=recent) == "whole_blood_interval_not_met"
+
+
+def test_campaign_progress_funnel_and_exact_rates() -> None:
+    campaign = make_campaign(goal_units=4)
+    statuses = [InvitationStatus.DONATED, InvitationStatus.DONATED, InvitationStatus.BOOKED,
+                InvitationStatus.RESPONDED, InvitationStatus.DECLINED,
+                InvitationStatus.NO_RESPONSE, InvitationStatus.INVITED,
+                InvitationStatus.INVITED]
+    progress = campaign_progress(campaign, statuses)
+    assert (progress.invited, progress.responded, progress.booked, progress.donated) == \
+        (8, 5, 3, 2)
+    assert (progress.declined, progress.no_response) == (1, 1)
+    assert progress.response_rate == Fraction(5, 8)
+    assert progress.booking_rate == Fraction(3, 5)
+    assert progress.donation_rate == Fraction(2, 3)
+    assert progress.goal_fraction == Fraction(1, 2)
+    assert progress.shortfall == 2 and not progress.goal_met
+
+
+def test_campaign_progress_empty_and_goal_met() -> None:
+    empty = campaign_progress(make_campaign(goal_units=2), [])
+    assert empty.invited == 0 and empty.response_rate is None
+    assert empty.booking_rate is None and empty.donation_rate is None
+    assert empty.goal_fraction == Fraction(0) and empty.shortfall == 2
+    met = campaign_progress(make_campaign(goal_units=2),
+                            [InvitationStatus.DONATED] * 3)
+    assert met.goal_met and met.shortfall == 0 and met.goal_fraction == Fraction(3, 2)
