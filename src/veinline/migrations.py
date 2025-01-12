@@ -129,6 +129,7 @@ _SHIPMENT_REF = _ref("shipment_id", "shipments", "shipment_id")
 _RECIPIENT_REF = _ref("recipient_ref", "recipients", "recipient_ref")
 _PRICE_LIST_REF = _ref("price_list_id", "price_lists", "price_list_id")
 _INVOICE_REF = _ref("invoice_id", "invoices", "invoice_id")
+_CAMPAIGN_REF = _ref("campaign_id", "campaigns", "campaign_id")
 
 MIGRATIONS: tuple[tuple[int, str], ...] = (
     (
@@ -713,6 +714,47 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
             _index("invoice_lines_invoice_idx", "invoice_lines", "invoice_id"),
             _index("invoice_lines_unit_idx", "invoice_lines", "unit_id, kind"),
             _index("invoice_lines_issue_idx", "invoice_lines", "issue_id, kind"),
+        ),
+    ),
+    (
+        16,
+        _migration(
+            _table(
+                "campaigns",
+                _pk("campaign_id"),
+                _texts("name component_type"),
+                _optional_text("blood_group"),
+                _text_default("required_antigens", "[]"),
+                _texts("starts_on ends_on"),
+                "goal_units INTEGER NOT NULL CHECK (goal_units > 0)",
+                _text_default("status", "draft"),
+                _NOTES,
+            ),
+            _index("campaigns_status_idx", "campaigns", "status, starts_on"),
+            _wrapped_index("campaigns_target_idx", "campaigns",
+                           "component_type, blood_group, status"),
+            _table(
+                "invitations",
+                _CAMPAIGN_REF,
+                _DONOR_REF,
+                _text("channel"),
+                _text_default("status", "invited"),
+                _text("invited_at"),
+                _optional_text("responded_at"),
+                _NOTES,
+                _composite_pk("campaign_id", "donor_id"),
+            ),
+            _index("invitations_donor_idx", "invitations", "donor_id, status"),
+            _index("invitations_status_idx", "invitations", "campaign_id, status"),
+            _table(
+                "contact_preferences",
+                "donor_id TEXT PRIMARY KEY REFERENCES donors (donor_id)",
+                _flag("opted_out"),
+                _optional_text("preferred_channel"),
+                _text("updated_at"),
+                _NOTES,
+            ),
+            _index("contact_preferences_opted_out_idx", "contact_preferences", "opted_out"),
         ),
     ),
 )
