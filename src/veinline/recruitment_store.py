@@ -10,17 +10,27 @@ its audit row in the same transaction.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 
-from veinline.failures import block
+from veinline.donation_store import DonationStore
+from veinline.donors import Donor
+from veinline.failures import block, missing
 from veinline.records import from_row
 from veinline.recruitment import (
     Campaign,
+    CampaignProgress,
     CampaignStatus,
     ContactChannel,
     ContactPreference,
+    Invitation,
+    InvitationStatus,
+    campaign_progress,
+    candidate_refusal,
+    channel_for,
+    respond_invitation,
     transition_campaign,
     validate_campaign,
+    validate_invitation,
     validate_preference,
 )
 from veinline.repository import Repository
@@ -135,3 +145,113 @@ class RecruitmentStore(Repository):
                 detail += f"; preferred {channel}"
             self._audit_event(changer, action, checked.donor_id, detail)
         return self.get_preference(checked.donor_id)
+
+    def invite(self, campaign_id: str, donor_id: str, *, actor: str,
+               channel: ContactChannel | None = None, at: datetime | None = None,
+               on: date | None = None, notes: str = "") -> Invitation:
+        """Invite one donor, refusing anyone selection would skip.
+
+        Eligibility is assessed on ``on`` (default the invitation
+        date), so donors who become interval-eligible during the
+        campaign window can be invited ahead for it. Opt-out and a
+        conflicting channel refuse with exit-1 codes of their own.
+        """
+        invited_at = at or utc_now()
+        with self._write(actor, at=invited_at) as inviter:
+            campaign = self.get_campaign(campaign_id)
+            if campaign.status is not CampaignStatus.ACTIVE:
+                block(f"campaign {campaign.campaign_id} is {campaign.status.value}, "
+                      f"not active", "campaign_not_active")
+            if invited_at.date() > campaign.ends_on:
+                block(f"campaign {campaign.campaign_id} window ended {campaign.ends_on}",
+                      "campaign_window_closed")
+            donor = self._store.get_donor(donor_id.strip())
+            preference = self.get_preference(donor.donor_id)
+            chosen = channel_for(preference, channel)
+            if self._exists("SELECT 1 FROM invitations WHERE campaign_id = ?"
+                            " AND donor_id = ?", (campaign.campaign_id, donor.donor_id)):
+                block(f"donor {donor.donor_id} is already invited to "
+                      f"{campaign.campaign_id}", "duplicate_invitation")
+            refusal = self._refusal(campaign, donor, preference, on or invited_at.date())
+            if refusal is not None:
+                block(f"donor {donor.donor_id} cannot be invited to "
+                      f"{campaign.campaign_id}: {refusal}", refusal)
+            invitation = validate_invitation(Invitation(
+                campaign.campaign_id, donor.donor_id, chosen, InvitationStatus.INVITED,
+                invited_at, notes=notes))
+            self._insert("invitations", invitation)
+            self._audit_event(inviter, "invitation.invited",
+                              f"{campaign.campaign_id}/{donor.donor_id}",
+                              f"via {chosen.value}")
+        return self.get_invitation(campaign_id, donor_id)
+
+    def get_invitation(self, campaign_id: str, donor_id: str) -> Invitation:
+        row = self._query_one(
+            "SELECT * FROM invitations WHERE campaign_id = ? AND donor_id = ?",
+            (campaign_id.strip(), donor_id.strip()))
+        if row is None:
+            missing(f"donor {donor_id.strip()} has no invitation to {campaign_id.strip()}",
+                    "invitation_not_found")
+        return from_row(Invitation, row)
+
+    def list_invitations(self, *, campaign_id: str | None = None,
+                         donor_id: str | None = None,
+                         status: InvitationStatus | None = None, limit: int = 100,
+                         offset: int = 0) -> tuple[Invitation, ...]:
+        filters: dict[str, object] = {"campaign_id": campaign_id, "donor_id": donor_id,
+                                      "status": status}
+        return self._page("invitations", filters, "campaign_id, donor_id", Invitation,
+                          limit=limit, offset=offset)
+
+    def respond(self, campaign_id: str, donor_id: str, target: InvitationStatus, *,
+                actor: str, at: datetime | None = None) -> Invitation:
+        """Record a donor's answer, booking, donation, or silence."""
+        answered_at = at or utc_now()
+        with self._write(actor, at=answered_at) as recorder:
+            campaign = self.get_campaign(campaign_id)
+            if campaign.status is CampaignStatus.CANCELLED:
+                block(f"campaign {campaign.campaign_id} is cancelled", "campaign_cancelled")
+            current = self.get_invitation(campaign_id, donor_id)
+            moved = respond_invitation(current, target, at=answered_at)
+            self._execute(
+                "UPDATE invitations SET status = ?, responded_at = ?"
+                " WHERE campaign_id = ? AND donor_id = ?",
+                (moved.status.value,
+                 format_datetime(moved.responded_at) if moved.responded_at else None,
+                 moved.campaign_id, moved.donor_id))
+            self._audit_event(recorder, f"invitation.{moved.status.value}",
+                              f"{moved.campaign_id}/{moved.donor_id}",
+                              f"{current.status.value} -> {moved.status.value}")
+        return self.get_invitation(campaign_id, donor_id)
+
+    def progress(self, campaign_id: str) -> CampaignProgress:
+        """The campaign funnel, grouped in SQL and folded exactly."""
+        campaign = self.get_campaign(campaign_id)
+        rows = self._query(
+            "SELECT status, COUNT(*) AS n FROM invitations WHERE campaign_id = ?"
+            " GROUP BY status", (campaign.campaign_id,))
+        statuses: list[InvitationStatus] = []
+        for row in rows:
+            statuses.extend([InvitationStatus.parse(str(row["status"]))] * int(row["n"]))
+        return campaign_progress(campaign, statuses)
+
+    def _refusal(self, campaign: Campaign, donor: Donor, preference: ContactPreference,
+                 on: date) -> str | None:
+        """Domain refusal fed by phenotype and real donation history."""
+        facts = DonationStore(self._store).history_facts(donor.donor_id, on)
+        return candidate_refusal(
+            campaign, donor, on=on, opted_out=preference.opted_out,
+            negative_antigens=self._negative_antigens(donor.donor_id),
+            last_whole_blood_on=facts.last_whole_blood_on,
+            last_platelet_on=facts.last_platelet_on,
+            platelet_donations_last_year=facts.platelet_donations_last_year)
+
+    def _negative_antigens(self, donor_id: str) -> tuple[str, ...] | None:
+        """Typed negatives, or None when the donor has no phenotype."""
+        if not self._exists("SELECT 1 FROM donor_phenotypes WHERE donor_id = ?",
+                            (donor_id,)):
+            return None
+        rows = self._query(
+            "SELECT antigen FROM donor_phenotype_results"
+            " WHERE donor_id = ? AND negative = 1 ORDER BY antigen", (donor_id,))
+        return tuple(str(row["antigen"]) for row in rows)
