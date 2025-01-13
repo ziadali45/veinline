@@ -10,9 +10,11 @@ its audit row in the same transaction.
 
 from __future__ import annotations
 
-from datetime import date, datetime
+import json
+from datetime import date, datetime, timedelta
 
-from veinline.donation_store import DonationStore
+from veinline.donation_store import PLATELET_WINDOW_DAYS, DonationStore, HistoryFacts
+from veinline.donations import DONATION_TYPE_POLICIES, IntervalKind
 from veinline.donors import Donor
 from veinline.failures import block, missing
 from veinline.records import from_row
@@ -24,6 +26,7 @@ from veinline.recruitment import (
     ContactPreference,
     Invitation,
     InvitationStatus,
+    RecruitmentCandidate,
     campaign_progress,
     candidate_refusal,
     channel_for,
@@ -35,6 +38,7 @@ from veinline.recruitment import (
 )
 from veinline.repository import Repository
 from veinline.timeutil import format_datetime, utc_now
+from veinline.validation import require_int_range, validate_page
 
 _CAMPAIGN_ACTIONS = {
     CampaignStatus.ACTIVE: "campaign.activated",
@@ -234,6 +238,116 @@ class RecruitmentStore(Repository):
         for row in rows:
             statuses.extend([InvitationStatus.parse(str(row["status"]))] * int(row["n"]))
         return campaign_progress(campaign, statuses)
+
+    def select_candidates(self, campaign_id: str, *, on: date | None = None,
+                          channel: ContactChannel | None = None, limit: int = 100,
+                          offset: int = 0) -> tuple[RecruitmentCandidate, ...]:
+        """Donors who may be invited, in donor-id order, one page.
+
+        Assessed on ``on`` (default the campaign's first day):
+        opted-out, already-invited, deferred, out-of-age-band,
+        interval-blocked, wrong-group, and untyped or
+        antigen-positive donors are all excluded. A preferred
+        channel replaces the ``channel`` default per donor.
+        Draft campaigns may be previewed; closed ones may not.
+        """
+        validate_page(limit, offset)
+        campaign = self.get_campaign(campaign_id)
+        if campaign.status.is_terminal:
+            block(f"campaign {campaign.campaign_id} is {campaign.status.value}",
+                  "campaign_closed")
+        assessed_on = on or campaign.starts_on
+        invited = {str(row["donor_id"]) for row in self._query(
+            "SELECT donor_id FROM invitations WHERE campaign_id = ?",
+            (campaign.campaign_id,))}
+        preferences = {str(row["donor_id"]): from_row(ContactPreference, row)
+                       for row in self._query("SELECT * FROM contact_preferences")}
+        negatives = self._all_negative_antigens()
+        history = self._history_by_donor(assessed_on)
+        candidates = []
+        for donor in self._all_donors():
+            if donor.donor_id in invited:
+                continue
+            preference = preferences.get(donor.donor_id, ContactPreference(donor.donor_id))
+            facts, last_on = history.get(donor.donor_id, (HistoryFacts(None, None, 0), None))
+            refusal = candidate_refusal(
+                campaign, donor, on=assessed_on, opted_out=preference.opted_out,
+                negative_antigens=negatives.get(donor.donor_id),
+                last_whole_blood_on=facts.last_whole_blood_on,
+                last_platelet_on=facts.last_platelet_on,
+                platelet_donations_last_year=facts.platelet_donations_last_year)
+            if refusal is None:
+                chosen = preference.preferred_channel or channel or ContactChannel.EMAIL
+                candidates.append(RecruitmentCandidate(donor.donor_id, donor.blood_group,
+                                                       chosen, last_on))
+        return tuple(candidates[offset:offset + limit])
+
+    def invite_selected(self, campaign_id: str, count: int, *, actor: str,
+                        at: datetime | None = None, on: date | None = None,
+                        channel: ContactChannel | None = None) -> tuple[Invitation, ...]:
+        """Invite up to ``count`` selected donors in one transaction.
+
+        Fewer invitations than ``count`` means the recruitable pool
+        ran out; the caller decides whether that shortfall matters.
+        """
+        require_int_range(count, "select_count", minimum=1, maximum=1000)
+        invited_at = at or utc_now()
+        with self._write(actor, at=invited_at):
+            campaign = self.get_campaign(campaign_id)
+            if campaign.status is not CampaignStatus.ACTIVE:
+                block(f"campaign {campaign.campaign_id} is {campaign.status.value}, "
+                      f"not active", "campaign_not_active")
+            assessed_on = on or campaign.starts_on
+            candidates = self.select_candidates(campaign_id, on=assessed_on,
+                                                channel=channel, limit=count)
+            return tuple(self.invite(campaign_id, candidate.donor_id, actor=actor,
+                                     channel=candidate.channel, at=invited_at,
+                                     on=assessed_on)
+                         for candidate in candidates)
+
+    def _all_donors(self) -> tuple[Donor, ...]:
+        rows = self._query("SELECT * FROM donors ORDER BY donor_id")
+        return tuple(from_row(Donor, row) for row in rows)
+
+    def _all_negative_antigens(self) -> dict[str, tuple[str, ...]]:
+        """Typed negatives per phenotyped donor; absent means untyped."""
+        negatives: dict[str, list[str]] = {
+            str(row["donor_id"]): [] for row in self._query(
+                "SELECT donor_id FROM donor_phenotypes")}
+        for row in self._query(
+                "SELECT donor_id, antigen FROM donor_phenotype_results"
+                " WHERE negative = 1 ORDER BY donor_id, antigen"):
+            negatives.setdefault(str(row["donor_id"]), []).append(str(row["antigen"]))
+        return {donor_id: tuple(antigens) for donor_id, antigens in negatives.items()}
+
+    def _history_by_donor(self, on: date) -> dict[str, tuple[HistoryFacts, date | None]]:
+        """Interval facts and last donation per donor, one grouped query."""
+        def types_for(kind: IntervalKind) -> str:
+            return json.dumps([t.value for t, p in DONATION_TYPE_POLICIES.items()
+                               if p.interval_kind is kind])
+
+        whole, platelet = types_for(IntervalKind.WHOLE_BLOOD), types_for(IntervalKind.PLATELET)
+        window_start = (on - timedelta(days=PLATELET_WINDOW_DAYS)).isoformat()
+        rows = self._query(
+            "SELECT donor_id,"
+            " MAX(CASE WHEN donation_type IN (SELECT value FROM json_each(?))"
+            " THEN substr(collected_at, 1, 10) END) AS last_whole,"
+            " MAX(CASE WHEN donation_type IN (SELECT value FROM json_each(?))"
+            " THEN substr(collected_at, 1, 10) END) AS last_platelet,"
+            " SUM(CASE WHEN donation_type IN (SELECT value FROM json_each(?))"
+            " AND substr(collected_at, 1, 10) > ? THEN 1 ELSE 0 END) AS platelets_year,"
+            " MAX(substr(collected_at, 1, 10)) AS last_any"
+            " FROM donations WHERE substr(collected_at, 1, 10) <= ? GROUP BY donor_id",
+            (whole, platelet, platelet, window_start, on.isoformat()))
+        history = {}
+        for row in rows:
+            facts = HistoryFacts(
+                date.fromisoformat(row["last_whole"]) if row["last_whole"] else None,
+                date.fromisoformat(row["last_platelet"]) if row["last_platelet"] else None,
+                int(row["platelets_year"] or 0))
+            last_any = date.fromisoformat(row["last_any"]) if row["last_any"] else None
+            history[str(row["donor_id"])] = (facts, last_any)
+        return history
 
     def _refusal(self, campaign: Campaign, donor: Donor, preference: ContactPreference,
                  on: date) -> str | None:

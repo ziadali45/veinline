@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from fractions import Fraction
 
@@ -202,3 +203,72 @@ def test_respond_cancelled_campaign_and_progress(recruitment: RecruitmentStore,
     recruitment.transition_campaign(campaign_id, CampaignStatus.CANCELLED, actor=ACTOR)
     refused("campaign_cancelled", lambda: recruitment.respond(
         campaign_id, "D-3", InvitationStatus.BOOKED, actor=ACTOR, at=AT))
+
+
+def seed_pool(recruitment: RecruitmentStore, store: Store) -> None:
+    """O- pool around D-1: opted out, recent, postal, deferred donors."""
+    for donor_id in ("D-3", "D-4", "D-5"):
+        store.add_donor(make_donor(donor_id), actor=ACTOR, today=TODAY)
+    store.add_donor(replace(make_donor("D-6"), deferred_until=date(2027, 3, 1),
+                            deferral_reason="travel"), actor=ACTOR, today=TODAY)
+    recruitment.opt_out("D-3", actor=ACTOR, at=NOW)
+    recruitment.opt_in("D-5", actor=ACTOR, at=NOW, channel=ContactChannel.POST)
+    seed_donation(store, "DON-4", donor_id="D-4",
+                  collected_at=datetime(2026, 12, 20, 9, 30, tzinfo=timezone.utc))
+    seed_donation(store, "DON-1", donor_id="D-1",
+                  collected_at=datetime(2026, 6, 1, 9, 30, tzinfo=timezone.utc))
+
+
+def test_select_candidates_excludes_and_channels(recruitment: RecruitmentStore,
+                                                 store: Store) -> None:
+    seed_pool(recruitment, store)
+    campaign = recruitment.add_campaign(make_campaign(), actor=ACTOR)
+    # Draft preview, assessed on the campaign's first day by default:
+    # D-2 wrong group, D-3 opted out, D-4 inside the interval on
+    # 2027-01-04, D-6 deferred; D-5 keeps their postal preference.
+    candidates = recruitment.select_candidates(campaign.campaign_id,
+                                               channel=ContactChannel.SMS)
+    assert [(c.donor_id, c.channel, c.last_donation_on) for c in candidates] == [
+        ("D-1", ContactChannel.SMS, date(2026, 6, 1)),
+        ("D-5", ContactChannel.POST, None)]
+    assert [c.donor_id for c in recruitment.select_candidates(
+        campaign.campaign_id, limit=1, offset=1)] == ["D-5"]
+    later = recruitment.select_candidates(campaign.campaign_id, on=date(2027, 3, 15))
+    assert [c.donor_id for c in later] == ["D-1", "D-4", "D-5", "D-6"]
+    refused("bad_page", lambda: recruitment.select_candidates(
+        campaign.campaign_id, limit=0))
+    refused("campaign_not_found",
+            lambda: recruitment.select_candidates("CAMP-404"))
+
+
+def test_select_candidates_phenotype_and_closed(recruitment: RecruitmentStore,
+                                                store: Store) -> None:
+    seed_pool(recruitment, store)
+    PhenotypeStore(store).record_phenotype(
+        DonorPhenotype("D-1", ("K",), ("c",), NOW), actor=ACTOR)
+    PhenotypeStore(store).record_phenotype(
+        DonorPhenotype("D-5", ("c",), ("K",), NOW), actor=ACTOR)
+    campaign_id = active_campaign(recruitment, required_antigens=("K",))
+    assert [c.donor_id for c in recruitment.select_candidates(campaign_id)] == ["D-1"]
+    recruitment.transition_campaign(campaign_id, CampaignStatus.COMPLETED, actor=ACTOR)
+    refused("campaign_closed", lambda: recruitment.select_candidates(campaign_id))
+
+
+def test_invite_selected_pool_and_shortfall(recruitment: RecruitmentStore,
+                                            store: Store) -> None:
+    seed_pool(recruitment, store)
+    draft = recruitment.add_campaign(make_campaign("CAMP-D"), actor=ACTOR)
+    refused("campaign_not_active", lambda: recruitment.invite_selected(
+        draft.campaign_id, 2, actor=ACTOR, at=AT))
+    campaign_id = active_campaign(recruitment)
+    refused("select_count_out_of_range", lambda: recruitment.invite_selected(
+        campaign_id, 0, actor=ACTOR, at=AT))
+    invited = recruitment.invite_selected(campaign_id, 5, actor=ACTOR, at=AT,
+                                          channel=ContactChannel.SMS)
+    assert [(i.donor_id, i.channel) for i in invited] == [
+        ("D-1", ContactChannel.SMS), ("D-5", ContactChannel.POST)]
+    # Already-invited donors leave the pool; nobody is invited twice.
+    assert recruitment.invite_selected(campaign_id, 5, actor=ACTOR, at=AT) == ()
+    assert store.scalar("SELECT COUNT(*) FROM invitations") == 2
+    progress = recruitment.progress(campaign_id)
+    assert progress.invited == 2 and progress.responded == 0
