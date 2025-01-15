@@ -101,3 +101,58 @@ def test_progress_goal_met_exits_0(db_with_donor: Path) -> None:
     assert progress["goal_met"] is True and progress["shortfall"] == 0  # type: ignore[index]
     assert progress["donation_rate"] == {  # type: ignore[index]
         "fraction": "1", "numerator": 1, "denominator": 1}
+
+
+def invite(db: Path, *extra: str, expect: int = 0) -> dict[str, object]:
+    return cli_json(db, expect, "--actor", ACTOR, "recruitment", "invite", "CAMP-1",
+                    *extra, "--at", "2027-01-05T09:30")
+
+
+def test_opt_out_blocks_invite_and_opt_in_restores(db_with_donor: Path) -> None:
+    add_campaign(db_with_donor)
+    activate(db_with_donor)
+    out = cli_json(db_with_donor, 0, "--actor", ACTOR, "recruitment", "opt-out", "D-1",
+                   "--at", "2027-01-02T09:00", "--notes", "asked at session")
+    assert out["preference"]["opted_out"] is True  # type: ignore[index]
+    assert cli_json(db_with_donor, 0, "recruitment", "candidates", "CAMP-1")["count"] == 0
+    refused_payload = invite(db_with_donor, "D-1", expect=1)
+    assert refused_payload["error"] == "donor_opted_out"
+    back = cli_json(db_with_donor, 0, "--actor", ACTOR, "recruitment", "opt-in", "D-1",
+                    "--channel", "post", "--at", "2027-01-03T09:00")
+    assert back["preference"]["preferred_channel"] == "post"  # type: ignore[index]
+    assert invite(db_with_donor, "D-1", "--channel", "sms", expect=1)["error"] == \
+        "channel_not_preferred"
+    invited = invite(db_with_donor, "D-1")
+    assert invited["invitation"]["channel"] == "post"  # type: ignore[index]
+    text = cli_text(db_with_donor, 0, "--actor", ACTOR, "recruitment", "opt-out", "D-1")
+    assert "D-1\topted out\tpreferred channel post" in text
+
+
+def test_select_shortfall_and_invite_target_errors(db_with_donor: Path) -> None:
+    add_campaign(db_with_donor)
+    activate(db_with_donor)
+    short = invite(db_with_donor, "--select", "3", expect=1)
+    assert short["requested"] == 3 and short["count"] == 1
+    assert invite(db_with_donor, "D-1", "--select", "1", expect=2)["error"] == \
+        "invite_target_ambiguous"
+    assert invite(db_with_donor, expect=2)["error"] == "invite_target_required"
+    assert "no recruitable donors" in cli_text(
+        db_with_donor, 0, "recruitment", "candidates", "CAMP-1")
+    assert cli_json(db_with_donor, 0, "recruitment", "invitations",
+                    "--donor", "D-404")["count"] == 0
+
+
+def test_viewer_reads_recruitment_but_cannot_mutate(db_with_donor: Path) -> None:
+    add_campaign(db_with_donor)
+    activate(db_with_donor)
+    for name, role in (("admin-1", "admin"), ("auditor-1", "viewer")):
+        cli_json(db_with_donor, 0, "--actor", "admin-1", "operator", "add",
+                 "--actor-name", name, "--role", role)
+    for verb in ("campaigns", "candidates", "invitations", "progress"):
+        extra = ("CAMP-1",) if verb in ("candidates", "progress") else ()
+        code, _ = run_cli(db_with_donor, "--actor", "auditor-1", "recruitment", verb, *extra)
+        assert code in (0, 1), verb  # progress shortfall is 1, never permission
+    for argv in (("invite", "CAMP-1", "D-1"), ("opt-out", "D-1"),
+                 ("campaign-status", "CAMP-1", "--status", "cancelled")):
+        payload = cli_json(db_with_donor, 1, "--actor", "auditor-1", "recruitment", *argv)
+        assert payload["error"] == "permission_denied", argv
