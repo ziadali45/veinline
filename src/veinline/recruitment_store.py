@@ -48,12 +48,35 @@ _CAMPAIGN_ACTIONS = {
 }
 
 
+def _require_active(campaign: Campaign) -> None:
+    """Only an active campaign may issue invitations."""
+    if campaign.status is not CampaignStatus.ACTIVE:
+        block(f"campaign {campaign.campaign_id} is {campaign.status.value}, not active",
+              "campaign_not_active")
+
+
+def _transition_detail(before: CampaignStatus | InvitationStatus,
+                       after: CampaignStatus | InvitationStatus) -> str:
+    return f"{before.value} -> {after.value}"
+
+
 def _campaign_detail(campaign: Campaign) -> str:
     group = campaign.blood_group.value if campaign.blood_group else "any group"
     antigens = ",".join(campaign.required_antigens) or "-"
     return (f"{campaign.name}; {campaign.component_type.value} {group} "
             f"negative {antigens}; {campaign.starts_on}..{campaign.ends_on} "
             f"goal {campaign.goal_units}")
+
+
+def _refusal_with_facts(campaign: Campaign, donor: Donor, *, preference: ContactPreference,
+                        negatives: tuple[str, ...] | None, facts: HistoryFacts,
+                        on: date) -> str | None:
+    """The one store-side spelling of the domain refusal inputs."""
+    return candidate_refusal(
+        campaign, donor, on=on, opted_out=preference.opted_out, negative_antigens=negatives,
+        last_whole_blood_on=facts.last_whole_blood_on,
+        last_platelet_on=facts.last_platelet_on,
+        platelet_donations_last_year=facts.platelet_donations_last_year)
 
 
 class RecruitmentStore(Repository):
@@ -75,10 +98,15 @@ class RecruitmentStore(Repository):
     def get_campaign(self, campaign_id: str) -> Campaign:
         return self._get("campaigns", campaign_id.strip(), "campaign_not_found", Campaign)
 
+    def _active_campaign(self, campaign_id: str) -> Campaign:
+        campaign = self.get_campaign(campaign_id)
+        _require_active(campaign)
+        return campaign
+
     def list_campaigns(self, *, status: CampaignStatus | None = None, limit: int = 100,
                        offset: int = 0) -> tuple[Campaign, ...]:
-        return self._page("campaigns", {"status": status}, "starts_on, campaign_id",
-                          Campaign, limit=limit, offset=offset)
+        return self._page("campaigns", {"status": status}, "starts_on, campaign_id", Campaign,
+                          limit=limit, offset=offset)
 
     def transition_campaign(self, campaign_id: str, target: CampaignStatus, *,
                             actor: str) -> Campaign:
@@ -87,7 +115,7 @@ class RecruitmentStore(Repository):
             moved = transition_campaign(current, target)
             self._update("campaigns", moved.campaign_id, {"status": moved.status.value})
             self._audit_event(changer, _CAMPAIGN_ACTIONS[target], moved.campaign_id,
-                              f"{current.status.value} -> {moved.status.value}")
+                              _transition_detail(current.status, moved.status))
         return self.get_campaign(campaign_id)
 
     def get_preference(self, donor_id: str) -> ContactPreference:
@@ -95,9 +123,8 @@ class RecruitmentStore(Repository):
         self._store.get_donor(donor_id.strip())
         row = self._query_one("SELECT * FROM contact_preferences WHERE donor_id = ?",
                               (donor_id.strip(),))
-        if row is None:
-            return ContactPreference(donor_id.strip())
-        return from_row(ContactPreference, row)
+        return ContactPreference(donor_id.strip()) if row is None else from_row(
+            ContactPreference, row)
 
     def opt_out(self, donor_id: str, *, actor: str, at: datetime | None = None,
                 notes: str = "") -> ContactPreference:
@@ -105,15 +132,11 @@ class RecruitmentStore(Repository):
         current = self.get_preference(donor_id)
         if current.opted_out:
             block(f"donor {current.donor_id} is already opted out", "already_opted_out")
-        return self._save_preference(
-            ContactPreference(current.donor_id, opted_out=True,
-                              preferred_channel=current.preferred_channel,
-                              updated_at=at or utc_now(), notes=notes or current.notes),
-            actor=actor, action="donor.opted_out")
+        return self._change_preference(current, opted_out=True, channel=None, at=at,
+                                       notes=notes, actor=actor, action="donor.opted_out")
 
     def opt_in(self, donor_id: str, *, actor: str, at: datetime | None = None,
-               channel: ContactChannel | None = None,
-               notes: str = "") -> ContactPreference:
+               channel: ContactChannel | None = None, notes: str = "") -> ContactPreference:
         """Clear an opt-out and optionally set the preferred channel.
 
         Opting in without a channel keeps the remembered preference;
@@ -124,29 +147,36 @@ class RecruitmentStore(Repository):
         preferred = channel if channel is not None else current.preferred_channel
         if not current.opted_out and preferred is current.preferred_channel and not notes:
             block(f"donor {current.donor_id} is already opted in", "already_opted_in")
-        return self._save_preference(
-            ContactPreference(current.donor_id, opted_out=False, preferred_channel=preferred,
-                              updated_at=at or utc_now(), notes=notes or current.notes),
-            actor=actor, action="donor.opted_in")
+        return self._change_preference(current, opted_out=False, channel=preferred, at=at,
+                                       notes=notes, actor=actor, action="donor.opted_in")
 
-    def _save_preference(self, preference: ContactPreference, *, actor: str,
-                         action: str) -> ContactPreference:
+    def _change_preference(self, current: ContactPreference, *, opted_out: bool,
+                           channel: ContactChannel | None, at: datetime | None,
+                           notes: str, actor: str, action: str) -> ContactPreference:
+        """Persist one preference change, keeping unmentioned fields.
+
+        A ``None`` channel keeps the remembered preference, so opting
+        out and back in restores the donor's chosen channel.
+        """
+        preference = ContactPreference(
+            current.donor_id, opted_out=opted_out,
+            preferred_channel=channel if channel is not None else current.preferred_channel,
+            updated_at=at or utc_now(), notes=notes or current.notes)
         checked = validate_preference(preference)
-        channel = checked.preferred_channel.value if checked.preferred_channel else None
+        stored = checked.preferred_channel.value if checked.preferred_channel else None
         with self._write(actor, at=checked.updated_at) as changer:
-            self._execute(
-                "INSERT INTO contact_preferences"
+            self._execute("INSERT INTO contact_preferences"
                 " (donor_id, opted_out, preferred_channel, updated_at, notes)"
                 " VALUES (?, ?, ?, ?, ?) ON CONFLICT (donor_id) DO UPDATE SET"
                 " opted_out = excluded.opted_out,"
                 " preferred_channel = excluded.preferred_channel,"
                 " updated_at = excluded.updated_at, notes = excluded.notes",
-                (checked.donor_id, int(checked.opted_out), channel,
+                (checked.donor_id, int(checked.opted_out), stored,
                  format_datetime(checked.updated_at) if checked.updated_at else None,
                  checked.notes))
             detail = f"opted {'out' if checked.opted_out else 'in'}"
-            if channel:
-                detail += f"; preferred {channel}"
+            if stored:
+                detail += f"; preferred {stored}"
             self._audit_event(changer, action, checked.donor_id, detail)
         return self.get_preference(checked.donor_id)
 
@@ -162,10 +192,7 @@ class RecruitmentStore(Repository):
         """
         invited_at = at or utc_now()
         with self._write(actor, at=invited_at) as inviter:
-            campaign = self.get_campaign(campaign_id)
-            if campaign.status is not CampaignStatus.ACTIVE:
-                block(f"campaign {campaign.campaign_id} is {campaign.status.value}, "
-                      f"not active", "campaign_not_active")
+            campaign = self._active_campaign(campaign_id)
             if invited_at.date() > campaign.ends_on:
                 block(f"campaign {campaign.campaign_id} window ended {campaign.ends_on}",
                       "campaign_window_closed")
@@ -217,26 +244,23 @@ class RecruitmentStore(Repository):
                 block(f"campaign {campaign.campaign_id} is cancelled", "campaign_cancelled")
             current = self.get_invitation(campaign_id, donor_id)
             moved = respond_invitation(current, target, at=answered_at)
-            self._execute(
-                "UPDATE invitations SET status = ?, responded_at = ?"
+            self._execute("UPDATE invitations SET status = ?, responded_at = ?"
                 " WHERE campaign_id = ? AND donor_id = ?",
                 (moved.status.value,
                  format_datetime(moved.responded_at) if moved.responded_at else None,
                  moved.campaign_id, moved.donor_id))
             self._audit_event(recorder, f"invitation.{moved.status.value}",
                               f"{moved.campaign_id}/{moved.donor_id}",
-                              f"{current.status.value} -> {moved.status.value}")
+                              _transition_detail(current.status, moved.status))
         return self.get_invitation(campaign_id, donor_id)
 
     def progress(self, campaign_id: str) -> CampaignProgress:
         """The campaign funnel, grouped in SQL and folded exactly."""
         campaign = self.get_campaign(campaign_id)
-        rows = self._query(
-            "SELECT status, COUNT(*) AS n FROM invitations WHERE campaign_id = ?"
-            " GROUP BY status", (campaign.campaign_id,))
-        statuses: list[InvitationStatus] = []
-        for row in rows:
-            statuses.extend([InvitationStatus.parse(str(row["status"]))] * int(row["n"]))
+        rows = self._query("SELECT status, COUNT(*) AS n FROM invitations"
+                           " WHERE campaign_id = ? GROUP BY status", (campaign.campaign_id,))
+        statuses = [InvitationStatus.parse(str(row["status"]))
+                    for row in rows for _ in range(int(row["n"]))]
         return campaign_progress(campaign, statuses)
 
     def select_candidates(self, campaign_id: str, *, on: date | None = None,
@@ -265,17 +289,15 @@ class RecruitmentStore(Repository):
         negatives = self._all_negative_antigens()
         history = self._history_by_donor(assessed_on)
         candidates = []
-        for donor in self._all_donors():
+        donor_rows = self._query("SELECT * FROM donors ORDER BY donor_id")
+        for donor in (from_row(Donor, row) for row in donor_rows):
             if donor.donor_id in invited:
                 continue
             preference = preferences.get(donor.donor_id, ContactPreference(donor.donor_id))
             facts, last_on = history.get(donor.donor_id, (HistoryFacts(None, None, 0), None))
-            refusal = candidate_refusal(
-                campaign, donor, on=assessed_on, opted_out=preference.opted_out,
-                negative_antigens=negatives.get(donor.donor_id),
-                last_whole_blood_on=facts.last_whole_blood_on,
-                last_platelet_on=facts.last_platelet_on,
-                platelet_donations_last_year=facts.platelet_donations_last_year)
+            refusal = _refusal_with_facts(campaign, donor, preference=preference,
+                                          negatives=negatives.get(donor.donor_id), facts=facts,
+                                          on=assessed_on)
             if refusal is None:
                 chosen = preference.preferred_channel or channel or ContactChannel.EMAIL
                 candidates.append(RecruitmentCandidate(donor.donor_id, donor.blood_group,
@@ -293,10 +315,7 @@ class RecruitmentStore(Repository):
         require_int_range(count, "select_count", minimum=1, maximum=1000)
         invited_at = at or utc_now()
         with self._write(actor, at=invited_at):
-            campaign = self.get_campaign(campaign_id)
-            if campaign.status is not CampaignStatus.ACTIVE:
-                block(f"campaign {campaign.campaign_id} is {campaign.status.value}, "
-                      f"not active", "campaign_not_active")
+            campaign = self._active_campaign(campaign_id)
             assessed_on = on or campaign.starts_on
             candidates = self.select_candidates(campaign_id, on=assessed_on,
                                                 channel=channel, limit=count)
@@ -304,10 +323,6 @@ class RecruitmentStore(Repository):
                                      channel=candidate.channel, at=invited_at,
                                      on=assessed_on)
                          for candidate in candidates)
-
-    def _all_donors(self) -> tuple[Donor, ...]:
-        rows = self._query("SELECT * FROM donors ORDER BY donor_id")
-        return tuple(from_row(Donor, row) for row in rows)
 
     def _all_negative_antigens(self) -> dict[str, tuple[str, ...]]:
         """Typed negatives per phenotyped donor; absent means untyped."""
@@ -328,8 +343,7 @@ class RecruitmentStore(Repository):
 
         whole, platelet = types_for(IntervalKind.WHOLE_BLOOD), types_for(IntervalKind.PLATELET)
         window_start = (on - timedelta(days=PLATELET_WINDOW_DAYS)).isoformat()
-        rows = self._query(
-            "SELECT donor_id,"
+        rows = self._query("SELECT donor_id,"
             " MAX(CASE WHEN donation_type IN (SELECT value FROM json_each(?))"
             " THEN substr(collected_at, 1, 10) END) AS last_whole,"
             " MAX(CASE WHEN donation_type IN (SELECT value FROM json_each(?))"
@@ -353,19 +367,15 @@ class RecruitmentStore(Repository):
                  on: date) -> str | None:
         """Domain refusal fed by phenotype and real donation history."""
         facts = DonationStore(self._store).history_facts(donor.donor_id, on)
-        return candidate_refusal(
-            campaign, donor, on=on, opted_out=preference.opted_out,
-            negative_antigens=self._negative_antigens(donor.donor_id),
-            last_whole_blood_on=facts.last_whole_blood_on,
-            last_platelet_on=facts.last_platelet_on,
-            platelet_donations_last_year=facts.platelet_donations_last_year)
+        return _refusal_with_facts(campaign, donor, preference=preference,
+                                   negatives=self._negative_antigens(donor.donor_id),
+                                   facts=facts, on=on)
 
     def _negative_antigens(self, donor_id: str) -> tuple[str, ...] | None:
         """Typed negatives, or None when the donor has no phenotype."""
         if not self._exists("SELECT 1 FROM donor_phenotypes WHERE donor_id = ?",
                             (donor_id,)):
             return None
-        rows = self._query(
-            "SELECT antigen FROM donor_phenotype_results"
-            " WHERE donor_id = ? AND negative = 1 ORDER BY antigen", (donor_id,))
+        rows = self._query("SELECT antigen FROM donor_phenotype_results"
+                           " WHERE donor_id = ? AND negative = 1 ORDER BY antigen", (donor_id,))
         return tuple(str(row["antigen"]) for row in rows)

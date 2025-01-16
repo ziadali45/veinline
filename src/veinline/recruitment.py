@@ -197,10 +197,8 @@ def respond_invitation(invitation: Invitation, target: InvitationStatus,
     ensure_transition(invitation.status, target, INVITATION_TRANSITIONS, entity="invitation")
     require_aware(at)
     if at < invitation.invited_at:
-        reject("response time is before the invitation", "responded_before_invited")
-    answered = invitation.responded_at
-    if answered is None and target.is_response:
-        answered = at
+        reject("answer recorded before the invitation was sent", "responded_before_invited")
+    answered = invitation.responded_at or (at if target.is_response else None)
     return validate_invitation(replace(invitation, status=target, responded_at=answered))
 
 
@@ -328,6 +326,11 @@ class RecruitmentCandidate:
     last_donation_on: date | None = None
 
 
+def _rate(part: int, whole: int) -> Fraction | None:
+    """Exact conversion rate; an empty stage has no rate, not zero."""
+    return Fraction(part, whole) if whole else None
+
+
 @dataclass(frozen=True)
 class CampaignProgress:
     """The cumulative recruitment funnel against the goal.
@@ -358,15 +361,15 @@ class CampaignProgress:
 
     @property
     def response_rate(self) -> Fraction | None:
-        return Fraction(self.responded, self.invited) if self.invited else None
+        return _rate(self.responded, self.invited)
 
     @property
     def booking_rate(self) -> Fraction | None:
-        return Fraction(self.booked, self.responded) if self.responded else None
+        return _rate(self.booked, self.responded)
 
     @property
     def donation_rate(self) -> Fraction | None:
-        return Fraction(self.donated, self.booked) if self.booked else None
+        return _rate(self.donated, self.booked)
 
     @property
     def goal_fraction(self) -> Fraction:
