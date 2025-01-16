@@ -36,21 +36,22 @@ def test_validate_campaign_normalises() -> None:
 
 
 def test_validate_campaign_refusals() -> None:
-    refused("invalid_campaign_id", lambda: validate_campaign(make_campaign("CAMP 1")))
-    refused("blank_campaign_name", lambda: validate_campaign(make_campaign(name="  ")))
-    refused("unknown_antigen",
-            lambda: validate_campaign(make_campaign(required_antigens=("Zz",))))
-    refused("duplicate_antigen_requirement",
-            lambda: validate_campaign(make_campaign(required_antigens=("K", "K"))))
-    refused("antigen_target_not_red_cells", lambda: validate_campaign(make_campaign(
-        component_type=ComponentType.PLASMA, required_antigens=("K",))))
-    refused("bad_campaign_window", lambda: validate_campaign(make_campaign(
-        starts_on=date(2027, 2, 1), ends_on=date(2027, 1, 31))))
-    refused("campaign_window_too_long", lambda: validate_campaign(make_campaign(
-        starts_on=date(2027, 1, 1), ends_on=date(2028, 1, 2))))
-    refused("goal_units_out_of_range", lambda: validate_campaign(make_campaign(goal_units=0)))
-    refused("goal_units_out_of_range",
-            lambda: validate_campaign(make_campaign(goal_units=100_001)))
+    cases = [
+        ("invalid_campaign_id", make_campaign("CAMP 1")),
+        ("blank_campaign_name", make_campaign(name="  ")),
+        ("unknown_antigen", make_campaign(required_antigens=("Zz",))),
+        ("duplicate_antigen_requirement", make_campaign(required_antigens=("K", "K"))),
+        ("antigen_target_not_red_cells", make_campaign(
+            component_type=ComponentType.PLASMA, required_antigens=("K",))),
+        ("bad_campaign_window", make_campaign(
+            starts_on=date(2027, 2, 1), ends_on=date(2027, 1, 31))),
+        ("campaign_window_too_long", make_campaign(
+            starts_on=date(2027, 1, 1), ends_on=date(2028, 1, 2))),
+        ("goal_units_out_of_range", make_campaign(goal_units=0)),
+        ("goal_units_out_of_range", make_campaign(goal_units=100_001)),
+    ]
+    for code, campaign in cases:
+        refused(code, lambda campaign=campaign: validate_campaign(campaign))
 
 
 def test_campaign_any_group_and_whole_blood_antigens() -> None:
@@ -70,16 +71,13 @@ def test_campaign_transitions() -> None:
     assert completed.status.is_terminal
     cancelled = transition_campaign(draft, CampaignStatus.CANCELLED)
     assert cancelled.status is CampaignStatus.CANCELLED
-    refused("invalid_campaign_transition",
-            lambda: transition_campaign(draft, CampaignStatus.COMPLETED))
-    refused("invalid_campaign_transition",
-            lambda: transition_campaign(active, CampaignStatus.DRAFT))
-    refused("invalid_campaign_transition",
-            lambda: transition_campaign(completed, CampaignStatus.ACTIVE))
-    refused("invalid_campaign_transition",
-            lambda: transition_campaign(cancelled, CampaignStatus.ACTIVE))
-    refused("invalid_campaign_transition",
-            lambda: transition_campaign(active, CampaignStatus.ACTIVE))
+    for current, target in ((draft, CampaignStatus.COMPLETED),
+                            (active, CampaignStatus.DRAFT),
+                            (completed, CampaignStatus.ACTIVE),
+                            (cancelled, CampaignStatus.ACTIVE),
+                            (active, CampaignStatus.ACTIVE)):
+        refused("invalid_campaign_transition",
+                lambda current=current, target=target: transition_campaign(current, target))
 
 
 def test_invitation_funnel_stamps_first_answer_only() -> None:
@@ -105,13 +103,13 @@ def test_invitation_funnel_stamps_first_answer_only() -> None:
 
 def test_invitation_transition_refusals() -> None:
     invited = make_invitation()
-    refused("invalid_invitation_transition",
-            lambda: respond_invitation(invited, InvitationStatus.DONATED, at=NOW))
-    refused("invalid_invitation_transition",
-            lambda: respond_invitation(invited, InvitationStatus.INVITED, at=NOW))
     donated = make_invitation(status=InvitationStatus.DONATED, responded_at=NOW)
-    refused("invalid_invitation_transition",
-            lambda: respond_invitation(donated, InvitationStatus.BOOKED, at=NOW))
+    for current, target in ((invited, InvitationStatus.DONATED),
+                            (invited, InvitationStatus.INVITED),
+                            (donated, InvitationStatus.BOOKED)):
+        refused("invalid_invitation_transition",
+                lambda current=current, target=target: respond_invitation(
+                    current, target, at=NOW))
     refused("responded_before_invited", lambda: respond_invitation(
         invited, InvitationStatus.RESPONDED, at=NOW - timedelta(minutes=1)))
     refused("naive_datetime", lambda: respond_invitation(
@@ -185,26 +183,25 @@ def test_candidate_refusal_deferral_and_age() -> None:
 def test_candidate_refusal_intervals_by_component() -> None:
     donor = make_donor()
     recent = ON - timedelta(days=30)
-    assert candidate_refusal(make_campaign(), donor, on=ON,
-                             last_whole_blood_on=recent) == "whole_blood_interval_not_met"
-    # Exactly 84 days later the whole-blood interval is met.
-    assert candidate_refusal(make_campaign(), donor, on=ON,
-                             last_whole_blood_on=ON - timedelta(days=84)) is None
     platelets = make_campaign(component_type=ComponentType.PLATELETS, blood_group=None)
-    assert candidate_refusal(platelets, donor, on=ON,
-                             last_platelet_on=ON - timedelta(days=13),
-                             platelet_donations_last_year=3) == "platelet_interval_not_met"
-    assert candidate_refusal(platelets, donor, on=ON,
-                             last_platelet_on=ON - timedelta(days=14),
-                             platelet_donations_last_year=23) is None
-    assert candidate_refusal(platelets, donor, on=ON,
-                             platelet_donations_last_year=24) == "platelet_annual_limit_reached"
-    # A recent whole-blood donation does not block a platelet campaign,
-    # and a plasma campaign keeps the conservative whole-blood interval.
-    assert candidate_refusal(platelets, donor, on=ON, last_whole_blood_on=recent) is None
     plasma = make_campaign(component_type=ComponentType.PLASMA, blood_group=None)
-    assert candidate_refusal(plasma, donor, on=ON,
-                             last_whole_blood_on=recent) == "whole_blood_interval_not_met"
+    cases = [
+        # (campaign, history kwargs, expected refusal)
+        (make_campaign(), {"last_whole_blood_on": recent}, "whole_blood_interval_not_met"),
+        # Exactly 84 days later the whole-blood interval is met.
+        (make_campaign(), {"last_whole_blood_on": ON - timedelta(days=84)}, None),
+        (platelets, {"last_platelet_on": ON - timedelta(days=13),
+                     "platelet_donations_last_year": 3}, "platelet_interval_not_met"),
+        (platelets, {"last_platelet_on": ON - timedelta(days=14),
+                     "platelet_donations_last_year": 23}, None),
+        (platelets, {"platelet_donations_last_year": 24}, "platelet_annual_limit_reached"),
+        # A recent whole-blood donation does not block a platelet campaign,
+        # and a plasma campaign keeps the conservative whole-blood interval.
+        (platelets, {"last_whole_blood_on": recent}, None),
+        (plasma, {"last_whole_blood_on": recent}, "whole_blood_interval_not_met"),
+    ]
+    for campaign, history, expected in cases:
+        assert candidate_refusal(campaign, donor, on=ON, **history) == expected, history
 
 
 def test_campaign_progress_funnel_and_exact_rates() -> None:
