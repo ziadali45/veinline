@@ -9,15 +9,14 @@ from fractions import Fraction
 import pytest
 
 from conftest import ACTOR, NOW, TODAY, make_donor, refused, seed_donation
-from recruitment_helpers import make_campaign
+from recruitment_helpers import make_campaign, record_typing
 from veinline.blood import BloodGroup
-from veinline.phenotype_store import PhenotypeStore
-from veinline.phenotypes import DonorPhenotype
 from veinline.recruitment import CampaignStatus, ContactChannel, InvitationStatus
 from veinline.recruitment_store import RecruitmentStore
 from veinline.store import Store
 
 AT = datetime(2027, 1, 5, 9, 30, tzinfo=timezone.utc)
+RECENT = datetime(2026, 12, 20, 9, 30, tzinfo=timezone.utc)
 
 
 @pytest.fixture()
@@ -34,8 +33,13 @@ def active_campaign(recruitment: RecruitmentStore, **changes: object) -> str:
     return campaign.campaign_id
 
 
-def test_add_get_list_campaign_round_trip(recruitment: RecruitmentStore,
-                                          store: Store) -> None:
+def invite_refused(recruitment: RecruitmentStore, code: str, campaign_id: str,
+                   donor_id: str, **kwargs: object) -> None:
+    refused(code, lambda: recruitment.invite(campaign_id, donor_id, actor=ACTOR,
+                                             at=AT, **kwargs))  # type: ignore[arg-type]
+
+
+def test_add_get_list_campaign_round_trip(recruitment: RecruitmentStore, store: Store) -> None:
     added = recruitment.add_campaign(
         make_campaign(required_antigens=("K", "c"), notes="winter"), actor=ACTOR)
     assert added == make_campaign(required_antigens=("c", "K"), notes="winter")
@@ -62,8 +66,7 @@ def test_add_campaign_refusals(recruitment: RecruitmentStore) -> None:
     refused("bad_page", lambda: recruitment.list_campaigns(limit=0))
 
 
-def test_campaign_status_transitions_audited(recruitment: RecruitmentStore,
-                                             store: Store) -> None:
+def test_campaign_status_transitions_audited(recruitment: RecruitmentStore, store: Store) -> None:
     recruitment.add_campaign(make_campaign(), actor=ACTOR)
     refused("invalid_campaign_transition", lambda: recruitment.transition_campaign(
         "CAMP-1", CampaignStatus.COMPLETED, actor=ACTOR))
@@ -81,8 +84,7 @@ def test_campaign_status_transitions_audited(recruitment: RecruitmentStore,
     assert actions == ["campaign.add", "campaign.activated", "campaign.completed"]
 
 
-def test_preference_default_and_opt_out_in(recruitment: RecruitmentStore,
-                                           store: Store) -> None:
+def test_preference_default_and_opt_out_in(recruitment: RecruitmentStore, store: Store) -> None:
     default = recruitment.get_preference("D-1")
     assert not default.opted_out and default.preferred_channel is None
     assert default.updated_at is None
@@ -120,8 +122,7 @@ def test_invite_and_respond_funnel(recruitment: RecruitmentStore, store: Store) 
     invitation = recruitment.invite(campaign_id, "D-1", actor=ACTOR, at=AT)
     assert invitation.status is InvitationStatus.INVITED
     assert invitation.channel is ContactChannel.EMAIL and invitation.invited_at == AT
-    refused("duplicate_invitation",
-            lambda: recruitment.invite(campaign_id, "D-1", actor=ACTOR, at=AT))
+    invite_refused(recruitment, "duplicate_invitation", campaign_id, "D-1")
     booked = recruitment.respond(campaign_id, "D-1", InvitationStatus.BOOKED,
                                  actor=ACTOR, at=AT + timedelta(hours=2))
     assert booked.responded_at == AT + timedelta(hours=2)
@@ -140,35 +141,27 @@ def test_invite_and_respond_funnel(recruitment: RecruitmentStore, store: Store) 
 
 def test_invite_refusals(recruitment: RecruitmentStore, store: Store) -> None:
     draft = recruitment.add_campaign(make_campaign("CAMP-D"), actor=ACTOR)
-    refused("campaign_not_active",
-            lambda: recruitment.invite(draft.campaign_id, "D-1", actor=ACTOR, at=AT))
+    invite_refused(recruitment, "campaign_not_active", draft.campaign_id, "D-1")
     campaign_id = active_campaign(recruitment)
-    refused("campaign_not_found",
-            lambda: recruitment.invite("CAMP-404", "D-1", actor=ACTOR, at=AT))
-    refused("donor_not_found",
-            lambda: recruitment.invite(campaign_id, "D-404", actor=ACTOR, at=AT))
-    refused("blood_group_mismatch",
-            lambda: recruitment.invite(campaign_id, "D-2", actor=ACTOR, at=AT))
+    invite_refused(recruitment, "campaign_not_found", "CAMP-404", "D-1")
+    invite_refused(recruitment, "donor_not_found", campaign_id, "D-404")
+    invite_refused(recruitment, "blood_group_mismatch", campaign_id, "D-2")
     refused("campaign_window_closed", lambda: recruitment.invite(
         campaign_id, "D-1", actor=ACTOR, at=datetime(2027, 2, 1, tzinfo=timezone.utc)))
     recruitment.opt_out("D-1", actor=ACTOR, at=NOW)
-    refused("donor_opted_out",
-            lambda: recruitment.invite(campaign_id, "D-1", actor=ACTOR, at=AT))
+    invite_refused(recruitment, "donor_opted_out", campaign_id, "D-1")
     recruitment.opt_in("D-1", actor=ACTOR, at=NOW, channel=ContactChannel.POST)
-    refused("channel_not_preferred", lambda: recruitment.invite(
-        campaign_id, "D-1", actor=ACTOR, at=AT, channel=ContactChannel.SMS))
+    invite_refused(recruitment, "channel_not_preferred", campaign_id, "D-1",
+                   channel=ContactChannel.SMS)
     postal = recruitment.invite(campaign_id, "D-1", actor=ACTOR, at=AT)
     assert postal.channel is ContactChannel.POST
     assert store.scalar("SELECT COUNT(*) FROM invitations") == 1
 
 
-def test_invite_interval_and_phenotype(recruitment: RecruitmentStore,
-                                       store: Store) -> None:
-    seed_donation(store, "DON-1", donor_id="D-1",
-                  collected_at=datetime(2026, 12, 20, 9, 30, tzinfo=timezone.utc))
+def test_invite_interval_and_phenotype(recruitment: RecruitmentStore, store: Store) -> None:
+    seed_donation(store, "DON-1", donor_id="D-1", collected_at=RECENT)
     campaign_id = active_campaign(recruitment)
-    refused("whole_blood_interval_not_met",
-            lambda: recruitment.invite(campaign_id, "D-1", actor=ACTOR, at=AT))
+    invite_refused(recruitment, "whole_blood_interval_not_met", campaign_id, "D-1")
     # Assessed for a March attendance the interval is met, so the
     # donor can be invited ahead during the January window.
     invited = recruitment.invite(campaign_id, "D-1", actor=ACTOR, at=AT,
@@ -176,17 +169,14 @@ def test_invite_interval_and_phenotype(recruitment: RecruitmentStore,
     assert invited.status is InvitationStatus.INVITED
     rare_id = active_campaign(recruitment, campaign_id="CAMP-R",
                               required_antigens=("K",))
-    refused("phenotype_not_recorded",
-            lambda: recruitment.invite(rare_id, "D-1", actor=ACTOR, at=AT,
-                                       on=date(2027, 3, 15)))
-    PhenotypeStore(store).record_phenotype(
-        DonorPhenotype("D-1", ("K",), ("c",), NOW), actor=ACTOR)
+    invite_refused(recruitment, "phenotype_not_recorded", rare_id, "D-1",
+                   on=date(2027, 3, 15))
+    record_typing(store, "D-1", ("K",), ("c",))
     assert recruitment.invite(rare_id, "D-1", actor=ACTOR, at=AT,
                               on=date(2027, 3, 15)).donor_id == "D-1"
 
 
-def test_respond_cancelled_campaign_and_progress(recruitment: RecruitmentStore,
-                                                  store: Store) -> None:
+def test_respond_cancelled_and_progress(recruitment: RecruitmentStore, store: Store) -> None:
     store.add_donor(make_donor("D-3"), actor=ACTOR, today=TODAY)
     campaign_id = active_campaign(recruitment, goal_units=2)
     for donor_id in ("D-1", "D-3"):
@@ -213,14 +203,12 @@ def seed_pool(recruitment: RecruitmentStore, store: Store) -> None:
                             deferral_reason="travel"), actor=ACTOR, today=TODAY)
     recruitment.opt_out("D-3", actor=ACTOR, at=NOW)
     recruitment.opt_in("D-5", actor=ACTOR, at=NOW, channel=ContactChannel.POST)
-    seed_donation(store, "DON-4", donor_id="D-4",
-                  collected_at=datetime(2026, 12, 20, 9, 30, tzinfo=timezone.utc))
+    seed_donation(store, "DON-4", donor_id="D-4", collected_at=RECENT)
     seed_donation(store, "DON-1", donor_id="D-1",
                   collected_at=datetime(2026, 6, 1, 9, 30, tzinfo=timezone.utc))
 
 
-def test_select_candidates_excludes_and_channels(recruitment: RecruitmentStore,
-                                                 store: Store) -> None:
+def test_select_excludes_and_channels(recruitment: RecruitmentStore, store: Store) -> None:
     seed_pool(recruitment, store)
     campaign = recruitment.add_campaign(make_campaign(), actor=ACTOR)
     # Draft preview, assessed on the campaign's first day by default:
@@ -241,21 +229,17 @@ def test_select_candidates_excludes_and_channels(recruitment: RecruitmentStore,
             lambda: recruitment.select_candidates("CAMP-404"))
 
 
-def test_select_candidates_phenotype_and_closed(recruitment: RecruitmentStore,
-                                                store: Store) -> None:
+def test_select_phenotype_and_closed(recruitment: RecruitmentStore, store: Store) -> None:
     seed_pool(recruitment, store)
-    PhenotypeStore(store).record_phenotype(
-        DonorPhenotype("D-1", ("K",), ("c",), NOW), actor=ACTOR)
-    PhenotypeStore(store).record_phenotype(
-        DonorPhenotype("D-5", ("c",), ("K",), NOW), actor=ACTOR)
+    record_typing(store, "D-1", ("K",), ("c",))
+    record_typing(store, "D-5", ("c",), ("K",))
     campaign_id = active_campaign(recruitment, required_antigens=("K",))
     assert [c.donor_id for c in recruitment.select_candidates(campaign_id)] == ["D-1"]
     recruitment.transition_campaign(campaign_id, CampaignStatus.COMPLETED, actor=ACTOR)
     refused("campaign_closed", lambda: recruitment.select_candidates(campaign_id))
 
 
-def test_invite_selected_pool_and_shortfall(recruitment: RecruitmentStore,
-                                            store: Store) -> None:
+def test_invite_selected_pool_and_shortfall(recruitment: RecruitmentStore, store: Store) -> None:
     seed_pool(recruitment, store)
     draft = recruitment.add_campaign(make_campaign("CAMP-D"), actor=ACTOR)
     refused("campaign_not_active", lambda: recruitment.invite_selected(
