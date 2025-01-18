@@ -49,6 +49,11 @@ _KEY_COLUMNS = {
     "operators": "actor",
     "price_lists": "price_list_id", "price_list_items": "price_list_id",
     "contracts": "contract_id", "invoices": "invoice_id", "invoice_lines": "line_id",
+    "campaigns": "campaign_id", "contact_preferences": "donor_id",
+    # Invitations are keyed by the (campaign, donor) pair; the campaign
+    # column is the allowlist key for paging, and pair lookups spell
+    # their own WHERE instead of using the single-key helpers.
+    "invitations": "campaign_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and
