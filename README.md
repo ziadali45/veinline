@@ -71,6 +71,7 @@ written to the audit trail), and `--version`.
 | `backup`    | Consistent backup with manifest, verification, restore        |
 | `data`      | Export/import donor, hospital, and location registries        |
 | `billing`   | Price lists, hospital contracts, invoices, statements, overdue |
+| `recruitment` | Donor campaigns, invitations, contact preferences, progress |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -99,6 +100,8 @@ guides live in `docs/`:
   backup/verify/restore, registry export/import.
 - `docs/billing.md` — price lists, hospital contracts, invoice
   generation with return credits, overdue chase, statements.
+- `docs/recruitment.md` — donor recruitment campaigns, candidate
+  selection, invitations, contact preferences, funnel progress.
 
 ## Configuration
 
@@ -118,9 +121,10 @@ Exit codes are stable and safe to script against:
   shortfall, delivery excursion, refused return, no matching donor
   for a phenotype recruitment match, recall finding sibling units
   in stock or already issued, report cover/forecast flagging a cell
-  below target or short against forecast demand.
-  in stock or already issued, backup verification failure,
-  permission denied for the actor's role.
+  below target or short against forecast demand, backup verification
+  failure, permission denied for the actor's role, a recruitment
+  campaign short of its goal or of recruitable donors, inviting an
+  opted-out donor.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database. The error line
   carries a stable machine-readable code, for example
