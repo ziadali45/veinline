@@ -54,8 +54,7 @@ class CrossmatchStore(Repository):
         return allocation, self._orders.get_line(allocation.line_id)
 
     def _next_crossmatch_id(self, allocation_id: str) -> str:
-        sequence = self._next_sequence("crossmatches", "allocation_id", allocation_id)
-        return f"XM-{allocation_id}-{sequence}"
+        return self._next_derived_id("crossmatches", "allocation_id", allocation_id, "XM")
 
     def record_crossmatch(
         self, allocation_id: str, *, result: CrossmatchResult, performed_at: datetime,
