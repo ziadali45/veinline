@@ -303,8 +303,22 @@ class Repository:
         )
 
     def _next_sequence(self, table: str, column: str, value: object) -> int:
-        """Next 1-based sequence for a derived identifier scoped by a column."""
+        """Next 1-based sequence for a derived identifier scoped by a column.
+
+        Scoped tables are append-only and callers run inside the write
+        transaction, so COUNT+1 cannot race; ``_next_derived_id``
+        additionally skips identifiers a user supplied by hand.
+        """
         return self._count_where(table, column, value) + 1
+
+    def _next_derived_id(self, table: str, column: str, value: str, prefix: str) -> str:
+        """Derived ``<prefix>-<value>-<seq>`` id, skipping taken identifiers."""
+        sequence = self._next_sequence(table, column, value)
+        key = _key_column(table)
+        while self._exists(f"SELECT 1 FROM {_table(table)} WHERE {_column(key)} = ?",
+                           (f"{prefix}-{value}-{sequence}",)):
+            sequence += 1
+        return f"{prefix}-{value}-{sequence}"
 
     def _page(
         self,
@@ -323,7 +337,7 @@ class Repository:
         names are internal literals validated by ``page``.
         """
         conditions = [
-            (f"{column} = ?", value.value if isinstance(value, Enum) else value)
+            (f"{_column(column)} = ?", value.value if isinstance(value, Enum) else value)
             for column, value in filters.items()
             if value is not None
         ]
