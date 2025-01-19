@@ -207,8 +207,6 @@ def _date_field(record: dict[str, object], name: str, line_number: int) -> date:
 
 
 
-
-
 EnumT = TypeVar("EnumT", bound=ParseableEnum)
 
 
