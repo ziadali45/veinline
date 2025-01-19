@@ -92,6 +92,7 @@ def test_damaged_database_is_exit_2_storage_error(db: Path,
     with sqlite3.connect(db) as conn:
         conn.execute("DROP TABLE donors")
     assert cli_json(db, 2, "donor", "list")["error"] == "storage_error"
-    code, _ = run_cli(db, "donor", "list")
+    code, text = run_cli(db, "donor", "list")
     assert code == 2
-    assert "error [storage_error]:" in capsys.readouterr().err
+    assert "error [storage_error]:" in text
+    assert capsys.readouterr().err == ""

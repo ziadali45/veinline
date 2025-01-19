@@ -84,6 +84,7 @@ def main(argv: Sequence[str] | None = None, *, out: TextIO | None = None) -> int
     parser = build_parser()
     args = parser.parse_args(argv)
     stream = out if out is not None else sys.stdout
+    errors = stream if out is not None else sys.stderr
     try:
         if args.command == "init":
             with Store(Path(args.db)) as store:
@@ -97,19 +98,26 @@ def main(argv: Sequence[str] | None = None, *, out: TextIO | None = None) -> int
             enforce_cli_mutation(store, area.name, verbs, args.actor)
             return area.run(args, store, stream)
     except VeinlineError as exc:
-        return _report_error(args, exc, stream)
+        return _report_error(args, exc, stream, errors)
     except sqlite3.Error as exc:
         # A raw database failure is an environment problem (exit 2),
         # never a traceback: the operator gets the stable code and the
         # database's own message.
-        return _report_error(args, StorageError(f"database error: {exc}"), stream)
+        return _report_error(args, StorageError(f"database error: {exc}"), stream, errors)
 
 
-def _report_error(args: argparse.Namespace, exc: VeinlineError, stream: TextIO) -> int:
+def _report_error(args: argparse.Namespace, exc: VeinlineError, stream: TextIO,
+                  errors: TextIO) -> int:
+    """JSON errors go to the output stream; text errors to stderr.
+
+    When the caller injects ``out`` (tests, embedders) both go there,
+    so nothing escapes to the real stderr behind the caller's back.
+    """
     if args.json:
-        stream.write(json.dumps({"error": exc.code, "message": exc.message}, sort_keys=True) + "\n")
+        payload = {"error": exc.code, "message": exc.message}
+        stream.write(json.dumps(payload, sort_keys=True) + "\n")
     else:
-        sys.stderr.write(f"error [{exc.code}]: {exc.message}\n")
+        errors.write(f"error [{exc.code}]: {exc.message}\n")
     return exc.exit_status
 
 
