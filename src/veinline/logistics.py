@@ -15,16 +15,10 @@ import math
 from dataclasses import dataclass, replace
 from datetime import datetime
 
+from veinline import validation
 from veinline.blood import COMPONENT_SPECS, ComponentType
 from veinline.failures import reject
 from veinline.timeutil import require_all_aware, require_ordered
-from veinline.validation import (
-    ParseableEnum,
-    ensure_transition,
-    require_identifier,
-    require_int_range,
-    require_text,
-)
 
 # One transport box carries ten whole-blood units; vehicle box
 # capacity is converted through this single figure everywhere.
@@ -37,7 +31,7 @@ MAX_EXPECTED_UNITS = 500
 FLEET_BAND_CELSIUS = (-40.0, 24.0)
 
 
-class VehicleStatus(ParseableEnum):
+class VehicleStatus(validation.ParseableEnum):
     AVAILABLE = "available"
     MAINTENANCE = "maintenance"
     RETIRED = "retired"
@@ -46,17 +40,16 @@ class VehicleStatus(ParseableEnum):
 VEHICLE_TRANSITIONS: dict[VehicleStatus, frozenset[VehicleStatus]] = {
     VehicleStatus.AVAILABLE: frozenset({VehicleStatus.MAINTENANCE, VehicleStatus.RETIRED}),
     VehicleStatus.MAINTENANCE: frozenset({VehicleStatus.AVAILABLE, VehicleStatus.RETIRED}),
-    VehicleStatus.RETIRED: frozenset(),
-}
+    VehicleStatus.RETIRED: frozenset(), }
 
 
-class CrewRole(ParseableEnum):
+class CrewRole(validation.ParseableEnum):
     LEAD = "lead"
     DRIVER = "driver"
     PHLEBOTOMIST = "phlebotomist"
 
 
-class PlanStatus(ParseableEnum):
+class PlanStatus(validation.ParseableEnum):
     PLANNED = "planned"
     LOADED = "loaded"
     DEPARTED = "departed"
@@ -72,10 +65,8 @@ class PlanStatus(ParseableEnum):
 PLAN_TRANSITIONS: dict[PlanStatus, frozenset[PlanStatus]] = {
     PlanStatus.PLANNED: frozenset({PlanStatus.LOADED, PlanStatus.CANCELLED}),
     PlanStatus.LOADED: frozenset({PlanStatus.DEPARTED, PlanStatus.CANCELLED}),
-    PlanStatus.DEPARTED: frozenset({PlanStatus.RETURNED}),
-    PlanStatus.RETURNED: frozenset(),
-    PlanStatus.CANCELLED: frozenset(),
-}
+    PlanStatus.DEPARTED: frozenset({PlanStatus.RETURNED}), PlanStatus.RETURNED: frozenset(),
+    PlanStatus.CANCELLED: frozenset(), }
 
 
 @dataclass(frozen=True)
@@ -141,13 +132,14 @@ def validate_vehicle(vehicle: Vehicle) -> Vehicle:
     if low < fleet_low or high > fleet_high:
         reject(f"band {low}..{high} exceeds fleet envelope {fleet_low}..{fleet_high}",
                "band_outside_envelope")
-    boxes = require_int_range(vehicle.capacity_boxes, "capacity_boxes",
+    boxes = validation.require_int_range(vehicle.capacity_boxes, "capacity_boxes",
                               minimum=1, maximum=MAX_VEHICLE_BOXES)
     # Two seats is the floor because lead and driver must be distinct.
-    seats = require_int_range(vehicle.capacity_seats, "capacity_seats",
+    seats = validation.require_int_range(vehicle.capacity_seats, "capacity_seats",
                               minimum=2, maximum=MAX_VEHICLE_SEATS)
-    return replace(vehicle, vehicle_id=require_identifier(vehicle.vehicle_id, "vehicle_id"),
-                   capacity_boxes=boxes, capacity_seats=seats, notes=vehicle.notes.strip())
+    vehicle_id = validation.require_identifier(vehicle.vehicle_id, "vehicle_id")
+    return replace(vehicle, vehicle_id=vehicle_id, capacity_boxes=boxes,
+                   capacity_seats=seats, notes=vehicle.notes.strip())
 
 
 def vehicle_suits_collection(vehicle: Vehicle) -> bool:
@@ -163,34 +155,32 @@ def validate_plan(plan: SessionPlan) -> SessionPlan:
                       message="plan times must carry a timezone")
     require_ordered(plan.planned_departure_at, plan.planned_return_at,
                     start_field="planned_departure_at", end_field="planned_return_at")
-    expected = require_int_range(plan.expected_units, "expected_units",
+    expected = validation.require_int_range(plan.expected_units, "expected_units",
                                  minimum=1, maximum=MAX_EXPECTED_UNITS)
-    return replace(plan, plan_id=require_identifier(plan.plan_id, "plan_id"),
-                   session_id=require_identifier(plan.session_id, "session_id"),
-                   vehicle_id=require_identifier(plan.vehicle_id, "vehicle_id"),
+    return replace(plan, plan_id=validation.require_identifier(plan.plan_id, "plan_id"),
+                   session_id=validation.require_identifier(plan.session_id, "session_id"),
+                   vehicle_id=validation.require_identifier(plan.vehicle_id, "vehicle_id"),
                    expected_units=expected, notes=plan.notes.strip())
 
 
 def validate_crew_assignment(assignment: CrewAssignment) -> CrewAssignment:
     """Crew are actor names; the same name holds one role per plan."""
-    return replace(assignment,
-                   plan_id=require_identifier(assignment.plan_id, "plan_id"),
-                   actor=require_text(assignment.actor, "crew_actor"))
+    return replace(assignment, plan_id=validation.require_identifier(assignment.plan_id, "plan_id"),
+                   actor=validation.require_text(assignment.actor, "crew_actor"))
 
 
 def normalise_checklist(plan_id: str, items: tuple[str, ...]) -> tuple[ChecklistItem, ...]:
     """Build the equipment checklist, refusing blanks and repeats."""
     if not items:
         reject("a plan needs at least one equipment checklist item", "no_checklist_items")
-    cleaned = [require_text(item, "checklist_item") for item in items]
+    cleaned = [validation.require_text(item, "checklist_item") for item in items]
     folded = [item.casefold() for item in cleaned]
     if len(set(folded)) != len(folded):
         reject("checklist items must not repeat", "duplicate_checklist_item")
     return tuple(ChecklistItem(plan_id, item) for item in cleaned)
 
 
-def validate_route_stops(
-    plan: SessionPlan, stops: tuple[RouteStop, ...]
+def validate_route_stops(plan: SessionPlan, stops: tuple[RouteStop, ...]
 ) -> tuple[RouteStop, ...]:
     """Stops run in sequence inside the planned window, times rising."""
     if not stops:
@@ -198,29 +188,27 @@ def validate_route_stops(
     cleaned: list[RouteStop] = []
     for position, stop in enumerate(stops, start=1):
         if stop.sequence != position:
-            reject(f"route stop sequence {stop.sequence} is not {position}",
-                   "route_stop_sequence")
+            reject(f"route stop sequence {stop.sequence} is not {position}", "route_stop_sequence")
         require_all_aware(stop.arrives_at, message="route stop times must carry a timezone")
         if not plan.planned_departure_at <= stop.arrives_at <= plan.planned_return_at:
             reject(f"route stop {stop.name.strip()} falls outside the planned window",
                    "route_stop_outside_window")
         if cleaned and stop.arrives_at <= cleaned[-1].arrives_at:
             reject("route stop times must strictly increase", "route_stop_times_not_ordered")
-        cleaned.append(replace(stop, name=require_text(stop.name, "route_stop_name")))
+        cleaned.append(replace(stop, name=validation.require_text(stop.name, "route_stop_name")))
     return tuple(cleaned)
 
 
 def ensure_vehicle_transition(current: VehicleStatus, target: VehicleStatus) -> None:
-    ensure_transition(current, target, VEHICLE_TRANSITIONS, entity="vehicle")
+    validation.ensure_transition(current, target, VEHICLE_TRANSITIONS, entity="vehicle")
 
 
 def ensure_plan_transition(current: PlanStatus, target: PlanStatus) -> None:
-    ensure_transition(current, target, PLAN_TRANSITIONS, entity="plan")
+    validation.ensure_transition(current, target, PLAN_TRANSITIONS, entity="plan")
 
 
-def windows_overlap(
-    first_start: datetime, first_end: datetime, second_start: datetime, second_end: datetime
-) -> bool:
+def windows_overlap(first_start: datetime, first_end: datetime,
+                    second_start: datetime, second_end: datetime) -> bool:
     """True when two claims intersect; touching windows do not clash."""
     return first_start < second_end and second_start < first_end
 
@@ -260,12 +248,12 @@ class PlanReadiness:
     capacity_boxes: int
     crew_size: int
     capacity_seats: int
+    checked_items: int
+    total_items: int
 
 
-def assess_readiness(
-    plan: SessionPlan, vehicle: Vehicle, crew: tuple[CrewAssignment, ...],
-    checklist: tuple[ChecklistItem, ...],
-) -> PlanReadiness:
+def assess_readiness(plan: SessionPlan, vehicle: Vehicle, crew: tuple[CrewAssignment, ...],
+    checklist: tuple[ChecklistItem, ...]) -> PlanReadiness:
     """One readiness verdict shared by the check command and departure."""
     outstanding = outstanding_items(checklist)
     missing_roles = missing_crew_roles(crew)
@@ -273,6 +261,7 @@ def assess_readiness(
     ready = (plan.status is PlanStatus.LOADED and not outstanding and not missing_roles
              and vehicle.status is VehicleStatus.AVAILABLE
              and needed <= vehicle.capacity_boxes and len(crew) <= vehicle.capacity_seats)
+    checked_count = len(checklist) - len(outstanding)
     return PlanReadiness(plan.plan_id, plan.status, ready, outstanding, missing_roles,
-                         vehicle.status, needed, vehicle.capacity_boxes,
-                         len(crew), vehicle.capacity_seats)
+                         vehicle.status, needed, vehicle.capacity_boxes, len(crew),
+                         vehicle.capacity_seats, checked_count, len(checklist))
