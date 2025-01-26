@@ -18,14 +18,14 @@ PLAN = ("logistics", "plan-add", "--id", "PLAN-1", "--session", "S-1", "--vehicl
         "--stop", "Depot@2026-12-20T18:30")
 
 
-def seeded(db: Path) -> Path:
+def vehicle_db(db: Path) -> Path:
     assert run_cli(db, "--actor", ACTOR, *SESSION)[0] == 0
     assert run_cli(db, "--actor", ACTOR, *VEHICLE)[0] == 0
     return db
 
 
-def planned(db: Path) -> Path:
-    seeded(db)
+def planned_db(db: Path) -> Path:
+    vehicle_db(db)
     assert run_cli(db, "--actor", ACTOR, *PLAN)[0] == 0
     return db
 
@@ -58,7 +58,7 @@ def test_vehicle_add_and_list(db: Path) -> None:
 
 
 def test_plan_add_payload_and_plans_list(db: Path) -> None:
-    seeded(db)
+    vehicle_db(db)
     plan = plan_of(cli_json(db, 0, "--actor", ACTOR, *PLAN))
     assert plan["status"] == "planned" and plan["boxes_needed"] == 4
     assert plan["outstanding_items"] == ["blood bags", "labels"]
@@ -75,12 +75,11 @@ def test_plan_add_payload_and_plans_list(db: Path) -> None:
 
 
 def test_plan_add_refusals_exit_codes(db: Path) -> None:
-    planned(db)
+    planned_db(db)
     clash = cli_json(db, 1, "--actor", ACTOR, "logistics", "plan-add", "--id", "PLAN-2",
                      "--session", "S-1", "--vehicle", "VAN-1",
                      "--departs-at", "2026-12-20T07:30", "--returns-at", "2026-12-20T18:30",
-                     "--expected-units", "5", "--item", "bags",
-                     "--stop", "Depot@2026-12-20T07:30")
+                     "--expected-units", "5", "--item", "bags", "--stop", "Depot@2026-12-20T07:30")
     assert clash["error"] == "vehicle_double_booked"
     bad_stop = cli_json(db, 2, "--actor", ACTOR, "logistics", "plan-add", "--id", "PLAN-3",
                         "--session", "S-1", "--vehicle", "VAN-1",
@@ -92,7 +91,7 @@ def test_plan_add_refusals_exit_codes(db: Path) -> None:
 
 
 def test_crew_checklist_check_and_departure(db: Path) -> None:
-    planned(db)
+    planned_db(db)
     blocked = cli_json(db, 1, "logistics", "check", "PLAN-1")
     readiness = blocked["readiness"]
     assert isinstance(readiness, dict)
@@ -135,7 +134,7 @@ def test_crew_checklist_check_and_departure(db: Path) -> None:
 
 
 def test_cancel_plan_command(db: Path) -> None:
-    planned(db)
+    planned_db(db)
     cancelled = plan_of(cli_json(db, 0, "--actor", ACTOR, "logistics", "cancel", "PLAN-1",
                                  "--reason", "site flooded", "--at", "2026-12-19T12:00"))
     assert cancelled["status"] == "cancelled"
@@ -146,3 +145,25 @@ def test_cancel_plan_command(db: Path) -> None:
     missing_item = cli_json(db, 1, "--actor", ACTOR, "logistics", "checklist", "PLAN-1",
                             "generator")
     assert missing_item["error"] == "checklist_item_not_found"
+
+
+def test_plan_payload_enrichment_and_paging(db: Path) -> None:
+    planned_db(db)
+    cli_json(db, 0, "--actor", ACTOR, "logistics", "assign-crew", "PLAN-1", "lead-1",
+             "--role", "lead")
+    cli_json(db, 0, "--actor", ACTOR, "logistics", "assign-crew", "PLAN-1", "phleb-1",
+             "--role", "phlebotomist")
+    listed = cli_json(db, 0, "logistics", "plans", "--session", "S-1")
+    plans = listed["plans"]
+    assert isinstance(plans, list) and len(plans) == 1
+    plan = plans[0]
+    assert isinstance(plan, dict)
+    assert plan["crew_by_role"] == {"lead": 1, "phlebotomist": 1}
+    assert plan["checked_items"] == 0 and plan["total_items"] == 2
+    stops = plan["stops"]
+    assert isinstance(stops, list)
+    assert [stop["minutes_from_departure"] for stop in stops] == [0, 45, 660]
+    page = cli_json(db, 0, "logistics", "vehicles", "--limit", "1", "--offset", "1")
+    assert page == {"count": 0, "vehicles": []}
+    text = cli_text(db, 1, "logistics", "check", "PLAN-1")
+    assert "0/2 items checked" in text and "blood bags" in text

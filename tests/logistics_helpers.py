@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
 from datetime import datetime, timezone
 
 from conftest import ACTOR
@@ -18,22 +17,22 @@ ITEMS = ("blood bags", "labels", "temperature logger")
 
 
 def make_vehicle(vehicle_id: str = "VAN-1", **overrides: object) -> Vehicle:
-    base = Vehicle(vehicle_id, 6, 8, 2.0, 6.0)
-    return replace(base, **overrides)  # type: ignore[arg-type]
+    fields: dict[str, object] = {"vehicle_id": vehicle_id, "capacity_boxes": 6,
+        "capacity_seats": 8, "temp_min_celsius": 2.0, "temp_max_celsius": 6.0, **overrides}
+    return Vehicle(**fields)  # type: ignore[arg-type]
 
 
 def make_plan(plan_id: str = "PLAN-1", **overrides: object) -> SessionPlan:
-    base = SessionPlan(plan_id, "S-1", "VAN-1", DEPARTS, RETURNS, 35)
-    return replace(base, **overrides)  # type: ignore[arg-type]
+    fields: dict[str, object] = {"plan_id": plan_id, "session_id": "S-1",
+        "vehicle_id": "VAN-1", "planned_departure_at": DEPARTS,
+        "planned_return_at": RETURNS, "expected_units": 35, **overrides}
+    return SessionPlan(**fields)  # type: ignore[arg-type]
 
 
 def make_stops(plan_id: str = "PLAN-1") -> tuple[RouteStop, ...]:
-    return (
-        RouteStop(plan_id, 1, "Depot", DEPARTS),
-        RouteStop(plan_id, 2, "North Hall", datetime(2026, 12, 20, 8, 15,
-                                                     tzinfo=timezone.utc)),
-        RouteStop(plan_id, 3, "Depot", RETURNS),
-    )
+    return (RouteStop(plan_id, 1, "Depot", DEPARTS),
+        RouteStop(plan_id, 2, "North Hall", datetime(2026, 12, 20, 8, 15, tzinfo=timezone.utc)),
+        RouteStop(plan_id, 3, "Depot", RETURNS))
 
 
 def seed_plan(store: Store, *, session_capacity: int = 40) -> LogisticsStore:
