@@ -71,6 +71,7 @@ written to the audit trail), and `--version`.
 | `backup`    | Consistent backup with manifest, verification, restore        |
 | `data`      | Export/import donor, hospital, and location registries        |
 | `billing`   | Price lists, hospital contracts, invoices, statements, overdue |
+| `logistics` | Mobile session vehicles, crew, equipment checklist, route plans |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -99,6 +100,8 @@ guides live in `docs/`:
   backup/verify/restore, registry export/import.
 - `docs/billing.md` — price lists, hospital contracts, invoice
   generation with return credits, overdue chase, statements.
+- `docs/logistics.md` — mobile session vehicles, crew assignment,
+  equipment checklist loading, route stops, departure readiness.
 
 ## Configuration
 
@@ -120,7 +123,8 @@ Exit codes are stable and safe to script against:
   in stock or already issued, report cover/forecast flagging a cell
   below target or short against forecast demand.
   in stock or already issued, backup verification failure,
-  permission denied for the actor's role.
+  permission denied for the actor's role, logistics plan not ready
+  to depart or a vehicle/crew double-booking.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database. The error line
   carries a stable machine-readable code, for example
