@@ -54,6 +54,8 @@ _KEY_COLUMNS = {
     # column is the allowlist key for paging, and pair lookups spell
     # their own WHERE instead of using the single-key helpers.
     "invitations": "campaign_id",
+    "vehicles": "vehicle_id", "session_plans": "plan_id", "plan_crew": "plan_id",
+    "plan_checklist": "plan_id", "plan_route_stops": "plan_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and
