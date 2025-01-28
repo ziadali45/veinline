@@ -49,6 +49,9 @@ _KEY_COLUMNS = {
     "operators": "actor",
     "price_lists": "price_list_id", "price_list_items": "price_list_id",
     "contracts": "contract_id", "invoices": "invoice_id", "invoice_lines": "line_id",
+    "reagent_lots": "lot_id", "consumable_movements": "movement_id",
+    "consumable_par_levels": "item_type", "equipment": "equipment_id",
+    "equipment_checks": "check_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and
