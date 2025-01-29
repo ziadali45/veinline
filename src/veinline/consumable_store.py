@@ -11,22 +11,27 @@ through waste, never quietly issued to a session.
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import datetime
+from datetime import date, datetime
 
 from veinline.consumables import (
+    MAX_LOT_QUANTITY,
     ConsumableItemType,
     LotStatus,
+    LowStockLine,
     MovementKind,
     ParLevel,
     ReagentLot,
     StockMovement,
+    assess_low_stock,
+    plan_fefo_issue,
     status_after_movement,
     validate_lot,
     validate_movement,
     validate_par_level,
 )
-from veinline.failures import block, reject
+from veinline.failures import block, missing, reject
 from veinline.repository import Repository
+from veinline.validation import require_identifier, require_int_range
 
 
 class ConsumableStore(Repository):
@@ -115,3 +120,88 @@ class ConsumableStore(Repository):
             detail += f": {movement.reason}"
         self._audit_event(actor, f"reagent_lot.{kind.value}", lot.lot_id, detail)
         return movement
+
+    def issue_to_session(
+        self, item_type: ConsumableItemType, quantity: int, session_id: str, *,
+        actor: str, at: datetime, reason: str = "",
+    ) -> tuple[StockMovement, ...]:
+        """Issue FEFO to a planned/open collection session.
+
+        The whole issue is planned before anything moves, so a
+        shortfall (including cover that only expired lots could
+        provide) leaves every lot untouched.
+        """
+        session = require_identifier(session_id, "session_id")
+        with self._write(actor, at) as issuer:
+            row = self._query_one(
+                "SELECT status FROM collection_sessions WHERE session_id = ?", (session,))
+            if row is None:
+                missing(f"session {session} is not recorded", "session_not_found")
+            if str(row["status"]) not in ("planned", "open"):
+                block(f"session {session} is {row['status']}; consumables issue only to a"
+                      " planned or open session", "session_not_open_for_issue")
+            lots = self.list_lots(item_type=item_type, limit=1000)
+            plan = plan_fefo_issue(lots, quantity, at.date())
+            return tuple(
+                self._record_movement(issuer, lot, MovementKind.ISSUE, -take, reason=reason,
+                                      session_id=session, at=at)
+                for lot, take in plan)
+
+    def waste_lot(
+        self, lot_id: str, quantity: int, *, actor: str, at: datetime, reason: str,
+    ) -> StockMovement:
+        """Write stock off with a reason: torn, dropped, expired disposal."""
+        wanted = require_int_range(quantity, "quantity", minimum=1, maximum=MAX_LOT_QUANTITY)
+        _require_reason(reason, MovementKind.WASTE)
+        with self._write(actor, at) as waster:
+            lot = self.get_lot(lot_id)
+            if wanted > lot.quantity:
+                block(f"lot {lot_id} holds {lot.quantity}; cannot waste {wanted}",
+                      "waste_exceeds_on_hand")
+            return self._record_movement(waster, lot, MovementKind.WASTE, -wanted,
+                                         reason=reason, session_id=None, at=at)
+
+    def adjust_lot(
+        self, lot_id: str, delta: int, *, actor: str, at: datetime, reason: str,
+    ) -> StockMovement:
+        """Stocktake correction, signed, never below zero on hand."""
+        checked = require_int_range(delta, "quantity_delta", minimum=-MAX_LOT_QUANTITY,
+                                    maximum=MAX_LOT_QUANTITY)
+        _require_reason(reason, MovementKind.ADJUST)
+        with self._write(actor, at) as adjuster:
+            lot = self.get_lot(lot_id)
+            if lot.quantity + checked < 0:
+                block(f"lot {lot_id} holds {lot.quantity}; adjustment {checked:+d} would"
+                      " take it below zero", "adjustment_below_zero")
+            return self._record_movement(adjuster, lot, MovementKind.ADJUST, checked,
+                                         reason=reason, session_id=None, at=at)
+
+    def low_stock_report(self, on: date) -> tuple[LowStockLine, ...]:
+        """Issuable stock against par per item type, as of ``on``.
+
+        Quarantined and expired lots do not count as available: they
+        cannot be issued, so counting them would hide the shortage
+        the report exists to surface.
+        """
+        par_rows = self._query(
+            "SELECT item_type, par_level FROM consumable_par_levels ORDER BY item_type")
+        pars = tuple(ParLevel(ConsumableItemType.parse(str(row["item_type"])),
+                              int(row["par_level"])) for row in par_rows)
+        available_rows = self._query(
+            "SELECT item_type, SUM(quantity) AS units FROM reagent_lots"
+            " WHERE status = 'in_stock' AND expiry_date >= ? GROUP BY item_type",
+            (on.isoformat(),))
+        available = {ConsumableItemType.parse(str(row["item_type"])): int(row["units"])
+                     for row in available_rows}
+        return assess_low_stock(pars, available)
+
+
+def _require_reason(reason: str, kind: MovementKind) -> None:
+    """Refuse a blank waste/adjust reason before any state checks.
+
+    Unusable input (exit 2) is reported ahead of a state conflict
+    (exit 1), so the operator fixes the command before re-reading
+    the stock position.
+    """
+    if not reason.strip():
+        reject(f"a {kind.value} movement requires a reason", "movement_reason_required")
