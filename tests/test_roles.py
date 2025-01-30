@@ -110,6 +110,7 @@ def test_inactive_operator_denied_and_reads_unchecked(
     (["add"], True), (["list"], False), (["show"], False), (["verify"], False),
     (["export"], True), (["import"], True), (["create"], True), (["restore"], True),
     (["unit"], False), (["status"], True), (["location-status"], True),
+    (["lots"], False), (["low-stock"], False), (["issue"], True), (["receive"], True),
 ])
 def test_mutation_classification(verbs: list[str], mutation: bool) -> None:
     assert is_mutation(verbs) is mutation
