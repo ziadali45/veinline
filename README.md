@@ -71,6 +71,8 @@ written to the audit trail), and `--version`.
 | `backup`    | Consistent backup with manifest, verification, restore        |
 | `data`      | Export/import donor, hospital, and location registries        |
 | `billing`   | Price lists, hospital contracts, invoices, statements, overdue |
+| `consumables` | Reagent lots, FEFO issue to sessions, waste, par-level low stock |
+| `equipment` | Asset register, calibration/maintenance checks, overdue chase |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -99,6 +101,8 @@ guides live in `docs/`:
   backup/verify/restore, registry export/import.
 - `docs/billing.md` — price lists, hospital contracts, invoice
   generation with return credits, overdue chase, statements.
+- `docs/consumables-and-equipment.md` — reagent lots, FEFO issue,
+  waste/adjustments, par levels, calibration and maintenance.
 
 ## Configuration
 
@@ -120,7 +124,8 @@ Exit codes are stable and safe to script against:
   in stock or already issued, report cover/forecast flagging a cell
   below target or short against forecast demand.
   in stock or already issued, backup verification failure,
-  permission denied for the actor's role.
+  permission denied for the actor's role, consumable stock below
+  par level, equipment past a calibration/maintenance due date.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database. The error line
   carries a stable machine-readable code, for example
