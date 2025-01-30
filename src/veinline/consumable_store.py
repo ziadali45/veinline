@@ -62,7 +62,7 @@ class ConsumableStore(Repository):
                       f"{checked.item_type.value}", "duplicate_lot_number")
             self._insert("reagent_lots", checked)
             self._record_movement(receiver, checked, MovementKind.RECEIVE, checked.quantity,
-                                  reason=reason, session_id=None, at=checked.received_at)
+                                  reason=reason, at=checked.received_at)
             if par is not None:
                 self._execute(
                     "INSERT INTO consumable_par_levels (item_type, par_level) VALUES (?, ?)"
@@ -91,7 +91,7 @@ class ConsumableStore(Repository):
 
     def _record_movement(
         self, actor: str, lot: ReagentLot, kind: MovementKind, delta: int, *,
-        reason: str, session_id: str | None, at: datetime,
+        reason: str, at: datetime, session_id: str | None = None,
     ) -> StockMovement:
         """Ledger one quantity change, move the lot, and audit it.
 
@@ -151,15 +151,15 @@ class ConsumableStore(Repository):
         self, lot_id: str, quantity: int, *, actor: str, at: datetime, reason: str,
     ) -> StockMovement:
         """Write stock off with a reason: torn, dropped, expired disposal."""
-        wanted = require_int_range(quantity, "quantity", minimum=1, maximum=MAX_LOT_QUANTITY)
+        checked = require_int_range(quantity, "quantity", minimum=1, maximum=MAX_LOT_QUANTITY)
         _require_reason(reason, MovementKind.WASTE)
         with self._write(actor, at) as waster:
             lot = self.get_lot(lot_id)
-            if wanted > lot.quantity:
-                block(f"lot {lot_id} holds {lot.quantity}; cannot waste {wanted}",
+            if checked > lot.quantity:
+                block(f"lot {lot_id} holds {lot.quantity}; cannot waste {checked}",
                       "waste_exceeds_on_hand")
-            return self._record_movement(waster, lot, MovementKind.WASTE, -wanted,
-                                         reason=reason, session_id=None, at=at)
+            return self._record_movement(waster, lot, MovementKind.WASTE, -checked,
+                                         reason=reason, at=at)
 
     def adjust_lot(
         self, lot_id: str, delta: int, *, actor: str, at: datetime, reason: str,
@@ -174,7 +174,7 @@ class ConsumableStore(Repository):
                 block(f"lot {lot_id} holds {lot.quantity}; adjustment {checked:+d} would"
                       " take it below zero", "adjustment_below_zero")
             return self._record_movement(adjuster, lot, MovementKind.ADJUST, checked,
-                                         reason=reason, session_id=None, at=at)
+                                         reason=reason, at=at)
 
     def low_stock_report(self, on: date) -> tuple[LowStockLine, ...]:
         """Issuable stock against par per item type, as of ``on``.

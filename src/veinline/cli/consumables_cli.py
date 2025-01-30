@@ -25,6 +25,7 @@ from veinline.cli.common import (
     emit_record,
     log,
     moment_or_now,
+    on_date,
 )
 from veinline.consumable_store import ConsumableStore
 from veinline.consumables import (
@@ -46,7 +47,7 @@ from veinline.equipment import (
 from veinline.equipment_store import EquipmentStore
 from veinline.records import render_values
 from veinline.store import Store
-from veinline.timeutil import parse_date, parse_date_or_none, utc_now
+from veinline.timeutil import parse_date, parse_date_or_none
 
 
 def _lot_line(lot: ReagentLot, on: date) -> str:
@@ -62,9 +63,6 @@ def _movement_line(movement: StockMovement) -> str:
             f"\t{movement.quantity_delta:+d}{session}{reason}")
 
 
-def _on_date(args: argparse.Namespace) -> date:
-    """The ``--on`` as-of date of a report, defaulting to today (UTC)."""
-    return parse_date_or_none(args.on, "on") or utc_now().date()
 
 
 def _register_consumables(commands: SubParsers) -> None:
@@ -128,7 +126,7 @@ def _receive(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 
 
 def _lots(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    on = _on_date(args)
+    on = on_date(args)
     lots = ConsumableStore(store).list_lots(
         item_type=ConsumableItemType.parse(args.item_type) if args.item_type else None,
         status=LotStatus.parse(args.status) if args.status else None,
@@ -173,7 +171,7 @@ def _low_stock_line(line: LowStockLine) -> str:
 
 
 def _low_stock(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    on = _on_date(args)
+    on = on_date(args)
     lines = ConsumableStore(store).low_stock_report(on)
     low = [line for line in lines if line.is_low]
     payload: dict[str, object] = {
@@ -275,7 +273,7 @@ def _overdue_line(entry: OverdueEquipment) -> str:
 
 
 def _overdue(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    on = _on_date(args)
+    on = on_date(args)
     report = EquipmentStore(store).overdue(on)
     entries = [render_values(entry.equipment,
                              overdue_kinds=[kind.value for kind in entry.overdue_kinds],

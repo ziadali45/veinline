@@ -18,8 +18,14 @@ def consumables(store: Store) -> ConsumableStore:
     return ConsumableStore(store)
 
 
-def test_receive_books_lot_movement_and_audit(consumables: ConsumableStore,
-                                              store: Store) -> None:
+def receive_held(consumables: ConsumableStore, lot_id: str, lot_number: str,
+                 quantity: int, **changes: object) -> None:
+    lot = make_lot(lot_id, lot_number=lot_number, quantity=quantity,
+                   status=LotStatus.QUARANTINED, **changes)  # type: ignore[arg-type]
+    consumables.receive_lot(lot, actor=ACTOR)
+
+
+def test_receive_books_lot_movement_and_audit(consumables: ConsumableStore, store: Store) -> None:
     received = consumables.receive_lot(make_lot(), actor=ACTOR, reason="delivery note 114")
     assert received.quantity == 40
     assert received.status is LotStatus.IN_STOCK
@@ -56,8 +62,8 @@ def test_duplicate_lot_id_and_number_are_refused(consumables: ConsumableStore) -
     assert other_item.lot_number == "BAG-2026-114"
 
 
-def test_receive_with_par_level_records_policy_and_audit(consumables: ConsumableStore,
-                                                          store: Store) -> None:
+def test_receive_with_par_level_records_policy_and_audit(
+        consumables: ConsumableStore, store: Store) -> None:
     consumables.receive_lot(make_lot(), actor=ACTOR, par_level=50)
     row = store.query_one("SELECT par_level FROM consumable_par_levels WHERE item_type = 'bag'")
     assert row is not None and row["par_level"] == 50
@@ -72,9 +78,7 @@ def test_list_lots_orders_by_expiry_and_filters(consumables: ConsumableStore) ->
                                      expiry_date=date(2027, 6, 30)), actor=ACTOR)
     consumables.receive_lot(make_lot("LOT-1", lot_number="BAG-1",
                                      expiry_date=date(2027, 1, 31)), actor=ACTOR)
-    consumables.receive_lot(make_lot("LOT-3", lot_number="FIL-1",
-                                     item_type=ConsumableItemType.FILTER,
-                                     status=LotStatus.QUARANTINED), actor=ACTOR)
+    receive_held(consumables, "LOT-3", "FIL-1", 40, item_type=ConsumableItemType.FILTER)
     assert [lot.lot_id for lot in consumables.list_lots()] == ["LOT-1", "LOT-2", "LOT-3"]
     bags = consumables.list_lots(item_type=ConsumableItemType.BAG)
     assert [lot.lot_id for lot in bags] == ["LOT-1", "LOT-2"]
@@ -121,8 +125,8 @@ def test_issue_to_session_draws_fefo_and_ledgers_each_lot(
     assert trail[-1]["detail"] == "issue -5 -> 5 for session S-1"
 
 
-def test_issue_refuses_unknown_and_closed_sessions(consumables: ConsumableStore,
-                                                   store: Store) -> None:
+def test_issue_refuses_unknown_and_closed_sessions(
+        consumables: ConsumableStore, store: Store) -> None:
     stocked(consumables, store)
     seed_session(store, "S-2", status="closed")
     refused("session_not_found", lambda: consumables.issue_to_session(
@@ -137,8 +141,7 @@ def test_issue_never_draws_on_expired_or_quarantined_lots(
     seed_session(store)
     consumables.receive_lot(make_lot("LOT-1", lot_number="BAG-1", quantity=30,
                                      expiry_date=date(2026, 12, 31)), actor=ACTOR)
-    consumables.receive_lot(make_lot("LOT-2", lot_number="BAG-2", quantity=30,
-                                     status=LotStatus.QUARANTINED), actor=ACTOR)
+    receive_held(consumables, "LOT-2", "BAG-2", 30)
     later = datetime(2027, 1, 5, 9, 30, tzinfo=timezone.utc)
     refused("expired_lot_cannot_issue", lambda: consumables.issue_to_session(
         ConsumableItemType.BAG, 10, "S-1", actor=ACTOR, at=later))
@@ -175,8 +178,7 @@ def test_adjust_revives_exhausted_lot_but_not_quarantine(consumables: Consumable
     consumables.adjust_lot("LOT-1", 1, actor=ACTOR, at=AT, reason="one survived")
     revived = consumables.get_lot("LOT-1")
     assert (revived.quantity, revived.status) == (1, LotStatus.IN_STOCK)
-    consumables.receive_lot(make_lot("LOT-2", lot_number="BAG-2", quantity=5,
-                                     status=LotStatus.QUARANTINED), actor=ACTOR)
+    receive_held(consumables, "LOT-2", "BAG-2", 5)
     consumables.adjust_lot("LOT-2", -1, actor=ACTOR, at=AT, reason="stocktake")
     assert consumables.get_lot("LOT-2").status is LotStatus.QUARANTINED
 
@@ -184,8 +186,7 @@ def test_adjust_revives_exhausted_lot_but_not_quarantine(consumables: Consumable
 def test_low_stock_counts_only_issuable_against_par(consumables: ConsumableStore) -> None:
     consumables.receive_lot(make_lot("LOT-1", lot_number="BAG-1", quantity=35),
                             actor=ACTOR, par_level=50)
-    consumables.receive_lot(make_lot("LOT-2", lot_number="BAG-2", quantity=40,
-                                     status=LotStatus.QUARANTINED), actor=ACTOR)
+    receive_held(consumables, "LOT-2", "BAG-2", 40)
     consumables.receive_lot(make_lot("LOT-3", lot_number="FIL-1",
                                      item_type=ConsumableItemType.FILTER, quantity=3),
                             actor=ACTOR, par_level=10)
