@@ -21,8 +21,8 @@ def test_add_and_list_round_trip(db: Path) -> None:
     item = payload["equipment"]
     assert isinstance(item, dict)
     assert item["kind"] == "centrifuge" and item["status"] == "in_service"
-    listed = cli_json(db, 0, "equipment", "list")
-    assert listed["count"] == 1
+    listed = cli_json(db, 0, "equipment", "list", "--status", "in_service")
+    assert listed["count"] == len(listed["equipment"]) == 1
     text = cli_text(db, 0, "equipment", "list", "--kind", "centrifuge")
     assert "CF-8841" in text and "calibration due 2026-12-20" in text
     assert cli_text(db, 0, "equipment", "list", "--kind", "fridge") == "no equipment found\n"
