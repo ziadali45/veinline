@@ -76,6 +76,7 @@ READ_VERBS = frozenset({
     "turnaround", "forecast", "price-lists", "contracts", "invoices", "statement",
     "campaigns", "candidates", "invitations", "progress",
     "vehicles", "plans",
+    "lots", "low-stock",
 })
 
 
