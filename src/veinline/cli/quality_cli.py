@@ -9,7 +9,6 @@ by the CAPA rules is likewise exit 1; unusable input is exit 2.
 from __future__ import annotations
 
 import argparse
-from datetime import date
 from typing import TextIO
 
 from veinline.cli.common import (
@@ -24,6 +23,7 @@ from veinline.cli.common import (
     emit_records,
     log,
     moment_or_now,
+    on_date,
 )
 from veinline.quality import (
     CapaAction,
@@ -39,7 +39,7 @@ from veinline.quality import (
 from veinline.quality_store import QualityStore
 from veinline.records import render_values
 from veinline.store import Store
-from veinline.timeutil import parse_date, parse_date_or_none, utc_now
+from veinline.timeutil import parse_date, parse_date_or_none
 
 
 def _nc_line(record: Nonconformance) -> str:
@@ -239,13 +239,10 @@ def _documents(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     return 0
 
 
-def _on_date(args: argparse.Namespace) -> date:
-    """The ``--on`` as-of date of a report, defaulting to today (UTC)."""
-    return parse_date_or_none(args.on, "on") or utc_now().date()
 
 
 def _overdue(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    on = _on_date(args)
+    on = on_date(args)
     report = QualityStore(store).overdue_report(on)
     payload: dict[str, object] = {
         "on": on.isoformat(), "count": report.total,
@@ -262,7 +259,7 @@ def _overdue(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 
 
 def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    on = _on_date(args)
+    on = on_date(args)
     summary = QualityStore(store).quality_summary(on)
     payload: dict[str, object] = {"on": on.isoformat(), "summary": render_values(summary)}
 

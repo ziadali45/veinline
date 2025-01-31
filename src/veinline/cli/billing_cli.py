@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Callable
-from datetime import date
 from typing import TextIO
 
 from veinline.billing import (
@@ -35,11 +34,12 @@ from veinline.cli.common import (
     emit_record,
     emit_records,
     log,
+    on_date,
 )
 from veinline.failures import reject
 from veinline.records import render_values
 from veinline.store import Store
-from veinline.timeutil import parse_date, parse_date_or_none, utc_now
+from veinline.timeutil import parse_date, parse_date_or_none
 
 
 def _price_list_line(price_list: PriceList) -> str:
@@ -239,12 +239,10 @@ def _invoices(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     return 0
 
 
-def _on_date(args: argparse.Namespace) -> date:
-    return parse_date_or_none(args.on, "on") or utc_now().date()
 
 
 def _statement(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    statement = BillingStore(store).statement(args.hospital_id, as_of=_on_date(args))
+    statement = BillingStore(store).statement(args.hospital_id, as_of=on_date(args))
     payload: dict[str, object] = {"hospital_id": statement.customer_id,
         "as_of": statement.as_of.isoformat(),
         "balance_minor": statement.balance_minor, "overdue_minor": statement.overdue_minor,
@@ -263,7 +261,7 @@ def _statement(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 
 
 def _overdue(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    on = _on_date(args)
+    on = on_date(args)
     listed = BillingStore(store).overdue_invoices(
         on, hospital_id=args.hospital, limit=args.limit, offset=args.offset)
     payload: dict[str, object] = {"on": on.isoformat(), "count": len(listed),

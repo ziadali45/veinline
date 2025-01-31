@@ -56,6 +56,9 @@ _KEY_COLUMNS = {
     "invitations": "campaign_id",
     "vehicles": "vehicle_id", "session_plans": "plan_id", "plan_crew": "plan_id",
     "plan_checklist": "plan_id", "plan_route_stops": "plan_id",
+    "reagent_lots": "lot_id", "consumable_movements": "movement_id",
+    "consumable_par_levels": "item_type", "equipment": "equipment_id",
+    "equipment_checks": "check_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and
