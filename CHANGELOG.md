@@ -5,6 +5,30 @@ Keep a Changelog and versions follow Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-24
+
+### Added
+
+- Donor recruitment: campaigns with group/antigen targets,
+  eligibility-aware invitee selection honouring opt-outs and
+  contact preferences, invitation funnel with exact conversion
+  rates.
+- Mobile session logistics: vehicles, session plans with crew
+  assignments, equipment checklists, route stops, readiness checks
+  and double-booking protection.
+- Reagents and consumables: lot inventory with FEFO issue to
+  sessions, waste/adjustment ledger, par-level low-stock reporting.
+- Equipment register: calibration and maintenance records, failure
+  quarantine, overdue reporting.
+- Guides for every new area, executed by the docs-examples tests;
+  migrations v16-v18 append-only.
+
+### Fixed
+
+- Page filter columns pass the identifier allowlist; derived
+  identifier sequencing is shared with collision skipping; text
+  errors route through the injected output stream.
+
 ## [0.4.0] - 2026-12-24
 
 ### Added
