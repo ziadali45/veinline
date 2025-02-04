@@ -49,6 +49,16 @@ _KEY_COLUMNS = {
     "operators": "actor",
     "price_lists": "price_list_id", "price_list_items": "price_list_id",
     "contracts": "contract_id", "invoices": "invoice_id", "invoice_lines": "line_id",
+    "campaigns": "campaign_id", "contact_preferences": "donor_id",
+    # Invitations are keyed by the (campaign, donor) pair; the campaign
+    # column is the allowlist key for paging, and pair lookups spell
+    # their own WHERE instead of using the single-key helpers.
+    "invitations": "campaign_id",
+    "vehicles": "vehicle_id", "session_plans": "plan_id", "plan_crew": "plan_id",
+    "plan_checklist": "plan_id", "plan_route_stops": "plan_id",
+    "reagent_lots": "lot_id", "consumable_movements": "movement_id",
+    "consumable_par_levels": "item_type", "equipment": "equipment_id",
+    "equipment_checks": "check_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and
@@ -298,8 +308,22 @@ class Repository:
         )
 
     def _next_sequence(self, table: str, column: str, value: object) -> int:
-        """Next 1-based sequence for a derived identifier scoped by a column."""
+        """Next 1-based sequence for a derived identifier scoped by a column.
+
+        Scoped tables are append-only and callers run inside the write
+        transaction, so COUNT+1 cannot race; ``_next_derived_id``
+        additionally skips identifiers a user supplied by hand.
+        """
         return self._count_where(table, column, value) + 1
+
+    def _next_derived_id(self, table: str, column: str, value: str, prefix: str) -> str:
+        """Derived ``<prefix>-<value>-<seq>`` id, skipping taken identifiers."""
+        sequence = self._next_sequence(table, column, value)
+        key = _key_column(table)
+        while self._exists(f"SELECT 1 FROM {_table(table)} WHERE {_column(key)} = ?",
+                           (f"{prefix}-{value}-{sequence}",)):
+            sequence += 1
+        return f"{prefix}-{value}-{sequence}"
 
     def _page(
         self,
@@ -318,7 +342,7 @@ class Repository:
         names are internal literals validated by ``page``.
         """
         conditions = [
-            (f"{column} = ?", value.value if isinstance(value, Enum) else value)
+            (f"{_column(column)} = ?", value.value if isinstance(value, Enum) else value)
             for column, value in filters.items()
             if value is not None
         ]

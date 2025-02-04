@@ -52,9 +52,9 @@ class TransportStore(Repository):
         self, shipment_id: str, kind: CustodyEventKind, *, actor: str, at: datetime,
         handed_to: str = "", notes: str = "",
     ) -> None:
-        sequence = self._next_sequence("custody_events", "shipment_id", shipment_id)
+        event_id = self._next_derived_id("custody_events", "shipment_id", shipment_id, "CE")
         self._insert("custody_events", CustodyEvent(
-            event_id=f"CE-{shipment_id}-{sequence}", shipment_id=shipment_id, kind=kind,
+            event_id=event_id, shipment_id=shipment_id, kind=kind,
             occurred_at=at, actor=actor, handed_to=handed_to, notes=notes))
 
     def pack_shipment(
