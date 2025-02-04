@@ -44,11 +44,12 @@ class DeliveryStore(TransportStore):
             if duplicate:
                 block(f"a reading already exists at {format_datetime(observed_at)}",
                       "duplicate_temperature_observation")
-            sequence = self._next_sequence("shipment_temperatures", "shipment_id", shipment_id)
+            reading_id = self._next_derived_id(
+                "shipment_temperatures", "shipment_id", shipment_id, "ST")
             self._execute(
                 "INSERT INTO shipment_temperatures"
                 " (reading_id, shipment_id, observed_at, celsius, actor) VALUES (?, ?, ?, ?, ?)",
-                (f"ST-{shipment_id}-{sequence}", shipment_id, format_datetime(observed_at),
+                (reading_id, shipment_id, format_datetime(observed_at),
                  celsius, logger))
             self._audit_event(logger, "shipment.temperature", shipment_id,
                               f"{celsius} C at {format_datetime(observed_at)}")

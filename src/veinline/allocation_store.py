@@ -93,11 +93,7 @@ class AllocationStore(Repository):
     # -- allocation -------------------------------------------------------
 
     def _next_allocation_id(self, line_id: str) -> str:
-        sequence = self._next_sequence("allocations", "line_id", line_id)
-        while self._exists("SELECT 1 FROM allocations WHERE allocation_id = ?",
-                           (f"AL-{line_id}-{sequence}",)):
-            sequence += 1
-        return f"AL-{line_id}-{sequence}"
+        return self._next_derived_id("allocations", "line_id", line_id, "AL")
 
     def allocate_order(
         self, order_id: str, *, actor: str, at: datetime | None = None

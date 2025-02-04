@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, TextIO, TypeAlias, TypeVar
 import structlog
 
 from veinline.records import render_values
-from veinline.timeutil import parse_datetime, utc_now
+from veinline.timeutil import parse_date_or_none, parse_datetime, utc_now
 
 if TYPE_CHECKING:
     from veinline.donors import Eligibility
@@ -116,6 +116,11 @@ def moment_or_now(text: str | None, field: str) -> datetime:
 def at_moment(args: argparse.Namespace) -> datetime:
     """The ``--at`` moment of a mutating command, defaulting to now."""
     return moment_or_now(args.at, "at")
+
+
+def on_date(args: argparse.Namespace) -> date:
+    """The ``--on`` as-of date of a report, defaulting to today (UTC)."""
+    return parse_date_or_none(args.on, "on") or utc_now().date()
 
 
 def emit_listing(

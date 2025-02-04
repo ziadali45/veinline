@@ -74,6 +74,9 @@ READ_VERBS = frozenset({
     "machine-list", "location-list", "location-show", "temperature-list", "verify",
     "unit", "donor", "lookback", "collections", "wastage", "cover", "retention",
     "turnaround", "forecast", "price-lists", "contracts", "invoices", "statement",
+    "campaigns", "candidates", "invitations", "progress",
+    "vehicles", "plans",
+    "lots", "low-stock",
 })
 
 
