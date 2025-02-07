@@ -9,7 +9,7 @@ started. Release lives in ``veinline.donation_release``.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from uuid import uuid4
 
@@ -21,9 +21,10 @@ from veinline.donation_rows import (
     set_donation_status,
 )
 from veinline.failures import block, reject
+from veinline.lab_qc_store import LabQcStore
 from veinline.positive_results import discard_for_positive, record_antibody
 from veinline.records import from_row
-from veinline.release_rules import ReleaseEvaluation, evaluate_release
+from veinline.release_rules import BlockingReason, ReleaseEvaluation, evaluate_release
 from veinline.repository import Repository
 from veinline.test_algorithm import (
     Interpretation,
@@ -33,7 +34,7 @@ from veinline.test_algorithm import (
     validate_next,
 )
 from veinline.testing import OPTIONAL_TESTS, Result, Stage, TestCategory, TestCode, required_panel
-from veinline.timeutil import format_datetime
+from veinline.timeutil import format_datetime, utc_now
 
 
 @dataclass(frozen=True)
@@ -91,7 +92,35 @@ class TestingStore(Repository):
         evaluation = evaluate_release(
             donation_status=donation.status, donation_type=donation.donation_type,
             interpretations={item.test_code: item for item in interpretations})
-        return PanelStatus(donation, interpretations, evaluation, results)
+        return PanelStatus(donation, interpretations,
+                           self._with_qc_guard(donation, panel_codes, evaluation), results)
+
+    def _with_qc_guard(self, donation: DonationSnapshot, panel_codes: list[TestCode],
+                       evaluation: ReleaseEvaluation) -> ReleaseEvaluation:
+        """Fold rejected laboratory QC into the release decision.
+
+        Results recorded while a test's QC is rejected stay recorded
+        (they are evidence, and the panel shows them), but the
+        donation cannot release until that test's current QC level
+        accepts again or a replacement lot supersedes it. A QC
+        warning does not block, and a test with no QC configured
+        behaves exactly as before QC existed. Finished donations
+        keep their settled evaluation untouched.
+        """
+        if donation.status in ("released", "discarded"):
+            return evaluation
+        blocked = LabQcStore(self._store).blocking_levels(panel_codes, on=utc_now().date())
+        if not blocked:
+            return evaluation
+        reasons = tuple(
+            BlockingReason(
+                "qc_rejected", level.test_code,
+                f"{level.test_code.value} QC is rejected at {level.level.value} level "
+                f"(lot {level.lot.lot_id if level.lot else '-'}, rules "
+                f"{','.join(level.evaluation.rules) if level.evaluation else '-'})")
+            for level in blocked)
+        return replace(evaluation, releasable=False,
+                       blocking=(*evaluation.blocking, *reasons))
 
     def quarantine_donation(self, donation_id: str, *, actor: str) -> str:
         """Move a collected donation into quarantine explicitly."""

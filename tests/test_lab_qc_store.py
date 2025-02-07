@@ -8,6 +8,7 @@ from fractions import Fraction
 
 from conftest import ACTOR, refused
 from lab_qc_helpers import RUN_AT, make_qc_lot, run_moment, value_at_z
+from testing_helpers import complete_panel_negative, panel_of, release, seeded_store
 from veinline.lab_qc import QcLevel, QcVerdict
 from veinline.lab_qc_store import LabQcStore
 from veinline.store import Store
@@ -135,3 +136,28 @@ def test_expired_current_lot_is_flagged_not_hidden(store: Store) -> None:
     normal = next(level for level in status.levels if level.level is QcLevel.NORMAL)
     assert normal.expired and normal.state == "reject"
     assert status.blocking == (normal,)
+
+
+def test_rejected_qc_blocks_release_until_it_recovers(store: Store) -> None:
+    seeded_store(store)
+    complete_panel_negative(store, "DON-1")
+    qc = seeded(store, test_code=TestCode.HIV_NAT)
+    run_zs(qc, "QC-1", "2.5")  # warning only: release still allowed
+    assert panel_of(store).evaluation.releasable is True
+    run_zs(qc, "QC-1", "2.5", start=1)  # 2-2s rejection
+    panel = panel_of(store)
+    assert panel.evaluation.releasable is False
+    assert panel.evaluation.blocking_codes == ("qc_rejected",)
+    assert panel.evaluation.blocking[0].test_code is TestCode.HIV_NAT
+    refused("release_blocked", lambda: release(store))
+    run_zs(qc, "QC-1", "0", start=2)  # QC accepts again
+    assert panel_of(store).evaluation.releasable is True
+    assert release(store).donation_id == "DON-1"
+
+
+def test_qc_for_tests_outside_the_panel_does_not_block(store: Store) -> None:
+    seeded_store(store)
+    complete_panel_negative(store, "DON-1")  # malaria not ordered
+    qc = seeded(store, test_code=TestCode.MALARIA_ANTIBODY)
+    run_zs(qc, "QC-1", "3.5")
+    assert panel_of(store).evaluation.releasable is True
