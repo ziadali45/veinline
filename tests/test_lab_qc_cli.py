@@ -12,6 +12,11 @@ LOT = ("qc", "lot-add", "--id", "QC-1", "--test", "hiv_nat", "--level", "normal"
        "--unit", "S/CO", "--expiry", "2027-06-30", "--at", "2026-12-20T08:00")
 
 
+def as_dict(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    return value
+
+
 def add_lot(db: Path) -> dict[str, object]:
     return cli_json(db, 0, "--actor", ACTOR, *LOT)
 
@@ -23,8 +28,7 @@ def run_value(db: Path, value: str, at: str, expect: int) -> dict[str, object]:
 
 def test_lot_add_and_listing(db: Path) -> None:
     payload = add_lot(db)
-    lot = payload["lot"]
-    assert isinstance(lot, dict)
+    lot = as_dict(payload["lot"])
     assert lot["target_mean"] == "100" and lot["expired"] is False
     listing = cli_json(db, 0, "qc", "lots", "--test", "hiv_nat", "--on", "2026-12-24")
     assert listing["count"] == 1
@@ -35,17 +39,15 @@ def test_lot_add_and_listing(db: Path) -> None:
 def test_run_exit_codes_follow_the_verdict(db: Path) -> None:
     add_lot(db)
     accepted = run_value(db, "102.5", "2026-12-21T08:00", 0)
-    evaluation = accepted["evaluation"]
-    assert isinstance(evaluation, dict) and evaluation["verdict"] == "accept"
+    evaluation = as_dict(accepted["evaluation"])
+    assert evaluation["verdict"] == "accept"
     warning = run_value(db, "112.5", "2026-12-22T08:00", 1)  # z = 2.5
-    evaluation = warning["evaluation"]
-    assert isinstance(evaluation, dict)
+    evaluation = as_dict(warning["evaluation"])
     assert evaluation["verdict"] == "warning" and evaluation["rules"] == ["1-2s"]
-    z = evaluation["z"]
-    assert isinstance(z, dict) and z["fraction"] == "5/2" and z["decimal"] == "2.5"
+    z = as_dict(evaluation["z"])
+    assert z["fraction"] == "5/2" and z["decimal"] == "2.5"
     rejected = run_value(db, "112.5", "2026-12-23T08:00", 1)  # second 2.5: 2-2s
-    evaluation = rejected["evaluation"]
-    assert isinstance(evaluation, dict)
+    evaluation = as_dict(rejected["evaluation"])
     assert evaluation["verdict"] == "reject"
     assert evaluation["rules"] == ["1-2s", "2-2s"]
     text = cli_text(db, 0, "qc", "runs", "QC-1")
@@ -62,18 +64,18 @@ def test_status_and_chart_summary(db: Path) -> None:
     assert status["overall"] == "reject" and status["blocking"] is True
     assert "hiv_nat\treject" in cli_text(db, 1, "qc", "status", "--on", "2026-12-24")
     chart = cli_json(db, 1, "qc", "chart-summary", "QC-1")
-    summary = chart["summary"]
-    assert isinstance(summary, dict) and summary["count"] == 2
-    mean = summary["mean"]
-    assert isinstance(mean, dict) and mean["decimal"] == "112.5"
+    summary = as_dict(chart["summary"])
+    assert summary["count"] == 2
+    mean = as_dict(summary["mean"])
+    assert mean["decimal"] == "112.5"
     assert summary["sd"] == "0" and summary["cv_percent"] == "0"
-    bias = summary["bias_percent"]
-    assert isinstance(bias, dict) and bias["decimal"] == "12.5"
+    bias = as_dict(summary["bias_percent"])
+    assert bias["decimal"] == "12.5"
     run_value(db, "100", "2026-12-23T08:00", 0)
     assert cli_json(db, 0, "qc", "status", "--test", "hiv_nat")["overall"] == "accept"
     last = cli_json(db, 0, "qc", "chart-summary", "QC-1", "--last", "1")
-    summary = last["summary"]
-    assert isinstance(summary, dict) and summary["count"] == 1
+    summary = as_dict(last["summary"])
+    assert summary["count"] == 1
     assert summary["sd"] is None
 
 

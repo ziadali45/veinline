@@ -17,14 +17,13 @@ current lot with no runs reports ``no_runs``; neither blocks release
 
 from __future__ import annotations
 
-import sqlite3
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
 from fractions import Fraction
 
-from veinline.failures import block, missing, reject
+from veinline.failures import block, reject
 from veinline.lab_qc import (
     LeveyJenningsSummary,
     QcEvaluation,
@@ -39,9 +38,9 @@ from veinline.lab_qc import (
     validate_qc_run,
     z_score,
 )
+from veinline.records import from_row
 from veinline.repository import Repository
 from veinline.testing import TestCode
-from veinline.timeutil import stored_datetime
 from veinline.validation import validate_page
 
 
@@ -93,10 +92,8 @@ class QcTestStatus:
     def overall(self) -> str:
         """Worst level state: reject, then warning, then the rest."""
         states = {level.state for level in self.levels}
-        for worst in ("reject", "warning", "accept", "no_runs"):
-            if worst in states:
-                return worst
-        return "no_qc"
+        return next(worst for worst in ("reject", "warning", "accept", "no_runs", "no_qc")
+                    if worst in states)
 
     @property
     def blocking(self) -> tuple[QcLevelStatus, ...]:
@@ -104,20 +101,6 @@ class QcTestStatus:
         return tuple(level for level in self.levels if level.state == "reject")
 
 
-def _lot_from_row(row: sqlite3.Row) -> QcLot:
-    return QcLot(lot_id=str(row["lot_id"]), test_code=TestCode.parse(str(row["test_code"])),
-                 level=QcLevel.parse(str(row["level"])), lot_number=str(row["lot_number"]),
-                 target_mean=Decimal(str(row["target_mean"])),
-                 target_sd=Decimal(str(row["target_sd"])), unit=str(row["unit"]),
-                 expiry_date=date.fromisoformat(str(row["expiry_date"])),
-                 notes=str(row["notes"]))
-
-
-def _run_from_row(row: sqlite3.Row) -> QcRun:
-    return QcRun(run_id=str(row["run_id"]), lot_id=str(row["lot_id"]),
-                 value=Decimal(str(row["value"])),
-                 performed_at=stored_datetime(str(row["performed_at"])),
-                 performed_by=str(row["performed_by"]), notes=str(row["notes"]))
 
 
 class LabQcStore(Repository):
@@ -146,25 +129,17 @@ class LabQcStore(Repository):
         return self.get_lot(checked.lot_id)
 
     def get_lot(self, lot_id: str) -> QcLot:
-        row = self._query_one("SELECT * FROM qc_lots WHERE lot_id = ?", (lot_id.strip(),))
-        if row is None:
-            missing(f"QC lot {lot_id} is not recorded", "qc_lot_not_found")
-        return _lot_from_row(row)
+        return self._get("qc_lots", lot_id.strip(), "qc_lot_not_found", QcLot)
 
     def list_lots(self, *, test_code: TestCode | None = None, level: QcLevel | None = None,
                   limit: int = 100, offset: int = 0) -> tuple[QcLot, ...]:
-        validate_page(limit, offset)
-        rows = self._query(
-            "SELECT * FROM qc_lots WHERE (? IS NULL OR test_code = ?)"
-            " AND (? IS NULL OR level = ?) ORDER BY test_code, level, expiry_date, lot_id"
-            " LIMIT ? OFFSET ?",
-            (test_code.value if test_code else None, test_code.value if test_code else None,
-             level.value if level else None, level.value if level else None, limit, offset))
-        return tuple(_lot_from_row(row) for row in rows)
+        filters: dict[str, object] = {"test_code": test_code, "level": level}
+        return self._page("qc_lots", filters, "test_code, level, expiry_date, lot_id",
+                          QcLot, limit=limit, offset=offset)
 
     def _runs(self, lot_id: str) -> tuple[QcRun, ...]:
         rows = self._query("SELECT * FROM qc_runs WHERE lot_id = ? ORDER BY rowid", (lot_id,))
-        return tuple(_run_from_row(row) for row in rows)
+        return tuple(from_row(QcRun, row) for row in rows)
 
     def runs_for(self, lot_id: str, *, limit: int = 100, offset: int = 0) -> tuple[QcRun, ...]:
         lot = self.get_lot(lot_id)
@@ -228,7 +203,7 @@ class LabQcStore(Repository):
         row = self._query_one(
             "SELECT * FROM qc_lots WHERE test_code = ? AND level = ? ORDER BY rowid DESC",
             (test_code.value, level.value))
-        return None if row is None else _lot_from_row(row)
+        return None if row is None else from_row(QcLot, row)
 
     def status_for_test(self, test_code: TestCode, *, on: date) -> QcTestStatus:
         levels: list[QcLevelStatus] = []
@@ -254,5 +229,5 @@ class LabQcStore(Repository):
 
     def verdict_for(self, lot_id: str) -> QcVerdict | None:
         """Latest verdict for one lot, or None before its first run."""
-        points = self._points(self.get_lot(lot_id))
+        points = self.chart(lot_id).points
         return points[-1].evaluation.verdict if points else None

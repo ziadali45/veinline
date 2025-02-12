@@ -39,7 +39,8 @@ does not block, matching the classic inspect-don't-stop reading.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation, localcontext
@@ -87,6 +88,10 @@ TEN_X_RUNS = 10
 MIN_SPREAD_RUNS = 2  # a sample SD needs at least a pair
 
 
+def _reject_not_decimal(text: str, field: str) -> None:
+    reject(f"{field} {text!r} is not a decimal number", f"invalid_{field}")
+
+
 def parse_qc_decimal(text: str, field: str) -> Decimal:
     """Parse operator decimal text exactly, refusing float spellings.
 
@@ -96,11 +101,11 @@ def parse_qc_decimal(text: str, field: str) -> Decimal:
     """
     cleaned = text.strip()
     if "_" in cleaned or " " in cleaned:
-        reject(f"{field} {text!r} is not a decimal number", f"invalid_{field}")
+        _reject_not_decimal(text, field)
     try:
         value = Decimal(cleaned)
     except InvalidOperation:
-        reject(f"{field} {text!r} is not a decimal number", f"invalid_{field}")
+        _reject_not_decimal(text, field)
     return require_qc_decimal(value, field)
 
 
@@ -216,8 +221,7 @@ def evaluate_z_series(zs: Sequence[Fraction]) -> QcEvaluation:
         rules.append("R-4s")
     if _all_beyond(zs, 4, ONE_SD):
         rules.append("4-1s")
-    tail = zs[-TEN_X_RUNS:]
-    if len(zs) >= TEN_X_RUNS and (all(z > 0 for z in tail) or all(z < 0 for z in tail)):
+    if _all_beyond(zs, TEN_X_RUNS, 0):  # ten same-side runs, zero breaks it
         rules.append("10x")
     if any(rule in REJECTION_RULES for rule in rules):
         verdict = QcVerdict.REJECT
@@ -249,10 +253,23 @@ class LeveyJenningsSummary:
     bias_percent: Fraction | None
 
 
-def _decimal_sqrt(value: Fraction) -> Decimal:
+@contextmanager
+def decimal_context() -> Iterator[None]:
+    """28-digit decimal precision: the one rounding rule for QC."""
     with localcontext() as context:
         context.prec = 28
-        return (Decimal(value.numerator) / Decimal(value.denominator)).sqrt()
+        yield
+
+
+def fraction_decimal(value: Fraction) -> Decimal:
+    """Decimal of an exact fraction at 28-digit precision."""
+    with decimal_context():
+        return Decimal(value.numerator) / Decimal(value.denominator)
+
+
+def _decimal_sqrt(value: Fraction) -> Decimal:
+    with decimal_context():
+        return fraction_decimal(value).sqrt()
 
 
 def summarise_values(lot: QcLot, values: Sequence[Decimal]) -> LeveyJenningsSummary:
@@ -269,8 +286,6 @@ def summarise_values(lot: QcLot, values: Sequence[Decimal]) -> LeveyJenningsSumm
     sd = _decimal_sqrt(variance)
     cv = None
     if mean != 0:
-        with localcontext() as context:
-            context.prec = 28
-            cv = sd / (Decimal(mean.numerator) / Decimal(mean.denominator)) * 100
-            cv = abs(cv)
+        with decimal_context():
+            cv = abs(sd / fraction_decimal(mean) * 100)
     return LeveyJenningsSummary(len(exact), mean, variance, sd, cv, bias, bias_percent)

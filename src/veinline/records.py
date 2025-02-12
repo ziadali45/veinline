@@ -14,6 +14,7 @@ import types
 from collections.abc import Callable
 from dataclasses import fields, is_dataclass
 from datetime import date, datetime
+from decimal import Decimal
 from enum import Enum
 from typing import TypeVar, Union, cast, get_args, get_origin, get_type_hints
 
@@ -85,6 +86,7 @@ def from_row(record_type: type[RecordT], row: sqlite3.Row, **overrides: object) 
 _SCALAR_PARSERS: dict[object, Callable[[object], object]] = {
     str: str, bool: bool, int: lambda raw: int(cast(int, raw)),
     float: lambda raw: float(cast(float, raw)), date: lambda raw: date.fromisoformat(str(raw)),
+    Decimal: lambda raw: Decimal(str(raw)),
     datetime: lambda raw: stored_datetime(str(raw)),
 }
 
