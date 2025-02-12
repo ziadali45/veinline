@@ -76,8 +76,14 @@ READ_VERBS = frozenset({
     "turnaround", "forecast", "price-lists", "contracts", "invoices", "statement",
     "campaigns", "candidates", "invitations", "progress",
     "vehicles", "plans",
-    "lots", "low-stock",
+    "lots", "low-stock", "runs", "chart-summary",
 })
+
+# Read verbs whose spelling is a mutation in another area: ``qc
+# status`` only reports, while ``hospital status`` suspends or closes
+# the hospital, so the verb alone cannot decide. Area-scoped reads
+# are listed here and checked with the area in hand.
+READ_VERBS_BY_AREA = {"qc": frozenset({"status"})}
 
 
 def minimum_role(area: str) -> Role:
@@ -85,9 +91,10 @@ def minimum_role(area: str) -> Role:
     return Role.ADMIN if area in ADMIN_AREAS else Role.OPERATOR
 
 
-def is_mutation(verbs: Iterable[str]) -> bool:
+def is_mutation(verbs: Iterable[str], area: str | None = None) -> bool:
     """True when any subcommand verb in the chain mutates."""
-    return any(verb not in READ_VERBS for verb in verbs)
+    reads = READ_VERBS | READ_VERBS_BY_AREA.get(area or "", frozenset())
+    return any(verb not in reads for verb in verbs)
 
 
 def registry_active(store: Store) -> bool:
@@ -116,7 +123,7 @@ def require_permission(store: Store, actor: str, area: str) -> Operator | None:
 
 def enforce_cli_mutation(store: Store, area: str, verbs: Iterable[str], actor: str) -> None:
     """CLI entry point: check the role only for mutating commands."""
-    if is_mutation(verbs):
+    if is_mutation(verbs, area):
         require_permission(store, actor, area)
 
 
