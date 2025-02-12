@@ -6,22 +6,33 @@ from datetime import date, timedelta
 from decimal import Decimal
 from fractions import Fraction
 
-from conftest import ACTOR, refused
+import pytest
+
+from conftest import ACTOR, TODAY, refused
 from lab_qc_helpers import RUN_AT, make_qc_lot, run_moment, value_at_z
 from testing_helpers import complete_panel_negative, panel_of, release, seeded_store
 from veinline.lab_qc import QcLevel, QcVerdict
-from veinline.lab_qc_store import LabQcStore
+from veinline.lab_qc_store import LabQcStore, QcTestStatus
 from veinline.store import Store
 from veinline.testing import TestCode
 
 HIV = TestCode.HIV_ANTIGEN_ANTIBODY
-ON = date(2026, 12, 24)
+ON = TODAY
 
 
 def seeded(store: Store, lot_id: str = "QC-1", **changes: object) -> LabQcStore:
     qc = LabQcStore(store)
     qc.add_lot(make_qc_lot(lot_id, **changes), actor=ACTOR, at=RUN_AT)  # type: ignore[arg-type]
     return qc
+
+
+@pytest.fixture()
+def seeded_qc(store: Store) -> LabQcStore:
+    return seeded(store)
+
+
+def status_of(qc: LabQcStore) -> QcTestStatus:
+    return qc.status_for_test(HIV, on=ON)
 
 
 def run_zs(qc: LabQcStore, lot_id: str, *zs: str, start: int = 0) -> QcVerdict:
@@ -57,8 +68,8 @@ def test_duplicate_and_expired_lots_are_refused(store: Store) -> None:
     refused("blank_actor", lambda: qc.add_lot(make_qc_lot("QC-5"), actor=" ", at=RUN_AT))
 
 
-def test_runs_score_in_sequence_and_audit(store: Store) -> None:
-    qc = seeded(store)
+def test_runs_score_in_sequence_and_audit(store: Store, seeded_qc: LabQcStore) -> None:
+    qc = seeded_qc
     first = qc.record_run("QC-1", value_at_z("2.5"), actor=ACTOR, at=run_moment(0))
     assert first.evaluation.verdict is QcVerdict.WARNING
     assert first.evaluation.rules == ("1-2s",)
@@ -93,10 +104,10 @@ def test_status_overall_and_blocking_levels(store: Store) -> None:
     qc.add_lot(make_qc_lot(), actor=ACTOR, at=RUN_AT)
     assert qc.status_for_test(HIV, on=ON).overall == "no_runs"
     run_zs(qc, "QC-1", "2.5")
-    status = qc.status_for_test(HIV, on=ON)
+    status = status_of(qc)
     assert status.overall == "warning" and status.blocking == ()
     run_zs(qc, "QC-1", "2.5", start=1)
-    status = qc.status_for_test(HIV, on=ON)
+    status = status_of(qc)
     assert status.overall == "reject"
     assert [level.level for level in status.blocking] == [QcLevel.NORMAL]
     assert qc.blocking_levels([HIV, TestCode.SYPHILIS], on=ON) == status.blocking
@@ -105,19 +116,19 @@ def test_status_overall_and_blocking_levels(store: Store) -> None:
     assert qc.status_for_test(HIV, on=ON).overall == "accept"
 
 
-def test_replacement_lot_supersedes_rejected_history(store: Store) -> None:
-    qc = seeded(store)
+def test_replacement_lot_supersedes_rejected_history(seeded_qc: LabQcStore) -> None:
+    qc = seeded_qc
     run_zs(qc, "QC-1", "3.5")
     assert qc.status_for_test(HIV, on=ON).overall == "reject"
     qc.add_lot(make_qc_lot("QC-2", lot_number="QC-2027-001"), actor=ACTOR, at=run_moment(1))
-    status = qc.status_for_test(HIV, on=ON)
+    status = status_of(qc)
     assert status.overall == "no_runs" and status.blocking == ()
     assert qc.verdict_for("QC-1") is QcVerdict.REJECT  # history still readable
     assert qc.verdict_for("QC-2") is None
 
 
-def test_chart_windows_summary_but_not_rule_history(store: Store) -> None:
-    qc = seeded(store)
+def test_chart_windows_summary_but_not_rule_history(seeded_qc: LabQcStore) -> None:
+    qc = seeded_qc
     run_zs(qc, "QC-1", *["0.5"] * 10)
     chart = qc.chart("QC-1", last=3)
     assert chart.summary.count == 3

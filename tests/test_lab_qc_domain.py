@@ -29,6 +29,11 @@ def zs(*values: str) -> list[Fraction]:
     return [Fraction(value) for value in values]
 
 
+def verdict_rules(series: list[Fraction]) -> tuple[QcVerdict, tuple[str, ...]]:
+    outcome = evaluate_z_series(series)
+    return outcome.verdict, outcome.rules
+
+
 def test_level_parses_and_lot_normalises() -> None:
     assert QcLevel.parse("high") is QcLevel.HIGH
     refused("unknown_qc_level", lambda: QcLevel.parse("medium"))
@@ -110,8 +115,7 @@ def test_single_run_rules(series: list[Fraction], verdict: QcVerdict,
     (zs(*["-0.5"] * 10), ("10x",)),
 ])
 def test_sequence_rejection_rules(series: list[Fraction], rules: tuple[str, ...]) -> None:
-    outcome = evaluate_z_series(series)
-    assert (outcome.verdict, outcome.rules) == (QcVerdict.REJECT, rules)
+    assert verdict_rules(series) == (QcVerdict.REJECT, rules)
 
 
 @pytest.mark.parametrize("series", [
@@ -124,8 +128,7 @@ def test_sequence_rejection_rules(series: list[Fraction], rules: tuple[str, ...]
     zs(*["0.5"] * 5, *["-0.5"] * 5),
 ])
 def test_near_miss_sequences_accept(series: list[Fraction]) -> None:
-    outcome = evaluate_z_series(series)
-    assert (outcome.verdict, outcome.rules) == (QcVerdict.ACCEPT, ())
+    assert verdict_rules(series) == (QcVerdict.ACCEPT, ())
 
 
 def test_rules_look_only_at_the_latest_window() -> None:
