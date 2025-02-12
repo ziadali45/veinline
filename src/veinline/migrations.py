@@ -863,4 +863,29 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
                    "equipment_id, performed_at"),
         ),
     ),
+    (
+        19,
+        _migration(
+            # QC targets and readings are exact decimals stored as
+            # canonical decimal text (see veinline.lab_qc); REAL
+            # would round a boundary z-score before it is scored.
+            _table(
+                "qc_lots",
+                _pk("lot_id"),
+                _texts("test_code level lot_number target_mean target_sd unit expiry_date"),
+                _NOTES,
+                "UNIQUE (test_code, level, lot_number)",
+            ),
+            _index("qc_lots_test_idx", "qc_lots", "test_code, level, expiry_date"),
+            _table(
+                "qc_runs",
+                _pk("run_id"),
+                _ref("lot_id", "qc_lots", "lot_id"),
+                _text("value"),
+                _texts("performed_at performed_by"),
+                _NOTES,
+            ),
+            _index("qc_runs_lot_idx", "qc_runs", "lot_id, performed_at"),
+        ),
+    ),
 )
