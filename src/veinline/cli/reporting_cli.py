@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, TextIO
 
 from veinline.blood import BloodGroup, ComponentType
 from veinline.cli.common import DbArea, SubParsers, emit, moment_or_now
+from veinline.cli.common import fraction_payload as _fraction
 from veinline.failures import reject
 from veinline.forecasting import ForecastMethod
 from veinline.records import render_values
@@ -25,12 +26,6 @@ from veinline.timeutil import parse_date, parse_date_or_none, utc_now
 
 if TYPE_CHECKING:
     from veinline.store import Store
-
-
-def _fraction(value: Fraction | None) -> dict[str, object] | None:
-    if value is None:
-        return None
-    return {"fraction": str(value), "numerator": value.numerator, "denominator": value.denominator}
 
 
 def _fraction_text(value: Fraction | None, *, none: str = "n/a") -> str:
