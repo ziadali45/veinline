@@ -4,17 +4,23 @@ from datetime import date
 
 import pytest
 
+from conftest import refused
 from veinline.deferral_rules import (
     CATALOGUE_VERSION,
     QUESTIONS,
     RULES,
+    DatedAnswer,
     IllnessKind,
     MedicationClass,
+    MedicationUse,
+    RiskExposure,
     RiskExposureKind,
+    ScreeningAnswers,
     SurgeryKind,
     VaccinationKind,
     eligible_date,
     rule_for,
+    validate_answers,
 )
 from veinline.deferrals import DeferralKind
 
@@ -69,3 +75,54 @@ def test_open_ended_and_permanent_rules_have_no_duration() -> None:
     assert [rule.code for rule in permanent] == [
         "risk_injecting_drug_use", "risk_organ_transplant"]
     assert all(rule.duration_days is None for rule in permanent)
+
+
+ON = date(2026, 12, 24)
+
+
+def test_validate_answers_cleans_region_and_accepts_empty() -> None:
+    assert validate_answers(ScreeningAnswers(), on=ON) == ScreeningAnswers()
+    cleaned = validate_answers(
+        ScreeningAnswers(malaria_returned_on=date(2026, 12, 1), malaria_region="  Ghana "),
+        on=ON)
+    assert cleaned.malaria_region == "Ghana"
+
+
+@pytest.mark.parametrize(("answers", "code"), [
+    ({"malaria_region": "Ghana"}, "incomplete_malaria_answer"),
+    ({"malaria_returned_on": date(2026, 12, 1)}, "incomplete_malaria_answer"),
+    ({"pregnant": True, "delivered_on": date(2026, 1, 1)},
+     "conflicting_pregnancy_answer"),
+    ({"breastfeeding": True, "breastfeeding_ended_on": date(2026, 1, 1)},
+     "conflicting_breastfeeding_answer"),
+    ({"delivered_on": date(2026, 6, 1), "breastfeeding_ended_on": date(2026, 5, 1)},
+     "breastfeeding_ended_before_delivery"),
+    ({"tattoo_on": date(2026, 12, 25)}, "screening_date_in_future"),
+    ({"piercing_on": date(2027, 1, 1)}, "screening_date_in_future"),
+])
+def test_validate_answers_refuses_bad_combinations(answers: dict, code: str) -> None:
+    refused(code, lambda: validate_answers(ScreeningAnswers(**answers), on=ON))
+
+
+def test_validate_answers_refuses_bad_medication_and_exposure() -> None:
+    def check(answers: ScreeningAnswers) -> ScreeningAnswers:
+        return validate_answers(answers, on=ON)
+
+    ambiguous = MedicationUse(MedicationClass.ANTIBIOTIC, date(2026, 12, 1), still_taking=True)
+    refused("ambiguous_medication_answer",
+            lambda: check(ScreeningAnswers(medications=(ambiguous,))))
+    refused("incomplete_medication_answer", lambda: check(
+        ScreeningAnswers(medications=(MedicationUse(MedicationClass.ANTIBIOTIC),))))
+    refused("screening_date_in_future", lambda: check(ScreeningAnswers(
+        medications=(MedicationUse(MedicationClass.ANTIBIOTIC, date(2026, 12, 25)),))))
+    refused("incomplete_risk_exposure_answer", lambda: check(ScreeningAnswers(
+        risk_exposures=(RiskExposure(RiskExposureKind.NEEDLESTICK_INJURY),))))
+    # Permanent exposures need no date; dated answers parse their kind.
+    ok = ScreeningAnswers(
+        risk_exposures=(RiskExposure(RiskExposureKind.INJECTING_DRUG_USE),),
+        surgery=DatedAnswer("minor", date(2026, 12, 1)))
+    assert check(ok) == ok
+    refused("unknown_surgery_kind", lambda: check(
+        ScreeningAnswers(surgery=DatedAnswer("huge", date(2026, 12, 1)))))
+    refused("screening_date_in_future", lambda: check(
+        ScreeningAnswers(illness=DatedAnswer("fever", date(2026, 12, 25)))))
