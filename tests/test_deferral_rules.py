@@ -1,5 +1,6 @@
 """Deferral rule catalogue: integrity and exact durations."""
 
+import json
 from datetime import date
 
 import pytest
@@ -19,6 +20,8 @@ from veinline.deferral_rules import (
     ScreeningOutcome,
     SurgeryKind,
     VaccinationKind,
+    answers_from_payload,
+    answers_payload,
     eligible_date,
     evaluate_screening,
     rule_for,
@@ -230,3 +233,20 @@ def test_repeated_medication_and_exposure_answers_merge_to_latest() -> None:
     assert by_code["medication_anticoagulant_washout"].eligible_on is None
     assert by_code["risk_needlestick_recent"].anchor_on == date(2026, 12, 1)
     assert result.earliest_eligible_on is None  # still taking: open-ended
+
+
+def test_answers_payload_round_trips_every_field() -> None:
+    answers = ScreeningAnswers(
+        malaria_returned_on=date(2026, 10, 1), malaria_region="Ghana",
+        medications=(MedicationUse(MedicationClass.ANTIBIOTIC, date(2026, 12, 20)),
+                     MedicationUse(MedicationClass.FINASTERIDE, still_taking=True)),
+        tattoo_on=date(2026, 9, 1), piercing_on=date(2026, 9, 2),
+        surgery=DatedAnswer("minor", date(2026, 11, 1)), delivered_on=date(2026, 7, 1),
+        breastfeeding_ended_on=date(2026, 12, 10),
+        illness=DatedAnswer("fever", date(2026, 12, 15)),
+        vaccination=DatedAnswer("live", date(2026, 12, 1)),
+        risk_exposures=(RiskExposure(RiskExposureKind.NEEDLESTICK_INJURY, date(2026, 12, 1)),
+                        RiskExposure(RiskExposureKind.INJECTING_DRUG_USE)))
+    stored = json.loads(json.dumps(answers_payload(answers)))
+    assert answers_from_payload(stored) == answers
+    assert answers_from_payload(answers_payload(ScreeningAnswers())) == ScreeningAnswers()
