@@ -324,3 +324,152 @@ def validate_answers(answers: ScreeningAnswers, *, on: date) -> ScreeningAnswers
     return replace(answers, malaria_region=region)
 
 
+
+
+@dataclass(frozen=True)
+class ScreeningFinding:
+    """One rule the answers triggered, with its computed dates.
+
+    ``eligible_on`` is None for permanent findings and for open-ended
+    temporary ones (pregnancy, breastfeeding, medication still being
+    taken); ``kind`` tells those apart. ``anchor_on`` is the answer
+    date the duration ran from, None when there is no such date.
+    """
+
+    rule_code: str
+    kind: DeferralKind
+    anchor_on: date | None
+    eligible_on: date | None
+    detail: str
+
+
+@dataclass(frozen=True)
+class ScreeningOutcome:
+    screened_on: date
+    eligible: bool
+    permanent: bool
+    earliest_eligible_on: date | None
+    reassess_on: date | None
+    findings: tuple[ScreeningFinding, ...]
+    catalogue_version: str = CATALOGUE_VERSION
+
+    @property
+    def rule_codes(self) -> tuple[str, ...]:
+        return tuple(finding.rule_code for finding in self.findings)
+
+
+def _dated(findings: list[ScreeningFinding], rule: DeferralRule, anchor: date,
+           on: date, detail: str) -> None:
+    eligible_on = eligible_date(rule, anchor)
+    if on < eligible_on:
+        findings.append(ScreeningFinding(rule.code, rule.kind, anchor, eligible_on, detail))
+
+
+def _undated(findings: list[ScreeningFinding], rule: DeferralRule,
+             anchor: date | None, detail: str) -> None:
+    findings.append(ScreeningFinding(rule.code, rule.kind, anchor, None, detail))
+
+
+def _merged_medications(answers: ScreeningAnswers) -> tuple[MedicationUse, ...]:
+    """One entry per class: still taking wins, else the latest dose."""
+    merged: dict[MedicationClass, MedicationUse] = {}
+    for use in answers.medications:
+        current = merged.get(use.medication_class)
+        rank = (use.still_taking, use.last_taken_on or date.min)
+        if current is None or rank > (current.still_taking, current.last_taken_on or date.min):
+            merged[use.medication_class] = use
+    return tuple(merged.values())
+
+
+def _merged_exposures(answers: ScreeningAnswers) -> tuple[RiskExposure, ...]:
+    """One entry per kind, anchored to the most recent occurrence."""
+    merged: dict[RiskExposureKind, RiskExposure] = {}
+    for exposure in answers.risk_exposures:
+        current = merged.get(exposure.kind)
+        if current is None or (exposure.occurred_on or date.min) > (
+                current.occurred_on or date.min):
+            merged[exposure.kind] = exposure
+    return tuple(merged.values())
+
+
+def _medication_findings(answers: ScreeningAnswers, on: date,
+                         findings: list[ScreeningFinding]) -> None:
+    for use in _merged_medications(answers):
+        rule = rule_for("medication", use.medication_class.value)
+        label = use.medication_class.value.replace("_", " ")
+        if use.still_taking:
+            _undated(findings, rule, None, f"still taking {label}; washout has not started")
+        elif use.last_taken_on is not None:
+            _dated(findings, rule, use.last_taken_on, on,
+                   f"last {label} dose {use.last_taken_on}")
+
+
+def _exposure_findings(answers: ScreeningAnswers, on: date,
+                       findings: list[ScreeningFinding]) -> None:
+    for exposure in _merged_exposures(answers):
+        rule = rule_for("risk_exposure", exposure.kind.value)
+        label = exposure.kind.value.replace("_", " ")
+        if rule.kind is DeferralKind.PERMANENT:
+            _undated(findings, rule, exposure.occurred_on, f"history of {label}")
+        elif exposure.occurred_on is not None:
+            _dated(findings, rule, exposure.occurred_on, on, f"{label} on {exposure.occurred_on}")
+
+
+def _dated_answer(findings: list[ScreeningFinding], question: str,
+                  answer: DatedAnswer | None, on: date, wording: str) -> None:
+    if answer is not None:
+        rule = rule_for(question, answer.kind)
+        _dated(findings, rule, answer.on, on, f"{wording} {answer.on}")
+
+
+def evaluate_screening(answers: ScreeningAnswers, *, on: date) -> ScreeningOutcome:
+    """Judge one questionnaire on ``on``; every triggered rule reports.
+
+    The earliest eligible date is the latest temporary finding's date
+    (the donor must clear every rule, not just the first). A permanent
+    finding, or an open-ended temporary one, leaves no earliest date:
+    permanent also leaves no reassess date, while open-ended findings
+    reassess after ``REVIEW_DAYS`` or when the dated findings clear,
+    whichever is later.
+    """
+    cleaned = validate_answers(answers, on=on)
+    findings: list[ScreeningFinding] = []
+    if cleaned.malaria_returned_on is not None:
+        _dated(findings, rule_for("malaria_travel"), cleaned.malaria_returned_on, on,
+               f"returned from {cleaned.malaria_region} on {cleaned.malaria_returned_on}")
+    _medication_findings(cleaned, on, findings)
+    for question, anchor in (("tattoo", cleaned.tattoo_on), ("piercing", cleaned.piercing_on)):
+        if anchor is not None:
+            _dated(findings, rule_for(question), anchor, on, f"{question} on {anchor}")
+    _dated_answer(findings, "surgery", cleaned.surgery, on, "surgery on")
+    if cleaned.pregnant:
+        _undated(findings, rule_for("pregnancy", "current"), None, "currently pregnant")
+    if cleaned.delivered_on is not None:
+        _dated(findings, rule_for("pregnancy", "delivered"), cleaned.delivered_on, on,
+               f"delivered on {cleaned.delivered_on}")
+    if cleaned.breastfeeding:
+        _undated(findings, rule_for("breastfeeding", "current"), None,
+                 "currently breastfeeding")
+    if cleaned.breastfeeding_ended_on is not None:
+        _dated(findings, rule_for("breastfeeding", "ended"), cleaned.breastfeeding_ended_on,
+               on, f"breastfeeding ended {cleaned.breastfeeding_ended_on}")
+    _dated_answer(findings, "illness", cleaned.illness, on, "recovered on")
+    _dated_answer(findings, "vaccination", cleaned.vaccination, on, "vaccinated on")
+    _exposure_findings(cleaned, on, findings)
+    return _outcome(on, tuple(findings))
+
+
+def _outcome(on: date, findings: tuple[ScreeningFinding, ...]) -> ScreeningOutcome:
+    permanent = any(f.kind is DeferralKind.PERMANENT for f in findings)
+    dated = [f.eligible_on for f in findings if f.eligible_on is not None]
+    open_ended = any(f.kind is DeferralKind.TEMPORARY and f.eligible_on is None
+                     for f in findings)
+    if not findings:
+        return ScreeningOutcome(on, True, False, on, None, findings)
+    if permanent:
+        return ScreeningOutcome(on, False, True, None, None, findings)
+    if open_ended:
+        review = max([on + timedelta(days=REVIEW_DAYS), *dated])
+        return ScreeningOutcome(on, False, False, None, review, findings)
+    earliest = max(dated)
+    return ScreeningOutcome(on, False, False, earliest, earliest, findings)

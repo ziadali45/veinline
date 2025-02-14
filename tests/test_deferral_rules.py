@@ -16,9 +16,11 @@ from veinline.deferral_rules import (
     RiskExposure,
     RiskExposureKind,
     ScreeningAnswers,
+    ScreeningOutcome,
     SurgeryKind,
     VaccinationKind,
     eligible_date,
+    evaluate_screening,
     rule_for,
     validate_answers,
 )
@@ -126,3 +128,105 @@ def test_validate_answers_refuses_bad_medication_and_exposure() -> None:
         ScreeningAnswers(surgery=DatedAnswer("huge", date(2026, 12, 1)))))
     refused("screening_date_in_future", lambda: check(
         ScreeningAnswers(illness=DatedAnswer("fever", date(2026, 12, 25)))))
+
+
+def outcome(answers: ScreeningAnswers, on: date = ON) -> ScreeningOutcome:
+    return evaluate_screening(answers, on=on)
+
+
+def test_clean_and_expired_answers_are_eligible_on_the_day() -> None:
+    result = outcome(ScreeningAnswers(tattoo_on=date(2026, 8, 26)))
+    assert result.eligible and result.findings == ()
+    assert result.earliest_eligible_on == ON and result.reassess_on is None
+    assert not result.permanent and result.catalogue_version == CATALOGUE_VERSION
+
+
+def test_boundary_day_before_eligible_date_still_defers() -> None:
+    result = outcome(ScreeningAnswers(tattoo_on=date(2026, 8, 26)), on=date(2026, 12, 23))
+    assert not result.eligible and result.rule_codes == ("tattoo_recent",)
+    assert result.earliest_eligible_on == date(2026, 12, 24)
+    assert result.reassess_on == date(2026, 12, 24)
+    finding = result.findings[0]
+    assert finding.anchor_on == date(2026, 8, 26) and finding.eligible_on == date(2026, 12, 24)
+    assert finding.kind is DeferralKind.TEMPORARY
+
+
+@pytest.mark.parametrize(("answers", "code", "eligible_on"), [
+    (ScreeningAnswers(malaria_returned_on=date(2026, 10, 1), malaria_region="Ghana"),
+     "malaria_travel_recent", date(2026, 12, 30)),
+    (ScreeningAnswers(piercing_on=date(2026, 9, 1)), "piercing_recent", date(2026, 12, 30)),
+    (ScreeningAnswers(medications=(MedicationUse(
+        MedicationClass.DUTASTERIDE, date(2026, 7, 1)),)),
+     "medication_dutasteride_washout", date(2026, 12, 28)),
+    (ScreeningAnswers(surgery=DatedAnswer("major", date(2026, 7, 1))),
+     "surgery_major_recent", date(2026, 12, 28)),
+    (ScreeningAnswers(surgery=DatedAnswer("dental_extraction", date(2026, 12, 20))),
+     "surgery_dental_extraction_recent", date(2026, 12, 27)),
+    (ScreeningAnswers(delivered_on=date(2026, 7, 1)), "recent_delivery", date(2026, 12, 30)),
+    (ScreeningAnswers(breastfeeding_ended_on=date(2026, 12, 10)),
+     "breastfeeding_recently_ended", date(2027, 1, 7)),
+    (ScreeningAnswers(illness=DatedAnswer("fever", date(2026, 12, 15))),
+     "illness_fever_recent", date(2026, 12, 29)),
+    (ScreeningAnswers(vaccination=DatedAnswer("live", date(2026, 12, 1))),
+     "vaccination_live_recent", date(2026, 12, 29)),
+    (ScreeningAnswers(vaccination=DatedAnswer("inactivated", date(2026, 12, 23))),
+     "vaccination_inactivated_recent", date(2026, 12, 25)),
+    (ScreeningAnswers(risk_exposures=(RiskExposure(
+        RiskExposureKind.TRANSFUSION_RECEIVED, date(2026, 8, 27)),)),
+     "risk_transfusion_recent", date(2026, 12, 25)),
+])
+def test_each_area_computes_its_exact_eligible_date(
+        answers: ScreeningAnswers, code: str, eligible_on: date) -> None:
+    result = outcome(answers)
+    assert result.rule_codes == (code,) and result.earliest_eligible_on == eligible_on
+
+
+def test_earliest_date_is_the_latest_temporary_finding() -> None:
+    result = outcome(ScreeningAnswers(
+        tattoo_on=date(2026, 9, 1),
+        medications=(MedicationUse(MedicationClass.ANTIBIOTIC, date(2026, 12, 20)),)))
+    assert set(result.rule_codes) == {"tattoo_recent", "medication_antibiotic_washout"}
+    assert result.earliest_eligible_on == date(2026, 12, 30)
+
+
+def test_permanent_finding_dominates_temporary_ones() -> None:
+    result = outcome(ScreeningAnswers(
+        tattoo_on=date(2026, 12, 1),
+        risk_exposures=(RiskExposure(RiskExposureKind.ORGAN_TRANSPLANT, date(2020, 5, 1)),)))
+    assert result.permanent and not result.eligible
+    assert result.earliest_eligible_on is None and result.reassess_on is None
+    assert set(result.rule_codes) == {"tattoo_recent", "risk_organ_transplant"}
+
+
+def test_open_ended_findings_reassess_after_review_period() -> None:
+    pregnant = outcome(ScreeningAnswers(pregnant=True))
+    assert pregnant.rule_codes == ("pregnancy_current",)
+    assert pregnant.earliest_eligible_on is None
+    assert pregnant.reassess_on == date(2027, 1, 21)  # ON + 28 review days
+    assert pregnant.findings[0].eligible_on is None
+    # A dated finding running past the review date pushes reassessment out.
+    both = outcome(ScreeningAnswers(pregnant=True, tattoo_on=date(2026, 12, 1)))
+    assert both.reassess_on == date(2027, 3, 31) and both.earliest_eligible_on is None
+    feeding = outcome(ScreeningAnswers(breastfeeding=True))
+    assert feeding.rule_codes == ("breastfeeding_current",)
+    assert feeding.reassess_on == date(2027, 1, 21)
+
+
+def test_repeated_medication_and_exposure_answers_merge_to_latest() -> None:
+    result = outcome(ScreeningAnswers(
+        medications=(
+            MedicationUse(MedicationClass.ANTIBIOTIC, date(2026, 12, 1)),
+            MedicationUse(MedicationClass.ANTIBIOTIC, date(2026, 12, 20)),
+            MedicationUse(MedicationClass.ANTICOAGULANT, date(2026, 12, 1)),
+            MedicationUse(MedicationClass.ANTICOAGULANT, still_taking=True)),
+        risk_exposures=(
+            RiskExposure(RiskExposureKind.NEEDLESTICK_INJURY, date(2026, 9, 1)),
+            RiskExposure(RiskExposureKind.NEEDLESTICK_INJURY, date(2026, 12, 1)))))
+    assert result.rule_codes == (
+        "medication_antibiotic_washout", "medication_anticoagulant_washout",
+        "risk_needlestick_recent")
+    by_code = {finding.rule_code: finding for finding in result.findings}
+    assert by_code["medication_antibiotic_washout"].eligible_on == date(2026, 12, 27)
+    assert by_code["medication_anticoagulant_washout"].eligible_on is None
+    assert by_code["risk_needlestick_recent"].anchor_on == date(2026, 12, 1)
+    assert result.earliest_eligible_on is None  # still taking: open-ended
