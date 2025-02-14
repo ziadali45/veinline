@@ -28,6 +28,7 @@ from datetime import date, timedelta
 
 from veinline.deferrals import DeferralKind
 from veinline.failures import reject
+from veinline.records import render_values
 from veinline.validation import ParseableEnum, require_text
 
 CATALOGUE_VERSION = "2026.1"
@@ -473,3 +474,47 @@ def _outcome(on: date, findings: tuple[ScreeningFinding, ...]) -> ScreeningOutco
         return ScreeningOutcome(on, False, False, None, review, findings)
     earliest = max(dated)
     return ScreeningOutcome(on, False, False, earliest, earliest, findings)
+
+
+def answers_payload(answers: ScreeningAnswers) -> dict[str, object]:
+    """JSON-ready form of one questionnaire, for storage and display."""
+    return render_values(answers)
+
+
+def _payload_date(value: object) -> date | None:
+    return date.fromisoformat(str(value)) if value else None
+
+
+def _payload_dated(value: object) -> DatedAnswer | None:
+    if not isinstance(value, dict):
+        return None
+    return DatedAnswer(str(value["kind"]), date.fromisoformat(str(value["on"])))
+
+
+def answers_from_payload(payload: dict[str, object]) -> ScreeningAnswers:
+    """Rebuild answers from ``answers_payload`` output (stored JSON)."""
+    medications = payload.get("medications") or []
+    exposures = payload.get("risk_exposures") or []
+    assert isinstance(medications, list) and isinstance(exposures, list)
+    return ScreeningAnswers(
+        malaria_returned_on=_payload_date(payload.get("malaria_returned_on")),
+        malaria_region=str(payload.get("malaria_region") or ""),
+        medications=tuple(
+            MedicationUse(MedicationClass.parse(str(item["medication_class"])),
+                          _payload_date(item.get("last_taken_on")),
+                          bool(item.get("still_taking")))
+            for item in medications if isinstance(item, dict)),
+        tattoo_on=_payload_date(payload.get("tattoo_on")),
+        piercing_on=_payload_date(payload.get("piercing_on")),
+        surgery=_payload_dated(payload.get("surgery")),
+        pregnant=bool(payload.get("pregnant")),
+        delivered_on=_payload_date(payload.get("delivered_on")),
+        breastfeeding=bool(payload.get("breastfeeding")),
+        breastfeeding_ended_on=_payload_date(payload.get("breastfeeding_ended_on")),
+        illness=_payload_dated(payload.get("illness")),
+        vaccination=_payload_dated(payload.get("vaccination")),
+        risk_exposures=tuple(
+            RiskExposure(RiskExposureKind.parse(str(item["kind"])),
+                         _payload_date(item.get("occurred_on")))
+            for item in exposures if isinstance(item, dict)),
+    )
