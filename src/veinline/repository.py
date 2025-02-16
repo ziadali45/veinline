@@ -59,6 +59,7 @@ _KEY_COLUMNS = {
     "reagent_lots": "lot_id", "consumable_movements": "movement_id",
     "consumable_par_levels": "item_type", "equipment": "equipment_id",
     "equipment_checks": "check_id",
+    "donor_screenings": "screening_id", "screening_findings": "screening_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and
