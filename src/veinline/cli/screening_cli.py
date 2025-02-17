@@ -11,8 +11,7 @@ shared typed errors. ``history`` lists a donor's recorded screenings.
 from __future__ import annotations
 
 import argparse
-from datetime import date
-from typing import TYPE_CHECKING, TextIO, TypeVar
+from typing import TYPE_CHECKING, TextIO
 
 from veinline.cli.common import (
     DbArea,
@@ -25,6 +24,7 @@ from veinline.cli.common import (
     emit_listing,
     iso_or_none,
     log,
+    on_date,
 )
 from veinline.deferral_rule_store import DeferralRuleStore, RecordedScreening
 from veinline.deferral_rules import (
@@ -44,13 +44,10 @@ from veinline.deferral_rules import (
 from veinline.failures import reject
 from veinline.records import render_values
 from veinline.timeutil import parse_date, parse_date_or_none
-from veinline.validation import ParseableEnum
+from veinline.validation import ParseableT
 
 if TYPE_CHECKING:
     from veinline.store import Store
-
-EnumT = TypeVar("EnumT", bound=ParseableEnum)
-
 
 def _add_answer_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--on", default=None, help="screening date, YYYY-MM-DD")
@@ -96,14 +93,14 @@ def register(sub: SubParsers) -> None:
     add_page_arguments(history)
 
 
-def _kind_and_rest(text: str, enum_type: type[EnumT], field: str) -> tuple[EnumT, str]:
+def _kind_and_rest(text: str, enum_type: type[ParseableT], field: str) -> tuple[ParseableT, str]:
     kind_text, separator, rest = text.partition(":")
     if not separator or not rest:
         reject(f"{field} answer {text!r} must be KIND:YYYY-MM-DD", f"invalid_{field}_answer")
     return enum_type.parse(kind_text), rest
 
 
-def _dated(text: str | None, enum_type: type[EnumT], field: str) -> DatedAnswer | None:
+def _dated(text: str | None, enum_type: type[ParseableT], field: str) -> DatedAnswer | None:
     if text is None:
         return None
     kind, rest = _kind_and_rest(text, enum_type, field)
@@ -143,10 +140,6 @@ def _answers(args: argparse.Namespace) -> ScreeningAnswers:
         vaccination=_dated(args.vaccination, VaccinationKind, "vaccination"),
         risk_exposures=tuple(_exposure(text) for text in args.risk_exposure),
     )
-
-
-def _on(args: argparse.Namespace) -> date:
-    return parse_date(args.on, "on") if args.on else date.today()
 
 
 def _outcome_payload(outcome: ScreeningOutcome) -> dict[str, object]:
@@ -198,7 +191,7 @@ def _rules(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 
 
 def _evaluate(args: argparse.Namespace, _store: Store, out: TextIO) -> int:
-    outcome = evaluate_screening(_answers(args), on=_on(args))
+    outcome = evaluate_screening(_answers(args), on=on_date(args))
     emit(args, _outcome_payload(outcome), "\n".join(_outcome_lines(outcome, "donor")), out)
     return 0 if outcome.eligible else 1
 
@@ -214,7 +207,7 @@ def _recorded_payload(recorded: RecordedScreening) -> dict[str, object]:
 
 def _record(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     recorded = DeferralRuleStore(store).record_screening(
-        args.id, args.donor_id, _on(args), _answers(args), actor=args.actor, notes=args.notes)
+        args.id, args.donor_id, on_date(args), _answers(args), actor=args.actor, notes=args.notes)
     log.info("screening.recorded", screening_id=recorded.screening_id,
              donor_id=recorded.donor_id, eligible=recorded.outcome.eligible, actor=args.actor)
     lines = _outcome_lines(recorded.outcome, recorded.donor_id)
