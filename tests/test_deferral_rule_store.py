@@ -25,6 +25,16 @@ def screen(store: Store, screening_id: str = "SCR-1",
         screening_id, "D-1", TODAY, answers or ScreeningAnswers(), actor=ACTOR)
 
 
+def derived_deferral(store: Store) -> DonorDeferral:
+    return AssessmentStore(store).get_deferral("SCR-1-deferral")
+
+
+def seed_deferral(store: Store, kind: DeferralKind, until: date | None = None) -> None:
+    AssessmentStore(store).record_deferral(DonorDeferral(
+        "DEF-1", "D-1", kind, "earlier decision", TODAY, ACTOR, deferred_until=until),
+        actor=ACTOR)
+
+
 def test_record_eligible_screening_creates_no_deferral(store_with_donor: Store) -> None:
     recorded = screen(store_with_donor)
     assert recorded.outcome.eligible and recorded.deferral_id is None
@@ -42,7 +52,7 @@ def test_dated_findings_derive_one_temporary_deferral(store_with_donor: Store) -
     recorded = screen(store_with_donor, answers=answers)
     assert recorded.deferral_id == "SCR-1-deferral"
     assert recorded.outcome.earliest_eligible_on == date(2026, 12, 30)
-    deferral = AssessmentStore(store_with_donor).get_deferral("SCR-1-deferral")
+    deferral = derived_deferral(store_with_donor)
     assert deferral.kind is DeferralKind.TEMPORARY
     assert deferral.deferred_until == date(2026, 12, 30)
     assert deferral.reason == (
@@ -60,7 +70,7 @@ def test_permanent_finding_derives_permanent_deferral(store_with_donor: Store) -
         risk_exposures=(RiskExposure(RiskExposureKind.INJECTING_DRUG_USE),))
     recorded = screen(store_with_donor, answers=answers)
     assert recorded.outcome.permanent and recorded.outcome.reassess_on is None
-    deferral = AssessmentStore(store_with_donor).get_deferral("SCR-1-deferral")
+    deferral = derived_deferral(store_with_donor)
     assert deferral.kind is DeferralKind.PERMANENT and deferral.deferred_until is None
     assert store_with_donor.get_donor("D-1").permanently_deferred
 
@@ -69,15 +79,13 @@ def test_open_ended_finding_defers_until_review_date(store_with_donor: Store) ->
     recorded = screen(store_with_donor, answers=ScreeningAnswers(pregnant=True))
     assert recorded.outcome.earliest_eligible_on is None
     assert recorded.outcome.reassess_on == date(2027, 1, 21)
-    deferral = AssessmentStore(store_with_donor).get_deferral("SCR-1-deferral")
+    deferral = derived_deferral(store_with_donor)
     assert deferral.deferred_until == date(2027, 1, 21)
 
 
 def test_screening_does_not_stack_on_longer_existing_deferral(
         store_with_donor: Store) -> None:
-    AssessmentStore(store_with_donor).record_deferral(DonorDeferral(
-        "DEF-1", "D-1", DeferralKind.TEMPORARY, "earlier decision", TODAY, ACTOR,
-        deferred_until=date(2027, 6, 1)), actor=ACTOR)
+    seed_deferral(store_with_donor, DeferralKind.TEMPORARY, date(2027, 6, 1))
     recorded = screen(store_with_donor, answers=ScreeningAnswers(tattoo_on=date(2026, 9, 1)))
     assert recorded.deferral_id is None
     assert not recorded.outcome.eligible
@@ -87,17 +95,14 @@ def test_screening_does_not_stack_on_longer_existing_deferral(
 
 def test_screening_of_permanently_deferred_donor_stacks_nothing(
         store_with_donor: Store) -> None:
-    AssessmentStore(store_with_donor).record_deferral(DonorDeferral(
-        "DEF-1", "D-1", DeferralKind.PERMANENT, "medical decision", TODAY, ACTOR), actor=ACTOR)
+    seed_deferral(store_with_donor, DeferralKind.PERMANENT)
     recorded = screen(store_with_donor, answers=ScreeningAnswers(tattoo_on=date(2026, 12, 1)))
     assert recorded.deferral_id is None
     assert len(AssessmentStore(store_with_donor).list_deferrals("D-1")) == 1
 
 
 def test_permanent_screening_overrides_temporary_deferral(store_with_donor: Store) -> None:
-    AssessmentStore(store_with_donor).record_deferral(DonorDeferral(
-        "DEF-1", "D-1", DeferralKind.TEMPORARY, "short wait", TODAY, ACTOR,
-        deferred_until=date(2027, 1, 1)), actor=ACTOR)
+    seed_deferral(store_with_donor, DeferralKind.TEMPORARY, date(2027, 1, 1))
     answers = ScreeningAnswers(
         risk_exposures=(RiskExposure(RiskExposureKind.ORGAN_TRANSPLANT),))
     recorded = screen(store_with_donor, answers=answers)

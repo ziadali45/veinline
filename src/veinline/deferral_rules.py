@@ -23,8 +23,10 @@ judged under.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
+from typing import TypeVar
 
 from veinline.deferrals import DeferralKind
 from veinline.failures import reject
@@ -32,6 +34,8 @@ from veinline.records import render_values
 from veinline.validation import ParseableEnum, require_text
 
 CATALOGUE_VERSION = "2026.1"
+ItemT = TypeVar("ItemT")
+KeyT = TypeVar("KeyT")
 # Open-ended temporary findings are reviewed, not left standing: the
 # derived deferral runs to this many days after screening unless a
 # dated finding already runs longer.
@@ -371,26 +375,27 @@ def _undated(findings: list[ScreeningFinding], rule: DeferralRule,
     findings.append(ScreeningFinding(rule.code, rule.kind, anchor, None, detail))
 
 
+def _latest_by(items: tuple[ItemT, ...], key: Callable[[ItemT], KeyT],
+               rank: Callable[[ItemT], tuple[bool, date]]) -> tuple[ItemT, ...]:
+    """One entry per key, keeping the highest-ranked repeat."""
+    merged: dict[KeyT, ItemT] = {}
+    for item in items:
+        current = merged.get(key(item))
+        if current is None or rank(item) > rank(current):
+            merged[key(item)] = item
+    return tuple(merged.values())
+
+
 def _merged_medications(answers: ScreeningAnswers) -> tuple[MedicationUse, ...]:
     """One entry per class: still taking wins, else the latest dose."""
-    merged: dict[MedicationClass, MedicationUse] = {}
-    for use in answers.medications:
-        current = merged.get(use.medication_class)
-        rank = (use.still_taking, use.last_taken_on or date.min)
-        if current is None or rank > (current.still_taking, current.last_taken_on or date.min):
-            merged[use.medication_class] = use
-    return tuple(merged.values())
+    return _latest_by(answers.medications, lambda use: use.medication_class,
+                      lambda use: (use.still_taking, use.last_taken_on or date.min))
 
 
 def _merged_exposures(answers: ScreeningAnswers) -> tuple[RiskExposure, ...]:
     """One entry per kind, anchored to the most recent occurrence."""
-    merged: dict[RiskExposureKind, RiskExposure] = {}
-    for exposure in answers.risk_exposures:
-        current = merged.get(exposure.kind)
-        if current is None or (exposure.occurred_on or date.min) > (
-                current.occurred_on or date.min):
-            merged[exposure.kind] = exposure
-    return tuple(merged.values())
+    return _latest_by(answers.risk_exposures, lambda exposure: exposure.kind,
+                      lambda exposure: (False, exposure.occurred_on or date.min))
 
 
 def _medication_findings(answers: ScreeningAnswers, on: date,

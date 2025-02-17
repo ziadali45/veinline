@@ -10,6 +10,16 @@ from veinline.roles import is_mutation
 ON = ("--on", "2026-12-24")
 
 
+def evaluate(db: Path, expect: int, *flags: str) -> dict[str, object]:
+    return cli_json(db, expect, "screening", "evaluate", *ON, *flags)
+
+
+def record(db: Path, expect: int, screening_id: str = "SCR-1",
+           *flags: str) -> dict[str, object]:
+    return cli_json(db, expect, "--actor", ACTOR, "screening", "record", "D-1",
+                    "--id", screening_id, *ON, *flags)
+
+
 def test_questions_and_rules_listings(db: Path) -> None:
     payload = cli_json(db, 0, "screening", "questions")
     assert payload["count"] == 10
@@ -30,10 +40,10 @@ def test_questions_and_rules_listings(db: Path) -> None:
 
 
 def test_evaluate_eligible_and_deferred(db: Path) -> None:
-    payload = cli_json(db, 0, "screening", "evaluate", *ON)
+    payload = evaluate(db, 0)
     assert payload["eligible"] is True and payload["findings"] == []
     assert payload["earliest_eligible_on"] == "2026-12-24"
-    deferred = cli_json(db, 1, "screening", "evaluate", *ON,
+    deferred = evaluate(db, 1,
                         "--malaria-returned-on", "2026-10-01", "--malaria-region", "Ghana",
                         "--medication", "antibiotic:2026-12-20", "--tattoo-on", "2026-09-01")
     assert deferred["eligible"] is False and deferred["permanent"] is False
@@ -84,14 +94,13 @@ def test_evaluate_unusable_answers_exit_2(db: Path) -> None:
         (("--tattoo-on", "not-a-date"), "bad_date"),
     ]
     for flags, code in cases:
-        payload = cli_json(db, 2, "screening", "evaluate", *ON, *flags)
+        payload = evaluate(db, 2, *flags)
         assert payload["error"] == code, flags
 
 
 def test_record_and_history_flow(db_with_donor: Path) -> None:
-    payload = cli_json(db_with_donor, 1, "--actor", ACTOR, "screening", "record", "D-1",
-                       "--id", "SCR-1", *ON, "--tattoo-on", "2026-09-01",
-                       "--notes", "intake form")
+    payload = record(db_with_donor, 1, "SCR-1", "--tattoo-on", "2026-09-01",
+                     "--notes", "intake form")
     screening = payload["screening"]  # type: ignore[assignment]
     assert screening["deferral_id"] == "SCR-1-deferral"
     assert screening["earliest_eligible_on"] == "2026-12-30"
@@ -119,10 +128,8 @@ def test_record_refusals_and_empty_history(db_with_donor: Path) -> None:
     assert unknown["error"] == "donor_not_found"
     no_actor = cli_json(db_with_donor, 2, "screening", "record", "D-1", "--id", "SCR-1", *ON)
     assert no_actor["error"] == "blank_actor"
-    cli_json(db_with_donor, 0, "--actor", ACTOR, "screening", "record", "D-1",
-             "--id", "SCR-1", *ON)
-    duplicate = cli_json(db_with_donor, 1, "--actor", ACTOR, "screening", "record", "D-1",
-                         "--id", "SCR-1", *ON)
+    record(db_with_donor, 0)
+    duplicate = record(db_with_donor, 1)
     assert duplicate["error"] == "duplicate_screening"
     code, _ = run_cli(db_with_donor, "screening", "history", "D-404")
     assert code == 1
