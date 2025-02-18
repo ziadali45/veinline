@@ -1,0 +1,271 @@
+"""Persistence for inter-site stock transfers.
+
+The store owns every unit move a transfer makes. Picking reserves the
+chosen units where they sit (guarded ``available -> reserved``, the
+same lock allocation uses, so a unit can never be promised twice);
+dispatch moves them into a validated transport box; receipt moves
+each unit to its reconciled destination -- available stock at the
+receiving site, quarantine when damaged, unplaced and quarantined
+when short, because a missing unit's location is honestly unknown
+until it is found. Every location change writes the movement row the
+placement area owns the shape of, and every step audits in the same
+transaction.
+"""
+
+from __future__ import annotations
+
+import uuid
+from dataclasses import replace
+from datetime import datetime
+
+from veinline.blood import BloodGroup, ComponentType
+from veinline.components import ComponentStatus
+from veinline.failures import block
+from veinline.inventory_rows import Movement
+from veinline.location_store import LocationStore
+from veinline.locations import LocationKind, LocationStatus, StorageLocation
+from veinline.placement import placement_refusal
+from veinline.placement_store import PlacementStore
+from veinline.records import from_row
+from veinline.repository import Repository
+from veinline.store import Store
+from veinline.timeutil import format_datetime, utc_now
+from veinline.transfers import (
+    SiteStockCell,
+    SiteStockTarget,
+    TransferRequest,
+    TransferStatus,
+    TransferSuggestion,
+    TransferUnit,
+    TransferUnitOutcome,
+    suggest_transfers,
+    transfer_transition_refusal,
+    validate_site_target,
+    validate_transfer_request,
+)
+from veinline.validation import require_text
+
+_INSERT_MOVEMENT = (
+    "INSERT INTO component_movements (movement_id, unit_id, from_location_id,"
+    " to_location_id, moved_at, actor, reason) VALUES (?, ?, ?, ?, ?, ?, ?)"
+)
+
+# Kinds that hold available stock for a site; boxes and quarantine
+# stores are transit and segregation, never a transfer endpoint.
+_SITE_KINDS = frozenset({
+    LocationKind.REFRIGERATOR, LocationKind.FREEZER, LocationKind.PLATELET_INCUBATOR,
+    LocationKind.ROOM_STORE,
+})
+
+
+class TransferStore(Repository):
+    """Transfer requests, site targets, and suggestions over a Store."""
+
+    def __init__(self, store: Store) -> None:
+        super().__init__(store)
+        self._locations = LocationStore(store)
+        self._placement = PlacementStore(store)
+
+    def get_transfer(self, transfer_id: str) -> TransferRequest:
+        return self._get("transfer_requests", transfer_id, "transfer_not_found", TransferRequest)
+
+    def list_transfers(
+        self, *, status: TransferStatus | None = None, from_location_id: str | None = None,
+        to_location_id: str | None = None, limit: int = 100, offset: int = 0,
+    ) -> tuple[TransferRequest, ...]:
+        return self._page(
+            "transfer_requests",
+            {"status": status, "from_location_id": from_location_id,
+             "to_location_id": to_location_id},
+            "requested_at, transfer_id", TransferRequest, limit=limit, offset=offset)
+
+    def transfer_units(self, transfer_id: str) -> tuple[TransferUnit, ...]:
+        """Picked units in FEFO pick order, with their outcomes."""
+        self.get_transfer(transfer_id)
+        unit_rows = self._query(
+            "SELECT tu.transfer_id, tu.unit_id, tu.outcome, tu.picked_at, tu.received_at,"
+            " tu.notes FROM transfer_units tu JOIN component_units u ON u.unit_id = tu.unit_id"
+            " WHERE tu.transfer_id = ? ORDER BY u.expires_at, tu.unit_id", (transfer_id,))
+        return tuple(from_row(TransferUnit, unit_row) for unit_row in unit_rows)
+
+    def set_site_target(
+        self, location_id: str, component_type: ComponentType, blood_group: BloodGroup,
+        target_units: int, *, actor: str,
+    ) -> SiteStockTarget:
+        checked = validate_site_target(
+            SiteStockTarget(location_id, component_type, blood_group, target_units))
+        with self._write(actor) as setter:
+            site = self._locations.get_location(checked.location_id)
+            self._require_site_kind(site)
+            self._execute(
+                "INSERT INTO site_stock_targets (location_id, component_type, blood_group,"
+                " target_units) VALUES (?, ?, ?, ?) ON CONFLICT (location_id, component_type,"
+                " blood_group) DO UPDATE SET target_units = excluded.target_units",
+                (checked.location_id, component_type.value, blood_group.value,
+                 checked.target_units))
+            target_key = f"{checked.location_id}:{component_type.value}:{blood_group.value}"
+            self._audit_event(setter, "transfer.target_set", target_key,
+                              f"target {checked.target_units}")
+        return checked
+
+    def list_site_targets(
+        self, *, location_id: str | None = None, limit: int = 1000, offset: int = 0
+    ) -> tuple[SiteStockTarget, ...]:
+        return self._page("site_stock_targets", {"location_id": location_id},
+                          "location_id, component_type, blood_group", SiteStockTarget,
+                          limit=limit, offset=offset)
+
+    def suggestions(
+        self, *, now: datetime, component_type: ComponentType | None = None,
+        blood_group: BloodGroup | None = None,
+    ) -> tuple[TransferSuggestion, ...]:
+        """Exact proposed moves between sites, from targets and stock.
+
+        Only sites with a target for a cell take part: without a
+        target there is no surplus to give or shortage to fill, the
+        same unmanaged-cell rule the service-wide shortage report
+        uses. Available means issuable at ``now`` (available status
+        and not past expiry), counted where the unit physically sits.
+        """
+        conditions = ["1 = 1"]
+        params: list[object] = [format_datetime(now)]
+        if component_type is not None:
+            conditions.append("t.component_type = ?")
+            params.append(component_type.value)
+        if blood_group is not None:
+            conditions.append("t.blood_group = ?")
+            params.append(blood_group.value)
+        cell_rows = self._query(
+            "SELECT t.location_id, t.component_type, t.blood_group, t.target_units,"
+            " COUNT(u.unit_id) AS issuable FROM site_stock_targets t"
+            " LEFT JOIN component_units u ON u.location_id = t.location_id"
+            " AND u.component_type = t.component_type AND u.blood_group = t.blood_group"
+            " AND u.status = 'available' AND u.expires_at > ?"
+            f" WHERE {' AND '.join(conditions)}"
+            " GROUP BY t.location_id, t.component_type, t.blood_group, t.target_units",
+            tuple(params))
+        cells = tuple(SiteStockCell(
+            location_id=str(cell_row["location_id"]),
+            component_type=ComponentType.parse(str(cell_row["component_type"])),
+            blood_group=BloodGroup.parse(str(cell_row["blood_group"])),
+            available=int(cell_row["issuable"]), target=int(cell_row["target_units"]))
+            for cell_row in cell_rows)
+        return suggest_transfers(cells)
+
+    # -- shared guards -------------------------------------------------
+
+    def _require_site_kind(self, location: StorageLocation) -> None:
+        if location.kind not in _SITE_KINDS:
+            block(f"{location.location_id} is a {location.kind.value}, not a stock site",
+                  "not_a_transfer_site")
+
+    def _require_active_site(self, location_id: str) -> StorageLocation:
+        location = self._locations.get_location(location_id)
+        self._require_site_kind(location)
+        if location.status is not LocationStatus.ACTIVE:
+            block(f"{location_id} is {location.status.value}; no transfers",
+                  "location_not_active")
+        return location
+
+    def _check_endpoints(self, request: TransferRequest) -> None:
+        """Both sites active; the destination must be able to hold stock."""
+        self._require_active_site(request.from_location_id)
+        destination = self._require_active_site(request.to_location_id)
+        refusal = placement_refusal(ComponentStatus.AVAILABLE, request.component_type, destination)
+        if refusal is not None:
+            block(f"destination {destination.location_id} cannot hold "
+                  f"{request.component_type.value} stock", refusal)
+
+    def _transition(
+        self, request: TransferRequest, target: TransferStatus, *, actor: str, action: str,
+        detail: str, stamps: dict[str, object] | None = None,
+    ) -> None:
+        refusal = transfer_transition_refusal(request.status, target)
+        if refusal is not None:
+            block(f"{request.transfer_id}: {request.status.value} -> {target.value}", refusal)
+        changes: dict[str, object] = {"status": target.value, **(stamps or {})}
+        self._update("transfer_requests", request.transfer_id, changes)
+        self._audit_event(actor, action, request.transfer_id, detail)
+
+    def _guarded_unit(
+        self, unit_id: str, expected: ComponentStatus, changes: dict[str, object]
+    ) -> None:
+        """Move one unit only while it still holds the expected status."""
+        moved = self._update_guarded("component_units", unit_id, changes,
+                                     ("status", expected.value))
+        if moved != 1:
+            block(f"unit {unit_id} is no longer {expected.value}", "unit_state_changed")
+
+    def _movement(
+        self, unit_id: str, from_location_id: str | None, to_location_id: str | None, *,
+        actor: str, at: datetime, reason: str,
+    ) -> None:
+        movement = Movement(movement_id=f"MV-{uuid.uuid4().hex}", unit_id=unit_id,
+                            from_location_id=from_location_id, to_location_id=to_location_id,
+                            moved_at=at, actor=actor, reason=reason)
+        self._execute(_INSERT_MOVEMENT, (movement.movement_id, unit_id, from_location_id,
+                                         to_location_id, format_datetime(at), actor, reason))
+
+    # -- request lifecycle ---------------------------------------------
+
+    def request_transfer(
+        self, request: TransferRequest, *, actor: str
+    ) -> TransferRequest:
+        """Record a new request; lifecycle fields always start clean."""
+        with self._write(actor, at=request.requested_at) as requester:
+            checked = validate_transfer_request(replace(
+                request, status=TransferStatus.REQUESTED, requested_by=requester,
+                approved_at=None, picked_at=None, dispatched_at=None, received_at=None,
+                cancelled_at=None, box_location_id=None, cancel_reason=""))
+            self._check_endpoints(checked)
+            self._require_new("transfer_requests", checked.transfer_id, "duplicate_transfer")
+            self._insert("transfer_requests", checked)
+            self._audit_event(requester, "transfer.request", checked.transfer_id,
+                              f"{checked.quantity} {checked.component_type.value} "
+                              f"{checked.blood_group.value} {checked.from_location_id} -> "
+                              f"{checked.to_location_id} ({checked.urgency.value})")
+        return self.get_transfer(checked.transfer_id)
+
+    def approve_transfer(
+        self, transfer_id: str, *, actor: str, at: datetime | None = None
+    ) -> TransferRequest:
+        approved_at = at or utc_now()
+        with self._write(actor, at=approved_at) as approver:
+            request = self.get_transfer(transfer_id)
+            self._check_endpoints(request)
+            self._transition(request, TransferStatus.APPROVED, actor=approver,
+                             action="transfer.approve",
+                             detail=f"{request.from_location_id} -> {request.to_location_id}",
+                             stamps={"approved_at": format_datetime(approved_at)})
+        return self.get_transfer(transfer_id)
+
+    def cancel_transfer(
+        self, transfer_id: str, *, actor: str, reason: str, at: datetime | None = None
+    ) -> TransferRequest:
+        cancelled_at = at or utc_now()
+        why = require_text(reason, "cancel_reason")
+        with self._write(actor, at=cancelled_at) as canceller:
+            request = self.get_transfer(transfer_id)
+            released = 0
+            if request.status is TransferStatus.PICKED:
+                released = self._release_picked(request)
+            self._transition(request, TransferStatus.CANCELLED, actor=canceller,
+                             action="transfer.cancel",
+                             detail=f"{why}; released {released} picked units",
+                             stamps={"cancelled_at": format_datetime(cancelled_at),
+                                     "cancel_reason": why})
+        return self.get_transfer(transfer_id)
+
+    def _release_picked(self, request: TransferRequest) -> int:
+        """Return picked units to available stock at the source site."""
+        released = 0
+        for picked in self.transfer_units(request.transfer_id):
+            if picked.outcome is not TransferUnitOutcome.PICKED:
+                continue
+            self._guarded_unit(picked.unit_id, ComponentStatus.RESERVED,
+                               {"status": ComponentStatus.AVAILABLE.value})
+            self._execute(
+                "UPDATE transfer_units SET outcome = ? WHERE transfer_id = ? AND unit_id = ?",
+                (TransferUnitOutcome.RELEASED.value, request.transfer_id, picked.unit_id))
+            released += 1
+        return released
