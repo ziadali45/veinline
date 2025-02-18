@@ -77,6 +77,7 @@ READ_VERBS = frozenset({
     "campaigns", "candidates", "invitations", "progress",
     "vehicles", "plans",
     "lots", "low-stock", "runs", "chart-summary",
+    "questions", "rules", "evaluate",
 })
 
 # Read verbs whose spelling is a mutation in another area: ``qc
