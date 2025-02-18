@@ -36,7 +36,8 @@ def columns_of(store: Store, table: str) -> set[str]:
     (17, {"vehicles", "session_plans", "plan_crew", "plan_checklist", "plan_route_stops"}),
     (18, {"reagent_lots", "consumable_par_levels", "consumable_movements",
           "equipment", "equipment_checks"}),
-    (19, {"qc_lots", "qc_runs"})])
+    (19, {"qc_lots", "qc_runs"}),
+    (20, {"donor_screenings", "screening_findings"})])
 def test_schema_tables_exist(store: Store, version: int, tables: set[str]) -> None:
     assert store.schema_version >= version
     assert tables <= table_names(store)

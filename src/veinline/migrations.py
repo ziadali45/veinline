@@ -888,4 +888,31 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
             _index("qc_runs_lot_idx", "qc_runs", "lot_id, performed_at"),
         ),
     ),
+    (
+        20,
+        _migration(
+            _table(
+                "donor_screenings",
+                _pk("screening_id"),
+                _DONOR_REF,
+                _texts("screened_on catalogue_version answers_json"),
+                _flags("eligible permanent"),
+                _optional_texts("earliest_eligible_on reassess_on"),
+                _optional_ref("deferral_id", "donor_deferrals", "deferral_id"),
+                _ACTOR,
+                _NOTES,
+            ),
+            _index("donor_screenings_donor_idx", "donor_screenings",
+                   "donor_id, screened_on, screening_id"),
+            _table(
+                "screening_findings",
+                _ref("screening_id", "donor_screenings", "screening_id"),
+                _texts("rule_code kind"),
+                _optional_texts("anchor_on eligible_on"),
+                _text("detail"),
+                _composite_pk("screening_id", "rule_code"),
+            ),
+            _index("screening_findings_rule_idx", "screening_findings", "rule_code"),
+        ),
+    ),
 )

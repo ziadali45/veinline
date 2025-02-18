@@ -76,6 +76,7 @@ written to the audit trail), and `--version`.
 | `consumables` | Reagent lots, FEFO issue to sessions, waste, par-level low stock |
 | `equipment` | Asset register, calibration/maintenance checks, overdue chase |
 | `qc` | Laboratory QC lots, Westgard runs, status, Levey-Jennings chart |
+| `screening` | Donor questionnaire, deferral rule catalogue, derived deferrals |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -112,6 +113,8 @@ guides live in `docs/`:
   waste/adjustments, par levels, calibration and maintenance.
 - `docs/lab-qc.md` — QC material lots, Westgard multirules, release
   blocking on rejection, Levey-Jennings chart statistics.
+- `docs/screening.md` — donor screening questionnaire, versioned
+  deferral rule catalogue, derived deferrals, screening history.
 
 ## Configuration
 
@@ -142,6 +145,8 @@ Exit codes are stable and safe to script against:
   permission denied for the actor's role, consumable stock below
   par level, equipment past a calibration/maintenance due date,
   laboratory QC warning or rejection.
+  par level, equipment past a calibration/maintenance due date, a
+  donor screening that defers the donor.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database. The error line
   carries a stable machine-readable code, for example
