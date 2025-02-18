@@ -59,6 +59,11 @@ _KEY_COLUMNS = {
     "reagent_lots": "lot_id", "consumable_movements": "movement_id",
     "consumable_par_levels": "item_type", "equipment": "equipment_id",
     "equipment_checks": "check_id",
+    "transfer_requests": "transfer_id",
+    # Transfer units and site targets are keyed by composite pairs;
+    # the first column is the allowlist key for paging, and pair
+    # lookups spell their own WHERE instead of the single-key helpers.
+    "transfer_units": "transfer_id", "site_stock_targets": "location_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and
