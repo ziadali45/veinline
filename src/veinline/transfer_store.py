@@ -20,17 +20,18 @@ from datetime import datetime
 
 from veinline.blood import BloodGroup, ComponentType
 from veinline.components import ComponentStatus
-from veinline.failures import block
-from veinline.inventory_rows import Movement
+from veinline.failures import block, reject
+from veinline.inventory_rows import UNIT_COLUMNS, Movement
 from veinline.location_store import LocationStore
 from veinline.locations import LocationKind, LocationStatus, StorageLocation
-from veinline.placement import placement_refusal
+from veinline.placement import StockUnit, placement_refusal
 from veinline.placement_store import PlacementStore
 from veinline.records import from_row
 from veinline.repository import Repository
 from veinline.store import Store
 from veinline.timeutil import format_datetime, utc_now
 from veinline.transfers import (
+    DEFAULT_MIN_SHELF_HOURS,
     SiteStockCell,
     SiteStockTarget,
     TransferRequest,
@@ -38,6 +39,7 @@ from veinline.transfers import (
     TransferSuggestion,
     TransferUnit,
     TransferUnitOutcome,
+    select_transfer_units,
     suggest_transfers,
     transfer_transition_refusal,
     validate_site_target,
@@ -269,3 +271,47 @@ class TransferStore(Repository):
                 (TransferUnitOutcome.RELEASED.value, request.transfer_id, picked.unit_id))
             released += 1
         return released
+
+    def pick_transfer(
+        self, transfer_id: str, *, actor: str, at: datetime | None = None,
+        arrival_at: datetime, min_shelf_hours: int = DEFAULT_MIN_SHELF_HOURS,
+    ) -> TransferRequest:
+        """Reserve the FEFO units for an approved transfer at the source.
+
+        Candidates are the source site's available units of the exact
+        component and group; the domain selection applies the
+        arrival shelf-life minimum and refuses a partial pick. Each
+        chosen unit moves ``available -> reserved`` under guard, so a
+        unit allocated to a hospital order in the meantime fails the
+        whole pick instead of being promised twice.
+        """
+        picked_at = at or utc_now()
+        if arrival_at < picked_at:
+            reject("expected arrival is before the pick", "arrival_before_pick")
+        with self._write(actor, at=picked_at) as picker:
+            request = self.get_transfer(transfer_id)
+            refusal = transfer_transition_refusal(request.status, TransferStatus.PICKED)
+            if refusal is not None:
+                block(f"{transfer_id}: {request.status.value} -> picked", refusal)
+            self._check_endpoints(request)
+            candidate_rows = self._query(
+                f"SELECT {UNIT_COLUMNS} FROM component_units WHERE location_id = ?"
+                " AND status = 'available' AND component_type = ? AND blood_group = ?"
+                " ORDER BY expires_at, unit_id",
+                (request.from_location_id, request.component_type.value,
+                 request.blood_group.value))
+            candidates = tuple(from_row(StockUnit, row) for row in candidate_rows)
+            chosen = select_transfer_units(candidates, quantity=request.quantity,
+                                           arrival_at=arrival_at,
+                                           min_shelf_hours=min_shelf_hours)
+            for unit in chosen:
+                self._guarded_unit(unit.unit_id, ComponentStatus.AVAILABLE,
+                                   {"status": ComponentStatus.RESERVED.value})
+                self._insert("transfer_units", TransferUnit(
+                    transfer_id=transfer_id, unit_id=unit.unit_id,
+                    outcome=TransferUnitOutcome.PICKED, picked_at=picked_at))
+            self._transition(request, TransferStatus.PICKED, actor=picker,
+                             action="transfer.pick",
+                             detail=", ".join(unit.unit_id for unit in chosen),
+                             stamps={"picked_at": format_datetime(picked_at)})
+        return self.get_transfer(transfer_id)
