@@ -23,7 +23,7 @@ from veinline.components import ComponentStatus
 from veinline.failures import block, reject
 from veinline.inventory_rows import UNIT_COLUMNS, Movement
 from veinline.location_store import LocationStore
-from veinline.locations import LocationKind, LocationStatus, StorageLocation
+from veinline.locations import LocationKind, LocationStatus, StorageLocation, band_within_spec
 from veinline.placement import StockUnit, placement_refusal
 from veinline.placement_store import PlacementStore
 from veinline.records import from_row
@@ -314,4 +314,49 @@ class TransferStore(Repository):
                              action="transfer.pick",
                              detail=", ".join(unit.unit_id for unit in chosen),
                              stamps={"picked_at": format_datetime(picked_at)})
+        return self.get_transfer(transfer_id)
+
+    def dispatch_transfer(
+        self, transfer_id: str, box_location_id: str, *, actor: str,
+        at: datetime | None = None, handed_to: str = "",
+    ) -> TransferRequest:
+        """Move picked units into a validated transport box, in transit.
+
+        The box is the same transport-box location shipments use: kind,
+        active status, band containment for the component, and free
+        capacity are all checked before any unit moves, and each unit
+        keeps its reserved status so it cannot be allocated en route.
+        """
+        dispatched_at = at or utc_now()
+        with self._write(actor, at=dispatched_at) as dispatcher:
+            request = self.get_transfer(transfer_id)
+            refusal = transfer_transition_refusal(request.status, TransferStatus.IN_TRANSIT)
+            if refusal is not None:
+                block(f"{transfer_id}: {request.status.value} -> in_transit", refusal)
+            box = self._locations.get_location(box_location_id)
+            if box.kind is not LocationKind.TRANSPORT_BOX:
+                block(f"{box_location_id} is not a transport box", "not_a_transport_box")
+            if box.status is not LocationStatus.ACTIVE:
+                block(f"box {box_location_id} is {box.status.value}", "box_not_active")
+            if not band_within_spec(box, request.component_type):
+                block(f"box band {box.temp_min_celsius}..{box.temp_max_celsius} does not "
+                      f"suit {request.component_type.value}", "band_not_contained")
+            units = self.transfer_units(transfer_id)
+            occupied = self._locations.stored_unit_count(box_location_id)
+            if occupied + len(units) > box.capacity_units:
+                block(f"box {box_location_id} holds {box.capacity_units}, "
+                      f"{occupied} already inside", "box_over_capacity")
+            for picked_unit in units:
+                self._guarded_unit(picked_unit.unit_id, ComponentStatus.RESERVED,
+                                   {"location_id": box_location_id})
+                self._movement(picked_unit.unit_id, request.from_location_id, box_location_id,
+                               actor=dispatcher, at=dispatched_at,
+                               reason=f"transfer {transfer_id} dispatch")
+            detail = f"{len(units)} units in {box_location_id}"
+            if handed_to.strip():
+                detail += f" handed to {handed_to.strip()}"
+            self._transition(request, TransferStatus.IN_TRANSIT, actor=dispatcher,
+                             action="transfer.dispatch", detail=detail,
+                             stamps={"dispatched_at": format_datetime(dispatched_at),
+                                     "box_location_id": box_location_id})
         return self.get_transfer(transfer_id)
