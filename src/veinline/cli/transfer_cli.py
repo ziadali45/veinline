@@ -11,6 +11,7 @@ input exits 2 through the typed error payload, as everywhere else.
 from __future__ import annotations
 
 import argparse
+from datetime import timedelta
 from typing import TextIO
 
 from veinline.blood import BloodGroup, ComponentType
@@ -31,14 +32,17 @@ from veinline.cli.common import (
 from veinline.orders import Urgency
 from veinline.records import render_values
 from veinline.store import Store
+from veinline.timeutil import parse_datetime
 from veinline.transfer_store import TransferStore
 from veinline.transfers import (
+    DEFAULT_MIN_SHELF_HOURS,
     SiteStockTarget,
     TransferRequest,
     TransferStatus,
     TransferSuggestion,
     TransferUnit,
 )
+from veinline.validation import require_int_range
 
 
 def _transfer_line(request: TransferRequest) -> str:
@@ -69,9 +73,7 @@ def _add_cell_arguments(parser: argparse.ArgumentParser, *, required: bool) -> N
     parser.add_argument("--blood-group", required=required, default=None, help="e.g. O-")
 
 
-def register(sub: SubParsers) -> None:
-    transfer = sub.add_parser("transfer", help="inter-site stock transfers and site targets")
-    commands = transfer.add_subparsers(dest="transfer_command", required=True)
+def _register_planning(commands: SubParsers) -> None:
     suggest = commands.add_parser("suggest", help="propose exact moves between sites")
     _add_cell_arguments(suggest, required=False)
     add_at_argument(suggest)
@@ -98,6 +100,42 @@ def register(sub: SubParsers) -> None:
     add_page_arguments(listing)
     show = commands.add_parser("show", help="show one transfer and its units")
     show.add_argument("transfer_id")
+def _register_movement(commands: SubParsers) -> None:
+    approve = commands.add_parser("approve", help="approve a requested transfer")
+    approve.add_argument("transfer_id")
+    add_at_argument(approve)
+    pick = commands.add_parser("pick", help="pick FEFO units at the source site")
+    pick.add_argument("transfer_id")
+    add_at_argument(pick)
+    pick.add_argument("--arrives-at", default=None, help="expected arrival, ISO datetime")
+    pick.add_argument("--transit-hours", type=int, default=24,
+                      help="expected transit when --arrives-at is not given")
+    pick.add_argument("--min-shelf-hours", type=int, default=DEFAULT_MIN_SHELF_HOURS,
+                      help="shelf life that must remain on arrival")
+    dispatch = commands.add_parser("dispatch", help="dispatch picked units in a transport box")
+    dispatch.add_argument("transfer_id")
+    dispatch.add_argument("--box", required=True, help="transport box location identifier")
+    dispatch.add_argument("--handed-to", default="", help="courier taking the box")
+    add_at_argument(dispatch)
+    receive = commands.add_parser("receive", help="reconcile receipt unit by unit")
+    receive.add_argument("transfer_id")
+    receive.add_argument("--received", default="", help="comma-separated intact unit ids")
+    receive.add_argument("--damaged", default="", help="comma-separated damaged unit ids")
+    receive.add_argument("--short", default="", help="comma-separated missing unit ids")
+    receive.add_argument("--into", default=None, help="destination shelf (default: transfer site)")
+    receive.add_argument("--quarantine", default=None, help="quarantine store for damaged units")
+    add_at_argument(receive)
+    cancel = commands.add_parser("cancel", help="cancel a transfer before dispatch")
+    cancel.add_argument("transfer_id")
+    cancel.add_argument("--reason", required=True)
+    add_at_argument(cancel)
+
+
+def register(sub: SubParsers) -> None:
+    transfer = sub.add_parser("transfer", help="inter-site stock transfers and site targets")
+    commands = transfer.add_subparsers(dest="transfer_command", required=True)
+    _register_planning(commands)
+    _register_movement(commands)
 
 
 def _suggest(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -148,10 +186,10 @@ def _list(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     return 0
 
 
-def _show(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    transfers = TransferStore(store)
-    request = transfers.get_transfer(args.transfer_id)
-    units = transfers.transfer_units(args.transfer_id)
+def _emit_with_units(
+    args: argparse.Namespace, store: Store, request: TransferRequest, out: TextIO
+) -> int:
+    units = TransferStore(store).transfer_units(request.transfer_id)
     payload: dict[str, object] = {"transfer": render_values(request),
                                   "units": [render_values(unit) for unit in units]}
     lines = [_transfer_line(request), *(_unit_line(unit) for unit in units)]
@@ -159,9 +197,66 @@ def _show(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     return 0
 
 
+def _show(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    return _emit_with_units(args, store, TransferStore(store).get_transfer(args.transfer_id), out)
+
+
+def _approve(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    approved = TransferStore(store).approve_transfer(
+        args.transfer_id, actor=args.actor, at=at_moment(args))
+    emit_record(args, "transfer", approved, _transfer_line(approved), out)
+    return 0
+
+
+def _pick(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    picked_at = at_moment(args)
+    transit = require_int_range(args.transit_hours, "transit_hours", minimum=0, maximum=24 * 30)
+    arrival = (parse_datetime(args.arrives_at, "arrives_at") if args.arrives_at
+               else picked_at + timedelta(hours=transit))
+    picked = TransferStore(store).pick_transfer(
+        args.transfer_id, actor=args.actor, at=picked_at, arrival_at=arrival,
+        min_shelf_hours=args.min_shelf_hours)
+    return _emit_with_units(args, store, picked, out)
+
+
+def _dispatch(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    dispatched = TransferStore(store).dispatch_transfer(
+        args.transfer_id, args.box, actor=args.actor, at=at_moment(args),
+        handed_to=args.handed_to)
+    emit_record(args, "transfer", dispatched, _transfer_line(dispatched), out)
+    return 0
+
+
+def _unit_ids(text: str) -> tuple[str, ...]:
+    return tuple(part.strip() for part in text.split(",") if part.strip())
+
+
+def _receive(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    request, outcome = TransferStore(store).receive_transfer(
+        args.transfer_id, actor=args.actor, received=_unit_ids(args.received),
+        damaged=_unit_ids(args.damaged), short=_unit_ids(args.short), at=at_moment(args),
+        into_location_id=args.into, quarantine_location_id=args.quarantine)
+    payload: dict[str, object] = {
+        "transfer": render_values(request),
+        "reconciliation": {"received": list(outcome.received), "damaged": list(outcome.damaged),
+                           "short": list(outcome.short), "complete": outcome.is_complete}}
+    summary = (f"received {len(outcome.received)}, damaged {len(outcome.damaged)}, "
+               f"short {len(outcome.short)} of {request.quantity}")
+    emit(args, payload, f"{_transfer_line(request)}\n{summary}", out)
+    return 0 if outcome.is_complete else 1
+
+
+def _cancel(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    cancelled = TransferStore(store).cancel_transfer(
+        args.transfer_id, actor=args.actor, reason=args.reason, at=at_moment(args))
+    emit_record(args, "transfer", cancelled, _transfer_line(cancelled), out)
+    return 0
+
+
 run = area_run({
     "suggest": _suggest, "target": _target, "targets": _targets, "request": _request,
-    "list": _list, "show": _show,
+    "list": _list, "show": _show, "approve": _approve, "pick": _pick,
+    "dispatch": _dispatch, "receive": _receive, "cancel": _cancel,
 }, "transfer_command")
 
 AREA = DbArea("transfer", register, run)
