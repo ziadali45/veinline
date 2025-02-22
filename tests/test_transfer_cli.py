@@ -93,3 +93,65 @@ def test_request_input_errors_exit_2_and_conflicts_exit_1(db: Path) -> None:
                         "--to", "SOUTH", "--component-type", "red_cells", "--blood-group", "O-",
                         "--quantity", "1", "--at", AT)
     assert no_actor["error"] == "blank_actor"
+
+
+def request_two(db: Path) -> None:
+    cli_json(db, 0, "--actor", ACTOR, "transfer", "request", "--id", "TR-1",
+             "--from", "NORTH", "--to", "SOUTH", "--component-type", "red_cells",
+             "--blood-group", "O-", "--quantity", "2", "--at", AT)
+
+
+def test_full_transfer_flow_through_cli(db: Path) -> None:
+    seeded_db(db)
+    request_two(db)
+    approved = cli_json(db, 0, "--actor", "lead-1", "transfer", "approve", "TR-1", "--at", AT)
+    assert approved["transfer"]["status"] == "approved"  # type: ignore[index]
+    picked = cli_json(db, 0, "--actor", ACTOR, "transfer", "pick", "TR-1", "--at", AT,
+                      "--transit-hours", "6")
+    units = picked["units"]
+    assert isinstance(units, list)
+    assert [unit["unit_id"] for unit in units] == ["U-1", "U-2"]
+    dispatched = cli_json(db, 0, "--actor", ACTOR, "transfer", "dispatch", "TR-1",
+                          "--box", "BOX-1", "--handed-to", "courier-7",
+                          "--at", "2026-12-24T11:30")
+    assert dispatched["transfer"]["status"] == "in_transit"  # type: ignore[index]
+    received = cli_json(db, 0, "--actor", "south-tech", "transfer", "receive", "TR-1",
+                        "--received", "U-1,U-2", "--at", "2026-12-24T15:30")
+    assert received["reconciliation"] == {
+        "received": ["U-1", "U-2"], "damaged": [], "short": [], "complete": True}
+    assert received["transfer"]["status"] == "received"  # type: ignore[index]
+    shown = cli_text(db, 0, "transfer", "show", "TR-1")
+    assert shown == ("TR-1\treceived\t2 red_cells O-\tNORTH -> SOUTH\troutine\n"
+                     "U-1\treceived\nU-2\treceived\n")
+
+
+def test_short_receipt_exits_1_with_payload(db: Path) -> None:
+    seeded_db(db)
+    request_two(db)
+    cli_json(db, 0, "--actor", ACTOR, "transfer", "approve", "TR-1", "--at", AT)
+    cli_json(db, 0, "--actor", ACTOR, "transfer", "pick", "TR-1", "--at", AT,
+             "--arrives-at", "2026-12-24T15:30")
+    cli_json(db, 0, "--actor", ACTOR, "transfer", "dispatch", "TR-1", "--box", "BOX-1",
+             "--at", "2026-12-24T11:30")
+    payload = cli_json(db, 1, "--actor", ACTOR, "transfer", "receive", "TR-1",
+                       "--received", "U-1", "--damaged", "U-2", "--quarantine", "QUAR-1",
+                       "--at", "2026-12-24T15:30")
+    assert payload["reconciliation"] == {
+        "received": ["U-1"], "damaged": ["U-2"], "short": [], "complete": False}
+    assert payload["transfer"]["status"] == "short_received"  # type: ignore[index]
+
+
+def test_cancel_and_pick_conflicts_exit_1(db: Path) -> None:
+    seeded_db(db, units=1)
+    request_two(db)
+    short_pick = cli_json(db, 1, "--actor", ACTOR, "transfer", "pick", "TR-1", "--at", AT)
+    assert short_pick["error"] == "transfer_transition_forbidden"
+    cli_json(db, 0, "--actor", ACTOR, "transfer", "approve", "TR-1", "--at", AT)
+    insufficient = cli_json(db, 1, "--actor", ACTOR, "transfer", "pick", "TR-1", "--at", AT)
+    assert insufficient["error"] == "insufficient_transfer_stock"
+    cancelled = cli_text(db, 0, "--actor", ACTOR, "transfer", "cancel", "TR-1",
+                         "--reason", "south recovered", "--at", AT)
+    assert cancelled == "TR-1\tcancelled\t2 red_cells O-\tNORTH -> SOUTH\troutine\n"
+    bad_transit = cli_json(db, 2, "--actor", ACTOR, "transfer", "pick", "TR-1", "--at", AT,
+                           "--transit-hours", "-1")
+    assert bad_transit["error"] == "transit_hours_out_of_range"
