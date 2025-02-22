@@ -32,6 +32,7 @@ from veinline.store import Store
 from veinline.timeutil import format_datetime, utc_now
 from veinline.transfers import (
     DEFAULT_MIN_SHELF_HOURS,
+    ReceiptReconciliation,
     SiteStockCell,
     SiteStockTarget,
     TransferRequest,
@@ -39,6 +40,8 @@ from veinline.transfers import (
     TransferSuggestion,
     TransferUnit,
     TransferUnitOutcome,
+    reconcile_receipt,
+    require_receipt_moments,
     select_transfer_units,
     suggest_transfers,
     transfer_transition_refusal,
@@ -360,3 +363,106 @@ class TransferStore(Repository):
                              stamps={"dispatched_at": format_datetime(dispatched_at),
                                      "box_location_id": box_location_id})
         return self.get_transfer(transfer_id)
+
+    def receive_transfer(
+        self, transfer_id: str, *, actor: str, received: tuple[str, ...] = (),
+        damaged: tuple[str, ...] = (), short: tuple[str, ...] = (),
+        at: datetime | None = None, into_location_id: str | None = None,
+        quarantine_location_id: str | None = None,
+    ) -> tuple[TransferRequest, ReceiptReconciliation]:
+        """Reconcile an in-transit transfer unit by unit at destination.
+
+        Received units become available stock at the destination site
+        (or an explicit shelf there); damaged units go to quarantine
+        for investigation and never re-enter stock from here; short
+        units are quarantined unplaced, since their location is
+        unknown until found. A unit that expired in transit cannot be
+        received as usable stock: record it damaged (unusable on
+        arrival) so the outcome stays explicit.
+        """
+        received_at = at or utc_now()
+        with self._write(actor, at=received_at) as receiver:
+            request = self.get_transfer(transfer_id)
+            if request.status is not TransferStatus.IN_TRANSIT:
+                refusal = transfer_transition_refusal(request.status, TransferStatus.RECEIVED)
+                block(f"{transfer_id}: {request.status.value} -> received",
+                      refusal or "transfer_transition_forbidden")
+            assert request.picked_at is not None and request.dispatched_at is not None
+            require_receipt_moments(request.picked_at, received_at)
+            if received_at < request.dispatched_at:
+                reject("receipt is before dispatch", "receipt_before_dispatch")
+            picked_units = self.transfer_units(transfer_id)
+            outcome = reconcile_receipt(
+                tuple(unit.unit_id for unit in picked_units),
+                received=received, damaged=damaged, short=short)
+            into = self._receipt_shelf(request, into_location_id, len(outcome.received))
+            quarantine = self._receipt_quarantine(quarantine_location_id, len(outcome.damaged))
+            self._check_received_expiry(outcome.received, received_at)
+            destinations = (
+                [(unit_id, ComponentStatus.AVAILABLE, into) for unit_id in outcome.received]
+                + [(unit_id, ComponentStatus.QUARANTINED, quarantine)
+                   for unit_id in outcome.damaged]
+                + [(unit_id, ComponentStatus.QUARANTINED, None) for unit_id in outcome.short])
+            outcome_by_unit = {unit_id: kind for kind, unit_ids in (
+                (TransferUnitOutcome.RECEIVED, outcome.received),
+                (TransferUnitOutcome.DAMAGED, outcome.damaged),
+                (TransferUnitOutcome.SHORT, outcome.short)) for unit_id in unit_ids}
+            for unit_id, status, location_id in destinations:
+                self._guarded_unit(unit_id, ComponentStatus.RESERVED,
+                                   {"status": status.value, "location_id": location_id})
+                self._movement(unit_id, request.box_location_id, location_id, actor=receiver,
+                               at=received_at, reason=f"transfer {transfer_id} receipt")
+                self._execute(
+                    "UPDATE transfer_units SET outcome = ?, received_at = ?"
+                    " WHERE transfer_id = ? AND unit_id = ?",
+                    (outcome_by_unit[unit_id].value, format_datetime(received_at),
+                     transfer_id, unit_id))
+            detail = (f"received {len(outcome.received)}, damaged {len(outcome.damaged)}, "
+                      f"short {len(outcome.short)} of {request.quantity}")
+            self._transition(request, outcome.status, actor=receiver,
+                             action="transfer.receive", detail=detail,
+                             stamps={"received_at": format_datetime(received_at)})
+        return self.get_transfer(transfer_id), outcome
+
+    def _receipt_shelf(
+        self, request: TransferRequest, into_location_id: str | None, arriving: int
+    ) -> str:
+        """Destination shelf for intact units, capacity included."""
+        shelf_id = into_location_id or request.to_location_id
+        shelf = self._require_active_site(shelf_id)
+        refusal = placement_refusal(ComponentStatus.AVAILABLE, request.component_type, shelf)
+        if refusal is not None:
+            block(f"{shelf_id} cannot hold {request.component_type.value} stock", refusal)
+        occupied = self._locations.stored_unit_count(shelf_id)
+        if occupied + arriving > shelf.capacity_units:
+            block(f"{shelf_id} holds {shelf.capacity_units}, {occupied} already inside; "
+                  f"{arriving} arriving", "location_at_capacity")
+        return shelf_id
+
+    def _receipt_quarantine(
+        self, quarantine_location_id: str | None, damaged_count: int
+    ) -> str | None:
+        """Quarantine store for damaged units; required when any exist."""
+        if damaged_count == 0:
+            return quarantine_location_id
+        if quarantine_location_id is None:
+            block("damaged units need a quarantine location", "quarantine_location_required")
+        store_location = self._locations.get_location(quarantine_location_id)
+        if store_location.kind is not LocationKind.QUARANTINE_STORE:
+            block(f"{quarantine_location_id} is not a quarantine store",
+                  "not_a_quarantine_store")
+        if store_location.status is not LocationStatus.ACTIVE:
+            block(f"{quarantine_location_id} is {store_location.status.value}",
+                  "location_not_active")
+        occupied = self._locations.stored_unit_count(quarantine_location_id)
+        if occupied + damaged_count > store_location.capacity_units:
+            block(f"{quarantine_location_id} holds {store_location.capacity_units}, "
+                  f"{occupied} already inside", "location_at_capacity")
+        return quarantine_location_id
+
+    def _check_received_expiry(self, received: tuple[str, ...], at: datetime) -> None:
+        expired = [unit_id for unit_id in received
+                   if self._placement.get_unit(unit_id).expires_at <= at]
+        if expired:
+            block(f"units expired in transit, record as damaged: {', '.join(expired)}",
+                  "received_unit_expired")

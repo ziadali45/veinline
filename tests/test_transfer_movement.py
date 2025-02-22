@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import timedelta
 
 from conftest import ACTOR, NOW, refused
-from inventory_helpers import add_location
+from inventory_helpers import add_location, fridge
 from test_transfer_store import audit_actions
 from transfer_helpers import approved, dispatched, picked, request, seed_sites, stock
 from veinline.blood import BloodGroup
@@ -138,3 +138,110 @@ def test_dispatch_requires_picked_status(store: Store) -> None:
     approved(store, quantity=1)
     refused("transfer_transition_forbidden", lambda: TransferStore(store).dispatch_transfer(
         "TR-1", "BOX-1", actor=ACTOR, at=NOW))
+
+
+def test_receive_intact_units_become_destination_stock(store: Store) -> None:
+    seed_sites(store)
+    stock(store, "U-1", days=10)
+    stock(store, "U-2", days=11)
+    dispatched(store, quantity=2)
+    result, outcome = TransferStore(store).receive_transfer(
+        "TR-1", actor="south-tech", received=("U-2", "U-1"), at=NOW + timedelta(hours=6))
+    assert result.status is TransferStatus.RECEIVED
+    assert result.received_at == NOW + timedelta(hours=6)
+    assert outcome.is_complete and outcome.received == ("U-1", "U-2")
+    assert unit_state(store, "U-1") == (ComponentStatus.AVAILABLE.value, "SOUTH")
+    units = TransferStore(store).transfer_units("TR-1")
+    assert [unit.outcome for unit in units] == [TransferUnitOutcome.RECEIVED] * 2
+    assert all(unit.received_at == NOW + timedelta(hours=6) for unit in units)
+    history = PlacementStore(store).unit_location_history("U-2")
+    assert (history[-1].from_location_id, history[-1].to_location_id) == ("BOX-1", "SOUTH")
+    assert audit_actions(store)[-1] == "transfer.receive"
+
+
+def test_receive_damaged_to_quarantine_and_short_unplaced(store: Store) -> None:
+    seed_sites(store)
+    for index, days in enumerate((10, 11, 12), start=1):
+        stock(store, f"U-{index}", days=days)
+    dispatched(store, quantity=3)
+    result, outcome = TransferStore(store).receive_transfer(
+        "TR-1", actor=ACTOR, received=("U-1",), damaged=("U-2",), short=("U-3",),
+        at=NOW + timedelta(hours=6), quarantine_location_id="QUAR-1")
+    assert result.status is TransferStatus.SHORT_RECEIVED
+    assert (outcome.received, outcome.damaged, outcome.short) == (("U-1",), ("U-2",), ("U-3",))
+    assert unit_state(store, "U-1") == (ComponentStatus.AVAILABLE.value, "SOUTH")
+    assert unit_state(store, "U-2") == (ComponentStatus.QUARANTINED.value, "QUAR-1")
+    assert unit_state(store, "U-3") == (ComponentStatus.QUARANTINED.value, None)
+    outcomes = {unit.unit_id: unit.outcome for unit in TransferStore(store).transfer_units("TR-1")}
+    assert outcomes == {"U-1": TransferUnitOutcome.RECEIVED,
+                        "U-2": TransferUnitOutcome.DAMAGED,
+                        "U-3": TransferUnitOutcome.SHORT}
+
+
+def test_receive_refuses_incomplete_or_foreign_accounting(store: Store) -> None:
+    seed_sites(store)
+    stock(store, "U-1", days=10)
+    stock(store, "U-2", days=11)
+    dispatched(store, quantity=2)
+    transfers = TransferStore(store)
+    refused("receipt_incomplete", lambda: transfers.receive_transfer(
+        "TR-1", actor=ACTOR, received=("U-1",), at=NOW + timedelta(hours=6)))
+    refused("unit_not_on_transfer", lambda: transfers.receive_transfer(
+        "TR-1", actor=ACTOR, received=("U-1", "U-9"), at=NOW + timedelta(hours=6)))
+    assert unit_state(store, "U-1") == (ComponentStatus.RESERVED.value, "BOX-1")
+    assert transfers.get_transfer("TR-1").status is TransferStatus.IN_TRANSIT
+
+
+def test_receive_damaged_requires_quarantine_store(store: Store) -> None:
+    seed_sites(store)
+    stock(store, "U-1", days=10)
+    dispatched(store, quantity=1)
+    transfers = TransferStore(store)
+    refused("quarantine_location_required", lambda: transfers.receive_transfer(
+        "TR-1", actor=ACTOR, damaged=("U-1",), at=NOW + timedelta(hours=6)))
+    refused("not_a_quarantine_store", lambda: transfers.receive_transfer(
+        "TR-1", actor=ACTOR, damaged=("U-1",), at=NOW + timedelta(hours=6),
+        quarantine_location_id="SOUTH"))
+
+
+def test_receive_refuses_before_dispatch_and_wrong_status(store: Store) -> None:
+    seed_sites(store)
+    stock(store, "U-1", days=10)
+    picked(store, quantity=1)
+    refused("transfer_transition_forbidden", lambda: TransferStore(store).receive_transfer(
+        "TR-1", actor=ACTOR, received=("U-1",), at=NOW + timedelta(hours=6)))
+    TransferStore(store).dispatch_transfer("TR-1", "BOX-1", actor=ACTOR,
+                                           at=NOW + timedelta(hours=2))
+    refused("receipt_before_dispatch", lambda: TransferStore(store).receive_transfer(
+        "TR-1", actor=ACTOR, received=("U-1",), at=NOW + timedelta(hours=1)))
+
+
+def test_receive_expired_in_transit_must_be_recorded_damaged(store: Store) -> None:
+    seed_sites(store)
+    stock(store, "U-1", days=5)
+    dispatched(store, quantity=1)
+    transfers = TransferStore(store)
+    late = NOW + timedelta(days=6)
+    refused("received_unit_expired", lambda: transfers.receive_transfer(
+        "TR-1", actor=ACTOR, received=("U-1",), at=late))
+    result, _ = transfers.receive_transfer(
+        "TR-1", actor=ACTOR, damaged=("U-1",), at=late, quarantine_location_id="QUAR-1")
+    assert result.status is TransferStatus.SHORT_RECEIVED
+    assert unit_state(store, "U-1") == (ComponentStatus.QUARANTINED.value, "QUAR-1")
+
+
+def test_receive_into_explicit_shelf_and_capacity_guard(store: Store) -> None:
+    seed_sites(store, south_capacity=1)
+    stock(store, "U-1", days=10)
+    stock(store, "U-2", days=11)
+    stock(store, "S-1", "SOUTH", days=10)
+    dispatched(store, quantity=2)
+    transfers = TransferStore(store)
+    refused("location_at_capacity", lambda: transfers.receive_transfer(
+        "TR-1", actor=ACTOR, received=("U-1", "U-2"), at=NOW + timedelta(hours=6)))
+    fridge(store, "SOUTH-2", capacity=5)
+    result, _ = transfers.receive_transfer(
+        "TR-1", actor=ACTOR, received=("U-1", "U-2"), at=NOW + timedelta(hours=6),
+        into_location_id="SOUTH-2")
+    assert result.status is TransferStatus.RECEIVED
+    assert unit_state(store, "U-1") == (ComponentStatus.AVAILABLE.value, "SOUTH-2")
