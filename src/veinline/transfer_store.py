@@ -15,9 +15,12 @@ transaction.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime
 
+from veinline import transfers as tr
 from veinline.blood import BloodGroup, ComponentType
 from veinline.components import ComponentStatus
 from veinline.failures import block, reject
@@ -30,24 +33,6 @@ from veinline.records import from_row
 from veinline.repository import Repository
 from veinline.store import Store
 from veinline.timeutil import format_datetime, utc_now
-from veinline.transfers import (
-    DEFAULT_MIN_SHELF_HOURS,
-    ReceiptReconciliation,
-    SiteStockCell,
-    SiteStockTarget,
-    TransferRequest,
-    TransferStatus,
-    TransferSuggestion,
-    TransferUnit,
-    TransferUnitOutcome,
-    reconcile_receipt,
-    require_receipt_moments,
-    select_transfer_units,
-    suggest_transfers,
-    transfer_transition_refusal,
-    validate_site_target,
-    validate_transfer_request,
-)
 from veinline.validation import require_text
 
 _INSERT_MOVEMENT = (
@@ -71,39 +56,39 @@ class TransferStore(Repository):
         self._locations = LocationStore(store)
         self._placement = PlacementStore(store)
 
-    def get_transfer(self, transfer_id: str) -> TransferRequest:
-        return self._get("transfer_requests", transfer_id, "transfer_not_found", TransferRequest)
+    def get_transfer(self, transfer_id: str) -> tr.TransferRequest:
+        return self._get("transfer_requests", transfer_id, "transfer_not_found", tr.TransferRequest)
 
     def list_transfers(
-        self, *, status: TransferStatus | None = None, from_location_id: str | None = None,
+        self, *, status: tr.TransferStatus | None = None, from_location_id: str | None = None,
         to_location_id: str | None = None, limit: int = 100, offset: int = 0,
-    ) -> tuple[TransferRequest, ...]:
+    ) -> tuple[tr.TransferRequest, ...]:
         return self._page(
             "transfer_requests",
             {"status": status, "from_location_id": from_location_id,
              "to_location_id": to_location_id},
-            "requested_at, transfer_id", TransferRequest, limit=limit, offset=offset)
+            "requested_at, transfer_id", tr.TransferRequest, limit=limit, offset=offset)
 
-    def transfer_units(self, transfer_id: str) -> tuple[TransferUnit, ...]:
+    def transfer_units(self, transfer_id: str) -> tuple[tr.TransferUnit, ...]:
         """Picked units in FEFO pick order, with their outcomes."""
         self.get_transfer(transfer_id)
         unit_rows = self._query(
             "SELECT tu.transfer_id, tu.unit_id, tu.outcome, tu.picked_at, tu.received_at,"
             " tu.notes FROM transfer_units tu JOIN component_units u ON u.unit_id = tu.unit_id"
             " WHERE tu.transfer_id = ? ORDER BY u.expires_at, tu.unit_id", (transfer_id,))
-        return tuple(from_row(TransferUnit, unit_row) for unit_row in unit_rows)
+        return tuple(from_row(tr.TransferUnit, unit_row) for unit_row in unit_rows)
 
     def set_site_target(
         self, location_id: str, component_type: ComponentType, blood_group: BloodGroup,
         target_units: int, *, actor: str,
-    ) -> SiteStockTarget:
-        checked = validate_site_target(
-            SiteStockTarget(location_id, component_type, blood_group, target_units))
+    ) -> tr.SiteStockTarget:
+        checked = tr.validate_site_target(
+            tr.SiteStockTarget(location_id, component_type, blood_group, target_units))
         with self._write(actor) as setter:
             site = self._locations.get_location(checked.location_id)
             self._require_site_kind(site)
-            self._execute(
-                "INSERT INTO site_stock_targets (location_id, component_type, blood_group,"
+            self._execute("INSERT INTO site_stock_targets (location_id, component_type,"
+                          " blood_group,"
                 " target_units) VALUES (?, ?, ?, ?) ON CONFLICT (location_id, component_type,"
                 " blood_group) DO UPDATE SET target_units = excluded.target_units",
                 (checked.location_id, component_type.value, blood_group.value,
@@ -115,15 +100,15 @@ class TransferStore(Repository):
 
     def list_site_targets(
         self, *, location_id: str | None = None, limit: int = 1000, offset: int = 0
-    ) -> tuple[SiteStockTarget, ...]:
+    ) -> tuple[tr.SiteStockTarget, ...]:
         return self._page("site_stock_targets", {"location_id": location_id},
-                          "location_id, component_type, blood_group", SiteStockTarget,
+                          "location_id, component_type, blood_group", tr.SiteStockTarget,
                           limit=limit, offset=offset)
 
     def suggestions(
         self, *, now: datetime, component_type: ComponentType | None = None,
         blood_group: BloodGroup | None = None,
-    ) -> tuple[TransferSuggestion, ...]:
+    ) -> tuple[tr.TransferSuggestion, ...]:
         """Exact proposed moves between sites, from targets and stock.
 
         Only sites with a target for a cell take part: without a
@@ -149,13 +134,13 @@ class TransferStore(Repository):
             f" WHERE {' AND '.join(conditions)}"
             " GROUP BY t.location_id, t.component_type, t.blood_group, t.target_units",
             tuple(params))
-        cells = tuple(SiteStockCell(
+        cells = tuple(tr.SiteStockCell(tr.SiteStockTarget(
             location_id=str(cell_row["location_id"]),
             component_type=ComponentType.parse(str(cell_row["component_type"])),
             blood_group=BloodGroup.parse(str(cell_row["blood_group"])),
-            available=int(cell_row["issuable"]), target=int(cell_row["target_units"]))
-            for cell_row in cell_rows)
-        return suggest_transfers(cells)
+            target_units=int(cell_row["target_units"])),
+            available=int(cell_row["issuable"])) for cell_row in cell_rows)
+        return tr.suggest_transfers(cells)
 
     # -- shared guards -------------------------------------------------
 
@@ -172,25 +157,46 @@ class TransferStore(Repository):
                   "location_not_active")
         return location
 
-    def _check_endpoints(self, request: TransferRequest) -> None:
+    def _require_capacity(self, location: StorageLocation, arriving: int) -> None:
+        occupied = self._locations.stored_unit_count(location.location_id)
+        if occupied + arriving > location.capacity_units:
+            block(f"{location.location_id} holds {location.capacity_units}, "
+                  f"{occupied} already inside; {arriving} arriving", "location_at_capacity")
+
+    def _require_holdable(self, location: StorageLocation, component: ComponentType) -> None:
+        refusal = placement_refusal(ComponentStatus.AVAILABLE, component, location)
+        if refusal is not None:
+            block(f"{location.location_id} cannot hold {component.value} stock", refusal)
+
+    def _check_endpoints(self, request: tr.TransferRequest) -> None:
         """Both sites active; the destination must be able to hold stock."""
         self._require_active_site(request.from_location_id)
         destination = self._require_active_site(request.to_location_id)
-        refusal = placement_refusal(ComponentStatus.AVAILABLE, request.component_type, destination)
-        if refusal is not None:
-            block(f"destination {destination.location_id} cannot hold "
-                  f"{request.component_type.value} stock", refusal)
+        self._require_holdable(destination, request.component_type)
 
     def _transition(
-        self, request: TransferRequest, target: TransferStatus, *, actor: str, action: str,
+        self, request: tr.TransferRequest, target: tr.TransferStatus, *, actor: str, action: str,
         detail: str, stamps: dict[str, object] | None = None,
     ) -> None:
-        refusal = transfer_transition_refusal(request.status, target)
-        if refusal is not None:
-            block(f"{request.transfer_id}: {request.status.value} -> {target.value}", refusal)
+        self._require_transition(request, target)
         changes: dict[str, object] = {"status": target.value, **(stamps or {})}
         self._update("transfer_requests", request.transfer_id, changes)
         self._audit_event(actor, action, request.transfer_id, detail)
+
+    @contextmanager
+    def _write_transfer(
+        self, actor: str, transfer_id: str, at: datetime
+    ) -> Iterator[tuple[str, tr.TransferRequest]]:
+        """One audited transfer mutation, request re-read inside the write."""
+        with self._write(actor, at=at) as who:
+            yield who, self.get_transfer(transfer_id)
+
+    def _require_transition(
+        self, request: tr.TransferRequest, target: tr.TransferStatus
+    ) -> None:
+        refusal = tr.transfer_transition_refusal(request.status, target)
+        if refusal is not None:
+            block(f"{request.transfer_id}: {request.status.value} -> {target.value}", refusal)
 
     def _guarded_unit(
         self, unit_id: str, expected: ComponentStatus, changes: dict[str, object]
@@ -213,13 +219,11 @@ class TransferStore(Repository):
 
     # -- request lifecycle ---------------------------------------------
 
-    def request_transfer(
-        self, request: TransferRequest, *, actor: str
-    ) -> TransferRequest:
+    def request_transfer(self, request: tr.TransferRequest, *, actor: str) -> tr.TransferRequest:
         """Record a new request; lifecycle fields always start clean."""
         with self._write(actor, at=request.requested_at) as requester:
-            checked = validate_transfer_request(replace(
-                request, status=TransferStatus.REQUESTED, requested_by=requester,
+            checked = tr.validate_transfer_request(replace(
+                request, status=tr.TransferStatus.REQUESTED, requested_by=requester,
                 approved_at=None, picked_at=None, dispatched_at=None, received_at=None,
                 cancelled_at=None, box_location_id=None, cancel_reason=""))
             self._check_endpoints(checked)
@@ -231,54 +235,51 @@ class TransferStore(Repository):
                               f"{checked.to_location_id} ({checked.urgency.value})")
         return self.get_transfer(checked.transfer_id)
 
-    def approve_transfer(
-        self, transfer_id: str, *, actor: str, at: datetime | None = None
-    ) -> TransferRequest:
+    def approve_transfer(self, transfer_id: str, *, actor: str,
+                         at: datetime | None = None) -> tr.TransferRequest:
         approved_at = at or utc_now()
-        with self._write(actor, at=approved_at) as approver:
-            request = self.get_transfer(transfer_id)
+        with self._write_transfer(actor, transfer_id, approved_at) as (approver, request):
             self._check_endpoints(request)
-            self._transition(request, TransferStatus.APPROVED, actor=approver,
+            self._transition(request, tr.TransferStatus.APPROVED, actor=approver,
                              action="transfer.approve",
                              detail=f"{request.from_location_id} -> {request.to_location_id}",
                              stamps={"approved_at": format_datetime(approved_at)})
-        return self.get_transfer(transfer_id)
+        return replace(request, status=tr.TransferStatus.APPROVED, approved_at=approved_at)
 
-    def cancel_transfer(
-        self, transfer_id: str, *, actor: str, reason: str, at: datetime | None = None
-    ) -> TransferRequest:
+    def cancel_transfer(self, transfer_id: str, *, actor: str, reason: str,
+                        at: datetime | None = None) -> tr.TransferRequest:
         cancelled_at = at or utc_now()
         why = require_text(reason, "cancel_reason")
-        with self._write(actor, at=cancelled_at) as canceller:
-            request = self.get_transfer(transfer_id)
+        with self._write_transfer(actor, transfer_id, cancelled_at) as (canceller, request):
             released = 0
-            if request.status is TransferStatus.PICKED:
+            if request.status is tr.TransferStatus.PICKED:
                 released = self._release_picked(request)
-            self._transition(request, TransferStatus.CANCELLED, actor=canceller,
+            self._transition(request, tr.TransferStatus.CANCELLED, actor=canceller,
                              action="transfer.cancel",
                              detail=f"{why}; released {released} picked units",
                              stamps={"cancelled_at": format_datetime(cancelled_at),
                                      "cancel_reason": why})
-        return self.get_transfer(transfer_id)
+        return replace(request, status=tr.TransferStatus.CANCELLED,
+                       cancelled_at=cancelled_at, cancel_reason=why)
 
-    def _release_picked(self, request: TransferRequest) -> int:
+    def _release_picked(self, request: tr.TransferRequest) -> int:
         """Return picked units to available stock at the source site."""
         released = 0
         for picked in self.transfer_units(request.transfer_id):
-            if picked.outcome is not TransferUnitOutcome.PICKED:
+            if picked.outcome is not tr.TransferUnitOutcome.PICKED:
                 continue
             self._guarded_unit(picked.unit_id, ComponentStatus.RESERVED,
                                {"status": ComponentStatus.AVAILABLE.value})
-            self._execute(
-                "UPDATE transfer_units SET outcome = ? WHERE transfer_id = ? AND unit_id = ?",
-                (TransferUnitOutcome.RELEASED.value, request.transfer_id, picked.unit_id))
+            self._execute("UPDATE transfer_units SET outcome = ?"
+                          " WHERE transfer_id = ? AND unit_id = ?",
+                (tr.TransferUnitOutcome.RELEASED.value, request.transfer_id, picked.unit_id))
             released += 1
         return released
 
     def pick_transfer(
         self, transfer_id: str, *, actor: str, at: datetime | None = None,
-        arrival_at: datetime, min_shelf_hours: int = DEFAULT_MIN_SHELF_HOURS,
-    ) -> TransferRequest:
+        arrival_at: datetime, min_shelf_hours: int = tr.DEFAULT_MIN_SHELF_HOURS,
+    ) -> tr.TransferRequest:
         """Reserve the FEFO units for an approved transfer at the source.
 
         Candidates are the source site's available units of the exact
@@ -291,11 +292,8 @@ class TransferStore(Repository):
         picked_at = at or utc_now()
         if arrival_at < picked_at:
             reject("expected arrival is before the pick", "arrival_before_pick")
-        with self._write(actor, at=picked_at) as picker:
-            request = self.get_transfer(transfer_id)
-            refusal = transfer_transition_refusal(request.status, TransferStatus.PICKED)
-            if refusal is not None:
-                block(f"{transfer_id}: {request.status.value} -> picked", refusal)
+        with self._write_transfer(actor, transfer_id, picked_at) as (picker, request):
+            self._require_transition(request, tr.TransferStatus.PICKED)
             self._check_endpoints(request)
             candidate_rows = self._query(
                 f"SELECT {UNIT_COLUMNS} FROM component_units WHERE location_id = ?"
@@ -304,25 +302,25 @@ class TransferStore(Repository):
                 (request.from_location_id, request.component_type.value,
                  request.blood_group.value))
             candidates = tuple(from_row(StockUnit, row) for row in candidate_rows)
-            chosen = select_transfer_units(candidates, quantity=request.quantity,
+            chosen = tr.select_transfer_units(candidates, quantity=request.quantity,
                                            arrival_at=arrival_at,
                                            min_shelf_hours=min_shelf_hours)
             for unit in chosen:
                 self._guarded_unit(unit.unit_id, ComponentStatus.AVAILABLE,
                                    {"status": ComponentStatus.RESERVED.value})
-                self._insert("transfer_units", TransferUnit(
+                self._insert("transfer_units", tr.TransferUnit(
                     transfer_id=transfer_id, unit_id=unit.unit_id,
-                    outcome=TransferUnitOutcome.PICKED, picked_at=picked_at))
-            self._transition(request, TransferStatus.PICKED, actor=picker,
+                    outcome=tr.TransferUnitOutcome.PICKED, picked_at=picked_at))
+            self._transition(request, tr.TransferStatus.PICKED, actor=picker,
                              action="transfer.pick",
                              detail=", ".join(unit.unit_id for unit in chosen),
                              stamps={"picked_at": format_datetime(picked_at)})
-        return self.get_transfer(transfer_id)
+        return replace(request, status=tr.TransferStatus.PICKED, picked_at=picked_at)
 
     def dispatch_transfer(
         self, transfer_id: str, box_location_id: str, *, actor: str,
         at: datetime | None = None, handed_to: str = "",
-    ) -> TransferRequest:
+    ) -> tr.TransferRequest:
         """Move picked units into a validated transport box, in transit.
 
         The box is the same transport-box location shipments use: kind,
@@ -331,11 +329,8 @@ class TransferStore(Repository):
         keeps its reserved status so it cannot be allocated en route.
         """
         dispatched_at = at or utc_now()
-        with self._write(actor, at=dispatched_at) as dispatcher:
-            request = self.get_transfer(transfer_id)
-            refusal = transfer_transition_refusal(request.status, TransferStatus.IN_TRANSIT)
-            if refusal is not None:
-                block(f"{transfer_id}: {request.status.value} -> in_transit", refusal)
+        with self._write_transfer(actor, transfer_id, dispatched_at) as (dispatcher, request):
+            self._require_transition(request, tr.TransferStatus.IN_TRANSIT)
             box = self._locations.get_location(box_location_id)
             if box.kind is not LocationKind.TRANSPORT_BOX:
                 block(f"{box_location_id} is not a transport box", "not_a_transport_box")
@@ -345,10 +340,7 @@ class TransferStore(Repository):
                 block(f"box band {box.temp_min_celsius}..{box.temp_max_celsius} does not "
                       f"suit {request.component_type.value}", "band_not_contained")
             units = self.transfer_units(transfer_id)
-            occupied = self._locations.stored_unit_count(box_location_id)
-            if occupied + len(units) > box.capacity_units:
-                block(f"box {box_location_id} holds {box.capacity_units}, "
-                      f"{occupied} already inside", "box_over_capacity")
+            self._require_capacity(box, len(units))
             for picked_unit in units:
                 self._guarded_unit(picked_unit.unit_id, ComponentStatus.RESERVED,
                                    {"location_id": box_location_id})
@@ -358,18 +350,19 @@ class TransferStore(Repository):
             detail = f"{len(units)} units in {box_location_id}"
             if handed_to.strip():
                 detail += f" handed to {handed_to.strip()}"
-            self._transition(request, TransferStatus.IN_TRANSIT, actor=dispatcher,
+            self._transition(request, tr.TransferStatus.IN_TRANSIT, actor=dispatcher,
                              action="transfer.dispatch", detail=detail,
                              stamps={"dispatched_at": format_datetime(dispatched_at),
                                      "box_location_id": box_location_id})
-        return self.get_transfer(transfer_id)
+        return replace(request, status=tr.TransferStatus.IN_TRANSIT,
+                       dispatched_at=dispatched_at, box_location_id=box_location_id)
 
     def receive_transfer(
         self, transfer_id: str, *, actor: str, received: tuple[str, ...] = (),
         damaged: tuple[str, ...] = (), short: tuple[str, ...] = (),
         at: datetime | None = None, into_location_id: str | None = None,
         quarantine_location_id: str | None = None,
-    ) -> tuple[TransferRequest, ReceiptReconciliation]:
+    ) -> tuple[tr.TransferRequest, tr.ReceiptReconciliation]:
         """Reconcile an in-transit transfer unit by unit at destination.
 
         Received units become available stock at the destination site
@@ -381,18 +374,17 @@ class TransferStore(Repository):
         arrival) so the outcome stays explicit.
         """
         received_at = at or utc_now()
-        with self._write(actor, at=received_at) as receiver:
-            request = self.get_transfer(transfer_id)
-            if request.status is not TransferStatus.IN_TRANSIT:
-                refusal = transfer_transition_refusal(request.status, TransferStatus.RECEIVED)
+        with self._write_transfer(actor, transfer_id, received_at) as (receiver, request):
+            if request.status is not tr.TransferStatus.IN_TRANSIT:
+                refusal = tr.transfer_transition_refusal(request.status, tr.TransferStatus.RECEIVED)
                 block(f"{transfer_id}: {request.status.value} -> received",
                       refusal or "transfer_transition_forbidden")
             assert request.picked_at is not None and request.dispatched_at is not None
-            require_receipt_moments(request.picked_at, received_at)
+            tr.require_receipt_moments(request.picked_at, received_at)
             if received_at < request.dispatched_at:
                 reject("receipt is before dispatch", "receipt_before_dispatch")
             picked_units = self.transfer_units(transfer_id)
-            outcome = reconcile_receipt(
+            outcome = tr.reconcile_receipt(
                 tuple(unit.unit_id for unit in picked_units),
                 received=received, damaged=damaged, short=short)
             into = self._receipt_shelf(request, into_location_id, len(outcome.received))
@@ -404,16 +396,15 @@ class TransferStore(Repository):
                    for unit_id in outcome.damaged]
                 + [(unit_id, ComponentStatus.QUARANTINED, None) for unit_id in outcome.short])
             outcome_by_unit = {unit_id: kind for kind, unit_ids in (
-                (TransferUnitOutcome.RECEIVED, outcome.received),
-                (TransferUnitOutcome.DAMAGED, outcome.damaged),
-                (TransferUnitOutcome.SHORT, outcome.short)) for unit_id in unit_ids}
+                (tr.TransferUnitOutcome.RECEIVED, outcome.received),
+                (tr.TransferUnitOutcome.DAMAGED, outcome.damaged),
+                (tr.TransferUnitOutcome.SHORT, outcome.short)) for unit_id in unit_ids}
             for unit_id, status, location_id in destinations:
                 self._guarded_unit(unit_id, ComponentStatus.RESERVED,
                                    {"status": status.value, "location_id": location_id})
                 self._movement(unit_id, request.box_location_id, location_id, actor=receiver,
                                at=received_at, reason=f"transfer {transfer_id} receipt")
-                self._execute(
-                    "UPDATE transfer_units SET outcome = ?, received_at = ?"
+                self._execute("UPDATE transfer_units SET outcome = ?, received_at = ?"
                     " WHERE transfer_id = ? AND unit_id = ?",
                     (outcome_by_unit[unit_id].value, format_datetime(received_at),
                      transfer_id, unit_id))
@@ -422,21 +413,16 @@ class TransferStore(Repository):
             self._transition(request, outcome.status, actor=receiver,
                              action="transfer.receive", detail=detail,
                              stamps={"received_at": format_datetime(received_at)})
-        return self.get_transfer(transfer_id), outcome
+        return replace(request, status=outcome.status, received_at=received_at), outcome
 
     def _receipt_shelf(
-        self, request: TransferRequest, into_location_id: str | None, arriving: int
+        self, request: tr.TransferRequest, into_location_id: str | None, arriving: int
     ) -> str:
         """Destination shelf for intact units, capacity included."""
         shelf_id = into_location_id or request.to_location_id
         shelf = self._require_active_site(shelf_id)
-        refusal = placement_refusal(ComponentStatus.AVAILABLE, request.component_type, shelf)
-        if refusal is not None:
-            block(f"{shelf_id} cannot hold {request.component_type.value} stock", refusal)
-        occupied = self._locations.stored_unit_count(shelf_id)
-        if occupied + arriving > shelf.capacity_units:
-            block(f"{shelf_id} holds {shelf.capacity_units}, {occupied} already inside; "
-                  f"{arriving} arriving", "location_at_capacity")
+        self._require_holdable(shelf, request.component_type)
+        self._require_capacity(shelf, arriving)
         return shelf_id
 
     def _receipt_quarantine(
@@ -454,10 +440,7 @@ class TransferStore(Repository):
         if store_location.status is not LocationStatus.ACTIVE:
             block(f"{quarantine_location_id} is {store_location.status.value}",
                   "location_not_active")
-        occupied = self._locations.stored_unit_count(quarantine_location_id)
-        if occupied + damaged_count > store_location.capacity_units:
-            block(f"{quarantine_location_id} holds {store_location.capacity_units}, "
-                  f"{occupied} already inside", "location_at_capacity")
+        self._require_capacity(store_location, damaged_count)
         return quarantine_location_id
 
     def _check_received_expiry(self, received: tuple[str, ...], at: datetime) -> None:
