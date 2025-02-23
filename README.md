@@ -75,6 +75,7 @@ written to the audit trail), and `--version`.
 | `logistics` | Mobile session vehicles, crew, equipment checklist, route plans |
 | `consumables` | Reagent lots, FEFO issue to sessions, waste, par-level low stock |
 | `equipment` | Asset register, calibration/maintenance checks, overdue chase |
+| `transfer`  | Inter-site stock transfers, site targets, receipt reconciliation |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -109,6 +110,8 @@ guides live in `docs/`:
   equipment checklist loading, route stops, departure readiness.
 - `docs/consumables-and-equipment.md` — reagent lots, FEFO issue,
   waste/adjustments, par levels, calibration and maintenance.
+- `docs/transfers.md` — site stock targets, transfer suggestions,
+  FEFO picking, transport-box dispatch, receipt reconciliation.
 
 ## Configuration
 
@@ -137,7 +140,8 @@ Exit codes are stable and safe to script against:
   permission denied for the actor's role, logistics plan not ready
   to depart or a vehicle/crew double-booking.
   permission denied for the actor's role, consumable stock below
-  par level, equipment past a calibration/maintenance due date.
+  par level, equipment past a calibration/maintenance due date,
+  no inter-site transfer suggestion, a short transfer receipt.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database. The error line
   carries a stable machine-readable code, for example
