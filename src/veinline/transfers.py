@@ -25,6 +25,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from itertools import groupby
 
+from veinline import validation
 from veinline.blood import BloodGroup, ComponentType
 from veinline.components import ComponentStatus
 from veinline.failures import block, reject
@@ -32,13 +33,6 @@ from veinline.orders import Urgency
 from veinline.placement import StockUnit
 from veinline.stock import fefo_key
 from veinline.timeutil import require_all_aware, require_aware
-from veinline.validation import (
-    ParseableEnum,
-    require_identifier,
-    require_int_range,
-    require_text,
-    transition_refusal,
-)
 
 MAX_TRANSFER_QUANTITY = 10_000
 MAX_SITE_TARGET_UNITS = 100_000
@@ -49,7 +43,7 @@ DEFAULT_MIN_SHELF_HOURS = 72
 MAX_MIN_SHELF_HOURS = 24 * 90
 
 
-class TransferStatus(ParseableEnum):
+class TransferStatus(validation.ParseableEnum):
     REQUESTED = "requested"
     APPROVED = "approved"
     PICKED = "picked"
@@ -83,10 +77,10 @@ _TRANSFER_TRANSITIONS: dict[TransferStatus, frozenset[TransferStatus]] = {
 
 def transfer_transition_refusal(current: TransferStatus, target: TransferStatus) -> str | None:
     """Stable refusal code for a status change, or None when allowed."""
-    return transition_refusal(current, target, _TRANSFER_TRANSITIONS, entity="transfer")
+    return validation.transition_refusal(current, target, _TRANSFER_TRANSITIONS, entity="transfer")
 
 
-class TransferUnitOutcome(ParseableEnum):
+class TransferUnitOutcome(validation.ParseableEnum):
     # Picked and held for this transfer; released back to the source
     # shelf when a picked transfer is cancelled before dispatch.
     PICKED = "picked"
@@ -120,16 +114,16 @@ class TransferRequest:
 
 def validate_transfer_request(request: TransferRequest) -> TransferRequest:
     """Return a normalised new request or raise with a stable code."""
-    transfer_id = require_identifier(request.transfer_id, "transfer_id")
-    from_location = require_identifier(request.from_location_id, "from_location_id")
-    to_location = require_identifier(request.to_location_id, "to_location_id")
+    transfer_id = validation.require_identifier(request.transfer_id, "transfer_id")
+    from_location = validation.require_identifier(request.from_location_id, "from_location_id")
+    to_location = validation.require_identifier(request.to_location_id, "to_location_id")
     if from_location == to_location:
         reject(f"transfer source and destination are both {from_location}",
                "transfer_same_location")
-    quantity = require_int_range(request.quantity, "quantity", minimum=1,
+    quantity = validation.require_int_range(request.quantity, "quantity", minimum=1,
                                  maximum=MAX_TRANSFER_QUANTITY)
     require_aware(request.requested_at)
-    requested_by = require_text(request.requested_by, "requested_by")
+    requested_by = validation.require_text(request.requested_by, "requested_by")
     return replace(request, transfer_id=transfer_id, from_location_id=from_location,
                    to_location_id=to_location, quantity=quantity,
                    requested_by=requested_by, notes=request.notes.strip())
@@ -158,8 +152,8 @@ class SiteStockTarget:
 
 
 def validate_site_target(target: SiteStockTarget) -> SiteStockTarget:
-    location_id = require_identifier(target.location_id, "location_id")
-    checked = require_int_range(target.target_units, "target_units", minimum=0,
+    location_id = validation.require_identifier(target.location_id, "location_id")
+    checked = validation.require_int_range(target.target_units, "target_units", minimum=0,
                                 maximum=MAX_SITE_TARGET_UNITS)
     return replace(target, location_id=location_id, target_units=checked)
 
@@ -178,7 +172,7 @@ def select_transfer_units(
     eligible count and the operator re-requests or waits.
     """
     require_aware(arrival_at)
-    shelf = require_int_range(min_shelf_hours, "min_shelf_hours", minimum=0,
+    shelf = validation.require_int_range(min_shelf_hours, "min_shelf_hours", minimum=0,
                               maximum=MAX_MIN_SHELF_HOURS)
     deadline = arrival_at + timedelta(hours=shelf)
     eligible = sorted(
@@ -248,11 +242,24 @@ def reconcile_receipt(
 class SiteStockCell:
     """One site's issuable count against its target for one cell."""
 
-    location_id: str
-    component_type: ComponentType
-    blood_group: BloodGroup
+    site_target: SiteStockTarget
     available: int
-    target: int
+
+    @property
+    def location_id(self) -> str:
+        return self.site_target.location_id
+
+    @property
+    def component_type(self) -> ComponentType:
+        return self.site_target.component_type
+
+    @property
+    def blood_group(self) -> BloodGroup:
+        return self.site_target.blood_group
+
+    @property
+    def target(self) -> int:
+        return self.site_target.target_units
 
     @property
     def shortage(self) -> int:
@@ -265,15 +272,43 @@ class SiteStockCell:
 
 @dataclass(frozen=True)
 class TransferSuggestion:
-    from_location_id: str
-    to_location_id: str
-    component_type: ComponentType
-    blood_group: BloodGroup
+    """One proposed move, carrying both sites' cells it was derived from."""
+
+    source: SiteStockCell
+    destination: SiteStockCell
     quantity: int
-    from_available: int
-    from_target: int
-    to_available: int
-    to_target: int
+
+    @property
+    def from_location_id(self) -> str:
+        return self.source.location_id
+
+    @property
+    def to_location_id(self) -> str:
+        return self.destination.location_id
+
+    @property
+    def component_type(self) -> ComponentType:
+        return self.source.component_type
+
+    @property
+    def blood_group(self) -> BloodGroup:
+        return self.source.blood_group
+
+    @property
+    def from_available(self) -> int:
+        return self.source.available
+
+    @property
+    def from_target(self) -> int:
+        return self.source.target
+
+    @property
+    def to_available(self) -> int:
+        return self.destination.available
+
+    @property
+    def to_target(self) -> int:
+        return self.destination.target
 
 
 def suggest_transfers(cells: tuple[SiteStockCell, ...]) -> tuple[TransferSuggestion, ...]:
@@ -292,7 +327,7 @@ def suggest_transfers(cells: tuple[SiteStockCell, ...]) -> tuple[TransferSuggest
         reject("two stock cells for one site, component, and group", "duplicate_site_stock_cell")
     ordered = sorted(cells, key=lambda cell: (cell.component_type.value, cell.blood_group.value))
     suggestions: list[TransferSuggestion] = []
-    for (component, group), members in groupby(
+    for _cell_key, members in groupby(
             ordered, key=lambda cell: (cell.component_type, cell.blood_group)):
         group_cells = list(members)
         shortages = sorted((cell for cell in group_cells if cell.shortage > 0),
@@ -307,11 +342,7 @@ def suggest_transfers(cells: tuple[SiteStockCell, ...]) -> tuple[TransferSuggest
                            remaining_surplus[source.location_id])
                 if move <= 0:
                     continue
-                suggestions.append(TransferSuggestion(
-                    from_location_id=source.location_id, to_location_id=destination.location_id,
-                    component_type=component, blood_group=group, quantity=move,
-                    from_available=source.available, from_target=source.target,
-                    to_available=destination.available, to_target=destination.target))
+                suggestions.append(TransferSuggestion(source, destination, move))
                 remaining_short[destination.location_id] -= move
                 remaining_surplus[source.location_id] -= move
     return tuple(suggestions)
