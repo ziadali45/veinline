@@ -45,6 +45,7 @@ from veinline.cli import (
     screening_cli,
     session_cli,
     testing_cli,
+    transfer_cli,
 )
 from veinline.cli.common import Area, PureArea, emit
 from veinline.errors import StorageError, VeinlineError
@@ -60,7 +61,7 @@ AREAS: tuple[Area, ...] = (
     apheresis_cli.AREA, quality_cli.AREA, qc_cli.AREA, reporting_cli.AREA,
     operator_cli.AREA, backup_cli.AREA, data_cli.AREA, billing_cli.AREA,
     recruitment_cli.AREA, logistics_cli.AREA, screening_cli.AREA,
-    *consumables_cli.AREAS,
+    *consumables_cli.AREAS, transfer_cli.AREA,
 )
 
 

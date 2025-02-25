@@ -130,6 +130,7 @@ _RECIPIENT_REF = _ref("recipient_ref", "recipients", "recipient_ref")
 _PRICE_LIST_REF = _ref("price_list_id", "price_lists", "price_list_id")
 _INVOICE_REF = _ref("invoice_id", "invoices", "invoice_id")
 _CAMPAIGN_REF = _ref("campaign_id", "campaigns", "campaign_id")
+_LOCATION_REF = _ref("location_id", "storage_locations", "location_id")
 
 MIGRATIONS: tuple[tuple[int, str], ...] = (
     (
@@ -913,6 +914,50 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
                 _composite_pk("screening_id", "rule_code"),
             ),
             _index("screening_findings_rule_idx", "screening_findings", "rule_code"),
+        ),
+    ),
+    (
+        21,
+        _migration(
+            _table(
+                "transfer_requests",
+                _pk("transfer_id"),
+                _ref("from_location_id", "storage_locations", "location_id"),
+                _ref("to_location_id", "storage_locations", "location_id"),
+                _texts("component_type blood_group"),
+                "quantity INTEGER NOT NULL CHECK (quantity > 0)",
+                _text("urgency"),
+                _text_default("status", "requested"),
+                _texts("requested_at requested_by"),
+                _NOTES,
+                _optional_texts("approved_at picked_at dispatched_at received_at cancelled_at"),
+                _optional_ref("box_location_id", "storage_locations", "location_id"),
+                _text_default("cancel_reason", ""),
+            ),
+            _index("transfer_requests_status_idx", "transfer_requests", "status, requested_at"),
+            _index("transfer_requests_from_idx", "transfer_requests",
+                   "from_location_id, status"),
+            _index("transfer_requests_to_idx", "transfer_requests", "to_location_id, status"),
+            _table(
+                "transfer_units",
+                _ref("transfer_id", "transfer_requests", "transfer_id"),
+                _UNIT_REF,
+                _text("outcome"),
+                _text("picked_at"),
+                _optional_text("received_at"),
+                _NOTES,
+                _composite_pk("transfer_id", "unit_id"),
+            ),
+            _index("transfer_units_unit_idx", "transfer_units", "unit_id, outcome"),
+            _table(
+                "site_stock_targets",
+                _LOCATION_REF,
+                _texts("component_type blood_group"),
+                "target_units INTEGER NOT NULL CHECK (target_units >= 0)",
+                _composite_pk("location_id", "component_type", "blood_group"),
+            ),
+            _index("site_stock_targets_cell_idx", "site_stock_targets",
+                   "component_type, blood_group, location_id"),
         ),
     ),
 )
