@@ -36,13 +36,16 @@ from veinline.cli import (
     operator_cli,
     order_cli,
     phenotype_cli,
+    qc_cli,
     quality_cli,
     reaction_cli,
     recipient_cli,
     recruitment_cli,
     reporting_cli,
+    screening_cli,
     session_cli,
     testing_cli,
+    transfer_cli,
 )
 from veinline.cli.common import Area, PureArea, emit
 from veinline.errors import StorageError, VeinlineError
@@ -55,10 +58,10 @@ AREAS: tuple[Area, ...] = (
     donor_cli.AREA, compat_cli.AREA, session_cli.AREA, donation_cli.AREA, component_cli.AREA,
     reaction_cli.AREA, inventory_cli.AREA, testing_cli.AREA, hospital_cli.AREA, order_cli.AREA,
     dispatch_cli.AREA, *recipient_cli.AREAS, phenotype_cli.AREA, haemovigilance_cli.AREA,
-    apheresis_cli.AREA, quality_cli.AREA, reporting_cli.AREA,
+    apheresis_cli.AREA, quality_cli.AREA, qc_cli.AREA, reporting_cli.AREA,
     operator_cli.AREA, backup_cli.AREA, data_cli.AREA, billing_cli.AREA,
-    recruitment_cli.AREA, logistics_cli.AREA,
-    *consumables_cli.AREAS,
+    recruitment_cli.AREA, logistics_cli.AREA, screening_cli.AREA,
+    *consumables_cli.AREAS, transfer_cli.AREA,
 )
 
 
