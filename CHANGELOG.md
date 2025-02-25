@@ -5,6 +5,23 @@ Keep a Changelog and versions follow Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.6.0] - 2024-12-24
+
+### Added
+
+- Laboratory QC: QC material lots, exact z-scores, Westgard-style
+  warning/rejection rules, Levey-Jennings summaries, and a release
+  guard blocking donation release while panel QC is rejected.
+- Donor screening deferral rules engine: versioned catalogue of
+  travel, medication, procedure, pregnancy, illness, vaccination
+  and exposure rules with exact reassess dates, recorded screenings
+  deriving deferrals.
+- Inter-site stock transfers: target-driven suggestions, FEFO
+  picking with minimum shelf life on arrival, transport-box
+  dispatch, receipt reconciliation with short/damaged handling.
+- Guides for every new area, executed by the docs-examples tests;
+  migrations v19-v21 append-only.
+
 ## [0.5.0] - 2024-12-24
 
 ### Added
