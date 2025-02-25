@@ -28,6 +28,7 @@ from veinline.cli.common import (
     emit,
     emit_record,
     emit_records,
+    fraction_payload,
     log,
 )
 from veinline.failures import reject
@@ -74,13 +75,6 @@ def _preference_line(preference: ContactPreference) -> str:
     state = "opted out" if preference.opted_out else "opted in"
     channel = preference.preferred_channel.value if preference.preferred_channel else "any"
     return f"{preference.donor_id}\t{state}\tpreferred channel {channel}"
-
-
-def _rate(value: Fraction | None) -> dict[str, object] | None:
-    if value is None:
-        return None
-    return {"fraction": str(value), "numerator": value.numerator,
-            "denominator": value.denominator}
 
 
 def register(sub: SubParsers) -> None:
@@ -246,7 +240,7 @@ def _progress_payload(progress: CampaignProgress) -> dict[str, object]:
         "shortfall": progress.shortfall, "goal_met": progress.goal_met,
     }
     for name in ("response_rate", "booking_rate", "donation_rate", "goal_fraction"):
-        payload[name] = _rate(getattr(progress, name))
+        payload[name] = fraction_payload(getattr(progress, name))
     return payload
 
 

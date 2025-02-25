@@ -16,6 +16,8 @@ import json
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
+from decimal import ROUND_HALF_UP, Decimal, localcontext
+from fractions import Fraction
 from typing import TYPE_CHECKING, TextIO, TypeAlias, TypeVar
 
 import structlog
@@ -81,6 +83,32 @@ def emit(args: argparse.Namespace, payload: dict[str, object], text: str, out: T
         out.write(text + "\n")
 
 
+def rounded_decimal_text(value: Decimal) -> str:
+    """Decimal text rounded to six places, plain notation."""
+    with localcontext() as context:
+        context.prec = 28
+        rounded = value.quantize(Decimal("0.000001"), rounding=ROUND_HALF_UP)
+    return format(rounded.normalize(), "f") if rounded else "0"
+
+
+def fraction_payload(value: Fraction | None, *, decimal: bool = False) -> dict[str, object] | None:
+    """Exact fraction as JSON: spelling, parts, optionally a decimal.
+
+    The decimal (rounded to six places) is for readers who need a
+    magnitude at a glance; the fraction beside it stays authoritative.
+    """
+    if value is None:
+        return None
+    payload: dict[str, object] = {"fraction": str(value), "numerator": value.numerator,
+                                  "denominator": value.denominator}
+    if decimal:
+        with localcontext() as context:
+            context.prec = 28
+            magnitude = Decimal(value.numerator) / Decimal(value.denominator)
+        payload["decimal"] = rounded_decimal_text(magnitude)
+    return payload
+
+
 def iso_or_none(value: date | datetime | None) -> str | None:
     return value.isoformat() if value is not None else None
 
@@ -99,6 +127,12 @@ def add_at_argument(parser: argparse.ArgumentParser) -> None:
 
 def add_notes_argument(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--notes", default="")
+
+
+def add_mutation_arguments(parser: argparse.ArgumentParser) -> None:
+    """Notes and moment flags every audited mutation spells alike."""
+    add_notes_argument(parser)
+    add_at_argument(parser)
 
 
 def add_datetime_argument(
