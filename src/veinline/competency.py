@@ -166,3 +166,208 @@ def validate_assessment(assessment: CompetencyAssessment) -> CompetencyAssessmen
 def renewal_due(definition: CompetencyDefinition, assessment: CompetencyAssessment) -> date:
     """Last day a competent assessment still counts; see module notes."""
     return add_months(assessment.assessed_on, definition.validity_months)
+
+
+class StandingStatus(ParseableEnum):
+    COMPETENT = "competent"
+    DUE_SOON = "due_soon"
+    EXPIRED = "expired"
+    NOT_YET = "not_yet"
+    AWAITING_ASSESSMENT = "awaiting_assessment"
+    UNTRAINED = "untrained"
+
+    @property
+    def is_current(self) -> bool:
+        """Still authorises work today, even if renewal is close."""
+        return self in (StandingStatus.COMPETENT, StandingStatus.DUE_SOON)
+
+
+@dataclass(frozen=True)
+class Standing:
+    """One person's derived position for one competency on one date."""
+
+    staff_id: str
+    operator_name: str
+    competency_id: str
+    area: CompetencyArea
+    status: StandingStatus
+    renewal_due: date | None = None
+    assessed_on: date | None = None
+    assessment_id: str | None = None
+    days_overdue: int = 0
+    days_until_due: int | None = None
+
+    @property
+    def is_current(self) -> bool:
+        return self.status.is_current
+
+
+def _latest_assessment(
+    assessments: tuple[CompetencyAssessment, ...], staff_id: str, competency_id: str, on: date,
+) -> CompetencyAssessment | None:
+    """Newest verdict in force on ``on``; future verdicts do not count yet.
+
+    Two verdicts on the same day conflict with no order between them,
+    so the cautious one wins: a same-day ``not_yet`` stands until a
+    later assessment replaces it.
+    """
+    seen = [item for item in assessments if item.staff_id == staff_id
+            and item.competency_id == competency_id and item.assessed_on <= on]
+    if not seen:
+        return None
+    return max(seen, key=lambda item: (item.assessed_on,
+                                       item.outcome is AssessmentOutcome.NOT_YET,
+                                       item.assessment_id))
+
+
+def standing_for(
+    member: StaffMember, definition: CompetencyDefinition,
+    trainings: tuple[TrainingRecord, ...], assessments: tuple[CompetencyAssessment, ...],
+    on: date, *, within_days: int = 30,
+) -> Standing:
+    """Derive one matrix cell as of ``on``.
+
+    ``within_days`` is the renewal-warning window: a competent holder
+    whose due date falls inside it (today included) reads
+    ``due_soon`` but stays current. Somebody trained but never
+    assessed is ``awaiting_assessment`` and counts days since their
+    latest training; somebody never trained is simply ``untrained``,
+    because not every competency is required of every person.
+    """
+    if within_days < 0:
+        reject("within_days must not be negative", "invalid_within_days")
+    base = Standing(member.staff_id, member.operator_name, definition.competency_id,
+                    definition.area, StandingStatus.UNTRAINED)
+    latest = _latest_assessment(assessments, member.staff_id, definition.competency_id, on)
+    if latest is None:
+        taught = [item.trained_on for item in trainings if item.staff_id == member.staff_id
+                  and item.competency_id == definition.competency_id and item.trained_on <= on]
+        if not taught:
+            return base
+        return replace(base, status=StandingStatus.AWAITING_ASSESSMENT,
+                       days_overdue=(on - max(taught)).days)
+    seen = replace(base, assessed_on=latest.assessed_on, assessment_id=latest.assessment_id)
+    if latest.outcome is AssessmentOutcome.NOT_YET:
+        return replace(seen, status=StandingStatus.NOT_YET,
+                       days_overdue=(on - latest.assessed_on).days)
+    due = renewal_due(definition, latest)
+    if on > due:
+        return replace(seen, status=StandingStatus.EXPIRED, renewal_due=due,
+                       days_overdue=(on - due).days, days_until_due=(due - on).days)
+    status = (StandingStatus.DUE_SOON if (due - on).days <= within_days
+              else StandingStatus.COMPETENT)
+    return replace(seen, status=status, renewal_due=due, days_until_due=(due - on).days)
+
+
+@dataclass(frozen=True)
+class MatrixRow:
+    """One staff member across every definition, in definition order."""
+
+    staff_id: str
+    operator_name: str
+    full_name: str
+    cells: tuple[Standing, ...]
+    current_count: int
+    total_count: int
+
+
+@dataclass(frozen=True)
+class TrainingMatrix:
+    """The whole grid on one date, with status and per-area counts."""
+
+    on: date
+    within_days: int
+    rows: tuple[MatrixRow, ...]
+    counts: dict[str, int]
+    by_area: dict[str, dict[str, int]]
+
+
+def build_matrix(
+    staff: tuple[StaffMember, ...], definitions: tuple[CompetencyDefinition, ...],
+    trainings: tuple[TrainingRecord, ...], assessments: tuple[CompetencyAssessment, ...],
+    on: date, *, within_days: int = 30,
+) -> TrainingMatrix:
+    """Staff by competency grid; rows by operator name, cells by area then id."""
+    ordered = tuple(sorted(definitions, key=lambda item: (item.area.value, item.competency_id)))
+    rows = []
+    counts = {status.value: 0 for status in StandingStatus}
+    by_area: dict[str, dict[str, int]] = {}
+    for member in sorted(staff, key=lambda item: item.operator_name):
+        cells = tuple(standing_for(member, definition, trainings, assessments, on,
+                                   within_days=within_days) for definition in ordered)
+        for cell in cells:
+            counts[cell.status.value] += 1
+            area_counts = by_area.setdefault(cell.area.value, {"current": 0, "total": 0})
+            area_counts["total"] += 1
+            area_counts["current"] += int(cell.is_current)
+        rows.append(MatrixRow(member.staff_id, member.operator_name, member.full_name, cells,
+                              sum(cell.is_current for cell in cells), len(cells)))
+    return TrainingMatrix(on, within_days, tuple(rows), counts, by_area)
+
+
+# Chase order for the renewal report: lapsed holders first (they were
+# authorised and no longer are), then failed verdicts, then people
+# still waiting for a first assessment, then renewals coming due.
+_CHASE_RANK = {StandingStatus.EXPIRED: 0, StandingStatus.NOT_YET: 1,
+               StandingStatus.AWAITING_ASSESSMENT: 2, StandingStatus.DUE_SOON: 3}
+
+
+def renewal_report(
+    staff: tuple[StaffMember, ...], definitions: tuple[CompetencyDefinition, ...],
+    trainings: tuple[TrainingRecord, ...], assessments: tuple[CompetencyAssessment, ...],
+    on: date, *, within_days: int = 30,
+) -> tuple[Standing, ...]:
+    """Everything to chase on ``on``, worst first; untrained cells excluded.
+
+    A cell is chased only once the person has started on that
+    competency (trained or assessed), so defining a new competency
+    does not put the whole service on the overdue list overnight.
+    """
+    matrix = build_matrix(staff, definitions, trainings, assessments, on,
+                          within_days=within_days)
+    chased = [cell for row in matrix.rows for cell in row.cells if cell.status in _CHASE_RANK]
+    return tuple(sorted(chased, key=lambda cell: (
+        _CHASE_RANK[cell.status],
+        -cell.days_overdue if cell.status is not StandingStatus.DUE_SOON
+        else (cell.days_until_due or 0),
+        cell.operator_name, cell.competency_id)))
+
+
+@dataclass(frozen=True)
+class Authorisation:
+    """Whether an actor may work in an area on a date, and why not."""
+
+    operator_name: str
+    area: CompetencyArea
+    on: date
+    authorised: bool
+    reason_codes: tuple[str, ...]
+    standings: tuple[Standing, ...]
+
+
+def authorise(
+    member: StaffMember | None, operator_name: str, area: CompetencyArea,
+    definitions: tuple[CompetencyDefinition, ...], *,
+    trainings: tuple[TrainingRecord, ...], assessments: tuple[CompetencyAssessment, ...],
+    on: date,
+) -> Authorisation:
+    """Area authorisation verdict for one operator name.
+
+    Definitions in an area are its requirements: the actor must be
+    currently competent (``due_soon`` still counts) in every one of
+    them. An unknown or inactive staff record, or an area with no
+    definitions at all, authorises nobody — silence is not consent.
+    Reason codes name the blocking competency, e.g. ``expired:COMP-1``.
+    """
+    required = tuple(item for item in definitions if item.area is area)
+    if member is None:
+        return Authorisation(operator_name, area, on, False, ("unknown_staff",), ())
+    standings = tuple(standing_for(member, item, trainings, assessments, on)
+                      for item in sorted(required, key=lambda item: item.competency_id))
+    reasons = [f"{cell.status.value}:{cell.competency_id}"
+               for cell in standings if not cell.is_current]
+    if not member.active:
+        reasons.insert(0, "staff_inactive")
+    if not required:
+        reasons.append("no_competency_defined")
+    return Authorisation(operator_name, area, on, not reasons, tuple(reasons), standings)
