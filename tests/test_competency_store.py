@@ -27,6 +27,10 @@ def seeded(competency: CompetencyStore) -> CompetencyStore:
     return competency
 
 
+def _train(seeded: CompetencyStore) -> None:
+    seeded.record_training(make_training(), actor="lead-1")
+
+
 def test_define_and_staff_round_trip_with_audit(
         seeded: CompetencyStore, store: Store) -> None:
     assert seeded.get_definition("COMP-TEST").validity_months == 1
@@ -64,7 +68,7 @@ def test_missing_records_report_not_found(seeded: CompetencyStore) -> None:
 
 
 def test_training_day_recorded_once(seeded: CompetencyStore) -> None:
-    seeded.record_training(make_training(), actor="lead-1")
+    _train(seeded)
     refused("duplicate_training", lambda: seeded.record_training(
         make_training(trained_on=date(2026, 2, 1)), actor="lead-1"))
     refused("duplicate_training_day", lambda: seeded.record_training(
@@ -93,7 +97,7 @@ def test_assessment_needs_training_and_another_assessor(
 
 
 def test_check_actor_exact_expiry_and_hook(seeded: CompetencyStore) -> None:
-    seeded.record_training(make_training(), actor="lead-1")
+    _train(seeded)
     seeded.record_assessment(make_assessment(), actor="lead-1")  # due 2026-02-28
     assert seeded.check_actor("tech-1", CompetencyArea.TESTING, date(2026, 2, 28)).authorised
     lapsed = seeded.check_actor("tech-1", CompetencyArea.TESTING, date(2026, 3, 1))
@@ -107,7 +111,7 @@ def test_check_actor_exact_expiry_and_hook(seeded: CompetencyStore) -> None:
 
 def test_matrix_and_overdue_from_ledger(seeded: CompetencyStore) -> None:
     seeded.add_staff(make_staff("STF-2", "nurse-2", full_name="Nina Nurse"), actor=QUALITY)
-    seeded.record_training(make_training(), actor="lead-1")
+    _train(seeded)
     seeded.record_assessment(make_assessment(), actor="lead-1")
     seeded.record_training(make_training("TRN-2", "STF-2", trained_on=date(2026, 1, 20)),
                            actor="lead-1")

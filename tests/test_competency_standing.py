@@ -9,6 +9,7 @@ from conftest import refused
 from veinline.competency import (
     AssessmentOutcome,
     CompetencyArea,
+    CompetencyLedger,
     StandingStatus,
     authorise,
     build_matrix,
@@ -27,7 +28,7 @@ def test_competent_until_due_date_then_expired() -> None:
     assert (early.status, early.renewal_due, early.days_until_due) == (
         StandingStatus.COMPETENT, date(2026, 2, 28), 28)
     on_due = standing_for(MEMBER, DEFINITION, TRAINED, PASSED, date(2026, 2, 28))
-    assert (on_due.status, on_due.days_until_due, on_due.is_current) == (
+    assert (on_due.status, on_due.days_until_due, on_due.status.is_current) == (
         StandingStatus.DUE_SOON, 0, True)
     lapsed = standing_for(MEMBER, DEFINITION, TRAINED, PASSED, date(2026, 3, 3))
     assert (lapsed.status, lapsed.days_overdue, lapsed.days_until_due) == (
@@ -69,19 +70,17 @@ def test_future_records_and_same_day_conflict() -> None:
         StandingStatus.COMPETENT, "ASM-3", date(2026, 3, 5))
 
 
-def _grid() -> tuple[tuple[object, ...], ...]:
+def _grid() -> CompetencyLedger:
     other = make_staff("STF-2", "nurse-2", full_name="Nina Nurse")
     dispatch = make_definition("COMP-DISP", area=CompetencyArea.DISPATCH,
                                title="Cold-chain packing", validity_months=6)
     trainings = (*TRAINED, make_training("TRN-2", "STF-2", "COMP-DISP",
                                          trained_on=date(2026, 1, 12)))
-    return (MEMBER, other), (dispatch, DEFINITION), trainings, PASSED
+    return CompetencyLedger((MEMBER, other), (dispatch, DEFINITION), trainings, PASSED)
 
 
 def test_matrix_counts_and_ordering() -> None:
-    staff, definitions, trainings, assessments = _grid()
-    matrix = build_matrix(staff, definitions, trainings, assessments,  # type: ignore[arg-type]
-                          date(2026, 2, 20), within_days=7)
+    matrix = build_matrix(_grid(), date(2026, 2, 20), within_days=7)
     assert [row.operator_name for row in matrix.rows] == ["nurse-2", "tech-1"]
     tech = matrix.rows[1]
     assert [cell.competency_id for cell in tech.cells] == ["COMP-DISP", "COMP-TEST"]
@@ -93,9 +92,7 @@ def test_matrix_counts_and_ordering() -> None:
 
 
 def test_renewal_report_chase_order_excludes_untrained() -> None:
-    staff, definitions, trainings, assessments = _grid()
-    chased = renewal_report(staff, definitions, trainings, assessments,  # type: ignore[arg-type]
-                            date(2026, 3, 10), within_days=30)
+    chased = renewal_report(_grid(), date(2026, 3, 10), within_days=30)
     assert [(cell.operator_name, cell.status) for cell in chased] == [
         ("tech-1", StandingStatus.EXPIRED), ("nurse-2", StandingStatus.AWAITING_ASSESSMENT)]
     assert chased[0].days_overdue == 10
@@ -104,27 +101,27 @@ def test_renewal_report_chase_order_excludes_untrained() -> None:
 def test_authorise_requires_every_definition_in_area() -> None:
     second = make_definition("COMP-QC", title="Analyser QC", validity_months=12)
     definitions = (DEFINITION, second)
-    partial = authorise(MEMBER, "tech-1", CompetencyArea.TESTING, definitions,
-                        trainings=TRAINED, assessments=PASSED, on=date(2026, 2, 10))
+    partial = authorise(MEMBER, "tech-1", CompetencyArea.TESTING,
+                        CompetencyLedger((MEMBER,), definitions, TRAINED, PASSED),
+                        date(2026, 2, 10))
     assert (partial.authorised, partial.reason_codes) == (False, ("untrained:COMP-QC",))
     both = (*PASSED, make_assessment("ASM-9", competency_id="COMP-QC",
                                      assessed_on=date(2026, 2, 1)))
-    granted = authorise(MEMBER, "tech-1", CompetencyArea.TESTING, definitions,
-                        trainings=TRAINED, assessments=both, on=date(2026, 2, 10))
+    ledger = CompetencyLedger((MEMBER,), definitions, TRAINED, both)
+    granted = authorise(MEMBER, "tech-1", CompetencyArea.TESTING, ledger, date(2026, 2, 10))
     assert (granted.authorised, granted.reason_codes) == (True, ())
-    lapsed = authorise(MEMBER, "tech-1", CompetencyArea.TESTING, definitions,
-                       trainings=TRAINED, assessments=both, on=date(2026, 3, 1))
+    lapsed = authorise(MEMBER, "tech-1", CompetencyArea.TESTING, ledger, date(2026, 3, 1))
     assert lapsed.reason_codes == ("expired:COMP-TEST",)
 
 
 def test_authorise_unknown_inactive_and_undefined() -> None:
-    unknown = authorise(None, "ghost-1", CompetencyArea.TESTING, (DEFINITION,),
-                        trainings=(), assessments=(), on=date(2026, 2, 1))
+    empty = CompetencyLedger((), (DEFINITION,), (), ())
+    unknown = authorise(None, "ghost-1", CompetencyArea.TESTING, empty, date(2026, 2, 1))
     assert (unknown.authorised, unknown.reason_codes, unknown.standings) == (
         False, ("unknown_staff",), ())
     inactive = authorise(make_staff(active=False), "tech-1", CompetencyArea.TESTING,
-                         (DEFINITION,), trainings=TRAINED, assessments=PASSED, on=date(2026, 2, 1))
+                         CompetencyLedger((MEMBER,), (DEFINITION,), TRAINED, PASSED),
+                         date(2026, 2, 1))
     assert inactive.reason_codes == ("staff_inactive",)
-    undefined = authorise(MEMBER, "tech-1", CompetencyArea.CLINICAL, (DEFINITION,),
-                          trainings=(), assessments=(), on=date(2026, 2, 1))
+    undefined = authorise(MEMBER, "tech-1", CompetencyArea.CLINICAL, empty, date(2026, 2, 1))
     assert undefined.reason_codes == ("no_competency_defined",)
