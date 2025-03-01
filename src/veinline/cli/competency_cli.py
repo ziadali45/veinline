@@ -49,6 +49,13 @@ def _standing_line(cell: Standing) -> str:
             f"\t{cell.status.value}{due}{late}")
 
 
+def _add_subject_arguments(parser: argparse.ArgumentParser, date_help: str) -> None:
+    """Staff, competency, and date flags training and assessment share."""
+    parser.add_argument("--staff", required=True, help="staff identifier")
+    parser.add_argument("--competency", required=True, help="competency identifier")
+    parser.add_argument("--on", required=True, help=date_help)
+
+
 def _add_report_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--on", default=None, help="as-of date, YYYY-MM-DD (default: today)")
     parser.add_argument("--within-days", type=int, default=30,
@@ -73,16 +80,12 @@ def register(sub: SubParsers) -> None:
     staff_add.add_argument("--job-title", default="", help="role title, e.g. biomedical scientist")
     train = commands.add_parser("train", help="record training toward a competency")
     train.add_argument("--id", required=True, help="unique training identifier")
-    train.add_argument("--staff", required=True, help="staff identifier")
-    train.add_argument("--competency", required=True, help="competency identifier")
-    train.add_argument("--on", required=True, help="training date, YYYY-MM-DD")
+    _add_subject_arguments(train, "training date, YYYY-MM-DD")
     train.add_argument("--trainer", required=True, help="who delivered the training")
     add_notes_argument(train)
     assess = commands.add_parser("assess", help="record a competency assessment")
-    assess.add_argument("--id", required=True, help="unique assessment identifier")
-    assess.add_argument("--staff", required=True, help="staff identifier")
-    assess.add_argument("--competency", required=True, help="competency identifier")
-    assess.add_argument("--on", required=True, help="assessment date, YYYY-MM-DD")
+    assess.add_argument("--id", required=True, help="unique assessment record identifier")
+    _add_subject_arguments(assess, "assessment date, YYYY-MM-DD")
     assess.add_argument("--assessor", required=True, help="who judged (not the person assessed)")
     assess.add_argument("--outcome", required=True, help="competent or not-yet")
     assess.add_argument("--evidence", required=True, help="what the verdict rests on")
@@ -129,7 +132,7 @@ def _train(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     return 0
 
 
-def _assess(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+def _record_assessment(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     competency = CompetencyStore(store)
     assessment = CompetencyAssessment(
         args.id, args.staff, args.competency, parse_date(args.on, "on"), args.assessor,
@@ -164,7 +167,7 @@ def _matrix(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     return 0
 
 
-def _overdue(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+def _renewal_chase(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     on = on_date(args)
     chased = CompetencyStore(store).overdue(on, within_days=args.within_days)
     payload: dict[str, object] = {"on": on.isoformat(), "within_days": args.within_days,
@@ -189,6 +192,7 @@ def _check(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 
 
 _HANDLERS = {"define": _define, "staff-add": _staff_add, "train": _train,
-             "assess": _assess, "matrix": _matrix, "overdue": _overdue, "check": _check}
+             "assess": _record_assessment, "matrix": _matrix, "overdue": _renewal_chase,
+             "check": _check}
 
 AREA = DbArea("competency", register, area_run(_HANDLERS, "competency_command"))

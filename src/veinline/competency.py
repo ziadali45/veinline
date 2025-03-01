@@ -24,12 +24,7 @@ from dataclasses import dataclass, replace
 from datetime import date
 
 from veinline.failures import reject
-from veinline.validation import (
-    ParseableEnum,
-    require_identifier,
-    require_int_range,
-    require_text,
-)
+from veinline.validation import ParseableEnum, require_identifier, require_int_range, require_text
 
 
 class CompetencyArea(ParseableEnum):
@@ -123,14 +118,18 @@ class TrainingRecord:
     notes: str = ""
 
 
+def _subject_ids(staff_id: str, competency_id: str) -> tuple[str, str]:
+    """Validated (staff, competency) pair both ledger records carry."""
+    return (require_identifier(staff_id, "staff_id"),
+            require_identifier(competency_id, "competency_id"))
+
+
 def validate_training(record: TrainingRecord) -> TrainingRecord:
     """Return a normalised training record naming who taught it."""
-    return replace(record,
+    staff_id, competency_id = _subject_ids(record.staff_id, record.competency_id)
+    return replace(record, staff_id=staff_id, competency_id=competency_id,
         training_id=require_identifier(record.training_id, "training_id"),
-        staff_id=require_identifier(record.staff_id, "staff_id"),
-        competency_id=require_identifier(record.competency_id, "competency_id"),
-        trainer=require_text(record.trainer, "trainer"),
-        notes=record.notes.strip())
+        trainer=require_text(record.trainer, "trainer"), notes=record.notes.strip())
 
 
 @dataclass(frozen=True)
@@ -154,13 +153,11 @@ def validate_assessment(assessment: CompetencyAssessment) -> CompetencyAssessmen
     the observation notes, exam reference, or portfolio item the
     verdict rests on must be recorded with it, either way it went.
     """
-    return replace(assessment,
+    staff_id, competency_id = _subject_ids(assessment.staff_id, assessment.competency_id)
+    return replace(assessment, staff_id=staff_id, competency_id=competency_id,
         assessment_id=require_identifier(assessment.assessment_id, "assessment_id"),
-        staff_id=require_identifier(assessment.staff_id, "staff_id"),
-        competency_id=require_identifier(assessment.competency_id, "competency_id"),
         assessor=require_text(assessment.assessor, "assessor"),
-        evidence=require_text(assessment.evidence, "evidence"),
-        notes=assessment.notes.strip())
+        evidence=require_text(assessment.evidence, "evidence"), notes=assessment.notes.strip())
 
 
 def renewal_due(definition: CompetencyDefinition, assessment: CompetencyAssessment) -> date:
@@ -196,10 +193,6 @@ class Standing:
     assessment_id: str | None = None
     days_overdue: int = 0
     days_until_due: int | None = None
-
-    @property
-    def is_current(self) -> bool:
-        return self.status.is_current
 
 
 def _latest_assessment(
@@ -282,26 +275,33 @@ class TrainingMatrix:
     by_area: dict[str, dict[str, int]]
 
 
-def build_matrix(
-    staff: tuple[StaffMember, ...], definitions: tuple[CompetencyDefinition, ...],
-    trainings: tuple[TrainingRecord, ...], assessments: tuple[CompetencyAssessment, ...],
-    on: date, *, within_days: int = 30,
-) -> TrainingMatrix:
+@dataclass(frozen=True)
+class CompetencyLedger:
+    """The four record sets every derived answer reads, in one bundle."""
+
+    staff: tuple[StaffMember, ...]
+    definitions: tuple[CompetencyDefinition, ...]
+    trainings: tuple[TrainingRecord, ...]
+    assessments: tuple[CompetencyAssessment, ...]
+
+
+def build_matrix(ledger: CompetencyLedger, on: date, *, within_days: int = 30) -> TrainingMatrix:
     """Staff by competency grid; rows by operator name, cells by area then id."""
-    ordered = tuple(sorted(definitions, key=lambda item: (item.area.value, item.competency_id)))
+    ordered = tuple(sorted(ledger.definitions,
+                           key=lambda item: (item.area.value, item.competency_id)))
     rows = []
     counts = {status.value: 0 for status in StandingStatus}
     by_area: dict[str, dict[str, int]] = {}
-    for member in sorted(staff, key=lambda item: item.operator_name):
-        cells = tuple(standing_for(member, definition, trainings, assessments, on,
+    for member in sorted(ledger.staff, key=lambda item: item.operator_name):
+        cells = tuple(standing_for(member, definition, ledger.trainings, ledger.assessments, on,
                                    within_days=within_days) for definition in ordered)
         for cell in cells:
             counts[cell.status.value] += 1
             area_counts = by_area.setdefault(cell.area.value, {"current": 0, "total": 0})
             area_counts["total"] += 1
-            area_counts["current"] += int(cell.is_current)
+            area_counts["current"] += int(cell.status.is_current)
         rows.append(MatrixRow(member.staff_id, member.operator_name, member.full_name, cells,
-                              sum(cell.is_current for cell in cells), len(cells)))
+                              sum(cell.status.is_current for cell in cells), len(cells)))
     return TrainingMatrix(on, within_days, tuple(rows), counts, by_area)
 
 
@@ -313,9 +313,7 @@ _CHASE_RANK = {StandingStatus.EXPIRED: 0, StandingStatus.NOT_YET: 1,
 
 
 def renewal_report(
-    staff: tuple[StaffMember, ...], definitions: tuple[CompetencyDefinition, ...],
-    trainings: tuple[TrainingRecord, ...], assessments: tuple[CompetencyAssessment, ...],
-    on: date, *, within_days: int = 30,
+    ledger: CompetencyLedger, on: date, *, within_days: int = 30,
 ) -> tuple[Standing, ...]:
     """Everything to chase on ``on``, worst first; untrained cells excluded.
 
@@ -323,8 +321,7 @@ def renewal_report(
     competency (trained or assessed), so defining a new competency
     does not put the whole service on the overdue list overnight.
     """
-    matrix = build_matrix(staff, definitions, trainings, assessments, on,
-                          within_days=within_days)
+    matrix = build_matrix(ledger, on, within_days=within_days)
     chased = [cell for row in matrix.rows for cell in row.cells if cell.status in _CHASE_RANK]
     return tuple(sorted(chased, key=lambda cell: (
         _CHASE_RANK[cell.status],
@@ -347,9 +344,7 @@ class Authorisation:
 
 def authorise(
     member: StaffMember | None, operator_name: str, area: CompetencyArea,
-    definitions: tuple[CompetencyDefinition, ...], *,
-    trainings: tuple[TrainingRecord, ...], assessments: tuple[CompetencyAssessment, ...],
-    on: date,
+    ledger: CompetencyLedger, on: date,
 ) -> Authorisation:
     """Area authorisation verdict for one operator name.
 
@@ -359,13 +354,13 @@ def authorise(
     definitions at all, authorises nobody — silence is not consent.
     Reason codes name the blocking competency, e.g. ``expired:COMP-1``.
     """
-    required = tuple(item for item in definitions if item.area is area)
+    required = tuple(item for item in ledger.definitions if item.area is area)
     if member is None:
         return Authorisation(operator_name, area, on, False, ("unknown_staff",), ())
-    standings = tuple(standing_for(member, item, trainings, assessments, on)
+    standings = tuple(standing_for(member, item, ledger.trainings, ledger.assessments, on)
                       for item in sorted(required, key=lambda item: item.competency_id))
     reasons = [f"{cell.status.value}:{cell.competency_id}"
-               for cell in standings if not cell.is_current]
+               for cell in standings if not cell.status.is_current]
     if not member.active:
         reasons.insert(0, "staff_inactive")
     if not required:
