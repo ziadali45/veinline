@@ -9,11 +9,11 @@ from conftest import cli_json, cli_text, run_cli
 QUALITY = ("--actor", "quality-1")
 
 
-def _seed(db: Path) -> None:
-    cli_text(db, 0, *QUALITY, "competency", "define", "--id", "COMP-TEST",
+def _seed(db: Path, actor: str = "quality-1") -> None:
+    cli_text(db, 0, "--actor", actor, "competency", "define", "--id", "COMP-TEST",
              "--title", "Group and screen bench work", "--area", "testing",
              "--method", "observation", "--validity-months", "1")
-    cli_text(db, 0, *QUALITY, "competency", "staff-add", "--id", "STF-1",
+    cli_text(db, 0, "--actor", actor, "competency", "staff-add", "--id", "STF-1",
              "--operator", "tech-1", "--name", "Tess Technician",
              "--job-title", "biomedical scientist")
 
@@ -28,10 +28,19 @@ def _train_and_assess(db: Path, outcome: str = "competent") -> dict[str, object]
                     "--evidence", "observed three runs")
 
 
+def _check(db: Path, expect: int, operator: str = "tech-1",
+           on: str = "2026-02-01") -> dict[str, object]:
+    return cli_json(db, expect, "competency", "check", operator,
+                    "--area", "testing", "--on", on)
+
+
+def _report(db: Path, expect: int, verb: str, on: str, *extra: str) -> dict[str, object]:
+    return cli_json(db, expect, "competency", verb, "--on", on, *extra)
+
+
 def test_full_flow_check_matrix_overdue(db: Path) -> None:
     _seed(db)
-    refused = cli_json(db, 1, "competency", "check", "tech-1", "--area", "testing",
-                       "--on", "2026-02-01")
+    refused = _check(db, 1)
     assert refused["authorisation"] == {  # type: ignore[comparison-overlap]
         "operator_name": "tech-1", "area": "testing", "on": "2026-02-01",
         "authorised": False, "reason_codes": ["untrained:COMP-TEST"],
@@ -41,16 +50,13 @@ def test_full_flow_check_matrix_overdue(db: Path) -> None:
                        "assessment_id": None, "days_overdue": 0, "days_until_due": None}]}
     assessed = _train_and_assess(db)
     assert assessed["assessment"]["renewal_due"] == "2026-02-28"  # type: ignore[index]
-    granted = cli_text(db, 0, "competency", "check", "tech-1", "--area", "testing",
-                       "--on", "2026-02-28")
-    assert "is competent for testing on 2026-02-28" in granted
-    matrix = cli_json(db, 0, "competency", "matrix", "--on", "2026-02-01",
-                      "--within-days", "7")
+    assert _check(db, 0, on="2026-02-28")["authorisation"]["authorised"] is True  # type: ignore[index]
+    matrix = _report(db, 0, "matrix", "2026-02-01", "--within-days", "7")
     assert matrix["counts"] == {"competent": 1, "due_soon": 0, "expired": 0, "not_yet": 0,
                                 "awaiting_assessment": 0, "untrained": 0}
     assert matrix["by_area"] == {"testing": {"current": 1, "total": 1}}
     assert matrix["rows"][0]["current_count"] == 1  # type: ignore[index]
-    chased = cli_json(db, 1, "competency", "overdue", "--on", "2026-03-02")
+    chased = _report(db, 1, "overdue", "2026-03-02")
     assert chased["count"] == 1
     entry = chased["entries"][0]  # type: ignore[index]
     assert (entry["status"], entry["days_overdue"], entry["renewal_due"]) == (
@@ -63,13 +69,11 @@ def test_not_yet_and_unknown_operator_exit_one_with_payload(db: Path) -> None:
     _seed(db)
     assessed = _train_and_assess(db, outcome="not-yet")
     assert assessed["assessment"]["renewal_due"] is None  # type: ignore[index]
-    verdict = cli_json(db, 1, "competency", "check", "tech-1", "--area", "testing",
-                       "--on", "2026-02-01")
+    verdict = _check(db, 1)
     assert verdict["authorisation"]["reason_codes"] == ["not_yet:COMP-TEST"]  # type: ignore[index]
-    ghost = cli_json(db, 1, "competency", "check", "ghost-1", "--area", "testing",
-                     "--on", "2026-02-01")
+    ghost = _check(db, 1, operator="ghost-1")
     assert ghost["authorisation"]["reason_codes"] == ["unknown_staff"]  # type: ignore[index]
-    assert cli_json(db, 1, "competency", "overdue", "--on", "2026-02-01")["count"] == 1
+    assert _report(db, 1, "overdue", "2026-02-01")["count"] == 1
 
 
 def test_unusable_input_exits_two(db: Path) -> None:
@@ -95,15 +99,10 @@ def test_unusable_input_exits_two(db: Path) -> None:
 
 
 def test_viewer_reads_but_cannot_mutate(db: Path) -> None:
-    cli_text(db, 0, "--actor", "boss-1", "operator", "add",
-             "--actor-name", "boss-1", "--role", "admin")
-    cli_text(db, 0, "--actor", "boss-1", "operator", "add",
-             "--actor-name", "watcher-1", "--role", "viewer")
-    cli_text(db, 0, "--actor", "boss-1", "competency", "define", "--id", "COMP-TEST",
-             "--title", "Bench work", "--area", "testing", "--method", "observation",
-             "--validity-months", "12")
-    cli_text(db, 0, "--actor", "boss-1", "competency", "staff-add", "--id", "STF-1",
-             "--operator", "tech-1", "--name", "Tess Technician")
+    for name, role in (("boss-1", "admin"), ("watcher-1", "viewer")):
+        cli_text(db, 0, "--actor", "boss-1", "operator", "add",
+                 "--actor-name", name, "--role", role)
+    _seed(db, actor="boss-1")
     code, text = run_cli(db, *QUALITY, "competency", "matrix", "--on", "2026-02-01")
     assert code == 0, text  # reads are never role-checked
     code, text = run_cli(db, "--actor", "watcher-1", "competency", "define",
@@ -118,6 +117,5 @@ def test_viewer_reads_but_cannot_mutate(db: Path) -> None:
 def test_matrix_without_staff(db: Path) -> None:
     assert "no staff registered" in cli_text(db, 0, "competency", "matrix",
                                              "--on", "2026-02-01")
-    payload = cli_json(db, 0, "competency", "matrix", "--area", "clinical",
-                       "--on", "2026-02-01")
+    payload = _report(db, 0, "matrix", "2026-02-01", "--area", "clinical")
     assert (payload["rows"], payload["area"]) == ([], "clinical")
