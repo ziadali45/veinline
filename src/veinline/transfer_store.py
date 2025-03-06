@@ -379,7 +379,9 @@ class TransferStore(Repository):
                 refusal = tr.transfer_transition_refusal(request.status, tr.TransferStatus.RECEIVED)
                 block(f"{transfer_id}: {request.status.value} -> received",
                       refusal or "transfer_transition_forbidden")
-            assert request.picked_at is not None and request.dispatched_at is not None
+            if request.picked_at is None or request.dispatched_at is None:
+                block(f"{transfer_id} has no pick/dispatch record to receive against",
+                      "transfer_not_dispatched")
             tr.require_receipt_moments(request.picked_at, received_at)
             if received_at < request.dispatched_at:
                 reject("receipt is before dispatch", "receipt_before_dispatch")

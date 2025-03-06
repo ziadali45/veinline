@@ -289,7 +289,8 @@ class ReportingStore(Repository):
             per_donor + " SELECT donor_id, last_on, donations FROM per_donor"
             " WHERE last_on <= ? ORDER BY last_on, donor_id LIMIT ?",
             (as_of.isoformat(), cutoff, limit))
-        assert summary is not None  # aggregate without GROUP BY always returns a row
+        if summary is None:  # aggregate without GROUP BY always returns a row
+            reject("retention summary query returned no row", "report_inconsistent")
         lapsed = tuple(LapsedDonor(str(r["donor_id"]), date.fromisoformat(str(r["last_on"])),
                                    int(r["donations"])) for r in lapsed_rows)
         return RetentionReport(as_of, window, int(summary["donors"]),
