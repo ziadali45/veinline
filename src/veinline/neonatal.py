@@ -1,0 +1,224 @@
+"""Neonatal and paediatric transfusion: weight-based volumes and rules.
+
+Volumes are exact fractions, never floats: a weight is stored in whole
+grams and a dose is ``weight_grams * ml_per_kg / 1000`` as a
+:class:`~fractions.Fraction`, rounded up to the whole millilitre only
+when an aliquot is drawn, so rounding can never under-dose an infant.
+Patients are opaque references exactly like recipients; no names.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+from datetime import date, datetime
+from decimal import Decimal, InvalidOperation
+from fractions import Fraction
+
+from veinline.blood import COMPONENT_SPECS, BloodGroup, ComponentType
+from veinline.failures import reject
+from veinline.orders import normalise_antigens
+from veinline.timeutil import require_aware
+from veinline.validation import require_identifier, require_int_range, require_text
+
+# Standard top-up dose per component and the per-kilogram ceiling a
+# single prescribed aliquot may not cross without a different order.
+ML_PER_KG: dict[ComponentType, int] = {
+    ComponentType.WHOLE_BLOOD: 10, ComponentType.RED_CELLS: 15, ComponentType.PLASMA: 10,
+    ComponentType.PLATELETS: 10, ComponentType.CRYOPRECIPITATE: 5,
+}
+MAX_ML_PER_KG: dict[ComponentType, int] = {
+    ComponentType.WHOLE_BLOOD: 20, ComponentType.RED_CELLS: 20, ComponentType.PLASMA: 20,
+    ComponentType.PLATELETS: 15, ComponentType.CRYOPRECIPITATE: 10,
+}
+MIN_WEIGHT_GRAMS, MAX_WEIGHT_GRAMS = 300, 100_000
+NEONATE_MAX_AGE_DAYS, INFANT_MAX_AGE_DAYS = 28, 364
+MAX_ALIQUOTS_PER_SET, MIN_ALIQUOT_ML = 8, 5
+# A neonate's red cells must be fresh: collected within this many days.
+NEONATAL_FRESH_DAYS = 7
+CELLULAR = frozenset({ComponentType.WHOLE_BLOOD, ComponentType.RED_CELLS,
+                      ComponentType.PLATELETS})
+
+
+def validate_weight_grams(weight_grams: int) -> int:
+    return require_int_range(weight_grams, "weight_grams", minimum=MIN_WEIGHT_GRAMS,
+                             maximum=MAX_WEIGHT_GRAMS,
+                             message=f"weight {weight_grams}g outside neonatal/paediatric range")
+
+
+def parse_weight_kg(text: str) -> int:
+    """Exact kilograms to grams; more than gram precision is refused."""
+    try:
+        kilograms = Decimal(text.strip())
+    except InvalidOperation:
+        reject(f"weight {text!r} is not a number of kilograms", "bad_weight")
+    grams = kilograms * 1000
+    if not kilograms.is_finite() or grams != grams.to_integral_value():
+        reject(f"weight {text!r}kg is not a whole number of grams", "bad_weight")
+    return validate_weight_grams(int(grams))
+
+
+@dataclass(frozen=True)
+class VolumeCalculation:
+    component_type: ComponentType
+    weight_grams: int
+    ml_per_kg: int
+    exact_ml: Fraction
+
+    @property
+    def dose_ml(self) -> int:
+        """Whole millilitres to draw: the exact dose rounded up."""
+        return -(-self.exact_ml.numerator // self.exact_ml.denominator)
+
+
+def dose_volume(component_type: ComponentType, weight_grams: int) -> VolumeCalculation:
+    validate_weight_grams(weight_grams)
+    per_kg = ML_PER_KG[component_type]
+    exact = Fraction(weight_grams * per_kg, 1000)
+    return VolumeCalculation(component_type, weight_grams, per_kg, exact)
+
+
+@dataclass(frozen=True)
+class ExchangeCalculation:
+    weight_grams: int
+    blood_volume_ml_per_kg: int
+    exchange_volumes: Fraction
+    blood_volume_ml: Fraction
+    exact_ml: Fraction
+
+    @property
+    def exchange_ml(self) -> int:
+        return -(-self.exact_ml.numerator // self.exact_ml.denominator)
+
+
+def exchange_volume(weight_grams: int, *, blood_volume_ml_per_kg: int = 85,
+                    exchange_volumes: Fraction = Fraction(2)) -> ExchangeCalculation:
+    """Exchange-transfusion volume from the infant's blood volume.
+
+    A term neonate carries about 85 ml/kg of blood (a preterm infant
+    nearer 95); a double-volume exchange replaces twice that. The
+    factor is an explicit input, never a hidden constant, and the
+    arithmetic stays fractional until the final round-up.
+    """
+    validate_weight_grams(weight_grams)
+    require_int_range(blood_volume_ml_per_kg, "blood_volume_ml_per_kg", minimum=70, maximum=100,
+                      message=f"blood volume factor {blood_volume_ml_per_kg}ml/kg implausible")
+    if not Fraction(1, 2) <= exchange_volumes <= Fraction(3):
+        reject(f"exchange of {exchange_volumes} blood volumes is outside 1/2..3",
+               "exchange_volumes_out_of_range")
+    blood = Fraction(weight_grams * blood_volume_ml_per_kg, 1000)
+    return ExchangeCalculation(weight_grams, blood_volume_ml_per_kg, exchange_volumes,
+                               blood, blood * exchange_volumes)
+
+
+@dataclass(frozen=True)
+class NeonatalPatient:
+    patient_ref: str
+    blood_group: BloodGroup
+    date_of_birth: date
+    weight_grams: int
+    registered_at: datetime
+    registered_by: str
+    notes: str = ""
+
+
+def _eighteenth_birthday(born: date) -> date:
+    try:
+        return born.replace(year=born.year + 18)
+    except ValueError:  # 29 February: of age on 28 February in common years
+        return born.replace(year=born.year + 18, day=28)
+
+
+def validate_patient(patient: NeonatalPatient) -> NeonatalPatient:
+    require_aware(patient.registered_at)
+    validate_weight_grams(patient.weight_grams)
+    if patient.date_of_birth > patient.registered_at.date():
+        reject("date of birth is after registration", "date_of_birth_in_future")
+    if patient.registered_at.date() >= _eighteenth_birthday(patient.date_of_birth):
+        reject("patient is an adult; neonatal/paediatric service ends at 18", "patient_adult")
+    return replace(patient, patient_ref=require_identifier(patient.patient_ref, "patient_ref"),
+                   registered_by=require_text(patient.registered_by, "registered_by"),
+                   notes=patient.notes.strip())
+
+
+def age_days(patient: NeonatalPatient, on: date) -> int:
+    if on < patient.date_of_birth:
+        reject(f"{patient.patient_ref} was not born on {on.isoformat()}", "before_date_of_birth")
+    return (on - patient.date_of_birth).days
+
+
+def age_band(patient: NeonatalPatient, on: date) -> str:
+    days = age_days(patient, on)
+    if days <= NEONATE_MAX_AGE_DAYS:
+        return "neonate"
+    return "infant" if days <= INFANT_MAX_AGE_DAYS else "child"
+
+
+@dataclass(frozen=True)
+class NeonatalRequirements:
+    irradiated: bool = False
+    cmv_negative: bool = False
+    max_age_days: int | None = None
+    required_antigens: tuple[str, ...] = ()
+
+
+def validate_requirements(requirements: NeonatalRequirements,
+                          component_type: ComponentType) -> NeonatalRequirements:
+    if requirements.irradiated and component_type is not ComponentType.RED_CELLS:
+        reject("only red cells can be required irradiated", "irradiation_not_applicable")
+    if requirements.max_age_days is not None:
+        shelf = COMPONENT_SPECS[component_type].shelf_life_days
+        require_int_range(requirements.max_age_days, "max_age_days", minimum=1, maximum=shelf,
+                          message=f"fresh-unit limit {requirements.max_age_days}d outside "
+                                  f"1..{shelf} for {component_type.value}")
+    antigens = normalise_antigens(requirements.required_antigens)
+    return replace(requirements, required_antigens=antigens)
+
+
+@dataclass(frozen=True)
+class NeonatalOrder:
+    patient_ref: str
+    component_type: ComponentType
+    requirements: NeonatalRequirements
+    calculation: VolumeCalculation
+    aliquot_ml: int
+    aliquot_count: int
+    age_days: int
+    band: str
+
+
+def _neonate_rules(component_type: ComponentType, requirements: NeonatalRequirements) -> None:
+    """Non-negotiable rules for a baby of 28 days or younger."""
+    if component_type is ComponentType.RED_CELLS and not requirements.irradiated:
+        reject("neonatal red cells must be irradiated", "neonatal_irradiation_required")
+    if component_type in CELLULAR and not requirements.cmv_negative:
+        reject("neonatal cellular components must be CMV-negative", "neonatal_cmv_required")
+    if component_type in CELLULAR and (requirements.max_age_days is None
+                                       or requirements.max_age_days > NEONATAL_FRESH_DAYS):
+        reject(f"neonatal cellular components must be fresh (<= {NEONATAL_FRESH_DAYS} days)",
+               "neonatal_fresh_unit_required")
+
+
+def validate_neonatal_order(patient: NeonatalPatient, component_type: ComponentType,
+                            requirements: NeonatalRequirements, *, at: datetime,
+                            aliquot_count: int = 1,
+                            requested_ml: int | None = None) -> NeonatalOrder:
+    """Validate one aliquot order against dose ceilings and baby rules."""
+    require_aware(at)
+    checked = validate_requirements(requirements, component_type)
+    days, band = age_days(patient, at.date()), age_band(patient, at.date())
+    if at.date() >= _eighteenth_birthday(patient.date_of_birth):
+        reject("patient is an adult; neonatal/paediatric service ends at 18", "patient_adult")
+    if band == "neonate":
+        _neonate_rules(component_type, checked)
+    require_int_range(aliquot_count, "aliquot_count", minimum=1, maximum=MAX_ALIQUOTS_PER_SET,
+                      message=f"aliquot count {aliquot_count} outside 1..{MAX_ALIQUOTS_PER_SET}")
+    calculation = dose_volume(component_type, patient.weight_grams)
+    aliquot_ml = calculation.dose_ml if requested_ml is None else requested_ml
+    ceiling = Fraction(patient.weight_grams * MAX_ML_PER_KG[component_type], 1000)
+    if aliquot_ml < MIN_ALIQUOT_ML:
+        reject(f"aliquot {aliquot_ml}ml under {MIN_ALIQUOT_ML}ml minimum", "aliquot_under_volume")
+    if Fraction(aliquot_ml) > ceiling:
+        reject(f"aliquot {aliquot_ml}ml exceeds {MAX_ML_PER_KG[component_type]}ml/kg ceiling "
+               f"for a {patient.weight_grams}g patient", "aliquot_over_weight_ceiling")
+    return NeonatalOrder(patient.patient_ref, component_type, checked, calculation,
+                         aliquot_ml, aliquot_count, days, band)
