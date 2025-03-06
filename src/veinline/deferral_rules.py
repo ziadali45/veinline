@@ -214,7 +214,8 @@ def rule_for(question_id: str, subject: str = "") -> DeferralRule:
 
 def eligible_date(rule: DeferralRule, anchor: date) -> date:
     """First date a dated temporary rule no longer bars donation."""
-    assert rule.duration_days is not None  # dated rules always carry one
+    if rule.duration_days is None:
+        reject(f"rule {rule.code} has no duration to date from", "undated_deferral_rule")
     return anchor + timedelta(days=rule.duration_days)
 
 
@@ -500,7 +501,8 @@ def answers_from_payload(payload: dict[str, object]) -> ScreeningAnswers:
     """Rebuild answers from ``answers_payload`` output (stored JSON)."""
     medications = payload.get("medications") or []
     exposures = payload.get("risk_exposures") or []
-    assert isinstance(medications, list) and isinstance(exposures, list)
+    if not isinstance(medications, list) or not isinstance(exposures, list):
+        reject("stored screening answers are malformed", "screening_payload_invalid")
     return ScreeningAnswers(
         malaria_returned_on=_payload_date(payload.get("malaria_returned_on")),
         malaria_region=str(payload.get("malaria_region") or ""),
