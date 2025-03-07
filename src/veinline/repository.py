@@ -66,6 +66,8 @@ _KEY_COLUMNS = {
     # the first column is the allowlist key for paging, and pair
     # lookups spell their own WHERE instead of the single-key helpers.
     "transfer_units": "transfer_id", "site_stock_targets": "location_id",
+    "neonatal_patients": "patient_ref", "neonatal_unit_cmv": "unit_id",
+    "neonatal_aliquot_sets": "set_id", "neonatal_aliquots": "aliquot_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and
