@@ -17,7 +17,7 @@ from datetime import datetime
 from veinline.blood import BloodGroup, ComponentType
 from veinline.component_records import ensure_new_unit_id, fetch_unit, insert_unit
 from veinline.components import ComponentStatus, ComponentUnit
-from veinline.failures import block
+from veinline.failures import block, missing, reject
 from veinline.neonatal import (
     AliquotPlan,
     AliquotStatus,
@@ -34,7 +34,7 @@ from veinline.neonatal import (
 )
 from veinline.records import from_row
 from veinline.repository import Repository
-from veinline.timeutil import require_aware
+from veinline.timeutil import format_datetime, require_aware, stored_datetime
 
 
 @dataclass(frozen=True)
@@ -110,6 +110,21 @@ class ReserveOutcome:
     plan_result: PlanResult
     aliquot_set: AliquotSet | None
     aliquots: tuple[Aliquot, ...]
+
+
+@dataclass(frozen=True)
+class ExposureReport:
+    """Donor exposure for one infant: the point of dedicated sets."""
+
+    patient_ref: str
+    distinct_donors: int
+    exposed_donor_ids: tuple[str, ...]
+    reserved_donor_ids: tuple[str, ...]
+    aliquot_sets: int
+    reserved_aliquots: int
+    issued_aliquots: int
+    transfused_aliquots: int
+    transfused_ml: int
 
 
 class NeonatalStore(Repository):
@@ -290,3 +305,128 @@ class NeonatalStore(Repository):
                                       "status": status}
         return self._page("neonatal_aliquots", filters, "set_id, sequence", Aliquot,
                           limit=limit, offset=offset)
+
+    def record_issue(self, aliquot_id: str, *, actor: str, at: datetime,
+                     issue_id: str | None = None, notes: str = "") -> Aliquot:
+        """Issue one reserved aliquot, optionally linking an issue note.
+
+        With ``issue_id`` the aliquot unit must already be on that
+        issue for this patient (the hospital-order path issued it);
+        without one, the aliquot unit itself moves reserved -> issued.
+        Either way the aliquot row records which path was taken.
+        """
+        with self._write(actor, at=at) as issuer:
+            aliquot = self.get_aliquot(aliquot_id)
+            if aliquot.status is not AliquotStatus.RESERVED:
+                block(f"aliquot {aliquot_id} is {aliquot.status.value}, not reserved",
+                      "aliquot_not_reserved")
+            if at >= aliquot.expires_at:
+                block(f"aliquot {aliquot_id} expired {aliquot.expires_at.isoformat()}",
+                      "aliquot_expired")
+            issued_at = at
+            if issue_id is not None:
+                issued_at = self._linked_issue_moment(aliquot, issue_id, at)
+            else:
+                moved = self._update_guarded(
+                    "component_units", aliquot.unit_id,
+                    {"status": ComponentStatus.ISSUED.value},
+                    ("status", ComponentStatus.RESERVED.value))
+                if moved != 1:
+                    block(f"unit {aliquot.unit_id} is not reserved", "unit_not_reserved")
+            self._update("neonatal_aliquots", aliquot.aliquot_id, {
+                "status": AliquotStatus.ISSUED.value,
+                "issued_at": format_datetime(issued_at), "issued_by": issuer,
+                "issue_id": issue_id, "notes": notes.strip() or aliquot.notes})
+            self._audit_event(issuer, "neonatal.issue", aliquot.aliquot_id,
+                              f"{aliquot.unit_id} for {aliquot.patient_ref}"
+                              + (f" on {issue_id}" if issue_id else ""))
+        return self.get_aliquot(aliquot_id)
+
+    def _linked_issue_moment(self, aliquot: Aliquot, issue_id: str, at: datetime) -> datetime:
+        row = self._query_one(
+            "SELECT i.issued_at, ol.patient_ref FROM issue_units iu"
+            " JOIN issues i ON i.issue_id = iu.issue_id"
+            " JOIN order_lines ol ON ol.line_id = iu.line_id"
+            " WHERE iu.issue_id = ? AND iu.unit_id = ?", (issue_id, aliquot.unit_id))
+        if row is None:
+            block(f"unit {aliquot.unit_id} is not on issue {issue_id}", "issue_unit_mismatch")
+        if str(row["patient_ref"]) != aliquot.patient_ref:
+            block(f"issue {issue_id} names {row['patient_ref']}, not {aliquot.patient_ref}",
+                  "recipient_mismatch")
+        unit = fetch_unit(self._store, aliquot.unit_id)
+        if unit.status is not ComponentStatus.ISSUED:
+            block(f"unit {aliquot.unit_id} is {unit.status.value}, not issued",
+                  "unit_not_issued")
+        issued_at = stored_datetime(str(row["issued_at"]))
+        if at < issued_at:
+            block("aliquot issue precedes the issue note", "issue_before_issue_note")
+        return issued_at
+
+    def record_transfusion(self, aliquot_id: str, *, actor: str, at: datetime,
+                           volume_ml: int | None = None, transfusion_id: str | None = None,
+                           notes: str = "") -> Aliquot:
+        """Record an issued aliquot transfused, linking a record if any.
+
+        With ``transfusion_id`` the existing transfusion record must
+        name this unit, this patient, and the same volume; the stored
+        moment then governs. Without one, this row is the record.
+        """
+        with self._write(actor, at=at) as recorder:
+            aliquot = self.get_aliquot(aliquot_id)
+            if aliquot.status is not AliquotStatus.ISSUED:
+                block(f"aliquot {aliquot_id} is {aliquot.status.value}, not issued",
+                      "aliquot_not_issued")
+            volume = aliquot.volume_ml if volume_ml is None else volume_ml
+            if volume < 1 or volume > aliquot.volume_ml:
+                reject(f"volume {volume}ml outside 1..{aliquot.volume_ml} for {aliquot_id}",
+                       "volume_exceeds_aliquot")
+            moment = at
+            if transfusion_id is not None:
+                moment = self._linked_transfusion_moment(aliquot, transfusion_id, volume)
+            if aliquot.issued_at is not None and moment < aliquot.issued_at:
+                block("transfusion precedes issue", "transfusion_before_issue")
+            if moment > aliquot.expires_at:
+                block(f"aliquot {aliquot_id} expired {aliquot.expires_at.isoformat()}",
+                      "aliquot_expired")
+            self._update("neonatal_aliquots", aliquot.aliquot_id, {
+                "status": AliquotStatus.TRANSFUSED.value,
+                "transfused_at": format_datetime(moment),
+                "transfusion_id": transfusion_id, "transfused_volume_ml": volume,
+                "notes": notes.strip() or aliquot.notes})
+            self._audit_event(recorder, "neonatal.transfuse", aliquot.aliquot_id,
+                              f"{volume}ml of {aliquot.unit_id} to {aliquot.patient_ref}")
+        return self.get_aliquot(aliquot_id)
+
+    def _linked_transfusion_moment(self, aliquot: Aliquot, transfusion_id: str,
+                                   volume_ml: int) -> datetime:
+        row = self._query_one("SELECT * FROM transfusions WHERE transfusion_id = ?",
+                              (transfusion_id,))
+        if row is None:
+            missing(f"transfusion {transfusion_id} not found", "transfusion_not_found")
+        if (str(row["unit_id"]) != aliquot.unit_id
+                or str(row["recipient_ref"]) != aliquot.patient_ref
+                or int(row["volume_ml"]) != volume_ml):
+            block(f"transfusion {transfusion_id} does not describe this aliquot",
+                  "transfusion_link_mismatch")
+        return stored_datetime(str(row["transfused_at"]))
+
+    def exposure(self, patient_ref: str) -> ExposureReport:
+        """Distinct donors the infant was exposed to, plus what is held.
+
+        Exposure counts issued and transfused aliquots (blood that
+        left for this baby); reserved aliquots are reported apart so
+        a dedicated set still on the shelf is not counted as exposure
+        already incurred.
+        """
+        patient = self.get_patient(patient_ref)
+        aliquots = self.list_aliquots(patient_ref=patient.patient_ref, limit=1000)
+        exposed = sorted({a.donor_id for a in aliquots if a.donor_id is not None
+                          and a.status is not AliquotStatus.RESERVED})
+        reserved = sorted({a.donor_id for a in aliquots if a.donor_id is not None
+                           and a.status is AliquotStatus.RESERVED})
+        counts = Counter(a.status for a in aliquots)
+        return ExposureReport(
+            patient.patient_ref, len(exposed), tuple(exposed), tuple(reserved),
+            len({a.set_id for a in aliquots}), counts[AliquotStatus.RESERVED],
+            counts[AliquotStatus.ISSUED], counts[AliquotStatus.TRANSFUSED],
+            sum(a.transfused_volume_ml or 0 for a in aliquots))
