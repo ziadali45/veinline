@@ -15,8 +15,8 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 
 from veinline.blood import BloodGroup, ComponentType
-from veinline.component_records import fetch_unit
-from veinline.components import ComponentUnit
+from veinline.component_records import ensure_new_unit_id, fetch_unit, insert_unit
+from veinline.components import ComponentStatus, ComponentUnit
 from veinline.failures import block
 from veinline.neonatal import (
     AliquotPlan,
@@ -101,6 +101,15 @@ class PlanResult:
     @property
     def suitable(self) -> bool:
         return self.chosen is not None
+
+
+@dataclass(frozen=True)
+class ReserveOutcome:
+    """A reserve attempt: no suitable unit is an answer, not an error."""
+
+    plan_result: PlanResult
+    aliquot_set: AliquotSet | None
+    aliquots: tuple[Aliquot, ...]
 
 
 class NeonatalStore(Repository):
@@ -200,3 +209,84 @@ class NeonatalStore(Repository):
                                  at=at, dedicated=dedicated, closed_system=closed_system)
         return PlanResult(patient, order, chosen, plan,
                           tuple(sorted(refusals.items())), len(candidates))
+
+    def reserve(self, patient_ref: str, component_type: ComponentType,
+                requirements: NeonatalRequirements, *, actor: str, at: datetime,
+                aliquot_count: int = 4, requested_ml: int | None = None,
+                unit_id: str | None = None, dedicated: bool = True,
+                closed_system: bool = True, set_id: str | None = None,
+                notes: str = "") -> ReserveOutcome:
+        """Reserve a dedicated set, splitting the parent into aliquots.
+
+        Selection is re-run inside the write transaction, so the unit
+        split is suitable at the moment it is taken. When nothing is
+        suitable the outcome carries the plan and its refusal counts
+        and nothing is written; the CLI turns that into exit 1.
+        """
+        with self._write(actor, at=at) as reserver:
+            result = self.plan(patient_ref, component_type, requirements, at=at,
+                               aliquot_count=aliquot_count, requested_ml=requested_ml,
+                               unit_id=unit_id, dedicated=dedicated,
+                               closed_system=closed_system)
+            if result.chosen is None or result.plan is None:
+                return ReserveOutcome(result, None, ())
+            chosen, plan, order = result.chosen, result.plan, result.order
+            new_set_id = set_id or self._next_derived_id(
+                "neonatal_aliquot_sets", "patient_ref", result.patient.patient_ref, "NEO")
+            self._require_new("neonatal_aliquot_sets", new_set_id, "duplicate_aliquot_set")
+            aliquot_set = AliquotSet(
+                new_set_id, result.patient.patient_ref, chosen.unit_id, chosen.donor_id,
+                component_type, chosen.blood_group, order.aliquot_ml, aliquot_count,
+                dedicated, closed_system, order.requirements.irradiated,
+                order.requirements.cmv_negative, order.requirements.max_age_days,
+                order.requirements.required_antigens, plan.remainder_ml, "reserved",
+                plan.expires_at, at, reserver, notes.strip())
+            self._insert("neonatal_aliquot_sets", aliquot_set)
+            parent = fetch_unit(self._store, chosen.unit_id)
+            aliquots = tuple(self._split_aliquot(aliquot_set, parent, sequence,
+                                                 volume_ml=volume, at=at, actor=reserver)
+                             for sequence, volume in enumerate(plan.volumes_ml, start=1))
+            moved = self._update_guarded("component_units", parent.unit_id,
+                                         {"status": ComponentStatus.SPLIT.value},
+                                         ("status", ComponentStatus.AVAILABLE.value))
+            if moved != 1:
+                block(f"{parent.unit_id} was taken while reserving", "unit_not_available")
+            self._audit_event(reserver, "neonatal.reserve", new_set_id,
+                              f"{aliquot_count} x {order.aliquot_ml}ml from {chosen.unit_id} "
+                              f"for {result.patient.patient_ref}; "
+                              f"remainder {plan.remainder_ml}ml not re-stocked")
+            return ReserveOutcome(result, aliquot_set, aliquots)
+
+    def _split_aliquot(self, aliquot_set: AliquotSet, parent: ComponentUnit, sequence: int,
+                       *, volume_ml: int, at: datetime, actor: str) -> Aliquot:
+        child_id = ensure_new_unit_id(self._store, f"{parent.unit_id}-N{sequence}")
+        child = replace(parent, unit_id=child_id, parent_unit_id=parent.unit_id,
+                        status=ComponentStatus.RESERVED, volume_ml=volume_ml, created_at=at,
+                        expires_at=aliquot_set.expires_at, discard_reason=None,
+                        notes=f"neonatal aliquot {sequence} of {aliquot_set.set_id} "
+                              f"for {aliquot_set.patient_ref}")
+        insert_unit(self._store, child)
+        self._execute("INSERT INTO component_parents (child_unit_id, parent_unit_id, relation)"
+                      " VALUES (?, ?, 'neonatal_aliquot')", (child_id, parent.unit_id))
+        aliquot = Aliquot(f"{aliquot_set.set_id}-A{sequence}", aliquot_set.set_id,
+                          aliquot_set.patient_ref, child_id, aliquot_set.donor_id, sequence,
+                          volume_ml, AliquotStatus.RESERVED, aliquot_set.expires_at)
+        self._insert("neonatal_aliquots", aliquot)
+        self._audit(actor, "neonatal.aliquot", "component_unit", child_id,
+                    f"{volume_ml}ml from {parent.unit_id} in {aliquot_set.set_id}")
+        return aliquot
+
+    def get_set(self, set_id: str) -> AliquotSet:
+        return self._get("neonatal_aliquot_sets", set_id.strip(), "aliquot_set_not_found",
+                         AliquotSet)
+
+    def get_aliquot(self, aliquot_id: str) -> Aliquot:
+        return self._get("neonatal_aliquots", aliquot_id.strip(), "aliquot_not_found", Aliquot)
+
+    def list_aliquots(self, *, patient_ref: str | None = None, set_id: str | None = None,
+                      status: AliquotStatus | None = None, limit: int = 100,
+                      offset: int = 0) -> tuple[Aliquot, ...]:
+        filters: dict[str, object] = {"patient_ref": patient_ref, "set_id": set_id,
+                                      "status": status}
+        return self._page("neonatal_aliquots", filters, "set_id, sequence", Aliquot,
+                          limit=limit, offset=offset)
