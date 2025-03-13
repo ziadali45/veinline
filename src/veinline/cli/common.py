@@ -24,6 +24,7 @@ import structlog
 
 from veinline.records import render_values
 from veinline.timeutil import parse_date_or_none, parse_datetime, utc_now
+from veinline.validation import ParseableEnum
 
 if TYPE_CHECKING:
     from veinline.donors import Eligibility
@@ -114,6 +115,25 @@ def iso_or_none(value: date | datetime | None) -> str | None:
 
 
 DATETIME_HELP = "ISO datetime, YYYY-MM-DDTHH:MM; naive values are read as UTC"
+
+
+def page_kwargs(args: argparse.Namespace) -> dict[str, int]:
+    """Paging flags as store keyword arguments."""
+    return {"limit": args.limit, "offset": args.offset}
+
+
+EnumT = TypeVar("EnumT", bound=ParseableEnum)
+
+
+def parse_or_none(enum_type: type[EnumT], text: str | None) -> EnumT | None:
+    """Parse an optional enum flag; absent stays absent."""
+    return enum_type.parse(text) if text else None
+
+
+def add_component_type_argument(parser: argparse.ArgumentParser, *, required: bool = False,
+                                default: str | None = None) -> None:
+    parser.add_argument("--component-type", required=required, default=default,
+                        help="whole_blood, red_cells, plasma, platelets, cryoprecipitate")
 
 
 def add_page_arguments(parser: argparse.ArgumentParser) -> None:
