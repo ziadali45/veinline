@@ -6,17 +6,7 @@ import argparse
 from typing import TYPE_CHECKING, TextIO
 
 from veinline.blood import BloodGroup
-from veinline.cli.common import (
-    DbArea,
-    SubParsers,
-    add_datetime_argument,
-    add_notes_argument,
-    add_page_arguments,
-    emit,
-    emit_listing,
-    log,
-    moment_or_now,
-)
+from veinline.cli import common as cli
 from veinline.phenotype_store import PhenotypeStore
 from veinline.phenotypes import (
     DonorPhenotype,
@@ -75,10 +65,10 @@ def _add_antigen_arguments(parser: argparse.ArgumentParser) -> None:
                         help="required antigen-negative; repeat per antigen")
     parser.add_argument("--blood-group", default=None)
     parser.add_argument("--on", default=None, help="activity date, YYYY-MM-DD")
-    add_page_arguments(parser)
+    cli.add_page_arguments(parser)
 
 
-def register(sub: SubParsers) -> None:
+def register(sub: cli.SubParsers) -> None:
     phenotype = sub.add_parser("phenotype", help="donor phenotyping and rare donors")
     phenotype_sub = phenotype.add_subparsers(dest="phenotype_command", required=True)
     record = phenotype_sub.add_parser("record", help="record a donor phenotype panel")
@@ -88,12 +78,12 @@ def register(sub: SubParsers) -> None:
     record.add_argument("--positive", action="append", default=[],
                         help="antigen tested positive; repeat per antigen")
     record.add_argument("--method", default="serology", help="serology or genotype")
-    add_datetime_argument(record, "--tested-at")
+    cli.add_datetime_argument(record, "--tested-at")
     record.add_argument("--bombay", action="store_true",
                         help="record the Bombay (Oh) marker")
     record.add_argument("--correction-reason", default="",
                         help="required when correcting an established result")
-    add_notes_argument(record)
+    cli.add_notes_argument(record)
     show = phenotype_sub.add_parser("show", help="show one donor phenotype")
     show.add_argument("donor_id")
     rare = phenotype_sub.add_parser("rare-donors", help="list the rare-donor registry")
@@ -112,42 +102,41 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         recorded_phenotype = phenotype_store.record_phenotype(
             DonorPhenotype(donor_id=args.donor_id, negative_antigens=tuple(args.negative),
                            positive_antigens=tuple(args.positive),
-                           tested_at=moment_or_now(args.tested_at, "tested-at"),
+                           tested_at=cli.moment_or_now(args.tested_at, "tested-at"),
                            method=PhenotypeMethod.parse(args.method), bombay=args.bombay,
                            notes=args.notes),
             actor=args.actor, correction_reason=args.correction_reason)
-        log.info("phenotype.recorded", donor_id=recorded_phenotype.donor_id, actor=args.actor)
+        cli.log.info("phenotype.recorded", donor_id=recorded_phenotype.donor_id, actor=args.actor)
         payload, line = _phenotype_view(recorded_phenotype)
-        emit(args, {"phenotype": payload}, f"recorded phenotype {line}", out)
+        cli.emit(args, {"phenotype": payload}, f"recorded phenotype {line}", out)
         return 0
     if args.phenotype_command == "show":
         payload, line = _phenotype_view(phenotype_store.get_phenotype(args.donor_id))
-        emit(args, {"phenotype": payload}, line, out)
+        cli.emit(args, {"phenotype": payload}, line, out)
         return 0
     if args.phenotype_command == "coverage":
         return _run_coverage(args, phenotype_store, out)
-    requested_group = BloodGroup.parse(args.blood_group) if args.blood_group else None
+    requested_group = cli.parse_or_none(BloodGroup, args.blood_group)
     on = parse_date_or_none(args.on, "on")
     if args.phenotype_command == "rare-donors":
         entries = phenotype_store.rare_donors(
             required_antigens=tuple(args.antigen), blood_group=requested_group,
-            active_only=args.active_only, on=on, limit=args.limit, offset=args.offset)
-        emit_listing(args, "rare_donors", [_entry_payload(entry) for entry in entries],
+            active_only=args.active_only, on=on, **cli.page_kwargs(args))
+        cli.emit_listing(args, "rare_donors", [_entry_payload(entry) for entry in entries],
                      [_entry_line(entry) for entry in entries], "no rare donors registered",
                      out=out)
         return 0
     # match: no recruitable donor is a negative answer (exit 1) with
     # the same payload, so callers can script the shortage.
     entries = phenotype_store.match_donors(
-        tuple(args.antigen), blood_group=requested_group, on=on, limit=args.limit,
-        offset=args.offset)
+        tuple(args.antigen), blood_group=requested_group, on=on, **cli.page_kwargs(args))
     payload = {
         "required_antigens": list(args.antigen),
         "blood_group": requested_group.value if requested_group else None,
         "donors": [_entry_payload(entry) for entry in entries], "count": len(entries),
     }
     lines = [_entry_line(entry) for entry in entries]
-    emit(args, payload, "\n".join(lines) or "no matching donors", out)
+    cli.emit(args, payload, "\n".join(lines) or "no matching donors", out)
     return 0 if entries else 1
 
 
@@ -166,8 +155,8 @@ def _run_coverage(args: argparse.Namespace, phenotype_store: PhenotypeStore,
     lines = [header] + [f"{item.antigen}\ttyped {item.typed_donors}"
                         f"\tnegative {item.negative_donors}\t{item.percent_typed}%"
                         for item in coverage.by_antigen]
-    emit(args, payload, "\n".join(lines), out)
+    cli.emit(args, payload, "\n".join(lines), out)
     return 0
 
 
-AREA = DbArea("phenotype", register, run)
+AREA = cli.DbArea("phenotype", register, run)
