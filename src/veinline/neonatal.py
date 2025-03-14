@@ -20,12 +20,7 @@ from veinline.failures import block, reject
 from veinline.orders import normalise_antigens
 from veinline.preparation import MAX_SPLIT_UNACCOUNTED_ML, SPLIT_LOSS_ML
 from veinline.timeutil import require_aware
-from veinline.validation import (
-    ParseableEnum,
-    require_identifier,
-    require_int_range,
-    require_text,
-)
+from veinline.validation import ParseableEnum, require_identifier, require_int_range, require_text
 
 # Standard top-up dose per component and the per-kilogram ceiling a
 # single prescribed aliquot may not cross without a different order.
@@ -44,6 +39,12 @@ MAX_ALIQUOTS_PER_SET, MIN_ALIQUOT_ML = 8, 5
 NEONATAL_FRESH_DAYS = 7
 CELLULAR = frozenset({ComponentType.WHOLE_BLOOD, ComponentType.RED_CELLS,
                       ComponentType.PLATELETS})
+
+
+def _require_aliquot_ml(aliquot_ml: int) -> None:
+    if aliquot_ml < MIN_ALIQUOT_ML:
+        reject(f"aliquot {aliquot_ml}ml under {MIN_ALIQUOT_ML}ml minimum",
+               "aliquot_under_volume")
 
 
 def validate_weight_grams(weight_grams: int) -> int:
@@ -65,36 +66,61 @@ def parse_weight_kg(text: str) -> int:
 
 
 @dataclass(frozen=True)
-class VolumeCalculation:
+class _ComponentTyped:
     component_type: ComponentType
-    weight_grams: int
-    ml_per_kg: int
+
+
+@dataclass(frozen=True)
+class _BloodGrouped:
+    blood_group: BloodGroup
+
+
+@dataclass(frozen=True)
+class _PatientRef:
+    patient_ref: str
+
+
+@dataclass(frozen=True)
+class _Expiring:
+    expires_at: datetime
+
+
+@dataclass(frozen=True)
+class _ExactVolume:
     exact_ml: Fraction
+    weight_grams: int
+
+    @property
+    def rounded_up_ml(self) -> int:
+        """Whole millilitres to draw: the exact volume rounded up."""
+        return -(-self.exact_ml.numerator // self.exact_ml.denominator)
+
+
+@dataclass(frozen=True)
+class VolumeCalculation(_ComponentTyped, _ExactVolume):
+    ml_per_kg: int
 
     @property
     def dose_ml(self) -> int:
-        """Whole millilitres to draw: the exact dose rounded up."""
-        return -(-self.exact_ml.numerator // self.exact_ml.denominator)
+        return self.rounded_up_ml
 
 
 def dose_volume(component_type: ComponentType, weight_grams: int) -> VolumeCalculation:
     validate_weight_grams(weight_grams)
     per_kg = ML_PER_KG[component_type]
     exact = Fraction(weight_grams * per_kg, 1000)
-    return VolumeCalculation(component_type, weight_grams, per_kg, exact)
+    return VolumeCalculation(exact, weight_grams, component_type, per_kg)
 
 
 @dataclass(frozen=True)
-class ExchangeCalculation:
-    weight_grams: int
+class ExchangeCalculation(_ExactVolume):
     blood_volume_ml_per_kg: int
     exchange_volumes: Fraction
     blood_volume_ml: Fraction
-    exact_ml: Fraction
 
     @property
     def exchange_ml(self) -> int:
-        return -(-self.exact_ml.numerator // self.exact_ml.denominator)
+        return self.rounded_up_ml
 
 
 def exchange_volume(weight_grams: int, *, blood_volume_ml_per_kg: int = 85,
@@ -113,19 +139,22 @@ def exchange_volume(weight_grams: int, *, blood_volume_ml_per_kg: int = 85,
         reject(f"exchange of {exchange_volumes} blood volumes is outside 1/2..3",
                "exchange_volumes_out_of_range")
     blood = Fraction(weight_grams * blood_volume_ml_per_kg, 1000)
-    return ExchangeCalculation(weight_grams, blood_volume_ml_per_kg, exchange_volumes,
-                               blood, blood * exchange_volumes)
+    return ExchangeCalculation(blood * exchange_volumes, weight_grams,
+                               blood_volume_ml_per_kg, exchange_volumes, blood)
 
 
 @dataclass(frozen=True)
-class NeonatalPatient:
-    patient_ref: str
-    blood_group: BloodGroup
+class NeonatalPatient(_BloodGrouped, _PatientRef):
     date_of_birth: date
     weight_grams: int
     registered_at: datetime
     registered_by: str
     notes: str = ""
+
+
+def _require_not_adult(born: date, on: date) -> None:
+    if on >= _eighteenth_birthday(born):
+        reject("patient is an adult; neonatal/paediatric service ends at 18", "patient_adult")
 
 
 def _eighteenth_birthday(born: date) -> date:
@@ -140,8 +169,7 @@ def validate_patient(patient: NeonatalPatient) -> NeonatalPatient:
     validate_weight_grams(patient.weight_grams)
     if patient.date_of_birth > patient.registered_at.date():
         reject("date of birth is after registration", "date_of_birth_in_future")
-    if patient.registered_at.date() >= _eighteenth_birthday(patient.date_of_birth):
-        reject("patient is an adult; neonatal/paediatric service ends at 18", "patient_adult")
+    _require_not_adult(patient.date_of_birth, patient.registered_at.date())
     return replace(patient, patient_ref=require_identifier(patient.patient_ref, "patient_ref"),
                    registered_by=require_text(patient.registered_by, "registered_by"),
                    notes=patient.notes.strip())
@@ -183,14 +211,16 @@ def validate_requirements(requirements: NeonatalRequirements,
 
 @dataclass(frozen=True)
 class NeonatalOrder:
-    patient_ref: str
-    component_type: ComponentType
     requirements: NeonatalRequirements
     calculation: VolumeCalculation
     aliquot_ml: int
     aliquot_count: int
     age_days: int
     band: str
+
+    @property
+    def component_type(self) -> ComponentType:
+        return self.calculation.component_type
 
 
 def _neonate_rules(component_type: ComponentType, requirements: NeonatalRequirements) -> None:
@@ -213,8 +243,7 @@ def validate_neonatal_order(patient: NeonatalPatient, component_type: ComponentT
     require_aware(at)
     checked = validate_requirements(requirements, component_type)
     days, band = age_days(patient, at.date()), age_band(patient, at.date())
-    if at.date() >= _eighteenth_birthday(patient.date_of_birth):
-        reject("patient is an adult; neonatal/paediatric service ends at 18", "patient_adult")
+    _require_not_adult(patient.date_of_birth, at.date())
     if band == "neonate":
         _neonate_rules(component_type, checked)
     require_int_range(aliquot_count, "aliquot_count", minimum=1, maximum=MAX_ALIQUOTS_PER_SET,
@@ -222,13 +251,11 @@ def validate_neonatal_order(patient: NeonatalPatient, component_type: ComponentT
     calculation = dose_volume(component_type, patient.weight_grams)
     aliquot_ml = calculation.dose_ml if requested_ml is None else requested_ml
     ceiling = Fraction(patient.weight_grams * MAX_ML_PER_KG[component_type], 1000)
-    if aliquot_ml < MIN_ALIQUOT_ML:
-        reject(f"aliquot {aliquot_ml}ml under {MIN_ALIQUOT_ML}ml minimum", "aliquot_under_volume")
+    _require_aliquot_ml(aliquot_ml)
     if Fraction(aliquot_ml) > ceiling:
         reject(f"aliquot {aliquot_ml}ml exceeds {MAX_ML_PER_KG[component_type]}ml/kg ceiling "
                f"for a {patient.weight_grams}g patient", "aliquot_over_weight_ceiling")
-    return NeonatalOrder(patient.patient_ref, component_type, checked, calculation,
-                         aliquot_ml, aliquot_count, days, band)
+    return NeonatalOrder(checked, calculation, aliquot_ml, aliquot_count, days, band)
 
 
 # Once a pack is opened, sterility is on a clock: an open-system
@@ -247,13 +274,11 @@ class AliquotStatus(ParseableEnum):
 
 
 @dataclass(frozen=True)
-class AliquotPlan:
+class AliquotPlan(_Expiring):
     """Equal aliquots from one parent for one infant (single donor)."""
 
     parent_unit_id: str
-    component_type: ComponentType
     volumes_ml: tuple[int, ...]
-    expires_at: datetime
     remainder_ml: int
     dedicated: bool
     closed_system: bool
@@ -286,9 +311,7 @@ def plan_aliquots(parent: ComponentUnit, *, aliquot_ml: int, count: int, at: dat
               "unit_not_available")
     require_int_range(count, "aliquot_count", minimum=1, maximum=MAX_ALIQUOTS_PER_SET,
                       message=f"aliquot count {count} outside 1..{MAX_ALIQUOTS_PER_SET}")
-    if aliquot_ml < MIN_ALIQUOT_ML:
-        block(f"aliquot {aliquot_ml}ml under {MIN_ALIQUOT_ML}ml minimum",
-              "aliquot_under_volume")
+    _require_aliquot_ml(aliquot_ml)
     parent.ensure_ready_at(at)
     remainder = parent.volume_ml - aliquot_ml * count - SPLIT_LOSS_ML
     if remainder < 0:
@@ -298,30 +321,25 @@ def plan_aliquots(parent: ComponentUnit, *, aliquot_ml: int, count: int, at: dat
         block(f"{remainder}ml of {parent.unit_id} would be wasted; plan more aliquots "
               f"or a smaller unit", "aliquot_remainder_too_large")
     expires = aliquot_expiry(parent, at=at, closed_system=closed_system)
-    return AliquotPlan(parent.unit_id, parent.component_type, (aliquot_ml,) * count,
-                       expires, remainder, dedicated, closed_system)
+    return AliquotPlan(expires, parent.unit_id, (aliquot_ml,) * count, remainder,
+                       dedicated, closed_system)
 
 
 def max_aliquots(parent_volume_ml: int, aliquot_ml: int) -> int:
     """Whole aliquots one parent can yield after split loss, capped."""
-    if aliquot_ml < MIN_ALIQUOT_ML:
-        reject(f"aliquot {aliquot_ml}ml under {MIN_ALIQUOT_ML}ml minimum",
-               "aliquot_under_volume")
+    _require_aliquot_ml(aliquot_ml)
     return max(0, min(MAX_ALIQUOTS_PER_SET,
                       (parent_volume_ml - SPLIT_LOSS_ML) // aliquot_ml))
 
 
 @dataclass(frozen=True)
-class UnitFacts:
+class UnitFacts(_Expiring, _BloodGrouped, _ComponentTyped):
     """Selection view of a unit: typing, CMV flag, and donor identity."""
 
     unit_id: str
-    component_type: ComponentType
-    blood_group: BloodGroup
     status: ComponentStatus
     volume_ml: int
     collected_at: datetime
-    expires_at: datetime
     irradiated: bool = False
     cmv_negative: bool | None = None
     antigen_negative: frozenset[str] = frozenset()
@@ -330,8 +348,8 @@ class UnitFacts:
 
 def facts_from_unit(unit: ComponentUnit, *, cmv_negative: bool | None,
                     antigen_negative: frozenset[str], donor_id: str | None) -> UnitFacts:
-    return UnitFacts(unit.unit_id, unit.component_type, unit.blood_group, unit.status,
-                     unit.volume_ml, unit.collected_at, unit.expires_at,
+    return UnitFacts(unit.component_type, unit.blood_group, unit.expires_at, unit.unit_id,
+                     unit.status, unit.volume_ml, unit.collected_at,
                      irradiated=unit.irradiated_at is not None, cmv_negative=cmv_negative,
                      antigen_negative=antigen_negative, donor_id=donor_id)
 
