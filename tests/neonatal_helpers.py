@@ -4,14 +4,26 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 
+import pytest
+
 from conftest import ACTOR, NOW, seed_donation, seed_unit
-from veinline.blood import BloodGroup
+from veinline.blood import BloodGroup, ComponentType
 from veinline.neonatal import NeonatalPatient, NeonatalRequirements
 from veinline.neonatal_store import NeonatalStore
 from veinline.store import Store
 from veinline.timeutil import format_datetime
 
 STRICT = NeonatalRequirements(irradiated=True, cmv_negative=True, max_age_days=7)
+RC = ComponentType.RED_CELLS
+STRICT_K = NeonatalRequirements(irradiated=True, cmv_negative=True,
+                                max_age_days=7, required_antigens=("K",))
+BABY = NeonatalPatient("BABY-1", BloodGroup.O_NEG, date(2026, 12, 20), 2500, NOW, "nurse-1")
+
+
+@pytest.fixture()
+def baby_store(store: Store) -> Store:
+    add_baby(store)
+    return store
 
 
 def add_baby(store: Store, ref: str = "BABY-1", *, group: BloodGroup = BloodGroup.O_NEG,

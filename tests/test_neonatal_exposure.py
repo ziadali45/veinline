@@ -5,8 +5,7 @@ from __future__ import annotations
 from datetime import timedelta
 
 from conftest import ACTOR, NOW, refused
-from neonatal_helpers import STRICT, add_baby, add_parent
-from veinline.blood import ComponentType
+from neonatal_helpers import RC, STRICT, add_parent
 from veinline.component_records import fetch_unit
 from veinline.components import ComponentStatus
 from veinline.neonatal import AliquotStatus
@@ -14,21 +13,21 @@ from veinline.neonatal_store import NeonatalStore
 from veinline.store import Store
 from veinline.timeutil import format_datetime
 
-RC = ComponentType.RED_CELLS
+pytest_plugins = ["neonatal_helpers"]
+
 LATER = NOW + timedelta(hours=2)
 
 
-def reserve_set(store: Store, unit_id: str, donor_id: str) -> NeonatalStore:
-    add_parent(store, unit_id, donor_id=donor_id)
-    outcome = NeonatalStore(store).reserve("BABY-1", RC, STRICT, actor=ACTOR, at=NOW,
+def reserve_set(baby_store: Store, unit_id: str, donor_id: str) -> NeonatalStore:
+    add_parent(baby_store, unit_id, donor_id=donor_id)
+    outcome = NeonatalStore(baby_store).reserve("BABY-1", RC, STRICT, actor=ACTOR, at=NOW,
                                            aliquot_count=4)
     assert outcome.aliquot_set is not None
-    return NeonatalStore(store)
+    return NeonatalStore(baby_store)
 
 
-def test_issue_transfuse_and_exposure_counts_one_donor(store: Store) -> None:
-    add_baby(store)
-    neonatal = reserve_set(store, "U-1", "D-7")
+def test_issue_transfuse_and_exposure_counts_one_donor(baby_store: Store) -> None:
+    neonatal = reserve_set(baby_store, "U-1", "D-7")
     before = neonatal.exposure("BABY-1")
     assert before.distinct_donors == 0 and before.reserved_donor_ids == ("D-7",)
     assert before.reserved_aliquots == 4 and before.aliquot_sets == 1
@@ -39,23 +38,22 @@ def test_issue_transfuse_and_exposure_counts_one_donor(store: Store) -> None:
         done = neonatal.record_transfusion(aliquot_id, actor=ACTOR,
                                            at=LATER + timedelta(hours=1))
         assert done.transfused_volume_ml == 38
-    assert fetch_unit(store, "U-1-N1").status is ComponentStatus.ISSUED
+    assert fetch_unit(baby_store, "U-1-N1").status is ComponentStatus.ISSUED
     report = neonatal.exposure("BABY-1")
     assert report.distinct_donors == 1 and report.exposed_donor_ids == ("D-7",)
     counts = (report.reserved_aliquots, report.transfused_aliquots, report.transfused_ml)
     assert counts == (2, 2, 76)
     # A second dedicated set from another donor adds exactly one exposure.
-    reserve_set(store, "U-2", "D-8")
+    reserve_set(baby_store, "U-2", "D-8")
     neonatal.record_issue("NEO-BABY-1-2-A1", actor=ACTOR, at=LATER)
-    report = neonatal.exposure("BABY-1")
-    assert report.exposed_donor_ids == ("D-7", "D-8") and report.distinct_donors == 2
-    assert report.aliquot_sets == 2 and report.issued_aliquots == 1
+    updated = neonatal.exposure("BABY-1")
+    assert updated.exposed_donor_ids == ("D-7", "D-8") and updated.distinct_donors == 2
+    assert updated.aliquot_sets == 2 and updated.issued_aliquots == 1
     refused("patient_not_found", lambda: neonatal.exposure("BABY-9"))
 
 
-def test_issue_and_transfusion_refusals(store: Store) -> None:
-    add_baby(store)
-    neonatal = reserve_set(store, "U-1", "D-7")
+def test_issue_and_transfusion_refusals(baby_store: Store) -> None:
+    neonatal = reserve_set(baby_store, "U-1", "D-9")
     refused("aliquot_not_issued", lambda: neonatal.record_transfusion(
         "NEO-BABY-1-1-A1", actor=ACTOR, at=LATER))
     neonatal.record_issue("NEO-BABY-1-1-A1", actor=ACTOR, at=LATER)
@@ -72,38 +70,37 @@ def test_issue_and_transfusion_refusals(store: Store) -> None:
     assert partial.transfused_volume_ml == 30
 
 
-def seed_issue_chain(store: Store, unit_id: str) -> None:
+def seed_issue_chain(baby_store: Store, unit_id: str) -> None:
     stamp = format_datetime(NOW)
-    store.execute("INSERT INTO hospitals (hospital_id, name) VALUES ('H-1', 'General')")
-    store.execute("INSERT INTO hospital_orders (order_id, hospital_id, urgency, placed_at,"
+    baby_store.execute("INSERT INTO hospitals (hospital_id, name) VALUES ('H-1', 'General')")
+    baby_store.execute("INSERT INTO hospital_orders (order_id, hospital_id, urgency, placed_at,"
                   " required_by, placed_by) VALUES ('ORD-1', 'H-1', 'urgent', ?, ?, 'n-1')",
                   (stamp, format_datetime(NOW + timedelta(days=1))))
-    store.execute("INSERT INTO order_lines (line_id, order_id, component_type, patient_group,"
+    baby_store.execute("INSERT INTO order_lines (line_id, order_id, component_type, patient_group,"
                   " patient_ref, quantity, required_by)"
                   " VALUES ('ORD-1-L1', 'ORD-1', 'red_cells', 'O-', 'BABY-1', 1, ?)",
                   (format_datetime(NOW + timedelta(days=1)),))
-    store.execute("INSERT INTO allocations (allocation_id, line_id, order_id, unit_id,"
+    baby_store.execute("INSERT INTO allocations (allocation_id, line_id, order_id, unit_id,"
                   " exact_group, allocated_at, reservation_expires_at, allocated_by)"
                   " VALUES ('ALLOC-1', 'ORD-1-L1', 'ORD-1', ?, 1, ?, ?, 'n-1')",
                   (unit_id, stamp, format_datetime(NOW + timedelta(hours=24))))
-    store.execute("INSERT INTO issues (issue_id, order_id, hospital_id, issued_at, issued_by)"
+    baby_store.execute("INSERT INTO issues (issue_id, order_id, hospital_id, issued_at, issued_by)"
                   " VALUES ('ISS-1', 'ORD-1', 'H-1', ?, 'n-1')", (stamp,))
-    store.execute("INSERT INTO issue_units (issue_id, allocation_id, unit_id, line_id)"
+    baby_store.execute("INSERT INTO issue_units (issue_id, allocation_id, unit_id, line_id)"
                   " VALUES ('ISS-1', 'ALLOC-1', ?, 'ORD-1-L1')", (unit_id,))
-    store.execute("UPDATE component_units SET status = 'issued' WHERE unit_id = ?", (unit_id,))
+    baby_store.execute("UPDATE component_units SET status = 'issued' WHERE unit_id = ?", (unit_id,))
 
 
-def test_linkage_to_existing_issue_and_transfusion(store: Store) -> None:
-    add_baby(store)
-    neonatal = reserve_set(store, "U-1", "D-7")
-    seed_issue_chain(store, "U-1-N1")
+def test_linkage_to_existing_issue_and_transfusion(baby_store: Store) -> None:
+    neonatal = reserve_set(baby_store, "U-1", "D-10")
+    seed_issue_chain(baby_store, "U-1-N1")
     refused("issue_unit_mismatch", lambda: neonatal.record_issue(
         "NEO-BABY-1-1-A2", actor=ACTOR, at=LATER, issue_id="ISS-1"))
     issued = neonatal.record_issue("NEO-BABY-1-1-A1", actor=ACTOR, at=LATER, issue_id="ISS-1")
     assert issued.issue_id == "ISS-1" and issued.issued_at == NOW
-    store.execute("INSERT INTO recipients (recipient_ref, blood_group, registered_at,"
+    baby_store.execute("INSERT INTO recipients (recipient_ref, blood_group, registered_at,"
                   " registered_by) VALUES ('BABY-1', 'O-', ?, 'n-1')", (format_datetime(NOW),))
-    store.execute("INSERT INTO transfusions (transfusion_id, unit_id, recipient_ref,"
+    baby_store.execute("INSERT INTO transfusions (transfusion_id, unit_id, recipient_ref,"
                   " hospital_id, order_id, issue_id, allocation_id, transfused_at, outcome,"
                   " volume_ml, recorded_by) VALUES ('TXN-1', 'U-1-N1', 'BABY-1', 'H-1',"
                   " 'ORD-1', 'ISS-1', 'ALLOC-1', ?, 'completed', 38, 'n-1')",
