@@ -15,20 +15,7 @@ from collections.abc import Callable, Mapping
 from typing import TextIO
 
 from veinline.blood import BloodGroup
-from veinline.cli.common import (
-    DbArea,
-    SubParsers,
-    add_at_argument,
-    add_datetime_argument,
-    add_notes_argument,
-    add_page_arguments,
-    at_moment,
-    emit,
-    emit_record,
-    emit_records,
-    log,
-    moment_or_now,
-)
+from veinline.cli import common as cli
 from veinline.recipient_store import DonorTrace, RecipientStore, UnitChain
 from veinline.recipients import Recipient, TransfusionOutcome, TransfusionRecord
 from veinline.records import render_values
@@ -51,11 +38,11 @@ def _transfusion_line(record: TransfusionRecord) -> str:
 def _listing(commands: argparse._SubParsersAction[argparse.ArgumentParser],
              help_text: str) -> argparse.ArgumentParser:
     listing = commands.add_parser("list", help=help_text)
-    add_page_arguments(listing)
+    cli.add_page_arguments(listing)
     return listing
 
 
-def register_recipient(sub: SubParsers) -> None:
+def register_recipient(sub: cli.SubParsers) -> None:
     recipient = sub.add_parser("recipient", help="opaque recipient references")
     commands = recipient.add_subparsers(dest="recipient_command", required=True)
     add = commands.add_parser("add", help="register a recipient reference")
@@ -65,8 +52,8 @@ def register_recipient(sub: SubParsers) -> None:
                      help="recipient has formed red-cell antibodies before")
     add.add_argument("--antibody", action="append", default=[],
                      help="known antibody specificity, for example K (repeatable)")
-    add_at_argument(add)
-    add_notes_argument(add)
+    cli.add_at_argument(add)
+    cli.add_notes_argument(add)
     listing = _listing(commands, "list recipients")
     listing.add_argument("--blood-group", default=None)
     listing.add_argument("--antibody-history", action=argparse.BooleanOptionalAction,
@@ -75,25 +62,25 @@ def register_recipient(sub: SubParsers) -> None:
     show.add_argument("recipient_ref")
 
 
-def register_transfusion(sub: SubParsers) -> None:
+def register_transfusion(sub: cli.SubParsers) -> None:
     transfusion = sub.add_parser("transfusion", help="transfusion records for issued units")
     commands = transfusion.add_subparsers(dest="transfusion_command", required=True)
     record = commands.add_parser("record", help="record a transfusion of an issued unit")
     record.add_argument("--unit", required=True, help="issued component unit identifier")
     record.add_argument("--recipient", required=True, help="registered recipient reference")
-    add_datetime_argument(record, "--transfused-at")
+    cli.add_datetime_argument(record, "--transfused-at")
     record.add_argument("--outcome", default="completed",
                         help="completed, stopped, or adverse_suspected")
     record.add_argument("--volume-ml", type=int, required=True)
     record.add_argument("--id", default=None, help="transfusion identifier (default TXN-<unit>)")
-    add_notes_argument(record)
+    cli.add_notes_argument(record)
     listing = _listing(commands, "list transfusion records")
     listing.add_argument("--recipient", default=None)
     listing.add_argument("--hospital", default=None)
     listing.add_argument("--outcome", default=None)
 
 
-def register_trace(sub: SubParsers) -> None:
+def register_trace(sub: cli.SubParsers) -> None:
     trace = sub.add_parser("trace", help="vein-to-vein traceability")
     commands = trace.add_subparsers(dest="trace_command", required=True)
     unit = commands.add_parser("unit", help="trace one unit back to its donor and forward")
@@ -105,20 +92,20 @@ def register_trace(sub: SubParsers) -> None:
 
 def _add_recipient(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     recipient = Recipient(recipient_ref=args.ref, blood_group=BloodGroup.parse(args.blood_group),
-                          registered_at=at_moment(args), registered_by=args.actor,
+                          registered_at=cli.at_moment(args), registered_by=args.actor,
                           antibody_history=args.antibody_history or bool(args.antibody),
                           known_antibodies=tuple(args.antibody), notes=args.notes)
     created = RecipientStore(store).register_recipient(recipient, actor=args.actor)
-    log.info("recipient.registered", recipient_ref=created.recipient_ref, actor=args.actor)
-    emit_record(args, "recipient", created, _recipient_line(created), out)
+    cli.log.info("recipient.registered", recipient_ref=created.recipient_ref, actor=args.actor)
+    cli.emit_record(args, "recipient", created, _recipient_line(created), out)
     return 0
 
 
 def _list_recipients(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    group = BloodGroup.parse(args.blood_group) if args.blood_group else None
+    group = cli.parse_or_none(BloodGroup, args.blood_group)
     found = RecipientStore(store).list_recipients(blood_group=group,
-        antibody_history=args.antibody_history, limit=args.limit, offset=args.offset)
-    emit_records(args, "recipients", found, _recipient_line, "no recipients found", out=out)
+        antibody_history=args.antibody_history, **cli.page_kwargs(args))
+    cli.emit_records(args, "recipients", found, _recipient_line, "no recipients found", out=out)
     return 0
 
 
@@ -130,27 +117,27 @@ def _show_recipient(args: argparse.Namespace, store: Store, out: TextIO) -> int:
                "transfusions": [render_values(item) for item in history],
                "count": len(history)}
     lines = [_recipient_line(recipient), *(_transfusion_line(item) for item in history)]
-    emit(args, payload, "\n".join(lines), out)
+    cli.emit(args, payload, "\n".join(lines), out)
     return 0
 
 
 def _record_transfusion(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     record = RecipientStore(store).record_transfusion(
         args.unit, args.recipient, actor=args.actor,
-        transfused_at=moment_or_now(args.transfused_at, "transfused-at"),
+        transfused_at=cli.moment_or_now(args.transfused_at, "transfused-at"),
         outcome=TransfusionOutcome.parse(args.outcome), volume_ml=args.volume_ml,
         transfusion_id=args.id, notes=args.notes)
-    log.info("transfusion.recorded", transfusion_id=record.transfusion_id,
+    cli.log.info("transfusion.recorded", transfusion_id=record.transfusion_id,
              unit_id=record.unit_id, outcome=record.outcome.value, actor=args.actor)
-    emit_record(args, "transfusion", record, _transfusion_line(record), out)
+    cli.emit_record(args, "transfusion", record, _transfusion_line(record), out)
     return 0 if record.outcome is TransfusionOutcome.COMPLETED else 1
 
 
 def _list_transfusions(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    outcome = TransfusionOutcome.parse(args.outcome) if args.outcome else None
+    outcome = cli.parse_or_none(TransfusionOutcome, args.outcome)
     found = RecipientStore(store).list_transfusions(recipient_ref=args.recipient,
-        hospital_id=args.hospital, outcome=outcome, limit=args.limit, offset=args.offset)
-    emit_records(args, "transfusions", found, _transfusion_line,
+        hospital_id=args.hospital, outcome=outcome, **cli.page_kwargs(args))
+    cli.emit_records(args, "transfusions", found, _transfusion_line,
                  "no transfusion records found", out=out)
     return 0
 
@@ -168,7 +155,7 @@ def _unit_trace_line(trace: UnitChain) -> str:
 
 def _trace_unit(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     trace = RecipientStore(store).unit_trace(args.unit_id)
-    emit_record(args, "trace", trace, _unit_trace_line(trace), out)
+    cli.emit_record(args, "trace", trace, _unit_trace_line(trace), out)
     return 0
 
 
@@ -183,7 +170,7 @@ def _donor_trace_line(trace: DonorTrace) -> str:
 
 def _trace_donor(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     trace = RecipientStore(store).donor_trace(args.donor_id, limit=args.limit)
-    emit_record(args, "trace", trace, _donor_trace_line(trace), out)
+    cli.emit_record(args, "trace", trace, _donor_trace_line(trace), out)
     return 0
 
 
@@ -212,6 +199,6 @@ def run_trace(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     return _run(_TRACE_HANDLERS, args.trace_command, args, store, out)
 
 
-AREAS = (DbArea("recipient", register_recipient, run_recipient),
-         DbArea("transfusion", register_transfusion, run_transfusion),
-         DbArea("trace", register_trace, run_trace))
+AREAS = (cli.DbArea("recipient", register_recipient, run_recipient),
+         cli.DbArea("transfusion", register_transfusion, run_transfusion),
+         cli.DbArea("trace", register_trace, run_trace))

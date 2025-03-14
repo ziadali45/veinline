@@ -79,6 +79,7 @@ written to the audit trail), and `--version`.
 | `screening` | Donor questionnaire, deferral rule catalogue, derived deferrals |
 | `transfer`  | Inter-site stock transfers, site targets, receipt reconciliation |
 | `competency` | Staff training, competency assessment, matrix, renewal chase |
+| `neonatal`  | Neonatal patients, weight-based volumes, aliquot sets, exposure |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -122,6 +123,9 @@ guides live in `docs/`:
 - `docs/competency.md` — competency definitions, staff records,
   training and assessment, authorisation check, training matrix,
   renewal chase.
+- `docs/neonatal.md` — weight-based neonatal/paediatric volumes,
+  irradiated/CMV-negative/fresh rules, dedicated single-donor
+  aliquot sets, donor-exposure reporting.
 
 ## Configuration
 
@@ -151,6 +155,18 @@ Exit codes are stable and safe to script against:
   inter-site transfer suggestion, a short transfer receipt, an
   operator not currently competent for an area, a competency
   expired or due for renewal.
+  opted-out donor.
+  below target or short against forecast demand.
+  in stock or already issued, backup verification failure,
+  permission denied for the actor's role, logistics plan not ready
+  to depart or a vehicle/crew double-booking.
+  permission denied for the actor's role, consumable stock below
+  par level, equipment past a calibration/maintenance due date,
+  laboratory QC warning or rejection.
+  par level, equipment past a calibration/maintenance due date, a
+  donor screening that defers the donor.
+  no inter-site transfer suggestion, a short transfer receipt,
+  no suitable unit for a neonatal aliquot plan or reserve.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database. The error line
   carries a stable machine-readable code, for example

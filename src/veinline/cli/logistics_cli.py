@@ -136,8 +136,8 @@ def _run_vehicle(args: argparse.Namespace, logistics: LogisticsStore, command: s
         cli.log.info("logistics.vehicle_added", vehicle_id=added.vehicle_id, actor=args.actor)
         cli.emit_record(args, "vehicle", added, _vehicle_line(added), out)
         return 0
-    listed = logistics.list_vehicles(lg.VehicleStatus.parse(args.status) if args.status else None,
-        limit=args.limit, offset=args.offset)
+    listed = logistics.list_vehicles(cli.parse_or_none(lg.VehicleStatus, args.status),
+        **cli.page_kwargs(args))
     cli.emit_records(args, "vehicles", listed, _vehicle_line, "no vehicles found", out=out)
     return 0
 
@@ -154,8 +154,8 @@ def _run_plan(args: argparse.Namespace, logistics: LogisticsStore, command: str,
         cli.log.info("logistics.plan_created", plan_id=args.id, actor=args.actor)
         return _emit_detail(args, detail, out)
     if command == "plans":
-        details = logistics.list_plans(lg.PlanStatus.parse(args.status) if args.status else None,
-            vehicle_id=args.vehicle, session_id=args.session, limit=args.limit, offset=args.offset)
+        details = logistics.list_plans(cli.parse_or_none(lg.PlanStatus, args.status),
+            vehicle_id=args.vehicle, session_id=args.session, **cli.page_kwargs(args))
         payloads = [_detail_payload(detail) for detail in details]
         lines = [_plan_line(detail) for detail in details]
         cli.emit(args, {"plans": payloads, "count": len(payloads)},
