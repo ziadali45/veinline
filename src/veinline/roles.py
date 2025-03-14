@@ -82,6 +82,7 @@ READ_VERBS = frozenset({
     # Competency reads: ``check`` and ``overdue`` above already cover
     # its other two reports; define/staff-add/train/assess mutate.
     "matrix",
+    "patients", "plan", "exposure", "volume", "sets", "aliquots",
 })
 
 # Read verbs whose spelling is a mutation in another area: ``qc

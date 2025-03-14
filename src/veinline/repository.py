@@ -68,6 +68,8 @@ _KEY_COLUMNS = {
     "transfer_units": "transfer_id", "site_stock_targets": "location_id",
     "competency_definitions": "competency_id", "staff_members": "staff_id",
     "training_records": "training_id", "competency_assessments": "assessment_id",
+    "neonatal_patients": "patient_ref", "neonatal_unit_cmv": "unit_id",
+    "neonatal_aliquot_sets": "set_id", "neonatal_aliquots": "aliquot_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and
