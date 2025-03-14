@@ -990,7 +990,7 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
                 _texts("component_type blood_group"),
                 "dose_ml INTEGER NOT NULL CHECK (dose_ml > 0)",
                 "aliquot_count INTEGER NOT NULL CHECK (aliquot_count > 0)",
-                _flags("dedicated closed_system irradiated_required cmv_negative_required"),
+                _flags("dedicated closed_system irradiated cmv_negative"),
                 "max_age_days INTEGER",
                 _text_default("required_antigens", "[]"),
                 "remainder_ml INTEGER NOT NULL CHECK (remainder_ml >= 0)",

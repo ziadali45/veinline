@@ -12,23 +12,17 @@ import argparse
 from fractions import Fraction
 from typing import TextIO
 
+from veinline import neonatal as neo
 from veinline.blood import BloodGroup, ComponentType
 from veinline.cli import common as cli
 from veinline.failures import reject
-from veinline.neonatal import (
-    NeonatalPatient,
-    NeonatalRequirements,
-    dose_volume,
-    exchange_volume,
-    parse_weight_kg,
-)
 from veinline.neonatal_store import Aliquot, NeonatalStore, PlanResult
 from veinline.records import render_values
 from veinline.store import Store
 from veinline.timeutil import parse_date
 
 
-def _patient_line(patient: NeonatalPatient) -> str:
+def _patient_line(patient: neo.NeonatalPatient) -> str:
     return (f"{patient.patient_ref}\t{patient.blood_group.value}\t{patient.weight_grams}g"
             f"\tborn {patient.date_of_birth.isoformat()}")
 
@@ -40,8 +34,7 @@ def _aliquot_line(aliquot: Aliquot) -> str:
 
 def _requirement_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--patient", required=True, help="registered patient reference")
-    parser.add_argument("--component-type", default="red_cells",
-                        help="whole_blood, red_cells, plasma, platelets, cryoprecipitate")
+    cli.add_component_type_argument(parser, default="red_cells")
     parser.add_argument("--aliquots", type=int, default=4, help="aliquots in the set")
     parser.add_argument("--requested-ml", type=int, default=None,
                         help="prescribed aliquot volume instead of the weight-based dose")
@@ -62,28 +55,46 @@ def _requirement_arguments(parser: argparse.ArgumentParser) -> None:
 def register(sub: cli.SubParsers) -> None:
     neonatal = sub.add_parser("neonatal", help="neonatal/paediatric aliquot services")
     commands = neonatal.add_subparsers(dest="neonatal_command", required=True)
+    _register_patients(commands)
+    _register_sets(commands)
+
+
+def _register_patients(commands: cli.SubParsers) -> None:
     add = commands.add_parser("patient-add", help="register a neonatal/paediatric patient")
     add.add_argument("--ref", required=True, help="hospital patient reference, never a name")
     add.add_argument("--blood-group", required=True, help="for example O-")
     add.add_argument("--date-of-birth", required=True, help="ISO date, YYYY-MM-DD")
     add.add_argument("--weight-kg", required=True, help="exact weight, for example 2.5")
     cli.add_mutation_arguments(add)
+    weight = commands.add_parser("patient-weight", help="record a patient's new weight")
+    weight.add_argument("--patient", required=True)
+    weight.add_argument("--weight-kg", required=True, help="exact weight, for example 2.8")
+    cli.add_at_argument(weight)
     patients = commands.add_parser("patients", help="list registered patients")
     patients.add_argument("--blood-group", default=None)
     cli.add_page_arguments(patients)
     volume = commands.add_parser("volume", help="weight-based dose or exchange volume")
     volume.add_argument("--patient", default=None, help="registered patient reference")
     volume.add_argument("--weight-kg", default=None, help="exact weight, for example 2.5")
-    volume.add_argument("--component-type", default="red_cells")
+    cli.add_component_type_argument(volume, default="red_cells")
     volume.add_argument("--exchange", action="store_true", help="exchange-transfusion volume")
     volume.add_argument("--blood-volume-ml-per-kg", type=int, default=85)
     volume.add_argument("--exchange-volumes", default="2", help="blood volumes, e.g. 2 or 3/2")
+def _register_sets(commands: cli.SubParsers) -> None:
     plan = commands.add_parser("plan", help="propose a dedicated aliquot set (read-only)")
     _requirement_arguments(plan)
     reserve = commands.add_parser("reserve", help="reserve a dedicated aliquot set")
     _requirement_arguments(reserve)
     reserve.add_argument("--id", default=None, help="set identifier (default NEO-<patient>-<n>)")
     cli.add_notes_argument(reserve)
+    sets = commands.add_parser("sets", help="list dedicated aliquot sets")
+    sets.add_argument("--patient", default=None)
+    cli.add_page_arguments(sets)
+    aliquots = commands.add_parser("aliquots", help="list aliquots, optionally per patient")
+    aliquots.add_argument("--patient", default=None)
+    aliquots.add_argument("--set", dest="set_id", default=None)
+    aliquots.add_argument("--status", default=None, help="reserved, issued, or transfused")
+    cli.add_page_arguments(aliquots)
     exposure = commands.add_parser("exposure", help="donor-exposure report for one infant")
     exposure.add_argument("--patient", required=True)
     cmv = commands.add_parser("cmv-record", help="record a unit's CMV flag")
@@ -101,17 +112,21 @@ def register(sub: cli.SubParsers) -> None:
     cli.add_mutation_arguments(transfuse)
 
 
-def _requirements(args: argparse.Namespace) -> NeonatalRequirements:
-    return NeonatalRequirements(irradiated=args.irradiated, cmv_negative=args.cmv_negative,
+def _requirements(args: argparse.Namespace) -> neo.NeonatalRequirements:
+    return neo.NeonatalRequirements(irradiated=args.irradiated, cmv_negative=args.cmv_negative,
                                 max_age_days=args.max_age_days,
                                 required_antigens=tuple(args.antigen))
 
 
+def _order_kwargs(args: argparse.Namespace) -> dict[str, object]:
+    return {"at": cli.at_moment(args), "aliquot_count": args.aliquots,
+            "requested_ml": args.requested_ml, "unit_id": args.unit,
+            "dedicated": not args.shared, "closed_system": not args.open_system}
+
+
 def _plan(store: Store, args: argparse.Namespace) -> PlanResult:
-    return NeonatalStore(store).plan(
-        args.patient, ComponentType.parse(args.component_type), _requirements(args),
-        at=cli.at_moment(args), aliquot_count=args.aliquots, requested_ml=args.requested_ml,
-        unit_id=args.unit, dedicated=not args.shared, closed_system=not args.open_system)
+    return NeonatalStore(store).plan(args.patient, ComponentType.parse(args.component_type),
+                                     _requirements(args), **_order_kwargs(args))  # type: ignore[arg-type]
 
 
 def _plan_payload(result: PlanResult) -> dict[str, object]:
@@ -134,18 +149,19 @@ def _plan_text(result: PlanResult) -> str:
     order = result.order
     head = (f"{result.patient.patient_ref}\t{order.component_type.value}\t"
             f"{order.aliquot_count} x {order.aliquot_ml}ml")
-    if result.chosen is None or result.plan is None:
+    split = result.split()
+    if split is None:
         reasons = ", ".join(f"{code} x{count}" for code, count in result.refusals)
         return f"{head}\tno suitable unit" + (f" ({reasons})" if reasons else "")
-    return (f"{head}\tfrom {result.chosen.unit_id} (donor {result.chosen.donor_id or '-'})"
-            f"\tremainder {result.plan.remainder_ml}ml"
-            f"\texpires {result.plan.expires_at.isoformat()}")
+    chosen, plan = split
+    return (f"{head}\tfrom {chosen.unit_id} (donor {chosen.donor_id or '-'})"
+            f"\tremainder {plan.remainder_ml}ml\texpires {plan.expires_at.isoformat()}")
 
 
 def _patient_add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    patient = NeonatalPatient(args.ref, BloodGroup.parse(args.blood_group),
+    patient = neo.NeonatalPatient(args.ref, BloodGroup.parse(args.blood_group),
                               parse_date(args.date_of_birth, "date_of_birth"),
-                              parse_weight_kg(args.weight_kg), cli.at_moment(args),
+                              neo.parse_weight_kg(args.weight_kg), cli.at_moment(args),
                               args.actor, args.notes)
     created = NeonatalStore(store).register_patient(patient, actor=args.actor)
     cli.log.info("neonatal.patient_registered", patient_ref=created.patient_ref, actor=args.actor)
@@ -153,10 +169,17 @@ def _patient_add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     return 0
 
 
+def _patient_weight(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    patient = NeonatalStore(store).update_weight(
+        args.patient, neo.parse_weight_kg(args.weight_kg), actor=args.actor,
+        at=cli.at_moment(args))
+    cli.emit_record(args, "patient", patient, _patient_line(patient), out)
+    return 0
+
+
 def _patients(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    group = BloodGroup.parse(args.blood_group) if args.blood_group else None
-    found = NeonatalStore(store).list_patients(blood_group=group, limit=args.limit,
-                                               offset=args.offset)
+    group = cli.parse_or_none(BloodGroup, args.blood_group)
+    found = NeonatalStore(store).list_patients(blood_group=group, **cli.page_kwargs(args))
     cli.emit_records(args, "patients", found, _patient_line, "no patients found", out=out)
     return 0
 
@@ -166,7 +189,7 @@ def _weight_grams(args: argparse.Namespace, store: Store) -> int:
         reject("give exactly one of --patient and --weight-kg", "volume_weight_required")
     if args.patient:
         return NeonatalStore(store).get_patient(args.patient).weight_grams
-    return parse_weight_kg(str(args.weight_kg))
+    return neo.parse_weight_kg(str(args.weight_kg))
 
 
 def _volume(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -177,7 +200,7 @@ def _volume(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         except (ValueError, ZeroDivisionError):
             reject(f"exchange volumes {args.exchange_volumes!r} is not a fraction",
                    "bad_exchange_volumes")
-        result = exchange_volume(grams, blood_volume_ml_per_kg=args.blood_volume_ml_per_kg,
+        result = neo.exchange_volume(grams, blood_volume_ml_per_kg=args.blood_volume_ml_per_kg,
                                  exchange_volumes=volumes)
         payload: dict[str, object] = {
             "weight_grams": grams, "blood_volume_ml_per_kg": result.blood_volume_ml_per_kg,
@@ -189,7 +212,7 @@ def _volume(args: argparse.Namespace, store: Store, out: TextIO) -> int:
                 f"({result.exchange_volumes} x {result.blood_volume_ml}ml blood volume)")
     else:
         component = ComponentType.parse(args.component_type)
-        dose = dose_volume(component, grams)
+        dose = neo.dose_volume(component, grams)
         payload = {"component_type": component.value, "weight_grams": grams,
                    "ml_per_kg": dose.ml_per_kg,
                    "exact_ml": cli.fraction_payload(dose.exact_ml, decimal=True),
@@ -208,9 +231,8 @@ def _plan_command(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 def _reserve(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     outcome = NeonatalStore(store).reserve(
         args.patient, ComponentType.parse(args.component_type), _requirements(args),
-        actor=args.actor, at=cli.at_moment(args), aliquot_count=args.aliquots,
-        requested_ml=args.requested_ml, unit_id=args.unit, dedicated=not args.shared,
-        closed_system=not args.open_system, set_id=args.id, notes=args.notes)
+        actor=args.actor, set_id=args.id, notes=args.notes,
+        **_order_kwargs(args))  # type: ignore[arg-type]
     payload = _plan_payload(outcome.plan_result)
     if outcome.aliquot_set is None:
         cli.emit(args, payload, _plan_text(outcome.plan_result), out)
@@ -248,6 +270,10 @@ def _aliquot_issue(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     aliquot = NeonatalStore(store).record_issue(args.aliquot_id, actor=args.actor,
                                                 at=cli.at_moment(args), issue_id=args.issue_id,
                                                 notes=args.notes)
+    return _emit_aliquot(args, aliquot, out)
+
+
+def _emit_aliquot(args: argparse.Namespace, aliquot: Aliquot, out: TextIO) -> int:
     cli.emit_record(args, "aliquot", aliquot, _aliquot_line(aliquot), out)
     return 0
 
@@ -256,12 +282,30 @@ def _aliquot_transfuse(args: argparse.Namespace, store: Store, out: TextIO) -> i
     aliquot = NeonatalStore(store).record_transfusion(
         args.aliquot_id, actor=args.actor, at=cli.at_moment(args), volume_ml=args.volume_ml,
         transfusion_id=args.transfusion_id, notes=args.notes)
-    cli.emit_record(args, "aliquot", aliquot, _aliquot_line(aliquot), out)
+    return _emit_aliquot(args, aliquot, out)
+
+
+def _sets(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    found = NeonatalStore(store).list_sets(patient_ref=args.patient, **cli.page_kwargs(args))
+    cli.emit_records(args, "sets", found,
+                     lambda s: f"{s.set_id}\t{s.patient_ref}\t{s.aliquot_count} x {s.dose_ml}ml"
+                               f"\tfrom {s.parent_unit_id}\t{s.status}",
+                     "no aliquot sets found", out=out)
     return 0
 
 
-_HANDLERS = {"patient-add": _patient_add, "patients": _patients, "volume": _volume,
+def _aliquots(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    status = cli.parse_or_none(neo.AliquotStatus, args.status)
+    found = NeonatalStore(store).list_aliquots(patient_ref=args.patient, set_id=args.set_id,
+                                               status=status, **cli.page_kwargs(args))
+    cli.emit_records(args, "aliquots", found, _aliquot_line, "no aliquots found", out=out)
+    return 0
+
+
+_HANDLERS = {"patient-add": _patient_add, "patient-weight": _patient_weight,
+             "patients": _patients, "volume": _volume,
              "plan": _plan_command, "reserve": _reserve, "exposure": _exposure,
+             "sets": _sets, "aliquots": _aliquots,
              "cmv-record": _cmv_record, "aliquot-issue": _aliquot_issue,
              "aliquot-transfuse": _aliquot_transfuse}
 

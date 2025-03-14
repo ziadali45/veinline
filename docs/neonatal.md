@@ -109,4 +109,15 @@ donors whose aliquots are still only reserved:
 uv run veinline --db service.db --actor nurse-1 neonatal aliquot-issue NEO-BABY-1-1-A1 --at 2026-12-24T11:30
 uv run veinline --db service.db --actor nurse-1 neonatal aliquot-transfuse NEO-BABY-1-1-A1 --at 2026-12-24T12:30
 uv run veinline --db service.db neonatal exposure --patient BABY-1
+uv run veinline --db service.db neonatal sets --patient BABY-1
+uv run veinline --db service.db neonatal aliquots --patient BABY-1 --status reserved
+```
+
+A growing baby outgrows the registration weight within days, and a
+dose from a stale weight under-doses, so record the new weight as it
+changes; later plans calculate from the latest figure:
+
+```bash
+uv run veinline --db service.db --actor nurse-1 neonatal patient-weight --patient BABY-1 --weight-kg 2.8 --at 2026-12-28T09:30
+uv run veinline --db service.db neonatal volume --patient BABY-1 --component-type red_cells
 ```
