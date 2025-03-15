@@ -7,14 +7,18 @@ from datetime import datetime
 import pytest
 
 from conftest import NOW, refused
+from veinline.blood import AboGroup, BloodGroup
 from veinline.genotyping import (
     ALLELE_EFFECTS,
     GENE_ANTIGENS,
     Gene,
     GenotypePanel,
     parse_allele_call,
+    parse_variant_flag,
+    predict_phenotype,
     validate_panel,
 )
+from veinline.phenotypes import PhenotypeMethod, classify_rare
 from veinline.orders import KNOWN_ANTIGENS
 
 
@@ -83,3 +87,80 @@ def test_parse_allele_call_spellings(text: str, gene: Gene, alleles: tuple[str, 
 ])
 def test_parse_allele_call_refusals(text: str, code: str) -> None:
     refused(code, lambda: parse_allele_call(text))
+
+
+
+
+@pytest.mark.parametrize(("calls", "abo", "subgroup", "d_positive", "expression"), [
+    (("ABO=A1/B", "RHD=01/01N.01"), AboGroup.AB, "A1", True, "normal"),
+    (("ABO=A2/O", "RHD=01W.2/01N.01"), AboGroup.A, "A2", True, "weak"),
+    (("ABO=B/O", "RHD=06.01/01N.01"), AboGroup.B, None, True, "partial"),
+    (("ABO=O/O", "RHD=01EL.1/01N.01"), AboGroup.O, None, True, "del"),
+    (("ABO=O/O", "RHD=01N.01/01N.01"), AboGroup.O, None, False, "negative"),
+    (("ABO=A1/A2", "RHD=01/01W.1"), AboGroup.A, "A1", True, "normal"),
+    (("KEL=01/02",), None, None, None, None),  # untested genes predict nothing
+])
+def test_predict_abo_and_d(calls: tuple[str, ...], abo: AboGroup | None,
+                           subgroup: str | None, d_positive: bool | None,
+                           expression: str | None) -> None:
+    predicted = predict_phenotype(panel(*calls))
+    assert (predicted.abo_group, predicted.a_subgroup) == (abo, subgroup)
+    assert (predicted.d_positive, predicted.d_expression) == (d_positive, expression)
+
+
+def test_predict_blood_group_needs_both_genes() -> None:
+    assert predict_phenotype(panel("ABO=A2/B", "RHD=01W.3/01N.01")).blood_group is \
+        BloodGroup.AB_POS
+    assert predict_phenotype(panel("ABO=O/O")).blood_group is None
+    assert predict_phenotype(panel("RHD=01N.01/01N.01")).blood_group is None
+
+
+@pytest.mark.parametrize(("calls", "positive", "negative"), [
+    (("RHCE=Ce/ce",), ("C", "c", "e"), ("E",)),
+    (("RHCE=cE/cE",), ("c", "E"), ("C", "e")),
+    (("RHCE=CE/ce",), ("C", "c", "E", "e"), ()),
+    (("KEL=02/02",), ("k",), ("K",)),
+    (("KEL=01/01",), ("K",), ("k",)),
+    (("FY=01/02N.01",), ("Fya",), ("Fyb",)),  # GATA allele expresses no Fyb
+    (("FY=02N.01/02N.01",), (), ("Fya", "Fyb")),
+    (("FY=02W.01/02N.01",), ("Fyb",), ("Fya",)),
+    (("JK=01/02N.01",), ("Jka",), ("Jkb",)),
+    (("JK=02N.01/02N.01",), (), ("Jka", "Jkb")),
+    (("GYPA=01/01", "GYPB=04/03N.01"), ("s", "M"), ("S", "N")),
+    (("GYPB=03N.01/03N.01",), (), ("S", "s")),
+])
+def test_predict_extended_antigens(calls: tuple[str, ...], positive: tuple[str, ...],
+                                   negative: tuple[str, ...]) -> None:
+    predicted = predict_phenotype(panel(*calls))
+    assert predicted.positive_antigens == positive
+    assert predicted.negative_antigens == negative
+    assert predicted.antigen_negative_set == frozenset(negative)
+    assert "Lea" not in predicted.positive_antigens + predicted.negative_antigens
+
+
+def test_predict_variant_flags_aggregate_by_code() -> None:
+    predicted = predict_phenotype(panel(
+        "RHD=01W.1/01W.2", "FY=02N.01/02N.01", "ABO=A2/O"))
+    assert [(f.code, f.alleles) for f in predicted.variant_flags] == [
+        ("weak_d", ("RHD*01W.1", "RHD*01W.2")),
+        ("fy_gata_silencing", ("FY*02N.01", "FY*02N.01")),
+        ("abo_a2_subgroup", ("ABO*A2",))]
+    labels = {f.code: f.label for f in predicted.variant_flags}
+    assert labels["weak_d"] == "weak D type 1; weak D type 2"
+    assert labels["fy_gata_silencing"].startswith("Fy(a-b-)")
+    assert predicted.has_flag("weak_d") and not predicted.has_flag("del_d")
+    single = predict_phenotype(panel("FY=01/02N.01"))
+    assert single.variant_flags[0].label == "GATA-silenced Fyb"
+
+
+def test_predicted_negative_set_feeds_rare_classification() -> None:
+    predicted = predict_phenotype(panel("FY=02N.01/02N.01", "KEL=02/02", "RHCE=ce/ce"))
+    phenotype = predicted.as_phenotype(NOW)
+    assert phenotype.method is PhenotypeMethod.GENOTYPE
+    assert classify_rare(phenotype).reasons[:2] == ("fy_a_b_negative", "k_negative_rh_pattern")
+
+
+def test_parse_variant_flag() -> None:
+    assert parse_variant_flag("weak-d") == "weak_d"
+    assert parse_variant_flag(" FY_GATA_SILENCING ") == "fy_gata_silencing"
+    refused("unknown_variant_flag", lambda: parse_variant_flag("bombay"))

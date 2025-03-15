@@ -38,7 +38,9 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from datetime import datetime
 
+from veinline.blood import AboGroup, BloodGroup
 from veinline.failures import reject
+from veinline.phenotypes import ANTIGEN_ORDER, DonorPhenotype, PhenotypeMethod
 from veinline.timeutil import require_aware
 from veinline.validation import ParseableEnum, require_text
 
@@ -210,3 +212,138 @@ def parse_allele_call(text: str) -> AlleleCall:
     expanded = tuple(part.strip() if "*" in part else f"{gene.value}*{part.strip()}"
                      for part in alleles)
     return AlleleCall(gene, expanded[0], expanded[1])
+
+
+@dataclass(frozen=True)
+class VariantFlag:
+    """A clinically notable variant the panel found, with its alleles."""
+
+    code: str
+    label: str
+    gene: Gene
+    alleles: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class PredictedPhenotype:
+    """The phenotype a genotype panel predicts, gene by gene.
+
+    ``positive_antigens``/``negative_antigens`` cover only the known
+    extended antigens whose gene was tested, in reporting order;
+    ABO and D are reported separately because they are the donor's
+    blood group, not extended typing. ``None`` ABO/D means that gene
+    was not on the panel result, never a negative prediction.
+    """
+
+    donor_id: str
+    tested_genes: tuple[Gene, ...]
+    abo_group: AboGroup | None
+    a_subgroup: str | None
+    d_positive: bool | None
+    d_expression: str | None
+    positive_antigens: tuple[str, ...]
+    negative_antigens: tuple[str, ...]
+    variant_flags: tuple[VariantFlag, ...] = ()
+
+    @property
+    def antigen_negative_set(self) -> frozenset[str]:
+        """Predicted antigen-negatives, ready for rare-donor matching."""
+        return frozenset(self.negative_antigens)
+
+    @property
+    def blood_group(self) -> BloodGroup | None:
+        """Predicted ABO/Rh group, when both genes were tested."""
+        if self.abo_group is None or self.d_positive is None:
+            return None
+        return BloodGroup.parse(self.abo_group.value + ("+" if self.d_positive else "-"))
+
+    def has_flag(self, code: str) -> bool:
+        return any(flag.code == code for flag in self.variant_flags)
+
+    def as_phenotype(self, tested_at: datetime) -> DonorPhenotype:
+        """This prediction as a phenotype, for rare-donor classification."""
+        return DonorPhenotype(donor_id=self.donor_id, tested_at=tested_at,
+                              negative_antigens=self.negative_antigens,
+                              positive_antigens=self.positive_antigens,
+                              method=PhenotypeMethod.GENOTYPE,
+                              notes="predicted from genotype panel")
+
+
+def _variant_flags(panel: GenotypePanel) -> tuple[VariantFlag, ...]:
+    """Aggregate variant alleles by flag code, in reporting order."""
+    grouped: dict[str, list[tuple[Gene, str, str]]] = {}
+    for call in panel.calls:
+        for allele in call.alleles:
+            effect = ALLELE_EFFECTS[call.gene][allele]
+            if effect.flag:
+                grouped.setdefault(effect.flag, []).append((call.gene, allele, effect.label))
+    flags = []
+    for code in VARIANT_FLAGS:
+        hits = grouped.get(code)
+        if not hits:
+            continue
+        label = "; ".join(dict.fromkeys(hit[2] for hit in hits))
+        fy_call = panel.call_for(Gene.FY)
+        silenced_both = fy_call is not None and len(hits) == len(fy_call.alleles)
+        if code == "fy_gata_silencing" and silenced_both:
+            # Both FY alleles silenced: no Duffy antigen reaches the
+            # red cell at all, the classic Fy(a-b-) GATA picture.
+            label = "Fy(a-b-) from GATA-silenced FY*02N.01"
+        flags.append(VariantFlag(code=code, label=label, gene=hits[0][0],
+                                 alleles=tuple(hit[1] for hit in hits)))
+    return tuple(flags)
+
+
+def predict_phenotype(panel: GenotypePanel) -> PredictedPhenotype:
+    """Derive the predicted phenotype from a panel's allele pairs.
+
+    The derivation is the module table and nothing else: union the
+    antigens each allele contributes; a tested gene's remaining
+    antigens are predicted negative. No allele is weighted, and no
+    untested gene is inferred from another gene's result.
+    """
+    checked = validate_panel(panel)
+    contributed: set[str] = set()
+    covered: set[str] = set()
+    for call in checked.calls:
+        covered.update(GENE_ANTIGENS[call.gene])
+        for allele in call.alleles:
+            contributed.update(ALLELE_EFFECTS[call.gene][allele].antigens)
+    abo_call, rhd_call = checked.call_for(Gene.ABO), checked.call_for(Gene.RHD)
+    abo_group = None
+    if abo_call is not None:
+        abo_group = AboGroup("AB" if {"A", "B"} <= contributed else
+                             "A" if "A" in contributed else
+                             "B" if "B" in contributed else "O")
+    a_subgroup = None
+    if abo_call is not None and "ABO*A1" in abo_call.alleles:
+        a_subgroup = "A1"
+    elif abo_call is not None and "ABO*A2" in abo_call.alleles:
+        a_subgroup = "A2"
+    flags = _variant_flags(checked)
+    d_positive = ("D" in contributed) if rhd_call is not None else None
+    d_expression = None
+    if rhd_call is not None:
+        # A normal allele expresses normally whatever its partner is;
+        # otherwise the most clinically notable variant names it.
+        d_expression = ("normal" if "RHD*01" in rhd_call.alleles else
+                        "partial" if any(f.code == "partial_d" for f in flags) else
+                        "weak" if any(f.code == "weak_d" for f in flags) else
+                        "del" if any(f.code == "del_d" for f in flags) else "negative")
+    return PredictedPhenotype(
+        donor_id=checked.donor_id, tested_genes=tuple(c.gene for c in checked.calls),
+        abo_group=abo_group, a_subgroup=a_subgroup, d_positive=d_positive,
+        d_expression=d_expression,
+        positive_antigens=tuple(a for a in ANTIGEN_ORDER if a in contributed),
+        negative_antigens=tuple(a for a in ANTIGEN_ORDER
+                                if a in covered and a not in contributed),
+        variant_flags=flags)
+
+
+def parse_variant_flag(text: str) -> str:
+    """Validate a variant flag code a caller asks donors by."""
+    cleaned = text.strip().lower().replace("-", "_").replace(" ", "_")
+    if cleaned not in VARIANT_FLAGS:
+        reject(f"unknown variant flag {text!r}; expected one of {', '.join(VARIANT_FLAGS)}",
+               "unknown_variant_flag")
+    return cleaned
