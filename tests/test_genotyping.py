@@ -18,8 +18,8 @@ from veinline.genotyping import (
     predict_phenotype,
     validate_panel,
 )
-from veinline.phenotypes import PhenotypeMethod, classify_rare
 from veinline.orders import KNOWN_ANTIGENS
+from veinline.phenotypes import PhenotypeMethod, classify_rare
 
 
 def panel(*calls: str, donor_id: str = "D-1", tested_at: datetime = NOW,
