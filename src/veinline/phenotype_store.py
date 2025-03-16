@@ -56,7 +56,7 @@ def _corrections(old: DonorPhenotype, new: DonorPhenotype) -> list[str]:
     return changes
 
 
-def _is_active(row: sqlite3.Row, on: date) -> bool:
+def is_recruitable(row: sqlite3.Row, on: date) -> bool:
     """Recruitable on ``on``: no permanent or current temporary deferral."""
     if row["permanently_deferred"]:
         return False
@@ -173,7 +173,7 @@ class PhenotypeStore(Repository):
         """Typing coverage across the active donor base, per antigen."""
         day = on or date.today()
         deferral_rows = self._query("SELECT permanently_deferred, deferred_until FROM donors")
-        active_donors = sum(1 for row in deferral_rows if _is_active(row, day))
+        active_donors = sum(1 for row in deferral_rows if is_recruitable(row, day))
         entries = [entry for entry in self._entries(day) if entry.active]
         by_antigen = tuple(AntigenCoverage(
             antigen=name, active_donors=active_donors,
@@ -200,5 +200,5 @@ class PhenotypeStore(Repository):
             missing(f"donor {row['donor_id']} has no recorded phenotype", "phenotype_not_found")
         return PhenotypedDonor(donor_id=phenotype.donor_id, phenotype=phenotype,
                                blood_group=BloodGroup.parse(str(row["blood_group"])),
-                               active=_is_active(row, on),
+                               active=is_recruitable(row, on),
                                classification=classify_rare(phenotype))
