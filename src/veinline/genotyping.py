@@ -347,3 +347,103 @@ def parse_variant_flag(text: str) -> str:
         reject(f"unknown variant flag {text!r}; expected one of {', '.join(VARIANT_FLAGS)}",
                "unknown_variant_flag")
     return cleaned
+
+
+@dataclass(frozen=True)
+class Discrepancy:
+    """One place serology and genotype disagree, explained or not.
+
+    ``explained`` discrepancies are the instructive ones a variant
+    allele accounts for (a DEL donor typing D-negative); unexplained
+    ones are sample-identity or recording problems until proven
+    otherwise. Both are reported: explained is not the same as absent.
+    """
+
+    field: str
+    kind: str
+    serology: str
+    genotype: str
+    explained: bool
+    explanation: str
+
+
+def _abo_discrepancy(predicted: PredictedPhenotype, recorded: DonorPhenotype | None,
+                     blood_group: BloodGroup | None) -> Discrepancy | None:
+    if predicted.abo_group is None or blood_group is None:
+        return None
+    if predicted.abo_group is blood_group.abo:
+        return None
+    if recorded is not None and recorded.bombay and blood_group.abo is AboGroup.O:
+        # Bombay red cells express no A/B antigen whatever ABO alleles
+        # the donor carries, so an O-like type over A/B alleles is the
+        # expected picture, not a mix-up.
+        return Discrepancy("ABO", "bombay_masked_abo", blood_group.abo.value,
+                           predicted.abo_group.value, True,
+                           "Bombay (Oh) marker masks the ABO alleles")
+    return Discrepancy("ABO", "abo_mismatch", blood_group.abo.value,
+                       predicted.abo_group.value, False,
+                       "recorded ABO group does not match the ABO alleles")
+
+
+def _d_discrepancy(predicted: PredictedPhenotype,
+                   blood_group: BloodGroup | None) -> Discrepancy | None:
+    if predicted.d_positive is None or blood_group is None:
+        return None
+    if predicted.d_positive is blood_group.rh_positive:
+        return None
+    serology = "D-positive" if blood_group.rh_positive else "D-negative"
+    if not blood_group.rh_positive and predicted.d_expression in ("weak", "partial", "del"):
+        labels = "; ".join(flag.label for flag in predicted.variant_flags
+                           if flag.gene is Gene.RHD)
+        return Discrepancy("D", "explained_d_variant", serology,
+                           f"D-positive ({predicted.d_expression})", True,
+                           f"{labels} can type D-negative on serology")
+    return Discrepancy("D", "d_mismatch", serology,
+                       "D-positive" if predicted.d_positive else "D-negative", False,
+                       "recorded RhD type does not match the RHD alleles")
+
+
+def _antigen_discrepancies(panel: GenotypePanel, predicted: PredictedPhenotype,
+                           recorded: DonorPhenotype | None) -> list[Discrepancy]:
+    if recorded is None:
+        return []
+    fy_call = panel.call_for(Gene.FY)
+    weak_fyb_only = fy_call is not None and "FY*02" not in fy_call.alleles \
+        and predicted.has_flag("weak_fyb")
+    found = []
+    for antigen in ANTIGEN_ORDER:
+        serology_negative = antigen in recorded.negative_antigens
+        if not serology_negative and antigen not in recorded.positive_antigens:
+            continue  # untyped serology cannot disagree; prediction fills the gap
+        genotype_negative = antigen in predicted.negative_antigens
+        if antigen not in predicted.positive_antigens and not genotype_negative:
+            continue  # gene untested (or Lewis): genotype makes no claim
+        if serology_negative is genotype_negative:
+            continue
+        if antigen == "Fyb" and serology_negative and weak_fyb_only:
+            found.append(Discrepancy(antigen, "explained_variant", "negative",
+                                     "weak positive", True,
+                                     "weak Fyb (Fy^x) can type Fyb-negative"))
+            continue
+        found.append(Discrepancy(
+            antigen, "antigen_mismatch",
+            "negative" if serology_negative else "positive",
+            "negative" if genotype_negative else "positive", False,
+            f"recorded {antigen} result does not match the genotype prediction"))
+    return found
+
+
+def discrepancies_for(panel: GenotypePanel, recorded: DonorPhenotype | None,
+                      blood_group: BloodGroup | None) -> tuple[Discrepancy, ...]:
+    """Every serology-vs-genotype disagreement for one donor.
+
+    ``recorded`` is the stored phenotype snapshot (extended antigens
+    plus the Bombay marker) and ``blood_group`` the donor's recorded
+    ABO/Rh group; either may be absent, in which case only the other
+    is compared. Concordant and untyped antigens produce nothing.
+    """
+    checked = validate_panel(panel)
+    predicted = predict_phenotype(checked)
+    found = [item for item in (_abo_discrepancy(predicted, recorded, blood_group),
+                               _d_discrepancy(predicted, blood_group)) if item is not None]
+    return tuple(found + _antigen_discrepancies(checked, predicted, recorded))
