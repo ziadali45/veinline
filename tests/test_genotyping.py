@@ -13,13 +13,14 @@ from veinline.genotyping import (
     GENE_ANTIGENS,
     Gene,
     GenotypePanel,
+    discrepancies_for,
     parse_allele_call,
     parse_variant_flag,
     predict_phenotype,
     validate_panel,
 )
 from veinline.orders import KNOWN_ANTIGENS
-from veinline.phenotypes import PhenotypeMethod, classify_rare
+from veinline.phenotypes import DonorPhenotype, PhenotypeMethod, classify_rare
 
 
 def panel(*calls: str, donor_id: str = "D-1", tested_at: datetime = NOW,
@@ -164,3 +165,80 @@ def test_parse_variant_flag() -> None:
     assert parse_variant_flag("weak-d") == "weak_d"
     assert parse_variant_flag(" FY_GATA_SILENCING ") == "fy_gata_silencing"
     refused("unknown_variant_flag", lambda: parse_variant_flag("bombay"))
+
+
+
+
+def recorded(negative: tuple[str, ...] = (), positive: tuple[str, ...] = (), *,
+             bombay: bool = False) -> DonorPhenotype:
+    return DonorPhenotype(donor_id="D-1", negative_antigens=negative,
+                          positive_antigens=positive, tested_at=NOW, bombay=bombay)
+
+
+def test_concordant_serology_has_no_discrepancies() -> None:
+    genotype = panel("ABO=A1/O", "RHD=01/01N.01", "KEL=02/02", "FY=01/02N.01")
+    # GATA-silenced Fyb typing negative is concordant, not a discrepancy.
+    assert discrepancies_for(genotype, recorded(("K", "Fyb"), ("k", "Fya", "Lea")),
+                             BloodGroup.A_POS) == ()
+
+
+def test_untyped_and_untested_antigens_never_disagree() -> None:
+    genotype = panel("KEL=01/02")  # predicts K+ k+, nothing else
+    assert discrepancies_for(genotype, recorded(("Fya",), ("Lea",)), None) == ()
+    assert discrepancies_for(genotype, None, BloodGroup.O_NEG) == ()
+
+
+def test_antigen_mismatch_both_directions() -> None:
+    genotype = panel("KEL=02/02", "JK=01/01")
+    found = discrepancies_for(genotype, recorded(("Jka",), ("K",)), None)
+    assert [(d.field, d.kind, d.serology, d.genotype, d.explained) for d in found] == [
+        ("K", "antigen_mismatch", "positive", "negative", False),
+        ("Jka", "antigen_mismatch", "negative", "positive", False)]
+
+
+@pytest.mark.parametrize("alleles", ["01W.1/01N.01", "06.01/01N.01", "01EL.1/01EL.1"])
+def test_variant_d_typing_negative_is_explained(alleles: str) -> None:
+    found = discrepancies_for(panel(f"RHD={alleles}"), None, BloodGroup.O_NEG)
+    assert len(found) == 1
+    assert (found[0].field, found[0].kind, found[0].explained) == \
+        ("D", "explained_d_variant", True)
+    # The same variant typing D-positive is simply concordant.
+    assert discrepancies_for(panel(f"RHD={alleles}"), None, BloodGroup.O_POS) == ()
+
+
+@pytest.mark.parametrize(("calls", "group", "kind"), [
+    (("RHD=01/01",), BloodGroup.O_NEG, "d_mismatch"),
+    (("RHD=01N.01/01N.01",), BloodGroup.O_POS, "d_mismatch"),
+    (("ABO=B/O",), BloodGroup.A_POS, "abo_mismatch"),
+    (("ABO=O/O",), BloodGroup.AB_NEG, "abo_mismatch"),
+])
+def test_unexplained_group_mismatches(calls: tuple[str, ...], group: BloodGroup,
+                                      kind: str) -> None:
+    found = discrepancies_for(panel(*calls), None, group)
+    assert [(d.kind, d.explained) for d in found] == [(kind, False)]
+
+
+def test_bombay_masks_abo_alleles_but_only_over_an_o_type() -> None:
+    genotype = panel("ABO=A1/B")
+    found = discrepancies_for(genotype, recorded(bombay=True), BloodGroup.O_NEG)
+    assert [(d.kind, d.explained, d.genotype) for d in found] == \
+        [("bombay_masked_abo", True, "AB")]
+    # A Bombay marker beside a recorded A group contradicts itself.
+    clash = discrepancies_for(genotype, recorded(bombay=True), BloodGroup.A_NEG)
+    assert [(d.kind, d.explained) for d in clash] == [("abo_mismatch", False)]
+    assert discrepancies_for(panel("ABO=O/O"), recorded(bombay=True), BloodGroup.O_NEG) == ()
+
+
+def test_weak_fyb_typing_negative_is_explained_only_without_normal_allele() -> None:
+    weak = discrepancies_for(panel("FY=02W.01/02N.01"), recorded(("Fyb",)), None)
+    assert [(d.field, d.kind, d.explained) for d in weak] == \
+        [("Fyb", "explained_variant", True)]
+    # A normal FY*02 beside the weak allele expresses Fyb normally.
+    normal = discrepancies_for(panel("FY=02W.01/02"), recorded(("Fyb",)), None)
+    assert [(d.kind, d.explained) for d in normal] == [("antigen_mismatch", False)]
+
+
+def test_gata_fyb_typing_positive_is_unexplained() -> None:
+    found = discrepancies_for(panel("FY=01/02N.01"), recorded((), ("Fyb",)), None)
+    assert [(d.field, d.serology, d.genotype) for d in found] == \
+        [("Fyb", "positive", "negative")]
