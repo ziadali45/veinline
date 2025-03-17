@@ -6,9 +6,12 @@ from datetime import timedelta
 
 import pytest
 
-from conftest import ACTOR, NOW, refused
+from conftest import ACTOR, NOW, TODAY, make_donor, refused
 from test_genotyping import panel
+from test_phenotypes import phenotype
+from veinline.blood import BloodGroup
 from veinline.genotyping_store import GenotypingStore
+from veinline.phenotype_store import PhenotypeStore
 from veinline.store import Store
 
 
@@ -76,3 +79,66 @@ def test_correction_requires_reason_and_is_audited(genotypes: GenotypingStore,
     assert "KEL KEL*01/KEL*02->KEL*02/KEL*02" in trail[-1]["detail"]
     assert "FY FY*01/FY*01 dropped" in trail[-1]["detail"]
     assert "reason: repeat panel" in trail[-1]["detail"]
+
+
+
+
+def add_donor(store: Store, donor_id: str, group: BloodGroup) -> None:
+    store.add_donor(make_donor(donor_id, group), actor=ACTOR, today=TODAY)
+
+
+def test_discrepancy_report_all_and_single(genotypes: GenotypingStore,
+                                           store_with_donor: Store) -> None:
+    # D-1 is O-; a DEL allele explains typing D-negative.
+    genotypes.record_panel(panel("ABO=O/O", "RHD=01EL.1/01N.01", "KEL=02/02"), actor=ACTOR)
+    add_donor(store_with_donor, "D-2", BloodGroup.A_POS)
+    genotypes.record_panel(panel("ABO=A1/O", "RHD=01/01", donor_id="D-2"), actor=ACTOR)
+    PhenotypeStore(store_with_donor).record_phenotype(
+        phenotype(("Fya",), ("K",)), actor=ACTOR)  # K+ serology vs K- prediction
+    reports = genotypes.discrepancy_report()
+    assert [report.donor_id for report in reports] == ["D-1"]  # D-2 is concordant
+    assert reports[0].has_recorded_phenotype and reports[0].unexplained == 1
+    assert [(d.field, d.explained) for d in reports[0].discrepancies] == \
+        [("D", True), ("K", False)]
+    single = genotypes.discrepancy_report("D-2")
+    assert len(single) == 1 and single[0].discrepancies == ()
+    assert not single[0].has_recorded_phenotype
+    refused("donor_not_found", lambda: genotypes.discrepancy_report("D-404"))
+    add_donor(store_with_donor, "D-3", BloodGroup.B_NEG)
+    refused("genotype_not_found", lambda: genotypes.discrepancy_report("D-3"))
+    refused("bad_page", lambda: genotypes.discrepancy_report(limit=0))
+
+
+def test_donors_by_variant_and_predicted_match(genotypes: GenotypingStore,
+                                               store_with_donor: Store) -> None:
+    genotypes.record_panel(panel("RHD=01W.1/01N.01", "KEL=02/02", "FY=02N.01/02N.01"),
+                           actor=ACTOR)
+    add_donor(store_with_donor, "D-2", BloodGroup.A_POS)
+    genotypes.record_panel(panel("RHD=01W.2/01W.2", "KEL=01/02", donor_id="D-2"), actor=ACTOR)
+    weak = genotypes.donors_by_variant("weak-d", on=TODAY)
+    assert [entry.donor_id for entry in weak] == ["D-1", "D-2"]
+    assert [e.donor_id for e in genotypes.donors_by_variant(
+        "weak_d", required_antigens=("K",), on=TODAY)] == ["D-1"]
+    assert [e.donor_id for e in genotypes.donors_by_variant(
+        "fy_gata_silencing", on=TODAY)] == ["D-1"]
+    refused("unknown_variant_flag", lambda: genotypes.donors_by_variant("bombay"))
+    refused("unknown_antigen", lambda: genotypes.donors_by_variant(
+        "weak_d", required_antigens=("Xg",)))
+    matched = genotypes.predicted_match(("K", "Fya", "Fyb"), blood_group=BloodGroup.A_POS,
+                                        on=TODAY)
+    assert [entry.donor_id for entry in matched] == ["D-1"]  # O- donor, A+ patient
+    assert genotypes.predicted_match(("K",), blood_group=BloodGroup.O_NEG, on=TODAY)[0] \
+        .donor_id == "D-1"
+    refused("match_without_requirements", lambda: genotypes.predicted_match(()))
+    refused("bad_page", lambda: genotypes.predicted_match(("K",), offset=-1))
+
+
+def test_predicted_match_excludes_deferred_and_untested(genotypes: GenotypingStore,
+                                                        store_with_donor: Store) -> None:
+    genotypes.record_panel(panel("KEL=02/02"), actor=ACTOR)
+    assert [e.donor_id for e in genotypes.predicted_match(("K",), on=TODAY)] == ["D-1"]
+    # Jka was never genotyped, so it cannot match however negative K is.
+    assert genotypes.predicted_match(("Jka",), on=TODAY) == ()
+    store_with_donor.execute("UPDATE donors SET permanently_deferred = 1 WHERE donor_id = 'D-1'")
+    assert genotypes.predicted_match(("K",), on=TODAY) == ()
+    assert genotypes.donors_by_variant("weak_d", active_only=True, on=TODAY) == ()
