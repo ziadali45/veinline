@@ -13,22 +13,26 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date
 
-from veinline.blood import BloodGroup
+from veinline.blood import BloodGroup, ComponentType, compatible
 from veinline.errors import NotFoundError
-from veinline.failures import block, missing
+from veinline.failures import block, missing, reject
 from veinline.genotyping import (
     AlleleCall,
     Discrepancy,
     Gene,
     GenotypePanel,
     PredictedPhenotype,
+    discrepancies_for,
+    parse_variant_flag,
     predict_phenotype,
     validate_panel,
 )
+from veinline.orders import normalise_antigens
 from veinline.phenotype_store import PhenotypeStore, is_recruitable
 from veinline.phenotypes import DonorPhenotype
 from veinline.repository import Repository
 from veinline.timeutil import format_datetime, stored_datetime
+from veinline.validation import validate_page
 
 
 @dataclass(frozen=True)
@@ -159,3 +163,67 @@ class GenotypingStore(Repository):
             if exc.code != "phenotype_not_found":
                 raise
             return None
+
+    def discrepancy_report(self, donor_id: str | None = None, *, limit: int = 100,
+                           offset: int = 0) -> tuple[DonorDiscrepancyReport, ...]:
+        """Serology-vs-genotype disagreements, one report per donor.
+
+        With ``donor_id`` that donor's report is returned even when
+        concordant (an empty discrepancy tuple is the answer); without
+        it, only genotyped donors who actually disagree are listed.
+        """
+        validate_page(limit, offset)
+        entries = self._entries(date.today())
+        if donor_id is not None:
+            self.get_panel(donor_id)  # distinguishes unknown donor from no panel
+            entries = tuple(entry for entry in entries if entry.donor_id == donor_id)
+        reports = []
+        for entry in entries:
+            recorded = self._recorded_phenotype(entry.donor_id)
+            found = discrepancies_for(entry.panel, recorded, entry.blood_group)
+            if found or donor_id is not None:
+                reports.append(DonorDiscrepancyReport(
+                    donor_id=entry.donor_id, blood_group=entry.blood_group,
+                    has_recorded_phenotype=recorded is not None, discrepancies=found))
+        return tuple(reports[offset:offset + limit])
+
+    def donors_by_variant(self, flag: str, *, required_antigens: tuple[str, ...] = (),
+                          active_only: bool = False, on: date | None = None,
+                          limit: int = 100, offset: int = 0) -> tuple[GenotypedDonor, ...]:
+        """Donors whose panel carries one variant flag.
+
+        ``required_antigens`` additionally keeps only donors predicted
+        negative for every antigen named, so a variant list can double
+        as a recruitment shortlist.
+        """
+        validate_page(limit, offset)
+        code = parse_variant_flag(flag)
+        required = set(normalise_antigens(required_antigens))
+        entries = [entry for entry in self._entries(on or date.today())
+                   if entry.predicted.has_flag(code)
+                   and required <= entry.predicted.antigen_negative_set
+                   and (entry.active or not active_only)]
+        return tuple(entries[offset:offset + limit])
+
+    def predicted_match(self, required_antigens: tuple[str, ...], *,
+                        blood_group: BloodGroup | None = None, on: date | None = None,
+                        limit: int = 100, offset: int = 0) -> tuple[GenotypedDonor, ...]:
+        """Active donors predicted antigen-negative for a patient's need.
+
+        This is the genotype feeding rare-donor matching: a predicted
+        negative counts exactly where a tested serology negative does
+        in ``PhenotypeStore.match_donors``, and an untested gene never
+        matches. With ``blood_group`` (the patient's group) only
+        red-cell-compatible donors qualify, exact group first.
+        """
+        validate_page(limit, offset)
+        if not required_antigens:
+            reject("matching needs at least one required antigen-negative",
+                   "match_without_requirements")
+        required = set(normalise_antigens(required_antigens))
+        entries = [entry for entry in self._entries(on or date.today())
+                   if entry.active and required <= entry.predicted.antigen_negative_set
+                   and (blood_group is None or compatible(
+                       entry.blood_group, blood_group, ComponentType.RED_CELLS))]
+        entries.sort(key=lambda entry: (entry.blood_group is not blood_group, entry.donor_id))
+        return tuple(entries[offset:offset + limit])
