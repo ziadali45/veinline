@@ -142,3 +142,32 @@ def test_predicted_match_excludes_deferred_and_untested(genotypes: GenotypingSto
     store_with_donor.execute("UPDATE donors SET permanently_deferred = 1 WHERE donor_id = 'D-1'")
     assert genotypes.predicted_match(("K",), on=TODAY) == ()
     assert genotypes.donors_by_variant("weak_d", active_only=True, on=TODAY) == ()
+
+
+def test_variant_and_discrepancy_paging(genotypes: GenotypingStore,
+                                        store_with_donor: Store) -> None:
+    genotypes.record_panel(panel("RHD=01W.1/01N.01"), actor=ACTOR)
+    for donor_id in ("D-2", "D-3"):
+        add_donor(store_with_donor, donor_id, BloodGroup.O_NEG)
+        genotypes.record_panel(panel("RHD=01W.2/01N.01", donor_id=donor_id), actor=ACTOR)
+    first = genotypes.donors_by_variant("weak_d", on=TODAY, limit=2)
+    rest = genotypes.donors_by_variant("weak_d", on=TODAY, limit=2, offset=2)
+    assert [e.donor_id for e in first] == ["D-1", "D-2"]
+    assert [e.donor_id for e in rest] == ["D-3"]
+    reports = genotypes.discrepancy_report(limit=2)  # all three type D-negative
+    assert [r.donor_id for r in reports] == ["D-1", "D-2"]
+    assert [r.donor_id for r in genotypes.discrepancy_report(limit=2, offset=2)] == ["D-3"]
+    assert all(r.unexplained == 0 for r in reports)  # every one is explained weak D
+
+
+def test_predicted_match_exact_group_first(genotypes: GenotypingStore,
+                                           store_with_donor: Store) -> None:
+    genotypes.record_panel(panel("KEL=02/02"), actor=ACTOR)  # D-1 is O-
+    add_donor(store_with_donor, "D-2", BloodGroup.A_NEG)
+    genotypes.record_panel(panel("KEL=02/02", donor_id="D-2"), actor=ACTOR)
+    add_donor(store_with_donor, "D-3", BloodGroup.A_POS)
+    genotypes.record_panel(panel("KEL=02/02", donor_id="D-3"), actor=ACTOR)
+    matched = genotypes.predicted_match(("K",), blood_group=BloodGroup.A_POS, on=TODAY)
+    assert [e.donor_id for e in matched] == ["D-3", "D-1", "D-2"]
+    only_negative = genotypes.predicted_match(("K",), blood_group=BloodGroup.A_NEG, on=TODAY)
+    assert [e.donor_id for e in only_negative] == ["D-2", "D-1"]  # A+ cannot give to A-

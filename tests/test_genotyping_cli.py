@@ -103,3 +103,18 @@ def test_variant_donors_listing_and_filters(db_with_donor: Path) -> None:
     assert "no donors with variant partial_d" in empty
     bad = cli_json(db_with_donor, 2, "genotype", "variant-donors", "--variant", "bombay")
     assert bad["error"] == "unknown_variant_flag"
+
+
+def test_cli_correction_flow_and_partial_prediction(db_with_donor: Path) -> None:
+    record(db_with_donor, 0, "D-1", "--call", "KEL=01/02")
+    refused_payload = record(db_with_donor, 1, "D-1", "--call", "KEL=02/02")
+    assert refused_payload["error"] == "correction_reason_required"
+    corrected = record(db_with_donor, 0, "D-1", "--call", "KEL=02/02",
+                       "--correction-reason", "repeat panel")
+    predicted = section(corrected, "predicted")
+    # A KEL-only panel predicts no ABO/D: nulls, never invented negatives.
+    assert predicted["abo_group"] is None and predicted["d_positive"] is None
+    assert predicted["predicted_blood_group"] is None
+    assert predicted["negative_antigens"] == ["K"]
+    text = cli_text(db_with_donor, 0, "genotype", "show", "D-1")
+    assert "D-1\tKEL KEL*02/KEL*02\tblood_group_genotyping_panel" in text

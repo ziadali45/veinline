@@ -7,6 +7,7 @@ from datetime import datetime
 import pytest
 
 from conftest import NOW, refused
+from veinline import genotyping as genotyping_module
 from veinline.blood import AboGroup, BloodGroup
 from veinline.genotyping import (
     ALLELE_EFFECTS,
@@ -242,3 +243,62 @@ def test_gata_fyb_typing_positive_is_unexplained() -> None:
     found = discrepancies_for(panel("FY=01/02N.01"), recorded((), ("Fyb",)), None)
     assert [(d.field, d.serology, d.genotype) for d in found] == \
         [("Fyb", "positive", "negative")]
+
+
+@pytest.mark.parametrize(("call", "positive", "negative"), [
+    ("RHCE=Ce/Ce", ("C", "e"), ("c", "E")),
+    ("RHCE=cE/ce", ("c", "E", "e"), ("C",)),
+    ("RHCE=CE/CE", ("C", "E"), ("c", "e")),
+    ("KEL=01/02", ("K", "k"), ()),
+    ("FY=01/02", ("Fya", "Fyb"), ()),
+    ("FY=02/02", ("Fyb",), ("Fya",)),
+    ("JK=02/02", ("Jkb",), ("Jka",)),
+    ("GYPA=02/02", ("N",), ("M",)),
+    ("GYPB=03/03", ("S",), ("s",)),
+    ("GYPB=03/04", ("S", "s"), ()),
+])
+def test_each_haplotype_pair_derives_exactly(call: str, positive: tuple[str, ...],
+                                             negative: tuple[str, ...]) -> None:
+    derived = predict_phenotype(panel(call))
+    assert (derived.positive_antigens, derived.negative_antigens) == (positive, negative)
+
+
+@pytest.mark.parametrize(("call", "expression", "flag"), [
+    ("RHD=01W.1/01W.1", "weak", "weak_d"),
+    ("RHD=01W.3/01N.01", "weak", "weak_d"),
+    ("RHD=05.01/01N.01", "partial", "partial_d"),
+    ("RHD=06.01/06.01", "partial", "partial_d"),
+    ("RHD=01EL.1/01EL.1", "del", "del_d"),
+    ("RHD=01W.1/06.01", "partial", "partial_d"),  # partial names the expression
+    ("RHD=01EL.1/01W.2", "weak", "weak_d"),
+])
+def test_d_variant_expression_precedence(call: str, expression: str, flag: str) -> None:
+    d_prediction = predict_phenotype(panel(call))
+    assert d_prediction.d_positive is True and d_prediction.d_expression == expression
+    assert d_prediction.has_flag(flag)
+
+
+def test_full_panel_prediction_is_complete_and_ordered() -> None:
+    predicted = predict_phenotype(panel(
+        "ABO=A1/B", "RHD=01/01", "RHCE=Ce/cE", "KEL=01/02", "FY=01/02", "JK=01/02",
+        "GYPA=01/02", "GYPB=03/04"))
+    assert predicted.tested_genes == tuple(Gene)
+    assert predicted.positive_antigens == (
+        "C", "c", "E", "e", "K", "k", "Fya", "Fyb", "Jka", "Jkb", "S", "s", "M", "N")
+    assert predicted.negative_antigens == () and predicted.variant_flags == ()
+    assert predicted.blood_group is BloodGroup.AB_POS and predicted.a_subgroup == "A1"
+
+
+def test_describe_calls_spells_the_panel_for_audit_and_cli() -> None:
+    checked = validate_panel(panel("FY=01/02N.01", "ABO=A1/O"))
+    spelled = genotyping_module.describe_calls(checked)
+    assert spelled == "ABO ABO*A1/ABO*O; FY FY*01/FY*02N.01"
+
+
+def test_variant_flag_labels_name_the_clinical_picture() -> None:
+    partial = predict_phenotype(panel("RHD=06.01/01N.01"))
+    assert partial.variant_flags[0].label == "partial D (DVI)"
+    assert partial.variant_flags[0].gene is Gene.RHD
+    weak_fy = predict_phenotype(panel("FY=02W.01/01"))
+    assert weak_fy.variant_flags[0].label == "weak Fyb (Fy^x)"
+    assert weak_fy.positive_antigens == ("Fya", "Fyb")
