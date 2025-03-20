@@ -10,18 +10,20 @@ never stored, so a derivation-table fix re-reads history correctly.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
 
 from veinline.blood import BloodGroup, ComponentType, compatible
 from veinline.errors import NotFoundError
-from veinline.failures import block, missing, reject
+from veinline.failures import missing, reject
 from veinline.genotyping import (
     AlleleCall,
     Discrepancy,
     Gene,
     GenotypePanel,
     PredictedPhenotype,
+    describe_calls,
     discrepancies_for,
     parse_variant_flag,
     predict_phenotype,
@@ -29,19 +31,16 @@ from veinline.genotyping import (
 )
 from veinline.orders import normalise_antigens
 from veinline.phenotype_store import PhenotypeStore, is_recruitable
-from veinline.phenotypes import DonorPhenotype
+from veinline.phenotypes import DonorPhenotype, DonorSnapshotEntry
 from veinline.repository import Repository
 from veinline.timeutil import format_datetime, stored_datetime
 from veinline.validation import validate_page
 
 
-@dataclass(frozen=True)
-class GenotypedDonor:
-    """A donor with their panel and its prediction, as lists show them."""
+@dataclass(frozen=True, kw_only=True)
+class GenotypedDonor(DonorSnapshotEntry):
+    """A donor with their genotype panel and its predicted phenotype."""
 
-    donor_id: str
-    blood_group: BloodGroup
-    active: bool
     panel: GenotypePanel
     predicted: PredictedPhenotype
 
@@ -61,7 +60,7 @@ class DonorDiscrepancyReport:
 
 
 def _summary(panel: GenotypePanel) -> str:
-    calls = "; ".join(f"{call.gene.value} {'/'.join(call.alleles)}" for call in panel.calls)
+    calls = describe_calls(panel)
     flags = ",".join(flag.code for flag in predict_phenotype(panel).variant_flags)
     return f"{calls}; assay {panel.assay}" + (f"; variants {flags}" if flags else "")
 
@@ -84,34 +83,25 @@ class GenotypingStore(Repository):
 
     def record_panel(self, panel: GenotypePanel, *, actor: str,
                      correction_reason: str = "") -> GenotypePanel:
-        checked = validate_panel(panel)
-        with self._write(actor, at=checked.tested_at) as recorder:
-            self._store.get_donor(checked.donor_id)
-            existing = self._load(checked.donor_id)
-            changes = _corrections(existing, checked) if existing is not None else []
-            reason = correction_reason.strip()
-            if changes and not reason:
-                block(f"correcting {checked.donor_id} genotype ({'; '.join(changes)})"
-                      " requires a correction reason", "correction_reason_required")
-            self._execute(
-                "INSERT INTO donor_genotypes (donor_id, tested_at, assay, notes)"
-                " VALUES (?, ?, ?, ?) ON CONFLICT (donor_id) DO UPDATE SET"
-                " tested_at = excluded.tested_at, assay = excluded.assay,"
-                " notes = excluded.notes",
-                (checked.donor_id, format_datetime(checked.tested_at), checked.assay,
-                 checked.notes))
-            self._execute("DELETE FROM donor_genotype_calls WHERE donor_id = ?",
-                          (checked.donor_id,))
-            for call in checked.calls:
-                self._execute("INSERT INTO donor_genotype_calls"
-                              " (donor_id, gene, allele_one, allele_two) VALUES (?, ?, ?, ?)",
-                              (checked.donor_id, call.gene.value, *call.alleles))
-            detail = _summary(checked)
-            if changes:
-                detail += f"; corrected {'; '.join(changes)}; reason: {reason}"
-            action = "genotype.corrected" if changes else "genotype.recorded"
-            self._audit_event(recorder, action, checked.donor_id, detail)
-        return checked
+        return self._record_snapshot(
+            validate_panel(panel), actor=actor, correction_reason=correction_reason,
+            noun="genotype", load=self._load, corrections=_corrections, summary=_summary,
+            write=self._write_panel)
+
+    def _write_panel(self, checked: GenotypePanel) -> None:
+        self._execute(
+            "INSERT INTO donor_genotypes (donor_id, tested_at, assay, notes)"
+            " VALUES (?, ?, ?, ?) ON CONFLICT (donor_id) DO UPDATE SET"
+            " tested_at = excluded.tested_at, assay = excluded.assay,"
+            " notes = excluded.notes",
+            (checked.donor_id, format_datetime(checked.tested_at), checked.assay,
+             checked.notes))
+        self._execute("DELETE FROM donor_genotype_calls WHERE donor_id = ?",
+                      (checked.donor_id,))
+        for call in checked.calls:
+            self._execute("INSERT INTO donor_genotype_calls"
+                          " (donor_id, gene, allele_one, allele_two) VALUES (?, ?, ?, ?)",
+                          (checked.donor_id, call.gene.value, *call.alleles))
 
     def get_panel(self, donor_id: str) -> GenotypePanel:
         self._store.get_donor(donor_id)
@@ -140,11 +130,7 @@ class GenotypingStore(Repository):
 
     def _entries(self, on: date) -> tuple[GenotypedDonor, ...]:
         """Every genotyped donor with group, activity, and prediction."""
-        rows = self._query(
-            "SELECT donors.donor_id, donors.blood_group, donors.permanently_deferred,"
-            " donors.deferred_until FROM donors"
-            " JOIN donor_genotypes ON donor_genotypes.donor_id = donors.donor_id"
-            " ORDER BY donors.donor_id")
+        rows = self._snapshot_donor_rows("donor_genotypes")
         entries = []
         for row in rows:
             panel = self._load(str(row["donor_id"]))
@@ -188,26 +174,22 @@ class GenotypingStore(Repository):
         return tuple(reports[offset:offset + limit])
 
     def donors_by_variant(self, flag: str, *, required_antigens: tuple[str, ...] = (),
-                          active_only: bool = False, on: date | None = None,
-                          limit: int = 100, offset: int = 0) -> tuple[GenotypedDonor, ...]:
+                          active_only: bool = False, on: date | None = None, limit: int = 100,
+                          offset: int = 0) -> tuple[GenotypedDonor, ...]:
         """Donors whose panel carries one variant flag.
 
         ``required_antigens`` additionally keeps only donors predicted
         negative for every antigen named, so a variant list can double
         as a recruitment shortlist.
         """
-        validate_page(limit, offset)
         code = parse_variant_flag(flag)
-        required = set(normalise_antigens(required_antigens))
-        entries = [entry for entry in self._entries(on or date.today())
-                   if entry.predicted.has_flag(code)
-                   and required <= entry.predicted.antigen_negative_set
-                   and (entry.active or not active_only)]
-        return tuple(entries[offset:offset + limit])
+        return self._shortlist(on, required_antigens, limit, offset,
+                               keep=lambda entry: entry.predicted.has_flag(code)
+                               and (entry.active or not active_only))
 
-    def predicted_match(self, required_antigens: tuple[str, ...], *,
-                        blood_group: BloodGroup | None = None, on: date | None = None,
-                        limit: int = 100, offset: int = 0) -> tuple[GenotypedDonor, ...]:
+    def predicted_match(self, required_antigens: tuple[str, ...], *, on: date | None = None,
+                        blood_group: BloodGroup | None = None, limit: int = 100,
+                        offset: int = 0) -> tuple[GenotypedDonor, ...]:
         """Active donors predicted antigen-negative for a patient's need.
 
         This is the genotype feeding rare-donor matching: a predicted
@@ -216,14 +198,21 @@ class GenotypingStore(Repository):
         matches. With ``blood_group`` (the patient's group) only
         red-cell-compatible donors qualify, exact group first.
         """
-        validate_page(limit, offset)
         if not required_antigens:
             reject("matching needs at least one required antigen-negative",
                    "match_without_requirements")
+        return self._shortlist(
+            on, required_antigens, limit, offset,
+            keep=lambda entry: entry.active and (blood_group is None or compatible(
+                entry.blood_group, blood_group, ComponentType.RED_CELLS)),
+            sort_key=lambda entry: (entry.blood_group is not blood_group, entry.donor_id))
+
+    def _shortlist(self, on: date | None, required_antigens: tuple[str, ...], limit: int,
+                   offset: int, *, keep: Callable[[GenotypedDonor], bool],
+                   sort_key: Callable[[GenotypedDonor], tuple[bool, str]] | None = None,
+                   ) -> tuple[GenotypedDonor, ...]:
+        """One page of genotyped donors predicted negative for the antigens."""
         required = set(normalise_antigens(required_antigens))
         entries = [entry for entry in self._entries(on or date.today())
-                   if entry.active and required <= entry.predicted.antigen_negative_set
-                   and (blood_group is None or compatible(
-                       entry.blood_group, blood_group, ComponentType.RED_CELLS))]
-        entries.sort(key=lambda entry: (entry.blood_group is not blood_group, entry.donor_id))
-        return tuple(entries[offset:offset + limit])
+                   if required <= entry.predicted.antigen_negative_set and keep(entry)]
+        return self._page_of(entries, limit, offset, sort_key)
