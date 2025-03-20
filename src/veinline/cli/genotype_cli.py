@@ -8,9 +8,8 @@ from typing import TYPE_CHECKING, TextIO
 from veinline.cli.common import (
     DbArea,
     SubParsers,
-    add_datetime_argument,
-    add_notes_argument,
     add_page_arguments,
+    add_snapshot_record_arguments,
     emit,
     emit_scoped_listing,
     log,
@@ -20,6 +19,7 @@ from veinline.genotyping import (
     GenotypePanel,
     PredictedPhenotype,
     VariantFlag,
+    describe_calls,
     parse_allele_call,
     predict_phenotype,
 )
@@ -65,8 +65,7 @@ def _predicted_payload(predicted: PredictedPhenotype, panel: GenotypePanel) -> d
 
 
 def _panel_line(panel: GenotypePanel) -> str:
-    calls = "; ".join(f"{call.gene.value} {'/'.join(call.alleles)}" for call in panel.calls)
-    return f"{panel.donor_id}\t{calls}\t{panel.assay}"
+    return f"{panel.donor_id}\t{describe_calls(panel)}\t{panel.assay}"
 
 
 def _predicted_line(predicted: PredictedPhenotype) -> str:
@@ -99,14 +98,10 @@ def register(sub: SubParsers) -> None:
     genotype = sub.add_parser("genotype", help="molecular blood group genotyping")
     genotype_sub = genotype.add_subparsers(dest="genotype_command", required=True)
     record = genotype_sub.add_parser("record", help="record a donor genotype panel")
-    record.add_argument("donor_id")
+    add_snapshot_record_arguments(record)
     record.add_argument("--call", action="append", default=[], metavar="GENE=A/B",
                         help="diploid allele call, e.g. FY=01/02N.01; repeat per gene")
-    add_datetime_argument(record, "--tested-at")
     record.add_argument("--assay", default="blood_group_genotyping_panel")
-    record.add_argument("--correction-reason", default="",
-                        help="required when correcting an established call")
-    add_notes_argument(record)
     for verb, help_text in (("show", "show one donor genotype panel"),
                             ("predict", "show the phenotype a panel predicts")):
         parser = genotype_sub.add_parser(verb, help=help_text)
@@ -142,15 +137,14 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
                     "predicted": _predicted_payload(predicted, recorded)},
              f"recorded genotype {_panel_line(recorded)}\n{_predicted_line(predicted)}", out)
         return 0
-    if args.genotype_command == "show":
+    if args.genotype_command in ("show", "predict"):
         panel = genotypes.get_panel(args.donor_id)
-        emit(args, {"genotype": _panel_payload(panel)}, _panel_line(panel), out)
-        return 0
-    if args.genotype_command == "predict":
-        panel = genotypes.get_panel(args.donor_id)
-        predicted = predict_phenotype(panel)
-        emit(args, {"predicted": _predicted_payload(predicted, panel)},
-             _predicted_line(predicted), out)
+        if args.genotype_command == "show":
+            emit(args, {"genotype": _panel_payload(panel)}, _panel_line(panel), out)
+        else:
+            predicted = predict_phenotype(panel)
+            emit(args, {"predicted": _predicted_payload(predicted, panel)},
+                 _predicted_line(predicted), out)
         return 0
     if args.genotype_command == "discrepancies":
         return _run_discrepancies(args, genotypes, out)
