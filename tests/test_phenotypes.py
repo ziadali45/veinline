@@ -118,7 +118,8 @@ def test_rare_labels_are_clinical_spellings() -> None:
 
 def test_phenotyped_donor_and_coverage_percents() -> None:
     checked = validate_phenotype(phenotype(("Fya", "Fyb"), ()))
-    entry = PhenotypedDonor("D-1", BloodGroup.O_NEG, True, checked, classify_rare(checked))
+    entry = PhenotypedDonor(donor_id="D-1", blood_group=BloodGroup.O_NEG, active=True,
+                            phenotype=checked, classification=classify_rare(checked))
     assert entry.classification.is_rare and entry.active
     antigen = AntigenCoverage("K", typed_donors=3, negative_donors=2, active_donors=8)
     assert antigen.percent_typed == 37.5

@@ -14,9 +14,7 @@ Derivation table (one allele contributes the antigens listed; a
 predicted antigen is positive when either allele contributes it, and
 negative when its gene was tested and neither allele does):
 
-===========  ============================  ==========================
-Gene         Alleles                       Antigens contributed
-===========  ============================  ==========================
+Gene / alleles / antigens contributed:
 ABO          *A1, *A2 / *B / *O            A / B / none
 RHD          *01, *01W.1-.3, *05.01,       D (weak, partial, or DEL
              *06.01, *01EL.1 / *01N.01     expression) / none
@@ -27,7 +25,6 @@ FY           *01 / *02 / *02W.01 /         Fya / Fyb / weak Fyb /
 JK           *01 / *02 / *02N.01           Jka / Jkb / none
 GYPA         *01 / *02                     M / N
 GYPB         *03 / *04 / *03N.01           S / s / none
-===========  ============================  ==========================
 
 Lewis (Lea/Leb) has no gene on this panel, so a genotype never
 predicts it: untested stays untyped, exactly as in phenotyping.
@@ -386,13 +383,13 @@ def _abo_discrepancy(predicted: PredictedPhenotype, recorded: DonorPhenotype | N
 
 
 def _d_discrepancy(predicted: PredictedPhenotype,
-                   blood_group: BloodGroup | None) -> Discrepancy | None:
-    if predicted.d_positive is None or blood_group is None:
+                   recorded_group: BloodGroup | None) -> Discrepancy | None:
+    if predicted.d_positive is None or recorded_group is None:
         return None
-    if predicted.d_positive is blood_group.rh_positive:
+    if predicted.d_positive is recorded_group.rh_positive:
         return None
-    serology = "D-positive" if blood_group.rh_positive else "D-negative"
-    if not blood_group.rh_positive and predicted.d_expression in ("weak", "partial", "del"):
+    serology = "D-positive" if recorded_group.rh_positive else "D-negative"
+    if not recorded_group.rh_positive and predicted.d_expression in ("weak", "partial", "del"):
         labels = "; ".join(flag.label for flag in predicted.variant_flags
                            if flag.gene is Gene.RHD)
         return Discrepancy("D", "explained_d_variant", serology,
@@ -407,8 +404,8 @@ def _antigen_discrepancies(panel: GenotypePanel, predicted: PredictedPhenotype,
                            recorded: DonorPhenotype | None) -> list[Discrepancy]:
     if recorded is None:
         return []
-    fy_call = panel.call_for(Gene.FY)
-    weak_fyb_only = fy_call is not None and "FY*02" not in fy_call.alleles \
+    fy_genotype = panel.call_for(Gene.FY)
+    weak_fyb_only = fy_genotype is not None and "FY*02" not in fy_genotype.alleles \
         and predicted.has_flag("weak_fyb")
     found = []
     for antigen in ANTIGEN_ORDER:
@@ -447,3 +444,8 @@ def discrepancies_for(panel: GenotypePanel, recorded: DonorPhenotype | None,
     found = [item for item in (_abo_discrepancy(predicted, recorded, blood_group),
                                _d_discrepancy(predicted, blood_group)) if item is not None]
     return tuple(found + _antigen_discrepancies(checked, predicted, recorded))
+
+
+def describe_calls(panel: GenotypePanel) -> str:
+    """One-line ``GENE allele/allele; ...`` spelling of a panel's calls."""
+    return "; ".join(f"{call.gene.value} {'/'.join(call.alleles)}" for call in panel.calls)

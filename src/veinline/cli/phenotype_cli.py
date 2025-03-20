@@ -9,9 +9,8 @@ from veinline.blood import BloodGroup
 from veinline.cli.common import (
     DbArea,
     SubParsers,
-    add_datetime_argument,
-    add_notes_argument,
     add_page_arguments,
+    add_snapshot_record_arguments,
     emit,
     emit_listing,
     log,
@@ -82,18 +81,14 @@ def register(sub: SubParsers) -> None:
     phenotype = sub.add_parser("phenotype", help="donor phenotyping and rare donors")
     phenotype_sub = phenotype.add_subparsers(dest="phenotype_command", required=True)
     record = phenotype_sub.add_parser("record", help="record a donor phenotype panel")
-    record.add_argument("donor_id")
+    add_snapshot_record_arguments(record)
     record.add_argument("--negative", action="append", default=[],
                         help="antigen tested negative; repeat per antigen")
     record.add_argument("--positive", action="append", default=[],
                         help="antigen tested positive; repeat per antigen")
     record.add_argument("--method", default="serology", help="serology or genotype")
-    add_datetime_argument(record, "--tested-at")
     record.add_argument("--bombay", action="store_true",
                         help="record the Bombay (Oh) marker")
-    record.add_argument("--correction-reason", default="",
-                        help="required when correcting an established result")
-    add_notes_argument(record)
     show = phenotype_sub.add_parser("show", help="show one donor phenotype")
     show.add_argument("donor_id")
     rare = phenotype_sub.add_parser("rare-donors", help="list the rare-donor registry")

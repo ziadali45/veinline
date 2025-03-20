@@ -129,6 +129,20 @@ def add_notes_argument(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--notes", default="")
 
 
+def add_snapshot_record_arguments(parser: argparse.ArgumentParser) -> None:
+    """Donor, moment, correction, and notes flags snapshot records share.
+
+    Phenotype and genotype panels are both recorded whole for one
+    donor, with a correction reason when an established result is
+    overturned; both spell those flags identically.
+    """
+    parser.add_argument("donor_id")
+    add_datetime_argument(parser, "--tested-at")
+    parser.add_argument("--correction-reason", default="",
+                        help="required when correcting an established result")
+    add_notes_argument(parser)
+
+
 def add_mutation_arguments(parser: argparse.ArgumentParser) -> None:
     """Notes and moment flags every audited mutation spells alike."""
     add_notes_argument(parser)
