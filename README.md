@@ -63,6 +63,7 @@ written to the audit trail), and `--version`.
 | `transfusion` | Transfusion records for issued units                       |
 | `trace`     | Vein-to-vein trace by unit or donor (lookback)                |
 | `phenotype` | Donor phenotyping, rare-donor registry, recruitment match     |
+| `genotype`  | Molecular genotyping, predicted phenotype, discrepancies      |
 | `vigilance` | Adverse transfusion reactions, investigation, sibling recall  |
 | `apheresis` | Machine registry, appointment booking, schedule, utilisation |
 | `quality`   | Nonconformances, CAPA actions, controlled documents, overdue  |
@@ -96,6 +97,8 @@ guides live in `docs/`:
   vein-to-vein trace and lookback.
 - `docs/rare-donors.md` — donor phenotyping, rare-donor registry,
   recruitment matching, typing coverage.
+- `docs/genotyping.md` — molecular allele panels, predicted phenotype,
+  variant flags, serology-vs-genotype discrepancies.
 - `docs/haemovigilance.md` — adverse transfusion reactions,
   investigation, sibling-unit recall.
 - `docs/apheresis.md` — machines, appointment booking rules,
@@ -167,6 +170,7 @@ Exit codes are stable and safe to script against:
   donor screening that defers the donor.
   no inter-site transfer suggestion, a short transfer receipt,
   no suitable unit for a neonatal aliquot plan or reserve.
+  a serology-vs-genotype discrepancy found.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database. The error line
   carries a stable machine-readable code, for example

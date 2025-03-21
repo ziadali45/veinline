@@ -83,6 +83,7 @@ READ_VERBS = frozenset({
     # its other two reports; define/staff-add/train/assess mutate.
     "matrix",
     "patients", "plan", "exposure", "volume", "sets", "aliquots",
+    "predict", "discrepancies", "variant-donors",
 })
 
 # Read verbs whose spelling is a mutation in another area: ``qc

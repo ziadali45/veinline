@@ -42,7 +42,8 @@ def columns_of(store: Store, table: str) -> set[str]:
     (22, {"competency_definitions", "staff_members", "training_records",
           "competency_assessments"}),
     (23, {"neonatal_patients", "neonatal_unit_cmv", "neonatal_aliquot_sets",
-          "neonatal_aliquots"})])
+          "neonatal_aliquots"}),
+    (24, {"donor_genotypes", "donor_genotype_calls"})])
 def test_schema_tables_exist(store: Store, version: int, tables: set[str]) -> None:
     assert store.schema_version >= version
     assert tables <= table_names(store)
