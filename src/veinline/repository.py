@@ -11,11 +11,11 @@ from __future__ import annotations
 
 import re
 import sqlite3
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import datetime
 from enum import Enum
-from typing import TypeVar
+from typing import Protocol, TypeVar
 
 from veinline.errors import NotFoundError, StorageError
 from veinline.failures import block
@@ -25,6 +25,19 @@ from veinline.timeutil import require_aware
 from veinline.validation import validate_page
 
 RecordT = TypeVar("RecordT")
+
+
+class SnapshotRecord(Protocol):
+    """A per-donor typing snapshot: whose it is and when it was tested."""
+
+    @property
+    def donor_id(self) -> str: ...
+
+    @property
+    def tested_at(self) -> datetime: ...
+
+
+SnapshotT = TypeVar("SnapshotT", bound=SnapshotRecord)
 
 
 # Primary-key column per table this area looks up by identifier.
@@ -70,6 +83,7 @@ _KEY_COLUMNS = {
     "training_records": "training_id", "competency_assessments": "assessment_id",
     "neonatal_patients": "patient_ref", "neonatal_unit_cmv": "unit_id",
     "neonatal_aliquot_sets": "set_id", "neonatal_aliquots": "aliquot_id",
+    "donor_phenotypes": "donor_id", "donor_genotypes": "donor_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and
@@ -278,6 +292,46 @@ class Repository:
         """Audit with the entity type derived from the action; see ``audit``."""
         audit(self._store, actor, action, entity_id, detail)
 
+    def _record_snapshot(self, checked: SnapshotT, *, actor: str, correction_reason: str,
+                         noun: str, load: Callable[[str], SnapshotT | None],
+                         corrections: Callable[[SnapshotT, SnapshotT], list[str]],
+                         write: Callable[[SnapshotT], None],
+                         summary: Callable[[SnapshotT], str]) -> SnapshotT:
+        """Record one donor snapshot whole, with the correction contract.
+
+        The area supplies how its snapshot loads, what counts as
+        correcting it, how it is written, and how the audit row
+        summarises it; donor existence, the correction-reason guard,
+        the transaction, and the ``<noun>.recorded``/``.corrected``
+        audit action are the shared contract around those.
+        """
+        with self._write(actor, at=checked.tested_at) as recorder:
+            self._store.get_donor(checked.donor_id)
+            existing = load(checked.donor_id)
+            changes = corrections(existing, checked) if existing is not None else []
+            suffix = self._correction_suffix(changes, correction_reason,
+                                             checked.donor_id, noun)
+            write(checked)
+            action = f"{noun}.corrected" if changes else f"{noun}.recorded"
+            self._audit_event(recorder, action, checked.donor_id, summary(checked) + suffix)
+        return checked
+
+    def _correction_suffix(self, changes: list[str], correction_reason: str,
+                           donor_id: str, noun: str) -> str:
+        """Guard a snapshot correction; return its audit-detail suffix.
+
+        Snapshot stores (phenotype, genotype) replace a donor's panel
+        whole: extending it is ordinary recording, but contradicting
+        or dropping an established result needs a stated reason. The
+        guard runs before any write; the suffix explains the change
+        in the audit row written with it.
+        """
+        reason = correction_reason.strip()
+        if changes and not reason:
+            block(f"correcting {donor_id} {noun} ({'; '.join(changes)})"
+                  " requires a correction reason", "correction_reason_required")
+        return f"; corrected {'; '.join(changes)}; reason: {reason}" if changes else ""
+
     def _execute(self, sql: str, params: tuple[object, ...] = ()) -> int:
         return self._store.execute(sql, params)
 
@@ -311,6 +365,28 @@ class Repository:
     ) -> int:
         """Guarded row update; see ``update_guarded`` for the contract."""
         return update_guarded(self._store, table, value, changes, guard)
+
+    def _snapshot_donor_rows(self, table: str) -> list[sqlite3.Row]:
+        """Donor rows joined to a per-donor snapshot table, in donor order.
+
+        Phenotype and genotype snapshots are keyed by donor; the join
+        guarantees a snapshot row for every donor returned, with the
+        group and deferral columns list views need beside it.
+        """
+        return self._query(
+            "SELECT donors.donor_id, donors.blood_group, donors.permanently_deferred,"
+            f" donors.deferred_until FROM donors JOIN {_table(table)}"
+            f" ON {table}.donor_id = donors.donor_id ORDER BY donors.donor_id")
+
+    @staticmethod
+    def _page_of(items: list[RecordT], limit: int, offset: int,
+                 sort_key: Callable[[RecordT], tuple[bool, str]] | None = None,
+                 ) -> tuple[RecordT, ...]:
+        """Validate paging, optionally sort, and return one page."""
+        validate_page(limit, offset)
+        if sort_key is not None:
+            items.sort(key=sort_key)
+        return tuple(items[offset:offset + limit])
 
     def _count_where(self, table: str, column: str, value: object) -> int:
         """Rows in an allowlisted table whose column equals a bound value."""

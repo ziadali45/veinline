@@ -199,8 +199,8 @@ def classify_rare(phenotype: DonorPhenotype) -> RareClassification:
 
 
 @dataclass(frozen=True)
-class PhenotypedDonor:
-    """A donor with their phenotype, as registry and match lists show them.
+class DonorSnapshotEntry:
+    """A donor beside a typing snapshot, as list views show them.
 
     ``active`` means recruitable today: not permanently deferred and
     not inside a temporary deferral. Registry listings may include
@@ -211,6 +211,12 @@ class PhenotypedDonor:
     donor_id: str
     blood_group: BloodGroup
     active: bool
+
+
+@dataclass(frozen=True, kw_only=True)
+class PhenotypedDonor(DonorSnapshotEntry):
+    """A donor with their phenotype and rare-donor classification."""
+
     phenotype: DonorPhenotype
     classification: RareClassification
 
