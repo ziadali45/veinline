@@ -14,7 +14,7 @@ from collections.abc import Callable
 from datetime import date
 
 from veinline.blood import BloodGroup, ComponentType, compatible
-from veinline.failures import block, missing, reject
+from veinline.failures import missing, reject
 from veinline.orders import normalise_antigens
 from veinline.phenotypes import (
     ANTIGEN_ORDER,
@@ -29,7 +29,6 @@ from veinline.phenotypes import (
 )
 from veinline.repository import Repository
 from veinline.timeutil import format_datetime, stored_datetime
-from veinline.validation import validate_page
 
 
 def _summary(phenotype: DonorPhenotype) -> str:
@@ -56,7 +55,7 @@ def _corrections(old: DonorPhenotype, new: DonorPhenotype) -> list[str]:
     return changes
 
 
-def _is_active(row: sqlite3.Row, on: date) -> bool:
+def is_recruitable(row: sqlite3.Row, on: date) -> bool:
     """Recruitable on ``on``: no permanent or current temporary deferral."""
     if row["permanently_deferred"]:
         return False
@@ -69,34 +68,25 @@ class PhenotypeStore(Repository):
 
     def record_phenotype(self, phenotype: DonorPhenotype, *, actor: str,
                          correction_reason: str = "") -> DonorPhenotype:
-        checked = validate_phenotype(phenotype)
-        with self._write(actor, at=checked.tested_at) as recorder:
-            self._store.get_donor(checked.donor_id)
-            existing = self._load(checked.donor_id)
-            changes = _corrections(existing, checked) if existing is not None else []
-            reason = correction_reason.strip()
-            if changes and not reason:
-                block(f"correcting {checked.donor_id} phenotype ({'; '.join(changes)})"
-                      " requires a correction reason", "correction_reason_required")
-            self._execute(
-                "INSERT INTO donor_phenotypes (donor_id, tested_at, method, bombay, notes)"
-                " VALUES (?, ?, ?, ?, ?) ON CONFLICT (donor_id) DO UPDATE SET"
-                " tested_at = excluded.tested_at, method = excluded.method,"
-                " bombay = excluded.bombay, notes = excluded.notes",
-                (checked.donor_id, format_datetime(checked.tested_at), checked.method.value,
-                 int(checked.bombay), checked.notes))
-            self._execute("DELETE FROM donor_phenotype_results WHERE donor_id = ?",
-                          (checked.donor_id,))
-            for antigen in checked.typed_antigens:
-                self._execute("INSERT INTO donor_phenotype_results (donor_id, antigen, negative)"
-                              " VALUES (?, ?, ?)",
-                              (checked.donor_id, antigen, int(checked.is_negative(antigen))))
-            detail = _summary(checked)
-            if changes:
-                detail += f"; corrected {'; '.join(changes)}; reason: {reason}"
-            action = "phenotype.corrected" if changes else "phenotype.recorded"
-            self._audit_event(recorder, action, checked.donor_id, detail)
-        return checked
+        return self._record_snapshot(
+            validate_phenotype(phenotype), actor=actor, correction_reason=correction_reason,
+            noun="phenotype", load=self._load, corrections=_corrections, summary=_summary,
+            write=self._write_phenotype)
+
+    def _write_phenotype(self, checked: DonorPhenotype) -> None:
+        self._execute(
+            "INSERT INTO donor_phenotypes (donor_id, tested_at, method, bombay, notes)"
+            " VALUES (?, ?, ?, ?, ?) ON CONFLICT (donor_id) DO UPDATE SET"
+            " tested_at = excluded.tested_at, method = excluded.method,"
+            " bombay = excluded.bombay, notes = excluded.notes",
+            (checked.donor_id, format_datetime(checked.tested_at), checked.method.value,
+             int(checked.bombay), checked.notes))
+        self._execute("DELETE FROM donor_phenotype_results WHERE donor_id = ?",
+                      (checked.donor_id,))
+        for antigen in checked.typed_antigens:
+            self._execute("INSERT INTO donor_phenotype_results (donor_id, antigen, negative)"
+                          " VALUES (?, ?, ?)",
+                          (checked.donor_id, antigen, int(checked.is_negative(antigen))))
 
     def get_phenotype(self, donor_id: str) -> DonorPhenotype:
         self._store.get_donor(donor_id)
@@ -161,19 +151,16 @@ class PhenotypeStore(Repository):
                 sort_key: Callable[[PhenotypedDonor], tuple[bool, str]] | None = None,
                 ) -> tuple[PhenotypedDonor, ...]:
         """One page of phenotyped donors meeting requirements and ``keep``."""
-        validate_page(limit, offset)
         required = normalise_antigens(required_antigens)
         entries = [entry for entry in self._entries(on or date.today())
                    if matches_antigen_requirements(entry.phenotype, required) and keep(entry)]
-        if sort_key is not None:
-            entries.sort(key=sort_key)
-        return tuple(entries[offset:offset + limit])
+        return self._page_of(entries, limit, offset, sort_key)
 
     def coverage(self, *, on: date | None = None) -> PhenotypeCoverage:
         """Typing coverage across the active donor base, per antigen."""
         day = on or date.today()
         deferral_rows = self._query("SELECT permanently_deferred, deferred_until FROM donors")
-        active_donors = sum(1 for row in deferral_rows if _is_active(row, day))
+        active_donors = sum(1 for row in deferral_rows if is_recruitable(row, day))
         entries = [entry for entry in self._entries(day) if entry.active]
         by_antigen = tuple(AntigenCoverage(
             antigen=name, active_donors=active_donors,
@@ -186,11 +173,7 @@ class PhenotypeStore(Repository):
 
     def _entries(self, on: date) -> tuple[PhenotypedDonor, ...]:
         """Every phenotyped donor with group, activity, classification."""
-        donor_rows = self._query(
-            "SELECT donors.donor_id, donors.blood_group, donors.permanently_deferred,"
-            " donors.deferred_until FROM donors"
-            " JOIN donor_phenotypes ON donor_phenotypes.donor_id = donors.donor_id"
-            " ORDER BY donors.donor_id")
+        donor_rows = self._snapshot_donor_rows("donor_phenotypes")
         # The join guarantees a phenotype row, so _load cannot miss.
         return tuple(self._entry(row, on) for row in donor_rows)
 
@@ -200,5 +183,5 @@ class PhenotypeStore(Repository):
             missing(f"donor {row['donor_id']} has no recorded phenotype", "phenotype_not_found")
         return PhenotypedDonor(donor_id=phenotype.donor_id, phenotype=phenotype,
                                blood_group=BloodGroup.parse(str(row["blood_group"])),
-                               active=_is_active(row, on),
+                               active=is_recruitable(row, on),
                                classification=classify_rare(phenotype))

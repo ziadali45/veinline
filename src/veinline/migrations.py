@@ -1068,4 +1068,25 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
             _index("neonatal_aliquots_donor_idx", "neonatal_aliquots", "donor_id, status"),
         ),
     ),
+    (
+        24,
+        _migration(
+            # One molecular panel per donor, replaced whole on re-test
+            # like donor_phenotypes; allele calls are its child rows.
+            _table(
+                "donor_genotypes",
+                "donor_id TEXT PRIMARY KEY REFERENCES donors (donor_id)",
+                _texts("tested_at assay"),
+                _NOTES,
+            ),
+            _table(
+                "donor_genotype_calls",
+                _ref("donor_id", "donor_genotypes", "donor_id"),
+                _texts("gene allele_one allele_two"),
+                _composite_pk("donor_id", "gene"),
+            ),
+            _index("genotype_calls_gene_idx", "donor_genotype_calls",
+                   "gene, allele_one, allele_two"),
+        ),
+    ),
 )
