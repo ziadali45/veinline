@@ -5,6 +5,27 @@ Keep a Changelog and versions follow Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-24
+
+### Added
+
+- Staff training and competency: competency definitions, training
+  records, assessments with validity windows, training matrix,
+  overdue/renewal reporting, authorisation checks.
+- Neonatal and paediatric services: exact weight-based volumes and
+  exchange calculations, dedicated single-donor aliquot sets with
+  donor-exposure reporting, neonatal suitability rules.
+- Molecular blood group genotyping: closed allele panel, predicted
+  phenotypes, variant flags (weak/partial/DEL D, Fy GATA), and
+  serology-versus-genotype discrepancy reporting.
+- Guides for every new area, executed by the docs-examples tests;
+  migrations v22-v24 append-only.
+
+### Fixed
+
+- README exit-code list repaired after merge duplication; bare
+  asserts in production paths replaced with typed guards.
+
 ## [0.6.0] - 2026-12-24
 
 ### Added
