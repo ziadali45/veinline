@@ -7,15 +7,7 @@ from datetime import date
 from typing import TYPE_CHECKING, TextIO
 
 from veinline.blood import BloodGroup
-from veinline.cli.common import (
-    DbArea,
-    SubParsers,
-    add_page_arguments,
-    emit_eligibility,
-    emit_record,
-    emit_records,
-    log,
-)
+from veinline.cli import common as cli
 from veinline.donors import Donor, Sex, evaluate_eligibility
 from veinline.timeutil import parse_date
 
@@ -27,7 +19,7 @@ def _donor_line(donor: Donor) -> str:
     return f"{donor.donor_id}\t{donor.blood_group.value}\t{donor.full_name}"
 
 
-def register(sub: SubParsers) -> None:
+def register(sub: cli.SubParsers) -> None:
     donor = sub.add_parser("donor", help="donor registration and assessment")
     donor_sub = donor.add_subparsers(dest="donor_command", required=True)
     donor_add = donor_sub.add_parser("add", help="register a donor")
@@ -40,7 +32,7 @@ def register(sub: SubParsers) -> None:
     donor_add.add_argument("--contact", default="")
     donor_listing = donor_sub.add_parser("list", help="list registered donors")
     donor_listing.add_argument("--blood-group", default=None)
-    add_page_arguments(donor_listing)
+    cli.add_page_arguments(donor_listing)
     donor_show = donor_sub.add_parser("show", help="show one donor")
     donor_show.add_argument("donor_id")
     donor_assess = donor_sub.add_parser("assess", help="assess donation eligibility")
@@ -59,18 +51,18 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
             weight_kg=args.weight_kg, contact=args.contact,
         )
         store.add_donor(donor, actor=args.actor)
-        log.info("donor.registered", donor_id=donor.donor_id, actor=args.actor)
+        cli.log.info("donor.registered", donor_id=donor.donor_id, actor=args.actor)
         registered = f"registered donor {donor.donor_id} ({donor.blood_group.value})"
-        emit_record(args, "donor", donor, registered, out)
+        cli.emit_record(args, "donor", donor, registered, out)
         return 0
     if args.donor_command == "list":
-        group = BloodGroup.parse(args.blood_group) if args.blood_group else None
-        donors = store.list_donors(blood_group=group, limit=args.limit, offset=args.offset)
-        emit_records(args, "donors", donors, _donor_line, "no donors registered", out=out)
+        group = cli.parse_or_none(BloodGroup, args.blood_group)
+        donors = store.list_donors(blood_group=group, **cli.page_kwargs(args))
+        cli.emit_records(args, "donors", donors, _donor_line, "no donors registered", out=out)
         return 0
     if args.donor_command == "show":
         donor = store.get_donor(args.donor_id)
-        emit_record(args, "donor", donor, _donor_line(donor), out)
+        cli.emit_record(args, "donor", donor, _donor_line(donor), out)
         return 0
     # assess
     donor = store.get_donor(args.donor_id)
@@ -78,7 +70,7 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     result = evaluate_eligibility(
         donor, on=on, haemoglobin_g_l=args.haemoglobin, for_platelets=args.platelets
     )
-    return emit_eligibility(args, donor.donor_id, on, result, out=out)
+    return cli.emit_eligibility(args, donor.donor_id, on, result, out=out)
 
 
-AREA = DbArea("donor", register, run)
+AREA = cli.DbArea("donor", register, run)
