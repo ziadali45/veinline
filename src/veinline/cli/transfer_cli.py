@@ -41,8 +41,8 @@ def _transfer_line(request: TransferRequest) -> str:
 def _cell_filter(
     args: argparse.Namespace
 ) -> tuple[ComponentType | None, BloodGroup | None]:
-    component = ComponentType.parse(args.component_type) if args.component_type else None
-    group = BloodGroup.parse(args.blood_group) if args.blood_group else None
+    component = cli.parse_or_none(ComponentType, args.component_type)
+    group = cli.parse_or_none(BloodGroup, args.blood_group)
     return component, group
 
 
@@ -68,8 +68,7 @@ def _emit_transfer(args: argparse.Namespace, request: TransferRequest, out: Text
 
 
 def _add_cell_arguments(parser: argparse.ArgumentParser, *, required: bool) -> None:
-    parser.add_argument("--component-type", required=required, default=None,
-                        help="whole_blood, red_cells, plasma, platelets, cryoprecipitate")
+    cli.add_component_type_argument(parser, required=required)
     parser.add_argument("--blood-group", required=required, default=None, help="e.g. O-")
 
 
@@ -157,7 +156,7 @@ def _target(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 
 def _targets(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     targets = TransferStore(store).list_site_targets(
-        location_id=args.location, limit=args.limit, offset=args.offset)
+        location_id=args.location, **cli.page_kwargs(args))
     cli.emit_records(args, "site_targets", targets, _target_line, "no site targets", out=out)
     return 0
 
@@ -178,7 +177,7 @@ def _list(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     status = TransferStatus.parse(args.status) if args.status else None
     transfers = TransferStore(store).list_transfers(
         status=status, from_location_id=args.from_location, to_location_id=args.to_location,
-        limit=args.limit, offset=args.offset)
+        **cli.page_kwargs(args))
     cli.emit_records(args, "transfers", transfers, _transfer_line, "no transfers", out=out)
     return 0
 

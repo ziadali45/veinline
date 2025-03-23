@@ -79,6 +79,11 @@ READ_VERBS = frozenset({
     "lots", "low-stock", "runs", "chart-summary",
     "questions", "rules", "evaluate",
     "suggest",
+    # Competency reads: ``check`` and ``overdue`` above already cover
+    # its other two reports; define/staff-add/train/assess mutate.
+    "matrix",
+    "patients", "plan", "exposure", "volume", "sets", "aliquots",
+    "predict", "discrepancies", "variant-donors",
 })
 
 # Read verbs whose spelling is a mutation in another area: ``qc

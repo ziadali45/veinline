@@ -63,6 +63,7 @@ written to the audit trail), and `--version`.
 | `transfusion` | Transfusion records for issued units                       |
 | `trace`     | Vein-to-vein trace by unit or donor (lookback)                |
 | `phenotype` | Donor phenotyping, rare-donor registry, recruitment match     |
+| `genotype`  | Molecular genotyping, predicted phenotype, discrepancies      |
 | `vigilance` | Adverse transfusion reactions, investigation, sibling recall  |
 | `apheresis` | Machine registry, appointment booking, schedule, utilisation |
 | `quality`   | Nonconformances, CAPA actions, controlled documents, overdue  |
@@ -78,6 +79,8 @@ written to the audit trail), and `--version`.
 | `qc` | Laboratory QC lots, Westgard runs, status, Levey-Jennings chart |
 | `screening` | Donor questionnaire, deferral rule catalogue, derived deferrals |
 | `transfer`  | Inter-site stock transfers, site targets, receipt reconciliation |
+| `competency` | Staff training, competency assessment, matrix, renewal chase |
+| `neonatal`  | Neonatal patients, weight-based volumes, aliquot sets, exposure |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -94,6 +97,8 @@ guides live in `docs/`:
   vein-to-vein trace and lookback.
 - `docs/rare-donors.md` — donor phenotyping, rare-donor registry,
   recruitment matching, typing coverage.
+- `docs/genotyping.md` — molecular allele panels, predicted phenotype,
+  variant flags, serology-vs-genotype discrepancies.
 - `docs/haemovigilance.md` — adverse transfusion reactions,
   investigation, sibling-unit recall.
 - `docs/apheresis.md` — machines, appointment booking rules,
@@ -118,6 +123,12 @@ guides live in `docs/`:
   deferral rule catalogue, derived deferrals, screening history.
 - `docs/transfers.md` — site stock targets, transfer suggestions,
   FEFO picking, transport-box dispatch, receipt reconciliation.
+- `docs/competency.md` — competency definitions, staff records,
+  training and assessment, authorisation check, training matrix,
+  renewal chase.
+- `docs/neonatal.md` — weight-based neonatal/paediatric volumes,
+  irradiated/CMV-negative/fresh rules, dedicated single-donor
+  aliquot sets, donor-exposure reporting.
 
 ## Configuration
 
@@ -140,6 +151,13 @@ Exit codes are stable and safe to script against:
   below target or short against forecast demand, backup verification
   failure, permission denied for the actor's role, a recruitment
   campaign short of its goal or of recruitable donors, inviting an
+  opted-out donor, logistics plan not ready to depart or a
+  vehicle/crew double-booking, consumable stock below par level,
+  equipment past a calibration/maintenance due date, laboratory QC
+  warning or rejection, a donor screening that defers the donor, no
+  inter-site transfer suggestion, a short transfer receipt, an
+  operator not currently competent for an area, a competency
+  expired or due for renewal.
   opted-out donor.
   below target or short against forecast demand.
   in stock or already issued, backup verification failure,
@@ -150,7 +168,9 @@ Exit codes are stable and safe to script against:
   laboratory QC warning or rejection.
   par level, equipment past a calibration/maintenance due date, a
   donor screening that defers the donor.
-  no inter-site transfer suggestion, a short transfer receipt.
+  no inter-site transfer suggestion, a short transfer receipt,
+  no suitable unit for a neonatal aliquot plan or reserve.
+  a serology-vs-genotype discrepancy found.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database. The error line
   carries a stable machine-readable code, for example
