@@ -24,6 +24,7 @@ import structlog
 
 from veinline.records import render_values
 from veinline.timeutil import parse_date_or_none, parse_datetime, utc_now
+from veinline.validation import ParseableEnum
 
 if TYPE_CHECKING:
     from veinline.donors import Eligibility
@@ -116,6 +117,25 @@ def iso_or_none(value: date | datetime | None) -> str | None:
 DATETIME_HELP = "ISO datetime, YYYY-MM-DDTHH:MM; naive values are read as UTC"
 
 
+def page_kwargs(args: argparse.Namespace) -> dict[str, int]:
+    """Paging flags as store keyword arguments."""
+    return {"limit": args.limit, "offset": args.offset}
+
+
+EnumT = TypeVar("EnumT", bound=ParseableEnum)
+
+
+def parse_or_none(enum_type: type[EnumT], text: str | None) -> EnumT | None:
+    """Parse an optional enum flag; absent stays absent."""
+    return enum_type.parse(text) if text else None
+
+
+def add_component_type_argument(parser: argparse.ArgumentParser, *, required: bool = False,
+                                default: str | None = None) -> None:
+    parser.add_argument("--component-type", required=required, default=default,
+                        help="whole_blood, red_cells, plasma, platelets, cryoprecipitate")
+
+
 def add_page_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--limit", type=int, default=100)
     parser.add_argument("--offset", type=int, default=0)
@@ -127,6 +147,20 @@ def add_at_argument(parser: argparse.ArgumentParser) -> None:
 
 def add_notes_argument(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--notes", default="")
+
+
+def add_snapshot_record_arguments(parser: argparse.ArgumentParser) -> None:
+    """Donor, moment, correction, and notes flags snapshot records share.
+
+    Phenotype and genotype panels are both recorded whole for one
+    donor, with a correction reason when an established result is
+    overturned; both spell those flags identically.
+    """
+    parser.add_argument("donor_id")
+    add_datetime_argument(parser, "--tested-at")
+    parser.add_argument("--correction-reason", default="",
+                        help="required when correcting an established result")
+    add_notes_argument(parser)
 
 
 def add_mutation_arguments(parser: argparse.ArgumentParser) -> None:
