@@ -221,7 +221,152 @@ def validate_case(case: AuditCase, findings: tuple[AuditFinding, ...],
     return checked_case, checked
 
 
-# Re-exported so store/CLI spell the action lifecycle one way.
-__all__ = ["AuditCase", "AuditCycle", "AuditFinding", "AuditTopic", "AuditTopicKind",
-           "CapaStatus", "CriterionOutcome", "CycleStatus", "SampleSource",
-           "validate_case", "validate_cycle", "validate_topic"]
+@dataclass(frozen=True)
+class CriterionCompliance:
+    """Exact compliance for one criterion; N/A leaves the denominator."""
+
+    criterion: str
+    met: int
+    not_met: int
+    not_applicable: int
+    target: Fraction
+
+    @property
+    def applicable(self) -> int:
+        return self.met + self.not_met
+
+    @property
+    def fraction(self) -> Fraction | None:
+        return None if not self.applicable else Fraction(self.met, self.applicable)
+
+    @property
+    def meets_target(self) -> bool | None:
+        return None if self.fraction is None else self.fraction >= self.target
+
+
+@dataclass(frozen=True)
+class CycleCompliance:
+    """Whole-cycle compliance: pooled findings, not an average of rates.
+
+    Pooling keeps a criterion judged on two cases from weighing as
+    much as one judged on two hundred; per-criterion fractions stay
+    beside the pooled figure so the weak criterion is still visible.
+    """
+
+    cycle_id: str
+    topic_id: str
+    cases: int
+    target: Fraction
+    criteria: tuple[CriterionCompliance, ...]
+
+    @property
+    def overall(self) -> Fraction | None:
+        met = sum(item.met for item in self.criteria)
+        applicable = sum(item.applicable for item in self.criteria)
+        return None if not applicable else Fraction(met, applicable)
+
+    @property
+    def below_target(self) -> bool:
+        return self.overall is not None and self.overall < self.target
+
+    @property
+    def weak_criteria(self) -> tuple[str, ...]:
+        return tuple(item.criterion for item in self.criteria if item.meets_target is False)
+
+
+def compliance(topic: AuditTopic, cycle: AuditCycle,
+               findings: tuple[AuditFinding, ...], *, cases: int) -> CycleCompliance:
+    """Count findings per criterion of ``topic`` into exact fractions."""
+    counted = []
+    for criterion in topic.criteria:
+        outcomes = [item.outcome for item in findings if item.criterion == criterion]
+        counted.append(CriterionCompliance(
+            criterion, outcomes.count(CriterionOutcome.MET),
+            outcomes.count(CriterionOutcome.NOT_MET),
+            outcomes.count(CriterionOutcome.NOT_APPLICABLE), topic.target))
+    return CycleCompliance(cycle.cycle_id, topic.topic_id, cases, topic.target, tuple(counted))
+
+
+@dataclass(frozen=True)
+class CriterionComparison:
+    criterion: str
+    current: Fraction | None
+    previous: Fraction | None
+
+    @property
+    def delta(self) -> Fraction | None:
+        if self.current is None or self.previous is None:
+            return None
+        return self.current - self.previous
+
+
+@dataclass(frozen=True)
+class CycleComparison:
+    """Re-audit against its predecessor, criterion by criterion."""
+
+    current: CycleCompliance
+    previous: CycleCompliance
+    criteria: tuple[CriterionComparison, ...]
+
+    @property
+    def overall_delta(self) -> Fraction | None:
+        if self.current.overall is None or self.previous.overall is None:
+            return None
+        return self.current.overall - self.previous.overall
+
+    @property
+    def improved(self) -> tuple[str, ...]:
+        return tuple(item.criterion for item in self.criteria
+                     if item.delta is not None and item.delta > 0)
+
+    @property
+    def regressed(self) -> tuple[str, ...]:
+        return tuple(item.criterion for item in self.criteria
+                     if item.delta is not None and item.delta < 0)
+
+
+def compare_cycles(current: CycleCompliance, previous: CycleCompliance) -> CycleComparison:
+    """Compare two cycles of one topic; unlike topics do not compare."""
+    if current.topic_id != previous.topic_id:
+        reject("only cycles of the same audit topic compare", "audit_topics_differ")
+    earlier = {item.criterion: item.fraction for item in previous.criteria}
+    rows = tuple(CriterionComparison(item.criterion, item.fraction,
+                                     earlier.get(item.criterion))
+                 for item in current.criteria)
+    return CycleComparison(current, previous, rows)
+
+
+@dataclass(frozen=True)
+class AuditActionPlan:
+    """What will change after a cycle, optionally answered by CAPA.
+
+    ``capa_id`` links the quality action that carries the work where
+    one exists; the plan keeps its own owner and due date because the
+    audit follow-up is chased at the next cycle even when CAPA closes
+    on its own timetable.
+    """
+
+    action_id: str
+    cycle_id: str
+    description: str
+    owner: str
+    due_date: date
+    criterion: str | None = None
+    capa_id: str | None = None
+    nonconformance_id: str | None = None
+    status: CapaStatus = CapaStatus.PLANNED
+
+
+def validate_action_plan(plan: AuditActionPlan, topic: AuditTopic) -> AuditActionPlan:
+    """Normalise an action plan; its criterion must be the topic's."""
+    if plan.criterion is not None and plan.criterion.strip() not in topic.criteria:
+        reject(f"criterion {plan.criterion!r} is not judged by {topic.topic_id}",
+               "unknown_audit_criterion")
+    return replace(plan, action_id=require_identifier(plan.action_id, "action_id"),
+                   cycle_id=require_identifier(plan.cycle_id, "cycle_id"),
+                   description=require_text(plan.description, "description"),
+                   owner=require_text(plan.owner, "owner"),
+                   criterion=require_optional_identifier(plan.criterion, "criterion"),
+                   capa_id=require_optional_identifier(plan.capa_id, "capa_id"),
+                   nonconformance_id=require_optional_identifier(
+                       plan.nonconformance_id, "nonconformance_id"))
