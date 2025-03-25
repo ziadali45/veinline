@@ -12,26 +12,32 @@ sample is reproducible rather than cherry-picked.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from datetime import date
+from dataclasses import dataclass, replace
+from datetime import date, datetime
 
 from veinline.audit_cycles import (
+    AuditActionPlan,
     AuditCase,
     AuditCycle,
     AuditFinding,
     AuditTopic,
     AuditTopicKind,
+    CycleComparison,
     CycleCompliance,
     CycleStatus,
     SampleSource,
+    compare_cycles,
     compliance,
+    validate_action_plan,
     validate_case,
     validate_cycle,
     validate_topic,
 )
 from veinline.failures import block, reject
+from veinline.quality_store import QualityStore
 from veinline.records import from_row
 from veinline.repository import Repository
+from veinline.timeutil import format_datetime
 from veinline.validation import validate_page
 
 
@@ -169,6 +175,108 @@ class AuditCycleStore(Repository):
         return tuple(SampleCandidate(str(row["source_id"]), str(row["case_ref"]),
                                      date.fromisoformat(str(row["occurred_on"])))
                      for row in rows)
+
+    def analyse_cycle(self, cycle_id: str, *, actor: str, at: datetime) -> CycleCompliance:
+        """Move collecting -> analysing and return exact compliance.
+
+        Re-analysing an analysing/action/closed cycle just reports:
+        the findings are frozen once collection ends, so the answer
+        cannot drift between the meeting and the re-audit.
+        """
+        cycle = self.get_cycle(cycle_id)
+        if cycle.status is CycleStatus.PLANNED:
+            block(f"cycle {cycle_id} has no sampled cases yet", "audit_cycle_no_cases")
+        if cycle.status is CycleStatus.COLLECTING:
+            with self._write(actor, at) as analyst:
+                if not self.cases_for(cycle_id):
+                    block(f"cycle {cycle_id} has no sampled cases yet", "audit_cycle_no_cases")
+                self._move(cycle, CycleStatus.ANALYSING)
+                result = self.compliance_for(cycle_id)
+                detail = (f"{result.cases} cases, overall {result.overall}"
+                          f" against target {result.target}")
+                self._audit_event(analyst, "audit_cycle.analyse", cycle_id, detail)
+        return self.compliance_for(cycle_id)
+
+    def actions_for(self, cycle_id: str) -> tuple[AuditActionPlan, ...]:
+        self.get_cycle(cycle_id)
+        return self._page("audit_action_plans", {"cycle_id": cycle_id}, "due_date, action_id",
+                          AuditActionPlan, limit=1000)
+
+    def add_action_plan(self, plan: AuditActionPlan, *, actor: str) -> AuditActionPlan:
+        with self._write(actor) as planner:
+            cycle = self.get_cycle(plan.cycle_id)
+            if cycle.status not in (CycleStatus.ANALYSING, CycleStatus.ACTION):
+                block(f"cycle {cycle.cycle_id} is {cycle.status.value}; analyse it first",
+                      "audit_cycle_not_analysed")
+            checked = validate_action_plan(plan, self.get_topic(cycle.topic_id))
+            if checked.due_date < cycle.period_end:
+                reject("an action due date cannot precede the audited period end",
+                       "audit_action_due_before_period")
+            checked = self._link_capa(checked)
+            self._require_new("audit_action_plans", checked.action_id, "duplicate_audit_action")
+            self._insert("audit_action_plans", checked)
+            if cycle.status is CycleStatus.ANALYSING:
+                self._move(cycle, CycleStatus.ACTION)
+                self._audit_event(planner, "audit_cycle.action", cycle.cycle_id,
+                                  checked.action_id)
+            detail = f"{cycle.cycle_id}: {checked.description}"
+            if checked.capa_id:
+                detail += f" (CAPA {checked.capa_id})"
+            self._audit_event(planner, "audit_action.add", checked.action_id, detail)
+        return self._get("audit_action_plans", plan.action_id.strip(),
+                         "audit_action_not_found", AuditActionPlan)
+
+    def _link_capa(self, plan: AuditActionPlan) -> AuditActionPlan:
+        """Agree a CAPA link with quality records, deriving its NC."""
+        quality = QualityStore(self._store)
+        if plan.capa_id is not None:
+            capa = quality.get_capa_action(plan.capa_id)
+            if plan.nonconformance_id is not None \
+                    and plan.nonconformance_id != capa.nonconformance_id:
+                reject(f"CAPA {plan.capa_id} answers {capa.nonconformance_id},"
+                       f" not {plan.nonconformance_id}", "audit_capa_mismatch")
+            return replace(plan, nonconformance_id=capa.nonconformance_id)
+        if plan.nonconformance_id is not None:
+            quality.get_nonconformance(plan.nonconformance_id)
+        return plan
+
+    def close_cycle(self, cycle_id: str, *, actor: str, at: datetime,
+                    conclusion: str) -> AuditCycle:
+        with self._write(actor, at) as closer:
+            cycle = self.get_cycle(cycle_id)
+            result = self.compliance_for(cycle_id)
+            if result.below_target and not self.actions_for(cycle_id):
+                block(f"cycle {cycle_id} is below target ({result.overall} < {result.target})"
+                      " with no action plan", "audit_action_plan_required")
+            closed = validate_cycle(replace(cycle.transition_to(CycleStatus.CLOSED),
+                                            conclusion=conclusion.strip(), closed_at=at))
+            self._update("audit_cycles", cycle_id, {
+                "status": closed.status.value, "conclusion": closed.conclusion,
+                "closed_at": format_datetime(at)})
+            detail = f"overall {result.overall} vs target {result.target}: {conclusion.strip()}"
+            self._audit_event(closer, "audit_cycle.close", cycle_id, detail)
+        return self.get_cycle(cycle_id)
+
+    def previous_cycle(self, cycle: AuditCycle) -> AuditCycle | None:
+        """The cycle this one re-audits: named, else latest earlier peer."""
+        if cycle.previous_cycle_id is not None:
+            return self.get_cycle(cycle.previous_cycle_id)
+        rows = self._query(
+            "SELECT * FROM audit_cycles WHERE topic_id = ? AND cycle_id != ?"
+            " AND period_end < ? ORDER BY period_end DESC, cycle_id DESC LIMIT 1",
+            (cycle.topic_id, cycle.cycle_id, cycle.period_start.isoformat()))
+        return from_row(AuditCycle, rows[0]) if rows else None
+
+    def compare(self, cycle_id: str,
+                previous_cycle_id: str | None = None) -> CycleComparison:
+        cycle = self.get_cycle(cycle_id)
+        previous = (self.get_cycle(previous_cycle_id) if previous_cycle_id
+                    else self.previous_cycle(cycle))
+        if previous is None:
+            block(f"cycle {cycle_id} has no previous cycle to compare against",
+                  "audit_no_previous_cycle")
+        return compare_cycles(self.compliance_for(cycle_id),
+                              self.compliance_for(previous.cycle_id))
 
     def _move(self, cycle: AuditCycle, target: CycleStatus) -> AuditCycle:
         moved = validate_cycle(cycle.transition_to(target))
