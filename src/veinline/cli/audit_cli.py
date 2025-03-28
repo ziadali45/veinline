@@ -11,12 +11,14 @@ from typing import TextIO
 
 from veinline.audit_cycle_store import AuditCycleStore
 from veinline.audit_cycles import (
+    AuditActionPlan,
     AuditCase,
     AuditCycle,
     AuditFinding,
     AuditTopic,
     AuditTopicKind,
     CriterionOutcome,
+    CycleComparison,
     CycleCompliance,
     CycleStatus,
     SampleSource,
@@ -128,7 +130,22 @@ def _register_case_and_analysis(commands: SubParsers) -> None:
     analyse = commands.add_parser("analyse", help="close collection and report compliance")
     analyse.add_argument("cycle_id")
     add_at_argument(analyse)
-
+    action_add = commands.add_parser("action-add", help="plan action after analysis")
+    action_add.add_argument("cycle_id")
+    action_add.add_argument("--id", required=True)
+    action_add.add_argument("--description", required=True)
+    action_add.add_argument("--owner", required=True)
+    action_add.add_argument("--due", required=True, help="due date, YYYY-MM-DD")
+    action_add.add_argument("--criterion", default=None)
+    action_add.add_argument("--capa", default=None, help="quality CAPA carrying this action")
+    action_add.add_argument("--nonconformance", default=None)
+    compare = commands.add_parser("compare", help="re-audit comparison vs the previous cycle")
+    compare.add_argument("cycle_id")
+    compare.add_argument("--previous", default=None)
+    close = commands.add_parser("close", help="close an analysed cycle with its conclusion")
+    close.add_argument("cycle_id")
+    close.add_argument("--conclusion", required=True)
+    add_at_argument(close)
 
 
 def _topic_add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -204,9 +221,47 @@ def _analyse(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     return 1 if result.below_target else 0
 
 
+def _action_add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    plan = AuditActionPlan(args.id, args.cycle_id, args.description, args.owner,
+                           parse_date(args.due, "due"), criterion=args.criterion,
+                           capa_id=args.capa, nonconformance_id=args.nonconformance)
+    added = AuditCycleStore(store).add_action_plan(plan, actor=args.actor)
+    emit_record(args, "audit_action_plan", added,
+                f"{added.action_id}\t{added.cycle_id}\tdue {added.due_date}\t{added.owner}"
+                f"\t{added.description}", out)
+    return 0
+
+
+def _compare(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    compared: CycleComparison = AuditCycleStore(store).compare(
+        args.cycle_id, previous_cycle_id=args.previous)
+    payload: dict[str, object] = {
+        "current": _compliance_payload(compared.current),
+        "previous": _compliance_payload(compared.previous),
+        "overall_delta": fraction_payload(compared.overall_delta, decimal=True),
+        "improved": list(compared.improved), "regressed": list(compared.regressed),
+        "criteria": [{"criterion": item.criterion,
+                      "current": fraction_payload(item.current, decimal=True),
+                      "previous": fraction_payload(item.previous, decimal=True),
+                      "delta": fraction_payload(item.delta, decimal=True)}
+                     for item in compared.criteria]}
+    lines = _compliance_lines(compared.current)
+    lines.append(f"previous {compared.previous.cycle_id}\toverall "
+                 f"{compared.previous.overall}\tdelta {compared.overall_delta}")
+    emit(args, payload, "\n".join(lines), out)
+    return 1 if compared.current.below_target else 0
+
+
+def _close(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    closed = AuditCycleStore(store).close_cycle(
+        args.cycle_id, actor=args.actor, at=at_moment(args), conclusion=args.conclusion)
+    emit_record(args, "audit_cycle", closed, _cycle_line(closed), out)
+    return 0
+
 
 _HANDLERS = {"topic-add": _topic_add, "topics": _topics, "cycle-add": _cycle_add,
              "cycles": _cycles, "case-add": _case_add, "sample": _sample,
-             "analyse": _analyse}
+             "analyse": _analyse, "action-add": _action_add, "compare": _compare,
+             "close": _close}
 
 AREA = DbArea("audit", register, area_run(_HANDLERS, "audit_command"))
