@@ -81,6 +81,7 @@ written to the audit trail), and `--version`.
 | `transfer`  | Inter-site stock transfers, site targets, receipt reconciliation |
 | `competency` | Staff training, competency assessment, matrix, renewal chase |
 | `neonatal`  | Neonatal patients, weight-based volumes, aliquot sets, exposure |
+| `audit`     | Clinical audit topics, cycles, exact compliance, re-audit    |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -129,6 +130,9 @@ guides live in `docs/`:
 - `docs/neonatal.md` — weight-based neonatal/paediatric volumes,
   irradiated/CMV-negative/fresh rules, dedicated single-donor
   aliquot sets, donor-exposure reporting.
+- `docs/audit-cycles.md` — clinical audit topics and cycles, sampled
+  cases, exact-fraction compliance, CAPA-linked action plans,
+  re-audit comparison.
 
 ## Configuration
 
@@ -157,7 +161,8 @@ Exit codes are stable and safe to script against:
   warning or rejection, a donor screening that defers the donor, no
   inter-site transfer suggestion, a short transfer receipt, an
   operator not currently competent for an area, a competency
-  expired or due for renewal.
+  expired or due for renewal, an audit cycle below its compliance
+  target.
   opted-out donor.
   below target or short against forecast demand.
   in stock or already issued, backup verification failure,
