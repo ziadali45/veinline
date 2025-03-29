@@ -160,7 +160,7 @@ class AuditCycleStore(Repository):
                      for row in rows)
 
     def analyse_cycle(self, cycle_id: str, *, actor: str, at: datetime) -> ac.CycleCompliance:
-        """Move collecting -> analysing and return exact ac.compliance.
+        """Move collecting -> analysing and return exact compliance.
 
         Re-analysing an analysing/action/closed cycle just reports:
         the findings are frozen once collection ends, so the answer
