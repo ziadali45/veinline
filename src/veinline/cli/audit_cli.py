@@ -38,7 +38,7 @@ def _compliance_payload(result: ac.CycleCompliance) -> dict[str, object]:
         "below_target": result.below_target, "weak_criteria": list(result.weak_criteria),
         "criteria": [{"criterion": item.criterion, "met": item.met, "not_met": item.not_met,
                       "not_applicable": item.not_applicable, "applicable": item.applicable,
-                      "ac.compliance": common.fraction_payload(item.fraction, decimal=True),
+                      "compliance": common.fraction_payload(item.fraction, decimal=True),
                       "meets_target": item.meets_target} for item in result.criteria]}
 
 
@@ -98,7 +98,7 @@ def _register_case_and_analysis(commands: common.SubParsers) -> None:
     sample = commands.add_parser("sample", help="next unsampled records for a cycle")
     sample.add_argument("cycle_id")
     sample.add_argument("--limit", type=int, default=100)
-    analyse = commands.add_parser("analyse", help="close collection and report ac.compliance")
+    analyse = commands.add_parser("analyse", help="close collection and report compliance")
     analyse.add_argument("cycle_id")
     common.add_at_argument(analyse)
     action_add = commands.add_parser("action-add", help="plan action after analysis")
@@ -187,7 +187,7 @@ def _sample(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 def _analyse(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     result = AuditCycleStore(store).analyse_cycle(
         args.cycle_id, actor=args.actor, at=common.at_moment(args))
-    common.emit(args, {"ac.compliance": _compliance_payload(result)},
+    common.emit(args, {"compliance": _compliance_payload(result)},
          "\n".join(_compliance_lines(result)), out)
     return 1 if result.below_target else 0
 
