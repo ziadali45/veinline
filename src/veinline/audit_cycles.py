@@ -17,24 +17,16 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime
 from fractions import Fraction
 
+from veinline import validation
 from veinline.failures import reject
 from veinline.quality import CapaStatus
 from veinline.timeutil import require_aware
-from veinline.validation import (
-    ParseableEnum,
-    ensure_transition,
-    parse_enum,
-    require_identifier,
-    require_int_range,
-    require_optional_identifier,
-    require_text,
-)
 
 MAX_CRITERIA = 20
 MAX_TARGET_SAMPLE = 10000
 
 
-class AuditTopicKind(ParseableEnum):
+class AuditTopicKind(validation.ParseableEnum):
     INDICATION_APPROPRIATENESS = "indication_appropriateness"
     CONSENT = "consent"
     TRACEABILITY_COMPLETENESS = "traceability_completeness"
@@ -44,20 +36,20 @@ class AuditTopicKind(ParseableEnum):
 
     @classmethod
     def parse(cls, text: str) -> AuditTopicKind:
-        return parse_enum(cls, text, field="audit_topic_kind")
+        return validation.parse_enum(cls, text, field="audit_topic_kind")
 
 
-class SampleSource(ParseableEnum):
+class SampleSource(validation.ParseableEnum):
     TRANSFUSION_RECORDS = "transfusion_records"
     CROSSMATCH_RECORDS = "crossmatch_records"
     MANUAL_CASES = "manual_cases"
 
     @classmethod
     def parse(cls, text: str) -> SampleSource:
-        return parse_enum(cls, text, field="sample_source")
+        return validation.parse_enum(cls, text, field="sample_source")
 
 
-class CycleStatus(ParseableEnum):
+class CycleStatus(validation.ParseableEnum):
     PLANNED = "planned"
     COLLECTING = "collecting"
     ANALYSING = "analysing"
@@ -66,7 +58,7 @@ class CycleStatus(ParseableEnum):
 
     @classmethod
     def parse(cls, text: str) -> CycleStatus:
-        return parse_enum(cls, text, field="cycle_status")
+        return validation.parse_enum(cls, text, field="cycle_status")
 
 
 # Collection precedes analysis, and analysis precedes action or
@@ -82,14 +74,14 @@ CYCLE_TRANSITIONS: dict[CycleStatus, frozenset[CycleStatus]] = {
 }
 
 
-class CriterionOutcome(ParseableEnum):
+class CriterionOutcome(validation.ParseableEnum):
     MET = "met"
     NOT_MET = "not_met"
     NOT_APPLICABLE = "not_applicable"
 
     @classmethod
     def parse(cls, text: str) -> CriterionOutcome:
-        return parse_enum(cls, text, field="criterion_outcome")
+        return validation.parse_enum(cls, text, field="criterion_outcome")
 
 
 @dataclass(frozen=True)
@@ -110,17 +102,17 @@ class AuditTopic:
 
 def validate_topic(topic: AuditTopic) -> AuditTopic:
     """Return a normalised topic, refusing an unjudgeable standard."""
-    require_int_range(topic.target_percent, "target_percent", minimum=1, maximum=100)
-    criteria = tuple(require_identifier(item, "criterion") for item in topic.criteria)
+    validation.require_int_range(topic.target_percent, "target_percent", minimum=1, maximum=100)
+    criteria = tuple(validation.require_identifier(item, "criterion") for item in topic.criteria)
     if not criteria:
         reject("an audit topic needs at least one criterion", "audit_criteria_required")
     if len(criteria) > MAX_CRITERIA:
         reject(f"an audit topic carries at most {MAX_CRITERIA} criteria", "too_many_criteria")
     if len(set(criteria)) != len(criteria):
         reject("audit criteria must not repeat", "duplicate_criterion")
-    return replace(topic, topic_id=require_identifier(topic.topic_id, "topic_id"),
-                   title=require_text(topic.title, "title"),
-                   standard=require_text(topic.standard, "standard"), criteria=criteria)
+    return replace(topic, topic_id=validation.require_identifier(topic.topic_id, "topic_id"),
+                   title=validation.require_text(topic.title, "title"),
+                   standard=validation.require_text(topic.standard, "standard"), criteria=criteria)
 
 
 @dataclass(frozen=True)
@@ -146,7 +138,7 @@ class AuditCycle:
         return self.status is CycleStatus.CLOSED
 
     def transition_to(self, target: CycleStatus) -> AuditCycle:
-        ensure_transition(self.status, target, CYCLE_TRANSITIONS, entity="audit_cycle")
+        validation.ensure_transition(self.status, target, CYCLE_TRANSITIONS, entity="audit_cycle")
         return replace(self, status=target)
 
 
@@ -154,7 +146,7 @@ def validate_cycle(cycle: AuditCycle) -> AuditCycle:
     """Return a normalised cycle, refusing an incoherent period/state."""
     if cycle.period_end < cycle.period_start:
         reject("period_end must not be before period_start", "audit_period_inverted")
-    require_int_range(cycle.target_sample_size, "target_sample_size",
+    validation.require_int_range(cycle.target_sample_size, "target_sample_size",
                       minimum=1, maximum=MAX_TARGET_SAMPLE)
     if cycle.previous_cycle_id is not None \
             and cycle.previous_cycle_id.strip() == cycle.cycle_id.strip():
@@ -167,12 +159,14 @@ def validate_cycle(cycle: AuditCycle) -> AuditCycle:
             reject("a closed cycle records its conclusion", "conclusion_required")
     elif cycle.closed_at is not None:
         reject("only a closed cycle carries closed_at", "closed_at_on_open_cycle")
-    return replace(cycle, cycle_id=require_identifier(cycle.cycle_id, "cycle_id"),
-                   topic_id=require_identifier(cycle.topic_id, "topic_id"),
-                   sample_criteria=require_text(cycle.sample_criteria, "sample_criteria"),
-                   lead_auditor=require_text(cycle.lead_auditor, "lead_auditor"),
-                   hospital_id=require_optional_identifier(cycle.hospital_id, "hospital_id"),
-                   previous_cycle_id=require_optional_identifier(
+    return replace(cycle, cycle_id=validation.require_identifier(cycle.cycle_id, "cycle_id"),
+                   topic_id=validation.require_identifier(cycle.topic_id, "topic_id"),
+                   sample_criteria=validation.require_text(cycle.sample_criteria,
+                                                           "sample_criteria"),
+                   lead_auditor=validation.require_text(cycle.lead_auditor, "lead_auditor"),
+                   hospital_id=validation.require_optional_identifier(
+                       cycle.hospital_id, "hospital_id"),
+                   previous_cycle_id=validation.require_optional_identifier(
                        cycle.previous_cycle_id, "previous_cycle_id"),
                    conclusion=cycle.conclusion.strip())
 
@@ -209,14 +203,15 @@ def validate_case(case: AuditCase, findings: tuple[AuditFinding, ...],
         reject(f"findings must judge each criterion of {topic.topic_id} exactly once: "
                + ", ".join(topic.criteria), "audit_findings_incomplete")
     checked_case = replace(
-        case, case_id=require_identifier(case.case_id, "case_id"),
-        cycle_id=require_identifier(case.cycle_id, "cycle_id"),
-        case_ref=require_identifier(case.case_ref, "case_ref"),
-        assessed_by=require_text(case.assessed_by, "assessed_by"),
-        source_record_id=require_optional_identifier(case.source_record_id, "source_record_id"),
+        case, case_id=validation.require_identifier(case.case_id, "case_id"),
+        cycle_id=validation.require_identifier(case.cycle_id, "cycle_id"),
+        case_ref=validation.require_identifier(case.case_ref, "case_ref"),
+        assessed_by=validation.require_text(case.assessed_by, "assessed_by"),
+        source_record_id=validation.require_optional_identifier(
+             case.source_record_id, "source_record_id"),
         notes=case.notes.strip())
     checked = tuple(replace(finding, case_id=checked_case.case_id,
-                            criterion=require_identifier(finding.criterion, "criterion"),
+                            criterion=validation.require_identifier(finding.criterion, "criterion"),
                             evidence=finding.evidence.strip()) for finding in findings)
     return checked_case, checked
 
@@ -362,11 +357,11 @@ def validate_action_plan(plan: AuditActionPlan, topic: AuditTopic) -> AuditActio
     if plan.criterion is not None and plan.criterion.strip() not in topic.criteria:
         reject(f"criterion {plan.criterion!r} is not judged by {topic.topic_id}",
                "unknown_audit_criterion")
-    return replace(plan, action_id=require_identifier(plan.action_id, "action_id"),
-                   cycle_id=require_identifier(plan.cycle_id, "cycle_id"),
-                   description=require_text(plan.description, "description"),
-                   owner=require_text(plan.owner, "owner"),
-                   criterion=require_optional_identifier(plan.criterion, "criterion"),
-                   capa_id=require_optional_identifier(plan.capa_id, "capa_id"),
-                   nonconformance_id=require_optional_identifier(
+    return replace(plan, action_id=validation.require_identifier(plan.action_id, "action_id"),
+                   cycle_id=validation.require_identifier(plan.cycle_id, "cycle_id"),
+                   description=validation.require_text(plan.description, "description"),
+                   owner=validation.require_text(plan.owner, "owner"),
+                   criterion=validation.require_optional_identifier(plan.criterion, "criterion"),
+                   capa_id=validation.require_optional_identifier(plan.capa_id, "capa_id"),
+                   nonconformance_id=validation.require_optional_identifier(
                        plan.nonconformance_id, "nonconformance_id"))
