@@ -23,9 +23,19 @@ clinical practice, unlike the HLA and dose floors.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import datetime
 
+from veinline.blood import BloodGroup
 from veinline.failures import reject
+from veinline.timeutil import require_aware
+from veinline.validation import (
+    ParseableEnum,
+    require_float_range,
+    require_identifier,
+    require_int_range,
+    require_text,
+)
 
 # The closed allele panel per locus, as the suffix after the star.
 # These are the common alleles the registry types at two-field
@@ -112,3 +122,141 @@ def parse_hla_typing(a_text: str, b_text: str, dr_text: str) -> HlaTyping:
     return validate_hla(HlaTyping(a=parse_hla_pair(a_text, "A"),
                                   b=parse_hla_pair(b_text, "B"),
                                   dr=parse_hla_pair(dr_text, "DR")))
+
+
+class ProcessingStatus(ParseableEnum):
+    """Where a unit is in processing; only cryopreserved units search."""
+
+    COLLECTED = "collected"
+    VOLUME_REDUCED = "volume_reduced"
+    CRYOPRESERVED = "cryopreserved"
+    QUARANTINED = "quarantined"
+
+
+class CordUnitStatus(ParseableEnum):
+    """Registry lifecycle: available, held for a recipient, or discarded."""
+
+    AVAILABLE = "available"
+    RESERVED = "reserved"
+    DISCARDED = "discarded"
+
+
+class DiscardReason(ParseableEnum):
+    """Closed discard reasons; ``other`` needs the detail in notes."""
+
+    LOW_CELL_COUNT = "low_cell_count"
+    INSUFFICIENT_VOLUME = "insufficient_volume"
+    CONTAMINATION = "contamination"
+    MATERNAL_INFECTIOUS_MARKER = "maternal_infectious_marker"
+    HAEMOLYSIS = "haemolysis"
+    CLOTTED = "clotted"
+    HLA_TYPING_FAILURE = "hla_typing_failure"
+    CONSENT_WITHDRAWN = "consent_withdrawn"
+    STORAGE_FAILURE = "storage_failure"
+    OTHER = "other"
+
+
+@dataclass(frozen=True)
+class CordUnit:
+    """One banked cord blood unit and everything a search decides on.
+
+    HLA alleles are flat columns (``hla_a_one`` ...) so the record
+    maps to its table field for field; ``hla`` reassembles the typing.
+    Cryostorage tank/position are present exactly when the unit is
+    cryopreserved, and the reservation fields exactly when reserved:
+    ``validate_unit`` enforces both, so no state is half-recorded.
+    """
+
+    unit_id: str
+    collected_at: datetime
+    collection_site: str
+    volume_ml: int
+    total_nucleated_cells: int
+    cd34_cells: int
+    hla_a_one: str
+    hla_a_two: str
+    hla_b_one: str
+    hla_b_two: str
+    hla_dr_one: str
+    hla_dr_two: str
+    blood_group: BloodGroup
+    processing_status: ProcessingStatus = ProcessingStatus.CRYOPRESERVED
+    status: CordUnitStatus = CordUnitStatus.AVAILABLE
+    cryo_tank: str | None = None
+    cryo_position: str | None = None
+    reserved_for: str | None = None
+    reserved_at: datetime | None = None
+    discard_reason: DiscardReason | None = None
+    notes: str = ""
+
+    @property
+    def hla(self) -> HlaTyping:
+        return HlaTyping(a=(self.hla_a_one, self.hla_a_two),
+                         b=(self.hla_b_one, self.hla_b_two),
+                         dr=(self.hla_dr_one, self.hla_dr_two))
+
+    @property
+    def searchable(self) -> bool:
+        """True when a recipient search may offer this unit."""
+        return (self.status is CordUnitStatus.AVAILABLE
+                and self.processing_status is ProcessingStatus.CRYOPRESERVED)
+
+
+def _optional_label(value: str | None, field: str) -> str | None:
+    return None if value is None else require_text(value, field)
+
+
+def validate_unit(unit: CordUnit) -> CordUnit:
+    """Normalise a unit, refusing counts and states that cannot be real."""
+    require_aware(unit.collected_at)
+    unit_id = require_identifier(unit.unit_id, "unit_id")
+    site = require_text(unit.collection_site, "collection_site",
+                        message="collection site must not be blank")
+    require_int_range(unit.volume_ml, "volume_ml", minimum=10, maximum=300,
+                      message=f"cord volume {unit.volume_ml} ml is outside 10..300",
+                      code="implausible_cord_volume")
+    require_int_range(unit.total_nucleated_cells, "total_nucleated_cells",
+                      minimum=10_000_000, maximum=5_000_000_000,
+                      message="total nucleated cell count is outside the recordable range",
+                      code="implausible_tnc")
+    require_int_range(unit.cd34_cells, "cd34_cells", minimum=0, maximum=50_000_000,
+                      message="CD34 cell count is outside the recordable range",
+                      code="implausible_cd34")
+    if unit.cd34_cells > unit.total_nucleated_cells:
+        reject("CD34 cells are a subset of total nucleated cells and cannot exceed them",
+               "cd34_exceeds_tnc")
+    typing = validate_hla(unit.hla)
+    tank = _optional_label(unit.cryo_tank, "cryo_tank")
+    position = _optional_label(unit.cryo_position, "cryo_position")
+    frozen = unit.processing_status is ProcessingStatus.CRYOPRESERVED
+    if frozen and (tank is None or position is None):
+        reject("a cryopreserved unit needs its tank and position", "cryostorage_missing")
+    if not frozen and (tank is not None or position is not None):
+        reject("only a cryopreserved unit has a tank position", "cryostorage_unexpected")
+    reserved_for = _optional_label(unit.reserved_for, "reserved_for")
+    if unit.reserved_at is not None:
+        require_aware(unit.reserved_at)
+    if unit.status is CordUnitStatus.RESERVED and (reserved_for is None
+                                                    or unit.reserved_at is None):
+        reject("a reserved unit needs its recipient and reservation time",
+               "reservation_incomplete")
+    if unit.status is not CordUnitStatus.RESERVED and (reserved_for is not None
+                                                        or unit.reserved_at is not None):
+        reject("only a reserved unit carries reservation fields", "reservation_unexpected")
+    if unit.status is CordUnitStatus.DISCARDED and unit.discard_reason is None:
+        reject("a discarded unit needs its discard reason", "discard_reason_missing")
+    if unit.status is not CordUnitStatus.DISCARDED and unit.discard_reason is not None:
+        reject("only a discarded unit carries a discard reason", "discard_reason_unexpected")
+    return replace(unit, unit_id=unit_id, collection_site=site,
+                   hla_a_one=typing.a[0], hla_a_two=typing.a[1],
+                   hla_b_one=typing.b[0], hla_b_two=typing.b[1],
+                   hla_dr_one=typing.dr[0], hla_dr_two=typing.dr[1],
+                   cryo_tank=tank, cryo_position=position, reserved_for=reserved_for,
+                   notes=unit.notes.strip())
+
+
+def require_recipient_weight(weight_kg: float) -> float:
+    """Recipient weight for dose arithmetic, in the recordable range."""
+    return require_float_range(weight_kg, "recipient_weight_kg", minimum=2.0, maximum=200.0,
+                               message=f"recipient weight {weight_kg} kg is outside 2..200",
+                               code="implausible_recipient_weight")
