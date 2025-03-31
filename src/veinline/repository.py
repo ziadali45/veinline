@@ -84,6 +84,7 @@ _KEY_COLUMNS = {
     "neonatal_patients": "patient_ref", "neonatal_unit_cmv": "unit_id",
     "neonatal_aliquot_sets": "set_id", "neonatal_aliquots": "aliquot_id",
     "donor_phenotypes": "donor_id", "donor_genotypes": "donor_id",
+    "cord_blood_units": "unit_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and
