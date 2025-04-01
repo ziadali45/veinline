@@ -11,18 +11,30 @@ that a threshold change would silently stale.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import datetime
 
 from veinline.blood import BloodGroup
-from veinline.failures import block
+from veinline.failures import block, reject
+from veinline.records import from_row
 from veinline.repository import Repository
 from veinline.stemcell import (
+    MIN_MATCHED_ALLELES,
     CordUnit,
     CordUnitStatus,
+    DiscardReason,
+    HlaTyping,
     ProcessingStatus,
     UnitMatch,
+    assess_unit,
+    rank_matches,
+    require_min_matched,
+    require_recipient_weight,
+    validate_hla,
     validate_unit,
 )
+from veinline.timeutil import format_datetime
+from veinline.validation import require_text, validate_page
 
 _TABLE = "cord_blood_units"
 
@@ -47,6 +59,7 @@ class SearchOutcome:
     matches: tuple[UnitMatch, ...]
     considered: int
     min_matched: int
+    adequate_count: int = 0
 
     @property
     def adequate(self) -> tuple[UnitMatch, ...]:
@@ -54,7 +67,9 @@ class SearchOutcome:
 
     @property
     def has_adequate(self) -> bool:
-        return any(match.adequate for match in self.matches)
+        # Counted before paging, so a later page cannot hide the
+        # adequate unit that makes the search answer positive.
+        return self.adequate_count > 0
 
 
 class StemcellStore(Repository):
@@ -95,3 +110,119 @@ class StemcellStore(Repository):
         return self._page(_TABLE, {"status": status, "processing_status": processing_status,
                                    "blood_group": blood_group, "cryo_tank": cryo_tank},
                           "unit_id", CordUnit, limit=limit, offset=offset)
+
+    def search(self, recipient_hla: HlaTyping, recipient_weight_kg: float, *,
+               min_matched: int = MIN_MATCHED_ALLELES,
+               blood_group: BloodGroup | None = None, limit: int = 100,
+               offset: int = 0) -> SearchOutcome:
+        """Ranked candidates at or above the match floor for a recipient.
+
+        Only searchable units (available and cryopreserved) are
+        considered; ``blood_group`` narrows that pool to an exact
+        group when a centre's policy asks for it. Candidates below
+        the dose floors stay in the result flagged inadequate, so a
+        negative answer explains itself.
+        """
+        typing = validate_hla(recipient_hla)
+        weight = require_recipient_weight(recipient_weight_kg)
+        floor = require_min_matched(min_matched)
+        validate_page(limit, offset)
+        rows = self._query(
+            f"SELECT * FROM {_TABLE} WHERE status = ? AND processing_status = ?"
+            " ORDER BY unit_id",
+            (CordUnitStatus.AVAILABLE.value, ProcessingStatus.CRYOPRESERVED.value))
+        pool = [from_row(CordUnit, row) for row in rows]
+        if blood_group is not None:
+            pool = [unit for unit in pool if unit.blood_group is blood_group]
+        assessed = [assess_unit(unit, typing, weight, min_matched=floor) for unit in pool]
+        candidates = [match for match in assessed if match.grade.matched >= floor]
+        ranked = rank_matches(candidates)
+        return SearchOutcome(matches=ranked[offset:offset + limit], considered=len(pool),
+                             min_matched=floor,
+                             adequate_count=sum(1 for match in ranked if match.adequate))
+
+    def reserve(self, unit_id: str, recipient_ref: str, recipient_hla: HlaTyping,
+                recipient_weight_kg: float, *, actor: str, at: datetime,
+                min_matched: int = MIN_MATCHED_ALLELES) -> UnitMatch:
+        """Hold an adequate unit for one recipient, or refuse the hold.
+
+        Reservation re-checks grade and dose at hold time rather than
+        trusting an earlier search: the recipient, weight, or floor
+        may have changed since, and an inadequate hold would take a
+        unit out of circulation for a graft it cannot support.
+        """
+        recipient = require_text(recipient_ref, "recipient_ref",
+                                 message="recipient reference must not be blank")
+        with self._write(actor, at=at) as holder:
+            unit = self.get_unit(unit_id)
+            self._require_searchable(unit)
+            match = assess_unit(unit, recipient_hla, recipient_weight_kg,
+                                min_matched=min_matched)
+            if not match.adequate:
+                block(f"unit {unit.unit_id} is not adequate for {recipient}: "
+                      f"{', '.join(match.refusal_codes)} (grade {match.grade.label})",
+                      "unit_not_adequate")
+            moved = self._update_guarded(
+                _TABLE, unit.unit_id,
+                {"status": CordUnitStatus.RESERVED.value, "reserved_for": recipient,
+                 "reserved_at": format_datetime(at)},
+                ("status", CordUnitStatus.AVAILABLE.value))
+            if not moved:
+                block(f"unit {unit.unit_id} was just reserved by another search",
+                      "cord_unit_reserved")
+            self._audit_event(holder, "stemcell.unit_reserved", unit.unit_id,
+                              f"for {recipient}; grade {match.grade.label}; "
+                              f"TNC/kg {match.dose.tnc_per_kg}; "
+                              f"CD34/kg {match.dose.cd34_per_kg}")
+        held = replace(unit, status=CordUnitStatus.RESERVED, reserved_for=recipient,
+                       reserved_at=at)
+        return replace(match, unit=held)
+
+    def release(self, unit_id: str, *, actor: str, at: datetime,
+                reason: str = "") -> CordUnit:
+        """Return a reserved unit to the searchable pool."""
+        with self._write(actor, at=at) as releaser:
+            unit = self.get_unit(unit_id)
+            if unit.status is not CordUnitStatus.RESERVED:
+                block(f"unit {unit.unit_id} is {unit.status.value}, not reserved",
+                      "cord_unit_not_reserved")
+            self._update(_TABLE, unit.unit_id,
+                         {"status": CordUnitStatus.AVAILABLE.value, "reserved_for": None,
+                          "reserved_at": None})
+            detail = f"released from {unit.reserved_for}"
+            self._audit_event(releaser, "stemcell.unit_released", unit.unit_id,
+                              detail + (f"; reason: {reason.strip()}" if reason.strip() else ""))
+        return self.get_unit(unit.unit_id)
+
+    def discard(self, unit_id: str, reason: DiscardReason, *, actor: str, at: datetime,
+                notes: str = "") -> CordUnit:
+        """Discard a unit for a closed reason; reserved units release first."""
+        detail = notes.strip()
+        if reason is DiscardReason.OTHER and not detail:
+            reject("discard reason 'other' needs the detail in notes",
+                   "discard_detail_required")
+        with self._write(actor, at=at) as discarder:
+            unit = self.get_unit(unit_id)
+            if unit.status is CordUnitStatus.DISCARDED:
+                block(f"unit {unit.unit_id} is already discarded", "cord_unit_discarded")
+            if unit.status is CordUnitStatus.RESERVED:
+                block(f"unit {unit.unit_id} is reserved for {unit.reserved_for}; "
+                      "release it before discarding", "cord_unit_reserved")
+            combined = "; ".join(part for part in (unit.notes, detail) if part)
+            self._update(_TABLE, unit.unit_id,
+                         {"status": CordUnitStatus.DISCARDED.value,
+                          "discard_reason": reason.value, "notes": combined})
+            self._audit_event(discarder, "stemcell.unit_discarded", unit.unit_id,
+                              f"{reason.value}" + (f"; {detail}" if detail else ""))
+        return self.get_unit(unit.unit_id)
+
+    @staticmethod
+    def _require_searchable(unit: CordUnit) -> None:
+        if unit.status is CordUnitStatus.DISCARDED:
+            block(f"unit {unit.unit_id} is discarded", "cord_unit_discarded")
+        if unit.status is CordUnitStatus.RESERVED:
+            block(f"unit {unit.unit_id} is reserved for {unit.reserved_for}",
+                  "cord_unit_reserved")
+        if unit.processing_status is not ProcessingStatus.CRYOPRESERVED:
+            block(f"unit {unit.unit_id} is {unit.processing_status.value}, "
+                  "not cryopreserved", "cord_unit_not_cryopreserved")
