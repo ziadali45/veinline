@@ -18,11 +18,14 @@ from veinline.blood import BloodGroup
 from veinline.cli.common import (
     DbArea,
     SubParsers,
+    add_mutation_arguments,
     add_notes_argument,
     add_page_arguments,
     area_run,
+    at_moment,
     emit,
     emit_listing,
+    fraction_payload,
     log,
     moment_or_now,
     page_kwargs,
@@ -32,7 +35,9 @@ from veinline.records import render_values
 from veinline.stemcell import (
     CordUnit,
     CordUnitStatus,
+    DiscardReason,
     ProcessingStatus,
+    UnitMatch,
     parse_hla_typing,
 )
 from veinline.stemcell_store import StemcellStore
@@ -64,6 +69,13 @@ def _add_hla_arguments(parser: argparse.ArgumentParser) -> None:
                         help="two HLA-DRB1 alleles, e.g. 04:01,15:01")
 
 
+def _add_recipient_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--weight-kg", type=float, required=True,
+                        help="recipient weight for cell dose per kilogram")
+    parser.add_argument("--min-match", type=int, default=4,
+                        help="minimum HLA alleles matched of 6 (4, 5, or 6)")
+
+
 def register(sub: SubParsers) -> None:
     stemcell = sub.add_parser("stemcell", help="cord blood / stem cell registry")
     stemcell_sub = stemcell.add_subparsers(dest="stemcell_command", required=True)
@@ -88,6 +100,28 @@ def register(sub: SubParsers) -> None:
     units.add_argument("--blood-group", default=None)
     units.add_argument("--cryo-tank", default=None)
     add_page_arguments(units)
+    search = stemcell_sub.add_parser(
+        "search", help="search units for a recipient (exit 1 when none adequate)")
+    _add_hla_arguments(search)
+    _add_recipient_arguments(search)
+    search.add_argument("--blood-group", default=None, help="exact ABO/Rh filter")
+    add_page_arguments(search)
+    reserve = stemcell_sub.add_parser("reserve", help="hold an adequate unit for a recipient")
+    reserve.add_argument("unit_id")
+    reserve.add_argument("--recipient", required=True, help="opaque recipient reference")
+    _add_hla_arguments(reserve)
+    _add_recipient_arguments(reserve)
+    add_mutation_arguments(reserve)
+    release = stemcell_sub.add_parser("release", help="return a reserved unit to the pool")
+    release.add_argument("unit_id")
+    add_mutation_arguments(release)
+    discard = stemcell_sub.add_parser("discard", help="discard a unit for a closed reason")
+    discard.add_argument("unit_id")
+    discard.add_argument("--reason", required=True,
+                         help="low_cell_count, insufficient_volume, contamination, "
+                              "maternal_infectious_marker, haemolysis, clotted, "
+                              "hla_typing_failure, consent_withdrawn, storage_failure, other")
+    add_mutation_arguments(discard)
 
 
 def _run_unit_add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -119,5 +153,75 @@ def _run_units(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     return 0
 
 
+
+def _match_payload(match: UnitMatch) -> dict[str, object]:
+    return {
+        "unit": _unit_payload(match.unit), "adequate": match.adequate,
+        "refusal_codes": list(match.refusal_codes),
+        "grade": {"matched": match.grade.matched, "label": match.grade.label,
+                  "by_locus": dict(match.grade.by_locus),
+                  "mismatched_loci": list(match.grade.mismatched_loci)},
+        "dose": {"tnc_per_kg": fraction_payload(match.dose.tnc_per_kg, decimal=True),
+                 "cd34_per_kg": fraction_payload(match.dose.cd34_per_kg, decimal=True),
+                 "adequate": match.dose.adequate,
+                 "shortfalls": list(match.dose.shortfalls)},
+    }
+
+
+def _match_line(match: UnitMatch) -> str:
+    verdict = "adequate" if match.adequate else "not adequate: " + ",".join(match.refusal_codes)
+    return (f"{match.unit.unit_id}\t{match.grade.label}\t"
+            f"TNC/kg {match.dose.tnc_per_kg}\tCD34/kg {match.dose.cd34_per_kg}\t{verdict}")
+
+
+def _run_search(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    outcome = StemcellStore(store).search(
+        parse_hla_typing(args.hla_a, args.hla_b, args.hla_dr), args.weight_kg,
+        min_matched=args.min_match,
+        blood_group=parse_or_none(BloodGroup, args.blood_group), **page_kwargs(args))
+    payload: dict[str, object] = {
+        "matches": [_match_payload(match) for match in outcome.matches],
+        "count": len(outcome.matches), "considered": outcome.considered,
+        "min_matched": outcome.min_matched, "adequate_count": outcome.adequate_count,
+        "recipient_weight_kg": args.weight_kg}
+    lines = [_match_line(match) for match in outcome.matches]
+    if not outcome.has_adequate:
+        lines.insert(0, f"no adequate cord unit at {outcome.min_matched}/6 or better "
+                        f"for {args.weight_kg} kg ({outcome.considered} considered)")
+    emit(args, payload, "\n".join(lines), out)
+    # No adequate unit is a negative answer with the full payload of
+    # near misses, not an error: exit 1, never 2.
+    return 0 if outcome.has_adequate else 1
+
+
+def _run_reserve(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    match = StemcellStore(store).reserve(
+        args.unit_id, args.recipient,
+        parse_hla_typing(args.hla_a, args.hla_b, args.hla_dr), args.weight_kg,
+        actor=args.actor, at=at_moment(args), min_matched=args.min_match)
+    log.info("stemcell.unit_reserved", unit_id=match.unit.unit_id, actor=args.actor)
+    emit(args, {"match": _match_payload(match)},
+         f"reserved {_match_line(match)} for {args.recipient}", out)
+    return 0
+
+
+def _run_release(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    unit = StemcellStore(store).release(args.unit_id, actor=args.actor,
+                                        at=at_moment(args), reason=args.notes)
+    emit(args, {"unit": _unit_payload(unit)}, f"released {_unit_line(unit)}", out)
+    return 0
+
+
+def _run_discard(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    unit = StemcellStore(store).discard(args.unit_id, DiscardReason.parse(args.reason),
+                                        actor=args.actor, at=at_moment(args),
+                                        notes=args.notes)
+    emit(args, {"unit": _unit_payload(unit)},
+         f"discarded {_unit_line(unit)}\t{args.reason}", out)
+    return 0
+
+
 AREA = DbArea("stemcell", register,
-              area_run({"unit-add": _run_unit_add, "units": _run_units}, "stemcell_command"))
+              area_run({"unit-add": _run_unit_add, "units": _run_units, "search": _run_search,
+                   "reserve": _run_reserve, "release": _run_release,
+                   "discard": _run_discard}, "stemcell_command"))
