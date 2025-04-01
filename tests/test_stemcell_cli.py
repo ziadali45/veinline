@@ -58,5 +58,62 @@ def test_unit_add_refusals_exit_2(db: Path) -> None:
 
 def test_read_verbs() -> None:
     assert not is_mutation(["units"], "stemcell")
+    assert not is_mutation(["search"], "stemcell")
     for verb in ("unit-add", "reserve", "release", "discard"):
         assert is_mutation([verb], "stemcell"), verb
+
+SEARCH = ("stemcell", "search", "--hla-a", "02:01,03:01", "--hla-b", "07:02,44:02",
+          "--hla-dr", "04:01,15:01", "--weight-kg", "20")
+
+
+def test_search_adequate_and_no_adequate_payload(db: Path) -> None:
+    _add(db, "CB-LOW", tnc="100000000")
+    payload = cli_json(db, 1, *SEARCH)
+    assert payload["adequate_count"] == 0 and payload["considered"] == 1
+    matches = payload["matches"]
+    assert isinstance(matches, list) and len(matches) == 1
+    assert matches[0]["grade"]["label"] == "6/6"
+    assert matches[0]["adequate"] is False
+    assert matches[0]["refusal_codes"] == ["tnc_dose_below_minimum"]
+    assert matches[0]["dose"]["tnc_per_kg"]["fraction"] == "5000000"
+    text = cli_text(db, 1, *SEARCH)
+    assert text.startswith("no adequate cord unit at 4/6")
+    _add(db, "CB-6")
+    found = cli_json(db, 0, *SEARCH)
+    assert found["adequate_count"] == 1
+    assert [m["unit"]["unit_id"] for m in found["matches"]] == ["CB-6", "CB-LOW"]
+    assert "CB-6\t6/6" in cli_text(db, 0, *SEARCH)
+    refused_floor = cli_json(db, 2, *SEARCH, "--min-match", "3")
+    assert refused_floor["error"] == "invalid_min_match"
+
+
+def test_reserve_release_discard_commands(db: Path) -> None:
+    _add(db, "CB-1")
+    _add(db, "CB-LOW", tnc="100000000")
+    inadequate = cli_json(db, 1, "--actor", ACTOR, "stemcell", "reserve", "CB-LOW",
+                          "--recipient", "R-1", "--hla-a", "02:01,03:01",
+                          "--hla-b", "07:02,44:02", "--hla-dr", "04:01,15:01",
+                          "--weight-kg", "20")
+    assert inadequate["error"] == "unit_not_adequate"
+    held = cli_json(db, 0, "--actor", ACTOR, "stemcell", "reserve", "CB-1",
+                    "--recipient", "R-1", "--hla-a", "02:01,03:01",
+                    "--hla-b", "07:02,44:02", "--hla-dr", "04:01,15:01",
+                    "--weight-kg", "20", "--at", "2026-12-24T10:00")
+    assert held["match"]["unit"]["status"] == "reserved"
+    assert held["match"]["unit"]["reserved_for"] == "R-1"
+    assert held["match"]["grade"]["by_locus"] == {"A": 2, "B": 2, "DR": 2}
+    blocked = cli_json(db, 1, "--actor", ACTOR, "stemcell", "discard", "CB-1",
+                       "--reason", "contamination")
+    assert blocked["error"] == "cord_unit_reserved"
+    released = cli_json(db, 0, "--actor", ACTOR, "stemcell", "release", "CB-1",
+                        "--notes", "transplant postponed")
+    assert released["unit"]["status"] == "available"
+    discarded = cli_json(db, 0, "--actor", ACTOR, "stemcell", "discard", "CB-LOW",
+                         "--reason", "low_cell_count")
+    assert discarded["unit"]["status"] == "discarded"
+    assert discarded["unit"]["discard_reason"] == "low_cell_count"
+    bad_reason = cli_json(db, 2, "--actor", ACTOR, "stemcell", "discard", "CB-1",
+                          "--reason", "dropped_it")
+    assert bad_reason["error"] == "unknown_discard_reason"
+    again = cli_json(db, 1, "--actor", ACTOR, "stemcell", "release", "CB-1")
+    assert again["error"] == "cord_unit_not_reserved"

@@ -84,6 +84,9 @@ READ_VERBS = frozenset({
     "matrix",
     "patients", "plan", "exposure", "volume", "sets", "aliquots",
     "predict", "discrepancies", "variant-donors",
+    # Stem cell reads: ``units`` above already covers listing;
+    # unit-add/reserve/release/discard mutate.
+    "search",
 })
 
 # Read verbs whose spelling is a mutation in another area: ``qc
