@@ -62,8 +62,9 @@ def test_read_verbs() -> None:
     for verb in ("unit-add", "reserve", "release", "discard"):
         assert is_mutation([verb], "stemcell"), verb
 
-SEARCH = ("stemcell", "search", "--hla-a", "02:01,03:01", "--hla-b", "07:02,44:02",
-          "--hla-dr", "04:01,15:01", "--weight-kg", "20")
+HLA_FLAGS = ("--hla-a", "02:01,03:01", "--hla-b", "07:02,44:02",
+             "--hla-dr", "04:01,15:01")
+SEARCH = ("stemcell", "search", *HLA_FLAGS, "--weight-kg", "20")
 
 
 def test_search_adequate_and_no_adequate_payload(db: Path) -> None:
@@ -91,14 +92,11 @@ def test_reserve_release_discard_commands(db: Path) -> None:
     _add(db, "CB-1")
     _add(db, "CB-LOW", tnc="100000000")
     inadequate = cli_json(db, 1, "--actor", ACTOR, "stemcell", "reserve", "CB-LOW",
-                          "--recipient", "R-1", "--hla-a", "02:01,03:01",
-                          "--hla-b", "07:02,44:02", "--hla-dr", "04:01,15:01",
-                          "--weight-kg", "20")
+                          "--recipient", "R-1", *HLA_FLAGS, "--weight-kg", "20")
     assert inadequate["error"] == "unit_not_adequate"
     held = cli_json(db, 0, "--actor", ACTOR, "stemcell", "reserve", "CB-1",
-                    "--recipient", "R-1", "--hla-a", "02:01,03:01",
-                    "--hla-b", "07:02,44:02", "--hla-dr", "04:01,15:01",
-                    "--weight-kg", "20", "--at", "2026-12-24T10:00")
+                    "--recipient", "R-1", *HLA_FLAGS, "--weight-kg", "20",
+                    "--at", "2026-12-24T10:00")
     assert held["match"]["unit"]["status"] == "reserved"
     assert held["match"]["unit"]["reserved_for"] == "R-1"
     assert held["match"]["grade"]["by_locus"] == {"A": 2, "B": 2, "DR": 2}
