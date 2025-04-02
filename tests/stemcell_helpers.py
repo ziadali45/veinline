@@ -6,7 +6,7 @@ from dataclasses import replace
 
 from conftest import NOW
 from veinline.blood import BloodGroup
-from veinline.stemcell import CordUnit, HlaTyping
+from veinline.stemcell import CordUnit, HlaTyping, ProcessingStatus
 
 # The recipient most search tests type against; a unit built with the
 # same alleles is an exact 6/6 match for them.
@@ -29,3 +29,9 @@ def make_unit(unit_id: str = "CB-1", **changes: object) -> CordUnit:
         blood_group=BloodGroup.O_POS, cryo_tank="TANK-1",
         cryo_position=f"POS-{unit_id}")
     return replace(base, **changes)  # type: ignore[arg-type]
+
+
+def make_unbanked(unit_id: str = "CB-1",
+                  status: ProcessingStatus = ProcessingStatus.COLLECTED) -> CordUnit:
+    """A unit still in processing: no tank position, never searchable."""
+    return make_unit(unit_id, processing_status=status, cryo_tank=None, cryo_position=None)

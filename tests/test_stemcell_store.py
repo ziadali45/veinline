@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from conftest import ACTOR, NOW, refused
-from stemcell_helpers import RECIPIENT_HLA, make_unit
+from stemcell_helpers import RECIPIENT_HLA, make_unbanked, make_unit
 from veinline.blood import BloodGroup
 from veinline.stemcell import CordUnitStatus, DiscardReason, ProcessingStatus
 from veinline.stemcell_store import StemcellStore
@@ -47,8 +47,7 @@ def test_add_refuses_duplicates_positions_and_entry_states(units: StemcellStore)
 
 def test_unbanked_units_share_no_position(units: StemcellStore) -> None:
     for unit_id in ("CB-1", "CB-2"):
-        units.add_unit(make_unit(unit_id, processing_status=ProcessingStatus.COLLECTED,
-                                 cryo_tank=None, cryo_position=None), actor=ACTOR)
+        units.add_unit(make_unbanked(unit_id), actor=ACTOR)
     assert [unit.unit_id for unit in units.list_units()] == ["CB-1", "CB-2"]
 
 
@@ -56,8 +55,7 @@ def test_list_units_filters_and_pages(units: StemcellStore) -> None:
     units.add_unit(make_unit("CB-1"), actor=ACTOR)
     units.add_unit(make_unit("CB-2", blood_group=BloodGroup.A_NEG, cryo_tank="TANK-2"),
                    actor=ACTOR)
-    units.add_unit(make_unit("CB-3", processing_status=ProcessingStatus.QUARANTINED,
-                             cryo_tank=None, cryo_position=None), actor=ACTOR)
+    units.add_unit(make_unbanked("CB-3", ProcessingStatus.QUARANTINED), actor=ACTOR)
     assert [u.unit_id for u in units.list_units(blood_group=BloodGroup.A_NEG)] == ["CB-2"]
     assert [u.unit_id for u in units.list_units(cryo_tank="TANK-1")] == ["CB-1"]
     assert [u.unit_id for u in units.list_units(
@@ -75,8 +73,7 @@ def _seed_search_pool(units: StemcellStore) -> None:
     units.add_unit(make_unit("CB-LOW", total_nucleated_cells=100_000_000), actor=ACTOR)
     units.add_unit(make_unit("CB-2", hla_a_one="A*11:01", hla_a_two="A*24:02",
                              hla_b_one="B*08:01", hla_b_two="B*18:01"), actor=ACTOR)
-    units.add_unit(make_unit("CB-Q", processing_status=ProcessingStatus.QUARANTINED,
-                             cryo_tank=None, cryo_position=None), actor=ACTOR)
+    units.add_unit(make_unbanked("CB-Q", ProcessingStatus.QUARANTINED), actor=ACTOR)
 
 
 def test_search_grades_ranks_and_explains(units: StemcellStore) -> None:
