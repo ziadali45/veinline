@@ -11,6 +11,8 @@ that a threshold change would silently stale.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime
 
@@ -153,8 +155,7 @@ class StemcellStore(Repository):
         """
         recipient = require_text(recipient_ref, "recipient_ref",
                                  message="recipient reference must not be blank")
-        with self._write(actor, at=at) as holder:
-            unit = self.get_unit(unit_id)
+        with self._move(unit_id, actor, at) as (unit, holder):
             self._require_searchable(unit)
             match = assess_unit(unit, recipient_hla, recipient_weight_kg,
                                 min_matched=min_matched)
@@ -181,8 +182,7 @@ class StemcellStore(Repository):
     def release(self, unit_id: str, *, actor: str, at: datetime,
                 reason: str = "") -> CordUnit:
         """Return a reserved unit to the searchable pool."""
-        with self._write(actor, at=at) as releaser:
-            unit = self.get_unit(unit_id)
+        with self._move(unit_id, actor, at) as (unit, releaser):
             if unit.status is not CordUnitStatus.RESERVED:
                 block(f"unit {unit.unit_id} is {unit.status.value}, not reserved",
                       "cord_unit_not_reserved")
@@ -201,8 +201,7 @@ class StemcellStore(Repository):
         if reason is DiscardReason.OTHER and not detail:
             reject("discard reason 'other' needs the detail in notes",
                    "discard_detail_required")
-        with self._write(actor, at=at) as discarder:
-            unit = self.get_unit(unit_id)
+        with self._move(unit_id, actor, at) as (unit, discarder):
             if unit.status is CordUnitStatus.DISCARDED:
                 block(f"unit {unit.unit_id} is already discarded", "cord_unit_discarded")
             if unit.status is CordUnitStatus.RESERVED:
@@ -215,6 +214,12 @@ class StemcellStore(Repository):
             self._audit_event(discarder, "stemcell.unit_discarded", unit.unit_id,
                               f"{reason.value}" + (f"; {detail}" if detail else ""))
         return self.get_unit(unit.unit_id)
+
+    @contextmanager
+    def _move(self, unit_id: str, actor: str, at: datetime) -> Iterator[tuple[CordUnit, str]]:
+        """One audited move: write transaction with the unit loaded inside it."""
+        with self._write(actor, at=at) as mover:
+            yield self.get_unit(unit_id), mover
 
     @staticmethod
     def _require_searchable(unit: CordUnit) -> None:
