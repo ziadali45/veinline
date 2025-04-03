@@ -48,6 +48,7 @@ from veinline.cli import (
     reporting_cli,
     screening_cli,
     session_cli,
+    stemcell_cli,
     testing_cli,
     transfer_cli,
 )
@@ -68,6 +69,7 @@ AREAS: tuple[Area, ...] = (
     recruitment_cli.AREA, logistics_cli.AREA, screening_cli.AREA,
     *consumables_cli.AREAS, transfer_cli.AREA, competency_cli.AREA, neonatal_cli.AREA,
     audit_cli.AREA,
+    stemcell_cli.AREA,
 )
 
 
