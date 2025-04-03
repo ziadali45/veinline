@@ -154,3 +154,14 @@ def test_discard_reasons_and_terminal_state(units: StemcellStore, store: Store) 
     trail = store.audit_trail("stemcell", "CB-1")
     assert trail[-1]["action"] == "stemcell.unit_discarded"
     assert "other" in trail[-1]["detail"]
+
+
+def test_reserve_race_guard_rolls_back(units: StemcellStore, store: Store,
+                                       monkeypatch: pytest.MonkeyPatch) -> None:
+    units.add_unit(make_unit("CB-1"), actor=ACTOR)
+    monkeypatch.setattr(units, "_update_guarded", lambda *args: 0)
+    refused("cord_unit_reserved", lambda: units.reserve(
+        "CB-1", "R-1", RECIPIENT_HLA, 20.0, actor=ACTOR, at=NOW))
+    assert units.get_unit("CB-1").status is CordUnitStatus.AVAILABLE
+    actions = [row["action"] for row in store.audit_trail("stemcell", "CB-1")]
+    assert actions == ["stemcell.unit_added"]
