@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
+from decimal import Decimal
+from fractions import Fraction
 
 import pytest
 
@@ -124,3 +126,22 @@ def test_repository_helpers_page_and_count(store: Store) -> None:
     fetched = repository._get("collection_sessions", "SES-2", "session_not_found",
                               CollectionSession)
     assert fetched.site_name == "South Hall"
+
+
+@dataclass(frozen=True)
+class ExactSample:
+    share: Fraction
+    target: Decimal
+    maybe_share: Fraction | None
+
+
+def test_exact_numbers_round_trip_as_text(store: Store) -> None:
+
+    sample = ExactSample(Fraction(21, 50), Decimal("0.42"), None)
+    values = render_values(sample, storage=True)
+    assert values == {"share": "21/50", "target": "0.42", "maybe_share": None}
+    assert render_values(sample) == values
+    store.execute("CREATE TABLE exact_sample (share TEXT, target TEXT, maybe_share TEXT)")
+    store.execute("INSERT INTO exact_sample VALUES (?, ?, ?)", tuple(values.values()))
+    row = store.query_one("SELECT * FROM exact_sample")
+    assert row is not None and from_row(ExactSample, row) == sample
