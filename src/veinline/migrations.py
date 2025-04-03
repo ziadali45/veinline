@@ -1149,4 +1149,33 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
             _index("audit_actions_cycle_idx", "audit_action_plans", "cycle_id, due_date"),
         ),
     ),
+    (
+        26,
+        _migration(
+            # Banked cord blood units: one row per unit, HLA alleles as
+            # flat columns matching the domain record. Tank/position
+            # are nullable (present exactly when cryopreserved) so the
+            # unique pair never collides on unbanked units.
+            _table(
+                "cord_blood_units",
+                _pk("unit_id"),
+                _texts("collected_at collection_site"),
+                "volume_ml INTEGER NOT NULL CHECK (volume_ml BETWEEN 10 AND 300)",
+                "total_nucleated_cells INTEGER NOT NULL"
+                " CHECK (total_nucleated_cells BETWEEN 10000000 AND 5000000000)",
+                "cd34_cells INTEGER NOT NULL CHECK (cd34_cells BETWEEN 0 AND 50000000)",
+                _texts("hla_a_one hla_a_two hla_b_one hla_b_two hla_dr_one hla_dr_two"),
+                _text("blood_group"),
+                _text_default("processing_status", "cryopreserved"),
+                _text_default("status", "available"),
+                _optional_texts("cryo_tank cryo_position reserved_for reserved_at"
+                                " discard_reason"),
+                _NOTES,
+                "UNIQUE (cryo_tank, cryo_position)",
+            ),
+            _index("cord_units_search_idx", "cord_blood_units",
+                   "status, processing_status, blood_group"),
+            _index("cord_units_tank_idx", "cord_blood_units", "cryo_tank, cryo_position"),
+        ),
+    ),
 )
