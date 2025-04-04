@@ -3,10 +3,19 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from datetime import date, datetime, timezone
 from fractions import Fraction
 
 from conftest import ACTOR, NOW
-from veinline.therapeutic import DiagnosisCategory, TherapeuticPatient
+from veinline.therapeutic import (
+    DiagnosisCategory,
+    ReplacementKind,
+    SessionOutcome,
+    TherapeuticPatient,
+    TherapeuticProcedure,
+    TherapeuticSession,
+    TreatmentCourse,
+)
 
 # 70 kg at haematocrit 0.40: blood 4900 ml, plasma 2940, red cells 1960.
 PATIENT = TherapeuticPatient("TP-1", DiagnosisCategory.NEUROLOGICAL, 70_000, Fraction(2, 5),
@@ -15,3 +24,17 @@ PATIENT = TherapeuticPatient("TP-1", DiagnosisCategory.NEUROLOGICAL, 70_000, Fra
 
 def make_patient(patient_ref: str = "TP-1", **changes: object) -> TherapeuticPatient:
     return replace(PATIENT, patient_ref=patient_ref, **changes)  # type: ignore[arg-type]
+
+
+def make_course(course_id: str = "CRS-1", **changes: object) -> TreatmentCourse:
+    base = TreatmentCourse(course_id, "TP-1", TherapeuticProcedure.PLASMA_EXCHANGE, 5, 2,
+                           date(2026, 12, 28), ReplacementKind.ALBUMIN,
+                           plasma_volumes=Fraction(3, 2), created_at=NOW, created_by=ACTOR)
+    return replace(base, **changes)  # type: ignore[arg-type]
+
+
+def make_session(session_id: str = "THS-1", **changes: object) -> TherapeuticSession:
+    base = TherapeuticSession(session_id, "CRS-1", "TP-1", "APH-1", 1,
+                              datetime(2026, 12, 28, 10, tzinfo=timezone.utc), 4410,
+                              ReplacementKind.ALBUMIN, 9, SessionOutcome.COMPLETED, ACTOR)
+    return replace(base, **changes)  # type: ignore[arg-type]
