@@ -7,6 +7,7 @@ from datetime import date, datetime, timezone
 from fractions import Fraction
 
 from conftest import ACTOR, NOW
+from veinline.store import Store
 from veinline.therapeutic import (
     DiagnosisCategory,
     ReplacementKind,
@@ -16,6 +17,7 @@ from veinline.therapeutic import (
     TherapeuticSession,
     TreatmentCourse,
 )
+from veinline.therapeutic_store import TherapeuticStore
 
 # 70 kg at haematocrit 0.40: blood 4900 ml, plasma 2940, red cells 1960.
 PATIENT = TherapeuticPatient("TP-1", DiagnosisCategory.NEUROLOGICAL, 70_000, Fraction(2, 5),
@@ -38,3 +40,11 @@ def make_session(session_id: str = "THS-1", **changes: object) -> TherapeuticSes
                               datetime(2026, 12, 28, 10, tzinfo=timezone.utc), 4410,
                               ReplacementKind.ALBUMIN, 9, SessionOutcome.COMPLETED, ACTOR)
     return replace(base, **changes)  # type: ignore[arg-type]
+
+
+def seed_patient_course(store: Store) -> TherapeuticStore:
+    """Patient TP-1 and plasma course CRS-1 (5 x 1.5 volumes) registered."""
+    therapeutic = TherapeuticStore(store)
+    therapeutic.register_patient(PATIENT, actor=ACTOR)
+    therapeutic.add_course(make_course(), actor=ACTOR)
+    return therapeutic
