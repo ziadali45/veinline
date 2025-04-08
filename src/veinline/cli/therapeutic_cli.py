@@ -234,3 +234,58 @@ def _volume(args: argparse.Namespace, store: Store, out: TextIO) -> int:
             f"\t{need.units} x {need.kind.value}")
     cli.emit(args, payload, text, out)
     return 0
+
+
+def _session_line(session: th.TherapeuticSession) -> str:
+    return (f"{session.session_id}\t{session.course_id} #{session.sequence}"
+            f"\t{session.performed_at.isoformat()}\t{session.machine_id}"
+            f"\t{session.processed_ml}ml\t{session.replacement_units} x "
+            f"{session.replacement_kind.value}\t{session.outcome.value}")
+
+
+def _session_record(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    therapeutic = TherapeuticStore(store)
+    course = therapeutic.get_course(args.course)
+    kind = (th.ReplacementKind.parse(args.replacement) if args.replacement
+            else course.replacement_kind)
+    units = args.replacement_units
+    if units is None:
+        units = th.replacement_requirement(course.procedure, kind, args.processed_ml).units
+    session = th.TherapeuticSession(args.id, args.course, course.patient_ref, args.machine, 1,
+                                    cli.at_moment(args), args.processed_ml, kind, units,
+                                    th.SessionOutcome.parse(args.outcome), args.actor, args.notes)
+    recorded = therapeutic.record_session(session, actor=args.actor)
+    progress = therapeutic.progress(args.course)
+    cli.log.info("therapeutic.session_recorded", session_id=recorded.session_id,
+                 course_id=args.course, actor=args.actor)
+    payload = {"session": render_values(recorded),
+               "remaining_sessions": progress.remaining_sessions,
+               "next_due_on": cli.iso_or_none(progress.next_due_on)}
+    cli.emit(args, payload, _session_line(recorded), out)
+    return 0
+
+
+def _sessions(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    found = TherapeuticStore(store).list_sessions(course_id=args.course,
+                                                  patient_ref=args.patient,
+                                                  limit=args.limit, offset=args.offset)
+    cli.emit_records(args, "sessions", found, _session_line, "no sessions found", out=out)
+    return 0
+
+
+def _adverse_record(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    event = th.AdverseEvent(args.id, args.session, th.AdverseKind.parse(args.kind),
+                            th.Severity.parse(args.severity), cli.at_moment(args),
+                            args.action, args.actor, args.notes)
+    recorded = TherapeuticStore(store).record_adverse_event(event, actor=args.actor)
+    text = (f"{recorded.event_id}\t{recorded.session_id}\t{recorded.kind.value}"
+            f"\t{recorded.severity.value}\t{recorded.action_taken}")
+    cli.emit_record(args, "adverse_event", recorded, text, out)
+    return 0
+
+
+_HANDLERS = {"patient-add": _patient_add, "patients": _patients, "course-add": _course_add,
+             "courses": _courses, "volume": _volume, "session-record": _session_record,
+             "sessions": _sessions, "adverse-record": _adverse_record}
+
+AREA = cli.DbArea("therapeutic", register, cli.area_run(_HANDLERS, "therapeutic_command"))

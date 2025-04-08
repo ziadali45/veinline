@@ -84,6 +84,9 @@ READ_VERBS = frozenset({
     "matrix",
     "patients", "plan", "exposure", "volume", "sets", "aliquots",
     "predict", "discrepancies", "variant-donors",
+    # Therapeutic reads: ``patients`` and ``volume`` above already
+    # cover two; patient-add/course-add/session-record/adverse-record mutate.
+    "courses", "sessions",
 })
 
 # Read verbs whose spelling is a mutation in another area: ``qc
