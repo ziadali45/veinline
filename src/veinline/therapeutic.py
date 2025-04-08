@@ -20,7 +20,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation, localcontext
 from fractions import Fraction
 
-from veinline.failures import reject
+from veinline.failures import block, reject
 from veinline.timeutil import require_aware
 from veinline.validation import ParseableEnum, require_identifier, require_int_range, require_text
 
@@ -450,9 +450,9 @@ def check_session_replacement(session: TherapeuticSession,
     if session.outcome is SessionOutcome.COMPLETED:
         given = session.replacement_units * unit_ml
         if given < session.processed_ml:
-            reject(f"{session.replacement_units} x {session.replacement_kind.value} "
-                   f"({given}ml) does not cover {session.processed_ml}ml exchanged",
-                   "replacement_shortfall")
+            block(f"{session.replacement_units} x {session.replacement_kind.value} "
+                  f"({given}ml) does not cover {session.processed_ml}ml exchanged",
+                  "replacement_shortfall")
 
 
 @dataclass(frozen=True)
