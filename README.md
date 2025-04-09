@@ -81,6 +81,7 @@ written to the audit trail), and `--version`.
 | `transfer`  | Inter-site stock transfers, site targets, receipt reconciliation |
 | `competency` | Staff training, competency assessment, matrix, renewal chase |
 | `neonatal`  | Neonatal patients, weight-based volumes, aliquot sets, exposure |
+| `therapeutic` | Therapeutic apheresis patients, courses, sessions, volumes |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -129,6 +130,9 @@ guides live in `docs/`:
 - `docs/neonatal.md` — weight-based neonatal/paediatric volumes,
   irradiated/CMV-negative/fresh rules, dedicated single-donor
   aliquot sets, donor-exposure reporting.
+- `docs/therapeutic.md` — therapeutic apheresis patients, exact
+  plasma/red-cell exchange volumes, treatment courses, session
+  recording, replacement units, adverse events.
 
 ## Configuration
 
