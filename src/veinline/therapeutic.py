@@ -15,6 +15,8 @@ process a stated multiple of the total blood volume.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation, localcontext
@@ -22,7 +24,13 @@ from fractions import Fraction
 
 from veinline.failures import block, reject
 from veinline.timeutil import require_aware
-from veinline.validation import ParseableEnum, require_identifier, require_int_range, require_text
+from veinline.validation import (
+    ParseableEnum,
+    parse_weight_grams,
+    require_identifier,
+    require_int_range,
+    require_text,
+)
 
 BLOOD_VOLUME_ML_PER_KG = 70
 MIN_WEIGHT_GRAMS, MAX_WEIGHT_GRAMS = 5_000, 300_000
@@ -100,6 +108,13 @@ _ALLOWED_REPLACEMENT = {
 }
 
 
+def _require_replacement_allowed(procedure: TherapeuticProcedure, kind: ReplacementKind) -> None:
+    if kind not in _ALLOWED_REPLACEMENT[procedure]:
+        allowed = ", ".join(sorted(item.value for item in _ALLOWED_REPLACEMENT[procedure]))
+        reject(f"{procedure.value} replacement is {allowed}, not {kind.value}",
+               "replacement_not_applicable")
+
+
 def default_replacement(procedure: TherapeuticProcedure) -> ReplacementKind:
     """Usual replacement: albumin for plasma exchange, donor red cells
     for red-cell exchange, and none counted for depletion work."""
@@ -110,16 +125,8 @@ def default_replacement(procedure: TherapeuticProcedure) -> ReplacementKind:
 
 def parse_weight_kg(text: str) -> int:
     """Exact kilograms to whole grams within the therapeutic range."""
-    try:
-        kilograms = Decimal(text.strip())
-    except InvalidOperation:
-        reject(f"weight {text!r} is not a number of kilograms", "bad_weight")
-    grams = kilograms * 1000
-    if not kilograms.is_finite() or grams != grams.to_integral_value():
-        reject(f"weight {text!r}kg is not a whole number of grams", "bad_weight")
-    return require_int_range(int(grams), "weight_grams", minimum=MIN_WEIGHT_GRAMS,
-                             maximum=MAX_WEIGHT_GRAMS,
-                             message=f"weight {text}kg outside therapeutic range")
+    return parse_weight_grams(text, minimum=MIN_WEIGHT_GRAMS, maximum=MAX_WEIGHT_GRAMS,
+                              outside="therapeutic range")
 
 
 def parse_haematocrit(text: str) -> Fraction:
@@ -197,9 +204,16 @@ class Prescription:
     fraction_remaining: Fraction | None = None
 
 
-def _decimal_of(value: Fraction) -> Decimal:
+@contextmanager
+def _exact_decimal() -> Iterator[None]:
+    """28-digit decimal arithmetic for the one transcendental volume."""
     with localcontext() as context:
         context.prec = 28
+        yield
+
+
+def _decimal_of(value: Fraction) -> Decimal:
+    with _exact_decimal():
         return Decimal(value.numerator) / Decimal(value.denominator)
 
 
@@ -234,8 +248,7 @@ def prescribe(patient: TherapeuticPatient, procedure: TherapeuticProcedure, *,
     if procedure is TherapeuticProcedure.RED_CELL_EXCHANGE:
         remaining = _require_multiple(fraction_remaining, "fraction_remaining",
                                       Fraction(1, 20), Fraction(9, 10))
-        with localcontext() as context:
-            context.prec = 28
+        with _exact_decimal():
             exact = -_decimal_of(patient.red_cell_volume_ml) * _decimal_of(remaining).ln()
             target = int(exact.to_integral_value(rounding="ROUND_CEILING"))
         return Prescription(procedure, None, exact, target, remaining)
@@ -248,8 +261,7 @@ def fraction_remaining_after(patient: TherapeuticPatient, rbc_exchanged_ml: int)
     """Patient-cell fraction left after exchanging that much red-cell volume."""
     require_int_range(rbc_exchanged_ml, "rbc_exchanged_ml", minimum=0, maximum=MAX_PROCESSED_ML,
                       message=f"exchanged {rbc_exchanged_ml}ml outside 0..{MAX_PROCESSED_ML}")
-    with localcontext() as context:
-        context.prec = 28
+    with _exact_decimal():
         ratio = Decimal(rbc_exchanged_ml) / _decimal_of(patient.red_cell_volume_ml)
         return (-ratio).exp()
 
@@ -278,10 +290,7 @@ def replacement_requirement(procedure: TherapeuticProcedure, kind: ReplacementKi
     """
     require_int_range(exchange_ml, "exchange_ml", minimum=1, maximum=MAX_PROCESSED_ML,
                       message=f"exchange {exchange_ml}ml outside 1..{MAX_PROCESSED_ML}")
-    if kind not in _ALLOWED_REPLACEMENT[procedure]:
-        allowed = ", ".join(sorted(item.value for item in _ALLOWED_REPLACEMENT[procedure]))
-        reject(f"{procedure.value} replacement is {allowed}, not {kind.value}",
-               "replacement_not_applicable")
+    _require_replacement_allowed(procedure, kind)
     unit_ml = kind.unit_ml
     if unit_ml is None:
         return ReplacementRequirement(kind, exchange_ml, None, 0, 0)
@@ -353,9 +362,7 @@ def validate_course(course: TreatmentCourse,
     require_int_range(course.interval_days, "interval_days", minimum=1,
                       maximum=MAX_INTERVAL_DAYS,
                       message=f"interval {course.interval_days}d outside 1..{MAX_INTERVAL_DAYS}")
-    if course.replacement_kind not in _ALLOWED_REPLACEMENT[course.procedure]:
-        reject(f"{course.procedure.value} cannot use {course.replacement_kind.value} "
-               "replacement", "replacement_not_applicable")
+    _require_replacement_allowed(course.procedure, course.replacement_kind)
     if course.created_at is not None:
         require_aware(course.created_at)
     checked = replace(course, course_id=require_identifier(course.course_id, "course_id"),
@@ -423,11 +430,10 @@ def validate_session(session: TherapeuticSession) -> TherapeuticSession:
     notes = session.notes.strip()
     if session.outcome is SessionOutcome.STOPPED and not notes:
         reject("a stopped session requires notes saying why", "outcome_notes_required")
-    ident = require_identifier
-    return replace(session, session_id=ident(session.session_id, "session_id"),
-                   course_id=ident(session.course_id, "course_id"),
-                   patient_ref=ident(session.patient_ref, "patient_ref"),
-                   machine_id=ident(session.machine_id, "machine_id"),
+    return replace(session, session_id=require_identifier(session.session_id, "session_id"),
+                   course_id=require_identifier(session.course_id, "course_id"),
+                   patient_ref=require_identifier(session.patient_ref, "patient_ref"),
+                   machine_id=require_identifier(session.machine_id, "machine_id"),
                    recorded_by=require_text(session.recorded_by, "recorded_by"), notes=notes)
 
 
@@ -439,9 +445,7 @@ def check_session_replacement(session: TherapeuticSession,
     -- so only the kind's applicability and the none-means-zero rule
     bind it.
     """
-    if session.replacement_kind not in _ALLOWED_REPLACEMENT[procedure]:
-        reject(f"{procedure.value} cannot use {session.replacement_kind.value} replacement",
-               "replacement_not_applicable")
+    _require_replacement_allowed(procedure, session.replacement_kind)
     unit_ml = session.replacement_kind.unit_ml
     if unit_ml is None:
         if session.replacement_units:
@@ -471,9 +475,8 @@ class AdverseEvent:
 
 def validate_adverse_event(event: AdverseEvent) -> AdverseEvent:
     require_aware(event.occurred_at)
-    ident = require_identifier
-    return replace(event, event_id=ident(event.event_id, "event_id"),
-                   session_id=ident(event.session_id, "session_id"),
+    return replace(event, event_id=require_identifier(event.event_id, "event_id"),
+                   session_id=require_identifier(event.session_id, "session_id"),
                    action_taken=require_text(event.action_taken, "action_taken"),
                    recorded_by=require_text(event.recorded_by, "recorded_by"),
                    notes=event.notes.strip())

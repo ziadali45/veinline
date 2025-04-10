@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
+from decimal import Decimal, InvalidOperation
 from enum import Enum
 from typing import TypeVar
 
@@ -141,3 +142,21 @@ def validate_page(limit: int, offset: int) -> tuple[int, int]:
     if limit < 1 or limit > MAX_PAGE_LIMIT or offset < 0:
         reject(f"limit must be 1..{MAX_PAGE_LIMIT} and offset non-negative", "bad_page")
     return limit, offset
+
+
+def parse_weight_grams(text: str, *, minimum: int, maximum: int, outside: str) -> int:
+    """Exact kilograms to whole grams within a service's weight range.
+
+    More than gram precision is refused rather than rounded: a dose
+    or exchange volume calculated from a silently rounded weight is
+    wrong by exactly the amount nobody recorded.
+    """
+    try:
+        kilograms = Decimal(text.strip())
+    except InvalidOperation:
+        reject(f"weight {text!r} is not a number of kilograms", "bad_weight")
+    grams = kilograms * 1000
+    if not kilograms.is_finite() or grams != grams.to_integral_value():
+        reject(f"weight {text!r}kg is not a whole number of grams", "bad_weight")
+    return require_int_range(int(grams), "weight_grams", minimum=minimum, maximum=maximum,
+                             message=f"weight {text}kg outside {outside}")
