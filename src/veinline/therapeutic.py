@@ -123,6 +123,33 @@ def default_replacement(procedure: TherapeuticProcedure) -> ReplacementKind:
                 procedure, ReplacementKind.NONE)
 
 
+# Identifier fields shared by the records below, defined once so the
+# field spelling cannot drift between patient, course, and session.
+@dataclass(frozen=True)
+class _PatientRef:
+    patient_ref: str
+
+
+@dataclass(frozen=True)
+class _CourseRef:
+    course_id: str
+
+
+@dataclass(frozen=True)
+class _SessionRef:
+    session_id: str
+
+
+@dataclass(frozen=True)
+class _EventRef:
+    event_id: str
+
+
+@dataclass(frozen=True)
+class _ProcedureTyped:
+    procedure: TherapeuticProcedure
+
+
 def parse_weight_kg(text: str) -> int:
     """Exact kilograms to whole grams within the therapeutic range."""
     return parse_weight_grams(text, minimum=MIN_WEIGHT_GRAMS, maximum=MAX_WEIGHT_GRAMS,
@@ -154,8 +181,7 @@ def validate_haematocrit(value: Fraction) -> Fraction:
 
 
 @dataclass(frozen=True)
-class TherapeuticPatient:
-    patient_ref: str
+class TherapeuticPatient(_PatientRef):
     diagnosis: DiagnosisCategory
     weight_grams: int
     haematocrit: Fraction
@@ -188,7 +214,7 @@ def validate_patient(patient: TherapeuticPatient) -> TherapeuticPatient:
 
 
 @dataclass(frozen=True)
-class Prescription:
+class Prescription(_ProcedureTyped):
     """One session's target volume on the procedure's own basis.
 
     ``exact_ml`` is the exact fraction where the arithmetic is
@@ -197,7 +223,6 @@ class Prescription:
     is either rounded up, so a prescription never under-exchanges.
     """
 
-    procedure: TherapeuticProcedure
     exact_ml: Fraction | None
     decimal_ml: Decimal
     target_ml: int
@@ -329,7 +354,7 @@ MAX_PLANNED_SESSIONS, MAX_INTERVAL_DAYS = 30, 90
 
 
 @dataclass(frozen=True)
-class TreatmentCourse:
+class TreatmentCourse(_ProcedureTyped, _PatientRef, _CourseRef):
     """A planned run of sessions of one procedure for one patient.
 
     The prescription multiples ride on the course so every session
@@ -337,9 +362,6 @@ class TreatmentCourse:
     haematocrit; only the multiple the procedure uses is read.
     """
 
-    course_id: str
-    patient_ref: str
-    procedure: TherapeuticProcedure
     planned_sessions: int
     interval_days: int
     starts_on: date
@@ -397,7 +419,7 @@ def planned_dates(course: TreatmentCourse) -> tuple[date, ...]:
 
 
 @dataclass(frozen=True)
-class TherapeuticSession:
+class TherapeuticSession(_PatientRef, _CourseRef, _SessionRef):
     """One performed session, on a named apheresis machine.
 
     ``processed_ml`` is on the procedure's volume basis (plasma
@@ -405,9 +427,6 @@ class TherapeuticSession:
     ``sequence`` is assigned by the store in recording order.
     """
 
-    session_id: str
-    course_id: str
-    patient_ref: str
     machine_id: str
     sequence: int
     performed_at: datetime
@@ -460,11 +479,9 @@ def check_session_replacement(session: TherapeuticSession,
 
 
 @dataclass(frozen=True)
-class AdverseEvent:
+class AdverseEvent(_SessionRef, _EventRef):
     """Something that went wrong during one session, and what was done."""
 
-    event_id: str
-    session_id: str
     kind: AdverseKind
     severity: Severity
     occurred_at: datetime
@@ -483,8 +500,7 @@ def validate_adverse_event(event: AdverseEvent) -> AdverseEvent:
 
 
 @dataclass(frozen=True)
-class CourseProgress:
-    course_id: str
+class CourseProgress(_CourseRef):
     planned_sessions: int
     completed_sessions: int
     stopped_sessions: int
