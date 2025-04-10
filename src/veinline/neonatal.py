@@ -11,7 +11,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
-from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 
 from veinline.blood import COMPONENT_SPECS, BloodGroup, ComponentType, compatible
@@ -20,7 +19,13 @@ from veinline.failures import block, reject
 from veinline.orders import normalise_antigens
 from veinline.preparation import MAX_SPLIT_UNACCOUNTED_ML, SPLIT_LOSS_ML
 from veinline.timeutil import require_aware
-from veinline.validation import ParseableEnum, require_identifier, require_int_range, require_text
+from veinline.validation import (
+    ParseableEnum,
+    parse_weight_grams,
+    require_identifier,
+    require_int_range,
+    require_text,
+)
 
 # Standard top-up dose per component and the per-kilogram ceiling a
 # single prescribed aliquot may not cross without a different order.
@@ -54,15 +59,9 @@ def validate_weight_grams(weight_grams: int) -> int:
 
 
 def parse_weight_kg(text: str) -> int:
-    """Exact kilograms to grams; more than gram precision is refused."""
-    try:
-        kilograms = Decimal(text.strip())
-    except InvalidOperation:
-        reject(f"weight {text!r} is not a number of kilograms", "bad_weight")
-    grams = kilograms * 1000
-    if not kilograms.is_finite() or grams != grams.to_integral_value():
-        reject(f"weight {text!r}kg is not a whole number of grams", "bad_weight")
-    return validate_weight_grams(int(grams))
+    """Exact kilograms to grams within the neonatal/paediatric range."""
+    return parse_weight_grams(text, minimum=MIN_WEIGHT_GRAMS, maximum=MAX_WEIGHT_GRAMS,
+                              outside="neonatal/paediatric range")
 
 
 @dataclass(frozen=True)
