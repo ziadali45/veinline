@@ -11,6 +11,12 @@ from conftest import cli_json, cli_text, run_cli
 ACTOR = ("--actor", "nurse-1")
 
 
+def _record_argv(*extra: str) -> tuple[str, ...]:
+    return (*ACTOR, "therapeutic", "session-record", "--id", "THS-1", "--course", "CRS-1",
+            "--machine", "APH-1", "--processed-ml", "4410", *extra,
+            "--at", "2026-12-28T10:00")
+
+
 @pytest.fixture()
 def ready(db: Path) -> Path:
     cli_json(db, 0, *ACTOR, "apheresis", "machine-add", "--id", "APH-1",
@@ -57,9 +63,7 @@ def test_volume_from_patient_and_bare_inputs(ready: Path) -> None:
 
 
 def test_session_and_adverse_flow(ready: Path) -> None:
-    recorded = cli_json(ready, 0, *ACTOR, "therapeutic", "session-record", "--id", "THS-1",
-                        "--course", "CRS-1", "--machine", "APH-1", "--processed-ml", "4410",
-                        "--at", "2026-12-28T10:00")
+    recorded = cli_json(ready, 0, *_record_argv())
     session = recorded["session"]
     assert session["sequence"] == 1 and session["replacement_units"] == 9  # type: ignore[index]
     assert recorded["remaining_sessions"] == 4 and recorded["next_due_on"] == "2026-12-30"
@@ -81,9 +85,7 @@ def test_exit_one_for_conflicts_and_missing(ready: Path) -> None:
     missing = cli_json(ready, 1, "therapeutic", "volume", "--patient", "TP-9",
                        "--procedure", "plasma_exchange")
     assert missing["error"] == "patient_not_found"
-    shortfall = cli_json(ready, 1, *ACTOR, "therapeutic", "session-record", "--id", "THS-1",
-                         "--course", "CRS-1", "--machine", "APH-1", "--processed-ml", "4410",
-                         "--replacement-units", "8", "--at", "2026-12-28T10:00")
+    shortfall = cli_json(ready, 1, *_record_argv("--replacement-units", "8"))
     assert shortfall["error"] == "replacement_shortfall"
 
 

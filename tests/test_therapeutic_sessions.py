@@ -55,9 +55,9 @@ def test_record_session_refusals(ready: TherapeuticStore, store: Store) -> None:
     assert ready.list_sessions() == ()
 
 
-def test_stopped_session_does_not_fulfil_course(store: Store) -> None:
-    register_machine(store)
-    therapeutic = seed_patient_course(store)
+def test_stopped_session_does_not_fulfil_course(ready: TherapeuticStore,
+                                                store: Store) -> None:
+    therapeutic = ready
     therapeutic.add_course(make_course("CRS-2", planned_sessions=1), actor=ACTOR)
     stopped = make_session(course_id="CRS-2", outcome=th.SessionOutcome.STOPPED,
                            processed_ml=1500, replacement_units=3, notes="access lost")
@@ -93,9 +93,9 @@ def test_adverse_events_attach_to_session(ready: TherapeuticStore) -> None:
     refused("session_not_found", lambda: ready.record_adverse_event(
         th.AdverseEvent("ADV-2", "THS-9", th.AdverseKind.FEVER, th.Severity.MILD,
                         WHEN, "observed", ACTOR), actor=ACTOR))
-    refused("adverse_outside_session", lambda: ready.record_adverse_event(
-        th.AdverseEvent("ADV-3", "THS-1", th.AdverseKind.FEVER, th.Severity.MILD,
-                        WHEN + timedelta(days=2), "observed", ACTOR), actor=ACTOR))
-    refused("adverse_outside_session", lambda: ready.record_adverse_event(
-        th.AdverseEvent("ADV-4", "THS-1", th.AdverseKind.FEVER, th.Severity.MILD,
-                        WHEN - timedelta(hours=1), "observed", ACTOR), actor=ACTOR))
+    for event_id, occurred in [("ADV-3", WHEN + timedelta(days=2)),
+                               ("ADV-4", WHEN - timedelta(hours=1))]:
+        late = th.AdverseEvent(event_id, "THS-1", th.AdverseKind.FEVER, th.Severity.MILD,
+                               occurred, "observed", ACTOR)
+        refused("adverse_outside_session",
+                lambda late=late: ready.record_adverse_event(late, actor=ACTOR))

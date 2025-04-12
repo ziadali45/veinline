@@ -24,22 +24,26 @@ PATIENT = TherapeuticPatient("TP-1", DiagnosisCategory.NEUROLOGICAL, 70_000, Fra
                              NOW, ACTOR)
 
 
+def _changed(record: object, changes: dict[str, object]) -> object:
+    return replace(record, **changes)  # type: ignore[arg-type]
+
+
 def make_patient(patient_ref: str = "TP-1", **changes: object) -> TherapeuticPatient:
-    return replace(PATIENT, patient_ref=patient_ref, **changes)  # type: ignore[arg-type]
+    return _changed(PATIENT, {"patient_ref": patient_ref, **changes})  # type: ignore[return-value]
 
 
 def make_course(course_id: str = "CRS-1", **changes: object) -> TreatmentCourse:
     base = TreatmentCourse(course_id, "TP-1", TherapeuticProcedure.PLASMA_EXCHANGE, 5, 2,
                            date(2026, 12, 28), ReplacementKind.ALBUMIN,
                            plasma_volumes=Fraction(3, 2), created_at=NOW, created_by=ACTOR)
-    return replace(base, **changes)  # type: ignore[arg-type]
+    return _changed(base, changes)  # type: ignore[return-value]
 
 
 def make_session(session_id: str = "THS-1", **changes: object) -> TherapeuticSession:
     base = TherapeuticSession(session_id, "CRS-1", "TP-1", "APH-1", 1,
                               datetime(2026, 12, 28, 10, tzinfo=timezone.utc), 4410,
                               ReplacementKind.ALBUMIN, 9, SessionOutcome.COMPLETED, ACTOR)
-    return replace(base, **changes)  # type: ignore[arg-type]
+    return _changed(base, changes)  # type: ignore[return-value]
 
 
 def seed_patient_course(store: Store) -> TherapeuticStore:
