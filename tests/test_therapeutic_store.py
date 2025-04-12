@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from fractions import Fraction
 
+import pytest
+
 from conftest import ACTOR, refused
 from therapeutic_helpers import PATIENT, make_course, make_patient, seed_patient_course
 from veinline import therapeutic as th
@@ -11,8 +13,18 @@ from veinline.store import Store
 from veinline.therapeutic_store import TherapeuticStore
 
 
-def test_register_and_list_patients(store: Store) -> None:
-    therapeutic = TherapeuticStore(store)
+@pytest.fixture()
+def therapeutic(store: Store) -> TherapeuticStore:
+    return TherapeuticStore(store)
+
+
+@pytest.fixture()
+def with_patient(therapeutic: TherapeuticStore) -> TherapeuticStore:
+    therapeutic.register_patient(PATIENT, actor=ACTOR)
+    return therapeutic
+
+
+def test_register_and_list_patients(therapeutic: TherapeuticStore) -> None:
     stored = therapeutic.register_patient(make_patient(registered_by="ignored"), actor=ACTOR)
     assert stored.registered_by == ACTOR and stored.haematocrit == Fraction(2, 5)
     assert therapeutic.get_patient("TP-1") == stored  # fraction round-trips exactly
@@ -26,9 +38,8 @@ def test_register_and_list_patients(store: Store) -> None:
     refused("blank_actor", lambda: therapeutic.register_patient(make_patient("TP-3"), actor=" "))
 
 
-def test_add_course_plan_and_listing(store: Store) -> None:
-    therapeutic = TherapeuticStore(store)
-    therapeutic.register_patient(PATIENT, actor=ACTOR)
+def test_add_course_plan_and_listing(with_patient: TherapeuticStore) -> None:
+    therapeutic = with_patient
     plan = therapeutic.add_course(make_course(created_by="ignored"), actor=ACTOR)
     assert plan.course.created_by == ACTOR
     assert plan.prescription.target_ml == 4410  # 1.5 x 2940ml plasma volume
@@ -43,8 +54,7 @@ def test_add_course_plan_and_listing(store: Store) -> None:
     refused("patient_not_found", lambda: therapeutic.list_courses(patient_ref="TP-9"))
 
 
-def test_add_course_refusals(store: Store) -> None:
-    therapeutic = TherapeuticStore(store)
+def test_add_course_refusals(therapeutic: TherapeuticStore) -> None:
     refused("patient_not_found", lambda: therapeutic.add_course(make_course(), actor=ACTOR))
     therapeutic.register_patient(PATIENT, actor=ACTOR)
     refused("course_must_start_active", lambda: therapeutic.add_course(
@@ -56,9 +66,8 @@ def test_add_course_refusals(store: Store) -> None:
     assert therapeutic.list_courses() == ()
 
 
-def test_red_cell_course_requirement(store: Store) -> None:
-    therapeutic = TherapeuticStore(store)
-    therapeutic.register_patient(PATIENT, actor=ACTOR)
+def test_red_cell_course_requirement(with_patient: TherapeuticStore) -> None:
+    therapeutic = with_patient
     course = make_course(procedure=th.TherapeuticProcedure.RED_CELL_EXCHANGE,
                          replacement_kind=th.ReplacementKind.RED_CELLS,
                          fraction_remaining=Fraction(3, 10))
