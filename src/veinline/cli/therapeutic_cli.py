@@ -40,6 +40,11 @@ def _course_line(plan: CoursePlan, progress: th.CourseProgress) -> str:
             f"\t{course.status.value}")
 
 
+def _replacement_argument(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--replacement", default=None,
+                        help="albumin, plasma, red_cells, or none (default by procedure)")
+
+
 def _multiple_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--plasma-volumes", default="1",
                         help="plasma volumes per session, e.g. 1.5 (plasma exchange)")
@@ -70,8 +75,7 @@ def register(sub: cli.SubParsers) -> None:
     course.add_argument("--sessions", type=int, required=True, help="planned sessions")
     course.add_argument("--interval-days", type=int, required=True, help="days between sessions")
     course.add_argument("--starts-on", required=True, help="first session date, YYYY-MM-DD")
-    course.add_argument("--replacement", default=None,
-                        help="albumin, plasma, red_cells, or none (default by procedure)")
+    _replacement_argument(course)
     _multiple_arguments(course)
     cli.add_mutation_arguments(course)
     courses = commands.add_parser("courses", help="list treatment courses with progress")
@@ -84,8 +88,7 @@ def register(sub: cli.SubParsers) -> None:
     volume.add_argument("--weight-kg", default=None, help="exact weight, for example 70")
     volume.add_argument("--haematocrit", default=None, help="decimal fraction, for example 0.42")
     volume.add_argument("--procedure", required=True, help=_PROCEDURES)
-    volume.add_argument("--replacement", default=None,
-                        help="albumin, plasma, red_cells, or none (default by procedure)")
+    _replacement_argument(volume)
     _multiple_arguments(volume)
     _register_sessions(commands)
 
@@ -126,6 +129,14 @@ def _multiples(args: argparse.Namespace) -> dict[str, Fraction | None]:
                               if args.blood_volumes else None)}
 
 
+def _procedure(args: argparse.Namespace) -> th.TherapeuticProcedure:
+    return th.TherapeuticProcedure.parse(args.procedure)
+
+
+def _weight_and_haematocrit(args: argparse.Namespace) -> tuple[int, Fraction]:
+    return th.parse_weight_kg(args.weight_kg), th.parse_haematocrit(args.haematocrit)
+
+
 def _replacement(args: argparse.Namespace,
                  procedure: th.TherapeuticProcedure) -> th.ReplacementKind:
     return (th.ReplacementKind.parse(args.replacement) if args.replacement
@@ -133,10 +144,10 @@ def _replacement(args: argparse.Namespace,
 
 
 def _patient_add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    grams, haematocrit = _weight_and_haematocrit(args)
     patient = th.TherapeuticPatient(args.ref, th.DiagnosisCategory.parse(args.diagnosis),
-                                    th.parse_weight_kg(args.weight_kg),
-                                    th.parse_haematocrit(args.haematocrit),
-                                    cli.at_moment(args), args.actor, args.notes)
+                                    grams, haematocrit, cli.at_moment(args), args.actor,
+                                    args.notes)
     created = TherapeuticStore(store).register_patient(patient, actor=args.actor)
     cli.log.info("therapeutic.patient_registered", patient_ref=created.patient_ref,
                  actor=args.actor)
@@ -166,14 +177,13 @@ def _course_payload(plan: CoursePlan, progress: th.CourseProgress) -> dict[str, 
 
 
 def _course_add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    procedure = th.TherapeuticProcedure.parse(args.procedure)
+    procedure = _procedure(args)
     course = th.TreatmentCourse(args.id, args.patient, procedure, args.sessions,
                                 args.interval_days, parse_date(args.starts_on, "starts_on"),
                                 _replacement(args, procedure), notes=args.notes,
                                 **_multiples(args))  # type: ignore[arg-type]
-    therapeutic = TherapeuticStore(store)
-    plan = therapeutic.add_course(course, actor=args.actor, at=cli.at_moment(args))
-    progress = therapeutic.progress(course.course_id)
+    plan = TherapeuticStore(store).add_course(course, actor=args.actor, at=cli.at_moment(args))
+    progress = TherapeuticStore(store).progress(course.course_id)
     cli.log.info("therapeutic.course_opened", course_id=course.course_id, actor=args.actor)
     cli.emit(args, {"course": _course_payload(plan, progress)},
              _course_line(plan, progress), out)
@@ -204,15 +214,14 @@ def _volume_patient(args: argparse.Namespace, store: Store) -> th.TherapeuticPat
         return TherapeuticStore(store).get_patient(args.patient)
     if not (args.weight_kg and args.haematocrit):
         reject("give --patient or both --weight-kg and --haematocrit", "volume_patient_required")
-    return th.TherapeuticPatient("volume", th.DiagnosisCategory.OTHER,
-                                 th.parse_weight_kg(args.weight_kg),
-                                 th.parse_haematocrit(args.haematocrit),
+    grams, haematocrit = _weight_and_haematocrit(args)
+    return th.TherapeuticPatient("volume", th.DiagnosisCategory.OTHER, grams, haematocrit,
                                  utc_now(), "volume")
 
 
 def _volume(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     patient = _volume_patient(args, store)
-    procedure = th.TherapeuticProcedure.parse(args.procedure)
+    procedure = _procedure(args)
     plan = th.prescribe(patient, procedure, **_multiples(args))  # type: ignore[arg-type]
     need = th.replacement_requirement(procedure, _replacement(args, procedure), plan.target_ml)
     payload: dict[str, object] = {
@@ -244,8 +253,7 @@ def _session_line(session: th.TherapeuticSession) -> str:
 
 
 def _session_record(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    therapeutic = TherapeuticStore(store)
-    course = therapeutic.get_course(args.course)
+    course = TherapeuticStore(store).get_course(args.course)
     kind = (th.ReplacementKind.parse(args.replacement) if args.replacement
             else course.replacement_kind)
     units = args.replacement_units
@@ -254,8 +262,8 @@ def _session_record(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     session = th.TherapeuticSession(args.id, args.course, course.patient_ref, args.machine, 1,
                                     cli.at_moment(args), args.processed_ml, kind, units,
                                     th.SessionOutcome.parse(args.outcome), args.actor, args.notes)
-    recorded = therapeutic.record_session(session, actor=args.actor)
-    progress = therapeutic.progress(args.course)
+    recorded = TherapeuticStore(store).record_session(session, actor=args.actor)
+    progress = TherapeuticStore(store).progress(args.course)
     cli.log.info("therapeutic.session_recorded", session_id=recorded.session_id,
                  course_id=args.course, actor=args.actor)
     payload = {"session": render_values(recorded),

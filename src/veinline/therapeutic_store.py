@@ -52,8 +52,20 @@ class CoursePlan:
     requirement: ReplacementRequirement
 
 
+_ADVERSE_FROM = ("therapeutic_adverse_events e"
+                 " JOIN therapeutic_sessions s ON s.session_id = e.session_id")
+
+
 class TherapeuticStore(Repository):
     """Therapeutic patients, courses, and sessions over a shared store."""
+
+    def _require_patient(self, patient_ref: str | None) -> None:
+        if patient_ref is not None:
+            self.get_patient(patient_ref)
+
+    def _require_course(self, course_id: str | None) -> None:
+        if course_id is not None:
+            self.get_course(course_id)
 
     def get_patient(self, patient_ref: str) -> TherapeuticPatient:
         return self._get("therapeutic_patients", patient_ref.strip(), "patient_not_found",
@@ -111,8 +123,7 @@ class TherapeuticStore(Repository):
                      status: CourseStatus | None = None,
                      procedure: TherapeuticProcedure | None = None, limit: int = 100,
                      offset: int = 0) -> tuple[TreatmentCourse, ...]:
-        if patient_ref is not None:
-            self.get_patient(patient_ref)
+        self._require_patient(patient_ref)
         filters: dict[str, object] = {"patient_ref": patient_ref, "status": status,
                                       "procedure": procedure}
         return self._page("therapeutic_courses", filters, "starts_on, course_id",
@@ -125,10 +136,8 @@ class TherapeuticStore(Repository):
     def list_sessions(self, *, course_id: str | None = None, patient_ref: str | None = None,
                       machine_id: str | None = None, limit: int = 100,
                       offset: int = 0) -> tuple[TherapeuticSession, ...]:
-        if course_id is not None:
-            self.get_course(course_id)
-        if patient_ref is not None:
-            self.get_patient(patient_ref)
+        self._require_course(course_id)
+        self._require_patient(patient_ref)
         filters: dict[str, object] = {"course_id": course_id, "patient_ref": patient_ref,
                                       "machine_id": machine_id}
         return self._page("therapeutic_sessions", filters, "performed_at, session_id",
@@ -212,21 +221,18 @@ class TherapeuticStore(Repository):
             self.get_course(course_id)
             validate_page(limit, offset)
             rows = self._query(
-                "SELECT e.* FROM therapeutic_adverse_events e"
-                " JOIN therapeutic_sessions s ON s.session_id = e.session_id"
+                f"SELECT e.* FROM {_ADVERSE_FROM}"
                 " WHERE s.course_id = ? ORDER BY e.occurred_at, e.event_id LIMIT ? OFFSET ?",
                 (course_id, limit, offset))
             return tuple(from_row(AdverseEvent, row) for row in rows)
         if session_id is not None:
-            self.get_session(session_id)
+            self.get_session(session_id)  # the session must exist to list its events
         return self._page("therapeutic_adverse_events", {"session_id": session_id},
                           "occurred_at, event_id", AdverseEvent, limit=limit, offset=offset)
 
     def progress(self, course_id: str) -> CourseProgress:
         course = self.get_course(course_id)
         sessions = self.list_sessions(course_id=course_id, limit=1000)
-        adverse = self._count(
-            "SELECT COUNT(*) FROM therapeutic_adverse_events e"
-            " JOIN therapeutic_sessions s ON s.session_id = e.session_id"
-            " WHERE s.course_id = ?", (course_id,))
+        adverse = self._count(f"SELECT COUNT(*) FROM {_ADVERSE_FROM} WHERE s.course_id = ?",
+                              (course_id,))
         return course_progress(course, sessions, adverse)
