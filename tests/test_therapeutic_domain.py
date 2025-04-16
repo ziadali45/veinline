@@ -68,8 +68,8 @@ def test_validate_patient_refusals() -> None:
     (Fraction(1), Fraction(2940), 2940), (Fraction(3, 2), Fraction(4410), 4410),
     (Fraction(1, 2), Fraction(1470), 1470), (Fraction(2), Fraction(5880), 5880),
 ])
-def test_plasma_exchange_is_plasma_volume_multiple(volumes: Fraction, exact: Fraction,
-                                                   target: int) -> None:
+def test_plasma_exchange_is_plasma_volume_multiple(
+        volumes: Fraction, exact: Fraction, target: int) -> None:
     plan = th.prescribe(PATIENT, PLASMA, plasma_volumes=volumes)
     assert (plan.exact_ml, plan.target_ml) == (exact, target)
     assert plan.decimal_ml == Decimal(target) and plan.fraction_remaining is None
@@ -86,8 +86,8 @@ def test_plasma_exchange_rounds_up_never_down() -> None:
     (Fraction(3, 10), "2359.786696", 2360), (Fraction(1, 2), "1358.568474", 1359),
     (Fraction(1, 10), "4513.066782", 4514),
 ])
-def test_red_cell_exchange_from_fraction_remaining(remaining: Fraction, decimal_ml: str,
-                                                   target: int) -> None:
+def test_red_cell_exchange_from_fraction_remaining(
+        remaining: Fraction, decimal_ml: str, target: int) -> None:
     plan = th.prescribe(PATIENT, RBC, fraction_remaining=remaining)
     assert plan.exact_ml is None and plan.fraction_remaining == remaining
     assert plan.decimal_ml.quantize(Decimal("0.000001")) == Decimal(decimal_ml)

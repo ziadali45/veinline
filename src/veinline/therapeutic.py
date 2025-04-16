@@ -259,8 +259,7 @@ def _exact_decimal() -> Iterator[None]:
 
 
 def _decimal_of(value: Fraction) -> Decimal:
-    with _exact_decimal():
-        return Decimal(value.numerator) / Decimal(value.denominator)
+    return Decimal(value.numerator) / Decimal(value.denominator)
 
 
 def _prescription(procedure: TherapeuticProcedure, exact: Fraction) -> Prescription:

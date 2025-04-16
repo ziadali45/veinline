@@ -39,19 +39,18 @@ def test_register_and_list_patients(therapeutic: TherapeuticStore) -> None:
 
 
 def test_add_course_plan_and_listing(with_patient: TherapeuticStore) -> None:
-    therapeutic = with_patient
-    plan = therapeutic.add_course(make_course(created_by="ignored"), actor=ACTOR)
+    plan = with_patient.add_course(make_course(created_by="ignored"), actor=ACTOR)
     assert plan.course.created_by == ACTOR
     assert plan.prescription.target_ml == 4410  # 1.5 x 2940ml plasma volume
     assert (plan.requirement.units, plan.requirement.supplied_ml) == (9, 4500)
-    assert therapeutic.course_plan("CRS-1") == plan
-    assert [c.course_id for c in therapeutic.list_courses(patient_ref="TP-1")] == ["CRS-1"]
-    active = therapeutic.list_courses(status=th.CourseStatus.ACTIVE,
+    assert with_patient.course_plan("CRS-1") == plan
+    assert [c.course_id for c in with_patient.list_courses(patient_ref="TP-1")] == ["CRS-1"]
+    active = with_patient.list_courses(status=th.CourseStatus.ACTIVE,
                                       procedure=th.TherapeuticProcedure.PLASMA_EXCHANGE)
     assert len(active) == 1
-    refused("duplicate_course", lambda: therapeutic.add_course(make_course(), actor=ACTOR))
-    refused("course_not_found", lambda: therapeutic.get_course("CRS-9"))
-    refused("patient_not_found", lambda: therapeutic.list_courses(patient_ref="TP-9"))
+    refused("duplicate_course", lambda: with_patient.add_course(make_course(), actor=ACTOR))
+    refused("course_not_found", lambda: with_patient.get_course("CRS-9"))
+    refused("patient_not_found", lambda: with_patient.list_courses(patient_ref="TP-9"))
 
 
 def test_add_course_refusals(therapeutic: TherapeuticStore) -> None:
@@ -67,11 +66,10 @@ def test_add_course_refusals(therapeutic: TherapeuticStore) -> None:
 
 
 def test_red_cell_course_requirement(with_patient: TherapeuticStore) -> None:
-    therapeutic = with_patient
     course = make_course(procedure=th.TherapeuticProcedure.RED_CELL_EXCHANGE,
                          replacement_kind=th.ReplacementKind.RED_CELLS,
                          fraction_remaining=Fraction(3, 10))
-    plan = therapeutic.add_course(course, actor=ACTOR)
+    plan = with_patient.add_course(course, actor=ACTOR)
     assert plan.prescription.target_ml == 2360
     assert (plan.requirement.units, plan.requirement.supplied_ml) == (14, 2520)
 

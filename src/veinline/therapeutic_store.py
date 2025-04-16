@@ -52,6 +52,11 @@ class CoursePlan:
     requirement: ReplacementRequirement
 
 
+def _require_active(course: TreatmentCourse, message: str, code: str) -> None:
+    if course.status is not CourseStatus.ACTIVE:
+        block(message, code)
+
+
 _ADVERSE_FROM = ("therapeutic_adverse_events e"
                  " JOIN therapeutic_sessions s ON s.session_id = e.session_id")
 
@@ -97,8 +102,7 @@ class TherapeuticStore(Repository):
         created = course.created_at or at or utc_now()
         with self._write(actor, at=created) as creator:
             patient = self.get_patient(course.patient_ref)
-            if course.status is not CourseStatus.ACTIVE:
-                block("a new course starts active", "course_must_start_active")
+            _require_active(course, "a new course starts active", "course_must_start_active")
             stored = validate_course(replace(course, created_at=created, created_by=creator),
                                      patient)
             self._require_new("therapeutic_courses", stored.course_id, "duplicate_course")
@@ -155,9 +159,8 @@ class TherapeuticStore(Repository):
         """
         with self._write(actor, at=session.performed_at) as recorder:
             course = self.get_course(session.course_id)
-            if course.status is not CourseStatus.ACTIVE:
-                block(f"course {course.course_id} is {course.status.value}",
-                      "course_not_active")
+            _require_active(course, f"course {course.course_id} is {course.status.value}",
+                            "course_not_active")
             if session.patient_ref and session.patient_ref != course.patient_ref:
                 block(f"course {course.course_id} is for {course.patient_ref}, "
                       f"not {session.patient_ref}", "session_patient_mismatch")
@@ -217,21 +220,21 @@ class TherapeuticStore(Repository):
     def list_adverse_events(self, *, session_id: str | None = None,
                             course_id: str | None = None, limit: int = 100,
                             offset: int = 0) -> tuple[AdverseEvent, ...]:
-        if course_id is not None:
-            self.get_course(course_id)
-            validate_page(limit, offset)
-            rows = self._query(
-                f"SELECT e.* FROM {_ADVERSE_FROM}"
-                " WHERE s.course_id = ? ORDER BY e.occurred_at, e.event_id LIMIT ? OFFSET ?",
-                (course_id, limit, offset))
-            return tuple(from_row(AdverseEvent, row) for row in rows)
-        if session_id is not None:
-            self.get_session(session_id)  # the session must exist to list its events
-        return self._page("therapeutic_adverse_events", {"session_id": session_id},
-                          "occurred_at, event_id", AdverseEvent, limit=limit, offset=offset)
+        if course_id is None:
+            if session_id is not None:
+                self.get_session(session_id)  # must exist to list its events
+            return self._page("therapeutic_adverse_events", {"session_id": session_id},
+                              "occurred_at, event_id", AdverseEvent, limit=limit, offset=offset)
+        self.get_course(course_id)
+        validate_page(limit, offset)
+        rows = self._query(
+            f"SELECT e.* FROM {_ADVERSE_FROM}"
+            " WHERE s.course_id = ? ORDER BY e.occurred_at, e.event_id LIMIT ? OFFSET ?",
+            (course_id, limit, offset))
+        return tuple(from_row(AdverseEvent, row) for row in rows)
 
     def progress(self, course_id: str) -> CourseProgress:
-        course = self.get_course(course_id)
+        course = self.get_course(course_id.strip())
         sessions = self.list_sessions(course_id=course_id, limit=1000)
         adverse = self._count(f"SELECT COUNT(*) FROM {_ADVERSE_FROM} WHERE s.course_id = ?",
                               (course_id,))
