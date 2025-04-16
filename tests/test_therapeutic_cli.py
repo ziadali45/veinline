@@ -11,6 +11,12 @@ from conftest import cli_json, cli_text, run_cli
 ACTOR = ("--actor", "nurse-1")
 
 
+def _course_argv(*extra: str) -> tuple[str, ...]:
+    return (*ACTOR, "therapeutic", "course-add", "--id", "CRS-1", "--patient", "TP-1",
+            "--procedure", "plasma_exchange", "--sessions", "5", "--interval-days", "2",
+            "--starts-on", "2026-12-28", *extra)
+
+
 def _record_argv(*extra: str) -> tuple[str, ...]:
     return (*ACTOR, "therapeutic", "session-record", "--id", "THS-1", "--course", "CRS-1",
             "--machine", "APH-1", "--processed-ml", "4410", *extra,
@@ -24,9 +30,7 @@ def ready(db: Path) -> Path:
     cli_json(db, 0, *ACTOR, "therapeutic", "patient-add", "--ref", "TP-1",
              "--diagnosis", "neurological", "--weight-kg", "70", "--haematocrit", "0.40",
              "--at", "2026-12-24T09:30")
-    cli_json(db, 0, *ACTOR, "therapeutic", "course-add", "--id", "CRS-1", "--patient", "TP-1",
-             "--procedure", "plasma_exchange", "--sessions", "5", "--interval-days", "2",
-             "--starts-on", "2026-12-28", "--plasma-volumes", "1.5", "--at", "2026-12-24T10:00")
+    cli_json(db, 0, *_course_argv("--plasma-volumes", "1.5", "--at", "2026-12-24T10:00"))
     return db
 
 
