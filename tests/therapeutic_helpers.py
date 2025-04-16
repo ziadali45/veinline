@@ -33,17 +33,19 @@ def make_patient(patient_ref: str = "TP-1", **changes: object) -> TherapeuticPat
 
 
 def make_course(course_id: str = "CRS-1", **changes: object) -> TreatmentCourse:
-    base = TreatmentCourse(course_id, "TP-1", TherapeuticProcedure.PLASMA_EXCHANGE, 5, 2,
-                           date(2026, 12, 28), ReplacementKind.ALBUMIN,
+    course_base = TreatmentCourse(course_id, "TP-1", TherapeuticProcedure.PLASMA_EXCHANGE, 2,
+                           date(2026, 12, 28), planned_sessions=5,
+                           replacement_kind=ReplacementKind.ALBUMIN,
                            plasma_volumes=Fraction(3, 2), created_at=NOW, created_by=ACTOR)
-    return _changed(base, changes)  # type: ignore[return-value]
+    return _changed(course_base, changes)  # type: ignore[return-value]
 
 
 def make_session(session_id: str = "THS-1", **changes: object) -> TherapeuticSession:
-    base = TherapeuticSession(session_id, "CRS-1", "TP-1", "APH-1", 1,
+    session_base = TherapeuticSession(session_id, "CRS-1", "TP-1", "APH-1", 1,
                               datetime(2026, 12, 28, 10, tzinfo=timezone.utc), 4410,
-                              ReplacementKind.ALBUMIN, 9, SessionOutcome.COMPLETED, ACTOR)
-    return _changed(base, changes)  # type: ignore[return-value]
+                              9, SessionOutcome.COMPLETED,
+                              replacement_kind=ReplacementKind.ALBUMIN, recorded_by=ACTOR)
+    return _changed(session_base, changes)  # type: ignore[return-value]
 
 
 def seed_patient_course(store: Store) -> TherapeuticStore:

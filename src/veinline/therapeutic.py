@@ -150,6 +150,28 @@ class _ProcedureTyped:
     procedure: TherapeuticProcedure
 
 
+# Keyword-only fields shared by records whose other fields differ;
+# keyword-only keeps them out of the positional field order.
+@dataclass(frozen=True, kw_only=True)
+class _Noted:
+    notes: str = ""
+
+
+@dataclass(frozen=True, kw_only=True)
+class _RecordedBy:
+    recorded_by: str
+
+
+@dataclass(frozen=True, kw_only=True)
+class _ReplacementTyped:
+    replacement_kind: ReplacementKind
+
+
+@dataclass(frozen=True, kw_only=True)
+class _PlannedSessions:
+    planned_sessions: int
+
+
 def parse_weight_kg(text: str) -> int:
     """Exact kilograms to whole grams within the therapeutic range."""
     return parse_weight_grams(text, minimum=MIN_WEIGHT_GRAMS, maximum=MAX_WEIGHT_GRAMS,
@@ -181,13 +203,12 @@ def validate_haematocrit(value: Fraction) -> Fraction:
 
 
 @dataclass(frozen=True)
-class TherapeuticPatient(_PatientRef):
+class TherapeuticPatient(_PatientRef, _Noted):
     diagnosis: DiagnosisCategory
     weight_grams: int
     haematocrit: Fraction
     registered_at: datetime
     registered_by: str
-    notes: str = ""
 
     @property
     def total_blood_volume_ml(self) -> Fraction:
@@ -354,7 +375,8 @@ MAX_PLANNED_SESSIONS, MAX_INTERVAL_DAYS = 30, 90
 
 
 @dataclass(frozen=True)
-class TreatmentCourse(_ProcedureTyped, _PatientRef, _CourseRef):
+class TreatmentCourse(_ProcedureTyped, _PatientRef, _CourseRef, _Noted, _ReplacementTyped,
+                      _PlannedSessions):
     """A planned run of sessions of one procedure for one patient.
 
     The prescription multiples ride on the course so every session
@@ -362,17 +384,14 @@ class TreatmentCourse(_ProcedureTyped, _PatientRef, _CourseRef):
     haematocrit; only the multiple the procedure uses is read.
     """
 
-    planned_sessions: int
     interval_days: int
     starts_on: date
-    replacement_kind: ReplacementKind
     plasma_volumes: Fraction = Fraction(1)
     fraction_remaining: Fraction = Fraction(3, 10)
     blood_volumes: Fraction | None = None
     status: CourseStatus = CourseStatus.ACTIVE
     created_at: datetime | None = None
     created_by: str = ""
-    notes: str = ""
 
 
 def validate_course(course: TreatmentCourse,
@@ -419,7 +438,8 @@ def planned_dates(course: TreatmentCourse) -> tuple[date, ...]:
 
 
 @dataclass(frozen=True)
-class TherapeuticSession(_PatientRef, _CourseRef, _SessionRef):
+class TherapeuticSession(_PatientRef, _CourseRef, _SessionRef, _Noted, _RecordedBy,
+                         _ReplacementTyped):
     """One performed session, on a named apheresis machine.
 
     ``processed_ml`` is on the procedure's volume basis (plasma
@@ -431,11 +451,8 @@ class TherapeuticSession(_PatientRef, _CourseRef, _SessionRef):
     sequence: int
     performed_at: datetime
     processed_ml: int
-    replacement_kind: ReplacementKind
     replacement_units: int
     outcome: SessionOutcome
-    recorded_by: str
-    notes: str = ""
 
 
 def validate_session(session: TherapeuticSession) -> TherapeuticSession:
@@ -479,15 +496,13 @@ def check_session_replacement(session: TherapeuticSession,
 
 
 @dataclass(frozen=True)
-class AdverseEvent(_SessionRef, _EventRef):
+class AdverseEvent(_SessionRef, _EventRef, _Noted, _RecordedBy):
     """Something that went wrong during one session, and what was done."""
 
     kind: AdverseKind
     severity: Severity
     occurred_at: datetime
     action_taken: str
-    recorded_by: str
-    notes: str = ""
 
 
 def validate_adverse_event(event: AdverseEvent) -> AdverseEvent:
@@ -500,8 +515,7 @@ def validate_adverse_event(event: AdverseEvent) -> AdverseEvent:
 
 
 @dataclass(frozen=True)
-class CourseProgress(_CourseRef):
-    planned_sessions: int
+class CourseProgress(_CourseRef, _PlannedSessions):
     completed_sessions: int
     stopped_sessions: int
     remaining_sessions: int
@@ -527,5 +541,6 @@ def course_progress(course: TreatmentCourse, sessions: tuple[TherapeuticSession,
         next_due = last + timedelta(days=course.interval_days)
     else:
         next_due = course.starts_on
-    return CourseProgress(course.course_id, course.planned_sessions, completed,
-                          len(sessions) - completed, remaining, next_due, adverse_events)
+    return CourseProgress(course.course_id, completed,
+                          len(sessions) - completed, remaining, next_due, adverse_events,
+                          planned_sessions=course.planned_sessions)
