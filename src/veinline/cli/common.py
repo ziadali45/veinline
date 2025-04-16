@@ -145,6 +145,19 @@ def add_at_argument(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--at", default=None, help=DATETIME_HELP)
 
 
+def add_patient_ref_argument(parser: argparse.ArgumentParser) -> None:
+    """The opaque hospital reference a patient is registered under."""
+    parser.add_argument("--ref", required=True, help="hospital patient reference, never a name")
+
+
+def add_patient_argument(parser: argparse.ArgumentParser, *, required: bool = False) -> None:
+    """A registered patient's reference, required or as a filter."""
+    if required:
+        parser.add_argument("--patient", required=True, help="registered patient reference")
+    else:
+        parser.add_argument("--patient", default=None, help="registered patient reference")
+
+
 def add_notes_argument(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--notes", default="")
 
