@@ -59,11 +59,12 @@ def test_session_validation_and_replacement_cover() -> None:
 
 def test_adverse_event_validation() -> None:
     event = th.AdverseEvent("ADV-1", "THS-1", th.AdverseKind.CITRATE_TOXICITY,
-                            th.Severity.MODERATE, NOW, "calcium gluconate given", "nurse-1")
+                            th.Severity.MODERATE, NOW, "calcium gluconate given",
+                            recorded_by="nurse-1")
     assert th.validate_adverse_event(event) == event
     refused("blank_action_taken", lambda: th.validate_adverse_event(
         th.AdverseEvent("ADV-2", "THS-1", th.AdverseKind.FEVER, th.Severity.MILD,
-                        NOW, " ", "nurse-1")))
+                        NOW, " ", recorded_by="nurse-1")))
 
 
 def test_course_progress_counts_only_completed() -> None:

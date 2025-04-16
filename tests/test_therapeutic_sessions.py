@@ -83,7 +83,8 @@ def test_stopped_session_does_not_fulfil_course(ready: TherapeuticStore,
 def test_adverse_events_attach_to_session(ready: TherapeuticStore) -> None:
     ready.record_session(make_session(), actor=ACTOR)
     event = th.AdverseEvent("ADV-1", "THS-1", th.AdverseKind.HYPOTENSION, th.Severity.MODERATE,
-                            WHEN + timedelta(hours=1), "slowed exchange, fluids given", "x")
+                            WHEN + timedelta(hours=1), "slowed exchange, fluids given",
+                            recorded_by="x")
     stored = ready.record_adverse_event(event, actor=ACTOR)
     assert stored.recorded_by == ACTOR
     assert [e.event_id for e in ready.list_adverse_events(session_id="THS-1")] == ["ADV-1"]
@@ -92,10 +93,10 @@ def test_adverse_events_attach_to_session(ready: TherapeuticStore) -> None:
     refused("duplicate_event", lambda: ready.record_adverse_event(event, actor=ACTOR))
     refused("session_not_found", lambda: ready.record_adverse_event(
         th.AdverseEvent("ADV-2", "THS-9", th.AdverseKind.FEVER, th.Severity.MILD,
-                        WHEN, "observed", ACTOR), actor=ACTOR))
+                        WHEN, "observed", recorded_by=ACTOR), actor=ACTOR))
     for event_id, occurred in [("ADV-3", WHEN + timedelta(days=2)),
                                ("ADV-4", WHEN - timedelta(hours=1))]:
         late = th.AdverseEvent(event_id, "THS-1", th.AdverseKind.FEVER, th.Severity.MILD,
-                               occurred, "observed", ACTOR)
+                               occurred, "observed", recorded_by=ACTOR)
         refused("adverse_outside_session",
                 lambda late=late: ready.record_adverse_event(late, actor=ACTOR))
