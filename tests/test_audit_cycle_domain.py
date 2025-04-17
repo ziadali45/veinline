@@ -54,6 +54,7 @@ def test_topic_target_is_exact_fraction() -> None:
 @pytest.mark.parametrize(("overrides", "code"), [
     ({"criteria": ()}, "audit_criteria_required"),
     ({"criteria": ("consent_form", "consent_form")}, "duplicate_criterion"),
+    ({"criteria": tuple(f"criterion_{index}" for index in range(21))}, "too_many_criteria"),
     ({"target_percent": 0}, "target_percent_out_of_range"),
     ({"target_percent": 101}, "target_percent_out_of_range"),
 ])
@@ -77,6 +78,8 @@ def test_cycle_lifecycle_is_guarded() -> None:
     ({"period_end": date(2026, 10, 31)}, "audit_period_inverted"),
     ({"previous_cycle_id": "CYC-1"}, "audit_cycle_self_predecessor"),
     ({"status": CycleStatus.CLOSED}, "closed_at_required"),
+    ({"status": CycleStatus.CLOSED, "closed_at": NOW, "conclusion": "  "},
+     "conclusion_required"),
     ({"closed_at": NOW}, "closed_at_on_open_cycle"),
 ])
 def test_cycle_refusals(overrides: dict[str, object], code: str) -> None:
@@ -148,3 +151,18 @@ def test_action_plan_criterion_must_belong_to_topic() -> None:
     refused("unknown_audit_criterion", lambda: validate_action_plan(
         AuditActionPlan("ACT-2", "CYC-1", "x", "quality-1", date(2027, 1, 31),
                         criterion="wastage"), topic))
+
+
+def test_comparison_against_an_empty_cycle_has_no_delta() -> None:
+    topic, cycle = validate_topic(make_topic()), validate_cycle(make_cycle())
+    judged = compliance(topic, cycle, _findings(
+        ("consent_form", CriterionOutcome.MET),
+        ("indication_documented", CriterionOutcome.NOT_MET)), cases=1)
+    empty = compliance(topic, make_cycle(cycle_id="CYC-EMPTY"), (), cases=0)
+    for compared in (compare_cycles(empty, judged), compare_cycles(judged, empty)):
+        assert compared.overall_delta is None
+        assert [row.delta for row in compared.criteria] == [None, None]
+        assert compared.improved == () and compared.regressed == ()
+    # Exactly twenty criteria is the accepted boundary, twenty-one refused above.
+    twenty = tuple(f"boundary_criterion_{index}" for index in range(20))
+    assert validate_topic(make_topic(criteria=twenty)).criteria == twenty
