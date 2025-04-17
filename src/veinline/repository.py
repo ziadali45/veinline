@@ -88,6 +88,8 @@ _KEY_COLUMNS = {
     "audit_cases": "case_id", "audit_findings": "case_id",
     "audit_action_plans": "action_id",
     "cord_blood_units": "unit_id",
+    "therapeutic_patients": "patient_ref", "therapeutic_courses": "course_id",
+    "therapeutic_sessions": "session_id", "therapeutic_adverse_events": "event_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and

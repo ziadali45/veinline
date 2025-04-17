@@ -50,6 +50,7 @@ from veinline.cli import (
     session_cli,
     stemcell_cli,
     testing_cli,
+    therapeutic_cli,
     transfer_cli,
 )
 from veinline.cli.common import Area, PureArea, emit
@@ -70,6 +71,7 @@ AREAS: tuple[Area, ...] = (
     *consumables_cli.AREAS, transfer_cli.AREA, competency_cli.AREA, neonatal_cli.AREA,
     audit_cli.AREA,
     stemcell_cli.AREA,
+    therapeutic_cli.AREA,
 )
 
 
