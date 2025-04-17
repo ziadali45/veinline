@@ -83,6 +83,7 @@ written to the audit trail), and `--version`.
 | `neonatal`  | Neonatal patients, weight-based volumes, aliquot sets, exposure |
 | `audit`     | Clinical audit topics, cycles, exact compliance, re-audit    |
 | `stemcell`  | Cord blood units, HLA match search, cell dose, reservation    |
+| `therapeutic` | Therapeutic apheresis patients, courses, sessions, volumes |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -136,6 +137,9 @@ guides live in `docs/`:
   re-audit comparison.
 - `docs/stemcell.md` — cord blood banking, closed HLA panel, exact
   match grading and cell-dose search, reservation, release, discard.
+- `docs/therapeutic.md` — therapeutic apheresis patients, exact
+  plasma/red-cell exchange volumes, treatment courses, session
+  recording, replacement units, adverse events.
 
 ## Configuration
 
