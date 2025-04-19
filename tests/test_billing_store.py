@@ -16,7 +16,7 @@ from billing_helpers import (
     tariff_and_contract,
 )
 from conftest import ACTOR, refused
-from order_helpers import make_hospital
+from order_helpers import issued_order, make_hospital
 from veinline.billing import (
     ContractStatus,
     InvoiceStatus,
@@ -221,3 +221,47 @@ def test_statement_balances_in_minor_units(invoiced_billing: BillingStore) -> No
     assert (settled.balance_minor, settled.overdue_minor, settled.paid_minor) == (0, 0, 31_536)
     assert [item.invoice_id for item in settled.invoices] == ["INV-1"]
     refused("hospital_not_found", lambda: invoiced_billing.statement("H-404"))
+
+
+def test_adjacent_active_contracts_coexist_without_overlap(
+        billing: BillingStore, hospital: str, store: Store) -> None:
+    make_price_list(store)
+    make_contract(store, ends_on=date(2026, 12, 31))
+    successor = make_contract(store, "CON-2027", starts_on=date(2027, 1, 1))
+    assert successor.status is ContractStatus.ACTIVE
+    january = billing.active_contract_for(hospital, date(2027, 1, 1), date(2027, 1, 31))
+    assert january.contract_id == "CON-2027"
+    # An active contract exists, but none covers the November period.
+    refused("no_active_contract", lambda: billing.active_contract_for(
+        hospital, date(2026, 11, 1), date(2026, 11, 30)))
+
+
+def test_invoice_refused_before_price_list_takes_effect(
+        billing: BillingStore, hospital: str, store: Store) -> None:
+    late_tariff = PriceList("PL-LATE", date(2026, 12, 15),
+                            (PriceListItem(ComponentType.RED_CELLS, 18_250),))
+    billing.create_price_list(late_tariff, actor=ACTOR)
+    make_contract(store, price_list_id="PL-LATE")
+    refused("price_list_not_effective", lambda: billing.generate_invoice(
+        hospital, PERIOD_START, PERIOD_END, actor=ACTOR, invoice_id="INV-LATE"))
+
+
+def test_urgent_issue_invoice_has_no_emergency_fee(store: Store) -> None:
+    issued_order(store, quantity=1)
+    tariff_and_contract(store)
+    detail = BillingStore(store).generate_invoice(
+        "H-1", PERIOD_START, PERIOD_END, actor=ACTOR, invoice_id="INV-URGENT")
+    assert [(line.kind.value, line.amount_minor) for line in detail.lines] == [
+        ("component", 18_250)]
+    # 18250 - 10% discount + 20% tax on the discounted amount.
+    assert detail.invoice.total_minor == 19_710
+    assert detail.credit_note is None
+
+
+def test_overdue_invoices_can_be_scoped_to_one_hospital(
+        invoiced_billing: BillingStore) -> None:
+    invoiced_billing.transition_invoice("INV-1", InvoiceStatus.ISSUED, actor=ACTOR,
+                                        on=date(2027, 1, 5))
+    scoped = invoiced_billing.overdue_invoices(date(2027, 2, 5), hospital_id="H-1")
+    assert [invoice.invoice_id for invoice in scoped] == ["INV-1"]
+    assert invoiced_billing.overdue_invoices(date(2027, 2, 5), hospital_id="H-OTHER") == ()
