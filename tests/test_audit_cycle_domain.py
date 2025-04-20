@@ -154,11 +154,11 @@ def test_action_plan_criterion_must_belong_to_topic() -> None:
 
 
 def test_comparison_against_an_empty_cycle_has_no_delta() -> None:
-    topic, cycle = validate_topic(make_topic()), validate_cycle(make_cycle())
-    judged = compliance(topic, cycle, _findings(
+    judged_topic = validate_topic(make_topic())
+    judged = compliance(judged_topic, validate_cycle(make_cycle()), _findings(
         ("consent_form", CriterionOutcome.MET),
         ("indication_documented", CriterionOutcome.NOT_MET)), cases=1)
-    empty = compliance(topic, make_cycle(cycle_id="CYC-EMPTY"), (), cases=0)
+    empty = compliance(judged_topic, make_cycle(cycle_id="CYC-EMPTY"), (), cases=0)
     for compared in (compare_cycles(empty, judged), compare_cycles(judged, empty)):
         assert compared.overall_delta is None
         assert [row.delta for row in compared.criteria] == [None, None]
