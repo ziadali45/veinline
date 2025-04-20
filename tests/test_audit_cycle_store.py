@@ -6,6 +6,8 @@ from datetime import date
 from fractions import Fraction
 
 from conftest import ACTOR, NOW, refused, seed_unit
+from haemovigilance_helpers import seed_issue
+from order_helpers import issued_order
 from test_audit_cycle_domain import make_cycle, make_topic
 from veinline.audit_cycle_store import AuditCycleStore
 from veinline.audit_cycles import (
@@ -14,7 +16,9 @@ from veinline.audit_cycles import (
     AuditFinding,
     CriterionOutcome,
     CycleStatus,
+    SampleSource,
 )
+from veinline.blood import BloodGroup
 from veinline.quality import (
     CapaAction,
     CapaKind,
@@ -23,6 +27,8 @@ from veinline.quality import (
     QualityArea,
 )
 from veinline.quality_store import QualityStore
+from veinline.recipient_store import RecipientStore
+from veinline.recipients import Recipient
 from veinline.store import Store
 from veinline.timeutil import format_datetime
 
@@ -147,3 +153,97 @@ def test_reaudit_compare_and_sample_candidates(store: Store) -> None:
     candidates = audits.sample_candidates("CYC-2")
     assert [(item.source_record_id, item.case_ref) for item in candidates] == [
         ("TX-1", "REF-9")]
+
+
+def test_new_cycle_must_start_planned_and_reaudit_same_topic(store: Store) -> None:
+    audits = seeded(store)
+    refused("audit_cycle_must_start_planned", lambda: audits.add_cycle(
+        make_cycle(cycle_id="CYC-EARLY", status=CycleStatus.COLLECTING), actor=ACTOR))
+    audits.add_topic(make_topic(topic_id="TOP-WASTAGE", title="Wastage reviewed"), actor=ACTOR)
+    refused("audit_topics_differ", lambda: audits.add_cycle(make_cycle(
+        cycle_id="CYC-WRONG-TOPIC", topic_id="TOP-WASTAGE", previous_cycle_id="CYC-1",
+        period_start=date(2026, 12, 1), period_end=date(2026, 12, 31)), actor=ACTOR))
+    refused("audit_cycle_not_found", lambda: audits.get_cycle("CYC-WRONG-TOPIC"))
+    assert [cycle.cycle_id for cycle in audits.list_cycles()] == ["CYC-1"]
+
+
+def test_analyse_without_sampled_cases_refused(store: Store) -> None:
+    audits = seeded(store)
+    refused("audit_cycle_no_cases",
+            lambda: audits.analyse_cycle("CYC-1", actor=ACTOR, at=NOW))
+    # A collecting cycle with no cases is unreachable through add_case
+    # (the first case is what moves it there); the guard still holds
+    # if stored state ever says otherwise.
+    store.execute("UPDATE audit_cycles SET status = 'collecting' WHERE cycle_id = 'CYC-1'")
+    refused("audit_cycle_no_cases",
+            lambda: audits.analyse_cycle("CYC-1", actor=ACTOR, at=NOW))
+    assert audits.get_cycle("CYC-1").status is CycleStatus.COLLECTING
+    assert audits.cases_for("CYC-1") == ()
+
+
+def test_action_plan_guards_and_nonconformance_only_link(store: Store) -> None:
+    audits = seeded(store)
+    add_case(audits, "CASE-GUARD", "REF-GUARD",
+             CriterionOutcome.NOT_MET, CriterionOutcome.MET)
+    early = AuditActionPlan("ACT-EARLY", "CYC-1", "prompt before analysis",
+                            "quality-2", date(2026, 12, 15))
+    refused("audit_cycle_not_analysed",
+            lambda: audits.add_action_plan(early, actor=ACTOR))
+    audits.analyse_cycle("CYC-1", actor=ACTOR, at=NOW)
+    refused("audit_action_due_before_period", lambda: audits.add_action_plan(
+        AuditActionPlan("ACT-LATE-DUE", "CYC-1", "due inside audited period",
+                        "quality-2", date(2026, 11, 29)), actor=ACTOR))
+    quality = QualityStore(store)
+    for nc_id, summary in (("NC-CONSENT", "consent form missing"),
+                           ("NC-LABELLING", "sample label illegible")):
+        quality.raise_nonconformance(Nonconformance(
+            nc_id, QualityArea.CLINICAL, NonconformanceSeverity.MINOR, summary,
+            NOW, ACTOR, root_cause=f"cause behind {summary}"), actor=ACTOR)
+    quality.add_capa_action(CapaAction(
+        "CAPA-CONSENT", "NC-CONSENT", CapaKind.CORRECTIVE, "order-set prompt",
+        "quality-2", date(2027, 2, 28)), actor=ACTOR)
+    refused("audit_capa_mismatch", lambda: audits.add_action_plan(AuditActionPlan(
+        "ACT-MISMATCH", "CYC-1", "prompt claimed against labelling",
+        "quality-2", date(2027, 2, 28), capa_id="CAPA-CONSENT",
+        nonconformance_id="NC-LABELLING"), actor=ACTOR))
+    refused("nonconformance_not_found", lambda: audits.add_action_plan(AuditActionPlan(
+        "ACT-ORPHAN", "CYC-1", "answers a missing record", "quality-2",
+        date(2027, 2, 28), nonconformance_id="NC-404"), actor=ACTOR))
+    # Due exactly on the period end is allowed; an NC-only link is kept as named.
+    plan = audits.add_action_plan(AuditActionPlan(
+        "ACT-NC-ONLY", "CYC-1", "consent prompt without CAPA", "quality-2",
+        date(2026, 11, 30), nonconformance_id="NC-CONSENT"), actor=ACTOR)
+    assert (plan.capa_id, plan.nonconformance_id) == (None, "NC-CONSENT")
+    assert [action.action_id for action in audits.actions_for("CYC-1")] == ["ACT-NC-ONLY"]
+
+
+def test_sample_candidates_from_crossmatch_records(store: Store) -> None:
+    audits = seeded(store)
+    issued_order(store, quantity=1)
+    audits.add_cycle(make_cycle(
+        cycle_id="CYC-XM", period_start=date(2026, 12, 1), period_end=date(2026, 12, 31),
+        sample_source=SampleSource.CROSSMATCH_RECORDS,
+        sample_criteria="all December crossmatches"), actor=ACTOR)
+    candidates = audits.sample_candidates("CYC-XM")
+    stored_id = store.scalar("SELECT crossmatch_id FROM crossmatches")
+    assert [(item.source_record_id, item.case_ref, item.occurred_on)
+            for item in candidates] == [(stored_id, "PAT-77", date(2026, 12, 24))]
+
+
+def test_sample_candidates_scoped_to_cycle_hospital(store: Store) -> None:
+    audits = seeded(store)
+    seed_issue(store, "U-HOME")
+    seed_issue(store, "U-AWAY", hospital_id="H-2", order_id="ORD-AWAY")
+    recipients = RecipientStore(store)
+    recipients.register_recipient(
+        Recipient("PAT-77", BloodGroup.A_POS, NOW, ACTOR), actor=ACTOR)
+    for unit_id, tx_id in (("U-HOME", "TX-HOME"), ("U-AWAY", "TX-AWAY")):
+        recipients.record_transfusion(unit_id, "PAT-77", actor=ACTOR, transfused_at=NOW,
+                                      volume_ml=250, transfusion_id=tx_id)
+    audits.add_cycle(make_cycle(
+        cycle_id="CYC-HOME", hospital_id="H-1", period_start=date(2026, 12, 1),
+        period_end=date(2026, 12, 31)), actor=ACTOR)
+    scoped = audits.sample_candidates("CYC-HOME")
+    assert [(item.source_record_id, item.case_ref) for item in scoped] == [
+        ("TX-HOME", "PAT-77")]
+    assert scoped[0].occurred_on == date(2026, 12, 24)
