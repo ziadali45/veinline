@@ -71,10 +71,10 @@ def test_recall_exit_1_with_payload_then_refused(vigilance_db: Path) -> None:
 
 
 def test_recall_text_names_affected_orders_and_hospitals(db: Path) -> None:
-    with Store(db) as store:
-        seed_issue(store, "U-1")
-        seed_issue(store, "U-ELSEWHERE", hospital_id="H-2", order_id="ORD-2")
-        seed_stock_sibling(store)
+    with Store(db) as recall_seed:
+        seed_issue(recall_seed, "U-1")
+        seed_issue(recall_seed, "U-ELSEWHERE", hospital_id="H-2", order_id="ORD-2")
+        seed_stock_sibling(recall_seed)
     cli_json(db, 0, "--actor", ACTOR, *REPORT)
     text = cli_text(db, 1, "--actor", ACTOR, "vigilance", "recall", "AE-1",
                     "--at", "2026-12-24T08:00")
