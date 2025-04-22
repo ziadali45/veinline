@@ -129,9 +129,9 @@ def test_restore_refuses_corrupt_backup_and_itself(target: Path, tmp_path: Path)
 
 
 def raw_database(path: Path, *statements: str) -> Path:
-    with sqlite3.connect(path) as conn:
+    with sqlite3.connect(path) as raw_conn:
         for statement in statements:
-            conn.execute(statement)
+            raw_conn.execute(statement)
     return path
 
 
@@ -183,18 +183,18 @@ def test_corrupt_page_fails_integrity_check(tmp_path: Path) -> None:
     raw = bytearray(damaged.read_bytes())
     raw[4096 + 5] ^= 0xFF  # second page header: cell-content area pointer
     damaged.write_bytes(raw)
-    report = verify_backup(damaged)
-    assert not report.ok
-    assert any(problem.startswith("integrity_check:") for problem in report.problems)
+    damaged_report = verify_backup(damaged)
+    assert not damaged_report.ok and any(
+        problem.startswith("integrity_check:") for problem in damaged_report.problems)
 
 
 def test_unreadable_and_non_object_manifests_reported(target: Path) -> None:
-    sidecar = manifest_path(target)
-    sidecar.write_text("{not json", encoding="utf-8")
+    manifest_file = manifest_path(target)
+    manifest_file.write_text("{not json", encoding="utf-8")
     broken = verify_backup(target)
     assert len(broken.problems) == 1
     assert broken.problems[0].startswith("manifest_invalid:")
-    sidecar.write_text("[]", encoding="utf-8")
+    manifest_file.write_text("[]", encoding="utf-8")
     listed = verify_backup(target)
     assert listed.problems == ("manifest_invalid: top level is not an object",)
     assert listed.created_by is None and listed.created_at is None
