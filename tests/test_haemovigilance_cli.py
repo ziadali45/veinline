@@ -70,6 +70,19 @@ def test_recall_exit_1_with_payload_then_refused(vigilance_db: Path) -> None:
     assert refused["error"] == "recall_already_initiated"
 
 
+def test_recall_text_names_affected_orders_and_hospitals(db: Path) -> None:
+    with Store(db) as recall_seed:
+        seed_issue(recall_seed, "U-1")
+        seed_issue(recall_seed, "U-ELSEWHERE", hospital_id="H-2", order_id="ORD-2")
+        seed_stock_sibling(recall_seed)
+    cli_json(db, 0, "--actor", ACTOR, *REPORT)
+    text = cli_text(db, 1, "--actor", ACTOR, "vigilance", "recall", "AE-1",
+                    "--at", "2026-12-24T08:00")
+    assert "quarantined\tU-STOCK\twas available" in text
+    assert "issued sibling\tU-ELSEWHERE\torder ORD-2\thospital H-2" in text
+    assert text.splitlines()[-2:] == ["affected orders: ORD-2", "affected hospitals: H-2"]
+
+
 def test_recall_not_required_exit_0(vigilance_db: Path) -> None:
     febrile = tuple("febrile" if arg == "haemolytic" else arg for arg in REPORT)
     cli_json(vigilance_db, 0, "--actor", ACTOR, *febrile)
