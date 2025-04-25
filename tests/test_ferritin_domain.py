@@ -12,12 +12,15 @@ from veinline.ferritin import (
     IronStatus,
     IronSupplementAdvice,
     SupplementPreparation,
+    TrendDirection,
     classify_iron,
     deferral_recommendation,
     parse_ferritin,
     recommend_interval,
+    risk_reasons,
     supplement_plan,
     thresholds_for,
+    trend_analysis,
     validate_advice,
     validate_result,
 )
@@ -133,3 +136,69 @@ def test_supplement_plans_and_advice_validation() -> None:
                 IronSupplementAdvice("ADV-4", "D-1", TODAY,
                                      SupplementPreparation.FERROUS_GLUCONATE, 5, 7, 90,
                                      "nurse-1"), today=TODAY))
+
+
+def result_on(result_id: str, value: str, on: date) -> FerritinResult:
+    return make_result(result_id=result_id, ferritin_ng_ml=Fraction(value), assayed_on=on)
+
+
+def test_trend_slope_and_projected_depletion_exact() -> None:
+    results = [result_on("FER-3", "30", date(2026, 12, 20)),
+               result_on("FER-1", "60", date(2026, 10, 21)),
+               result_on("FER-2", "45", date(2026, 11, 20))]
+    trend = trend_analysis(results, Sex.FEMALE)
+    assert trend.slope_per_day == Fraction(-1, 2)
+    assert trend.slope_per_30_days == Fraction(-15)
+    assert trend.direction is TrendDirection.FALLING
+    assert trend.days_to_deficient == Fraction(30)
+    assert trend.projected_depletion_on == date(2027, 1, 19)
+    assert trend.projected_value_on(date(2027, 1, 19)) == Fraction(15)
+    assert trend.projected_value_on(date(2028, 1, 19)) == Fraction(0)  # floored
+
+
+def test_trend_least_squares_non_linear_exact_fraction() -> None:
+    results = [result_on("FER-1", "50", date(2026, 11, 20)),
+               result_on("FER-2", "40", date(2026, 11, 30)),
+               result_on("FER-3", "35", date(2026, 12, 20))]
+    trend = trend_analysis(results, Sex.FEMALE)
+    assert trend.slope_per_day == Fraction(-13, 28)
+    assert trend.days_to_deficient == Fraction(560, 13)
+    assert trend.projected_depletion_on == date(2027, 2, 2)  # ceil of 560/13 days
+
+
+def test_trend_directions_and_insufficient_data() -> None:
+    single = trend_analysis([result_on("FER-1", "80", TODAY)], Sex.MALE)
+    assert single.direction is TrendDirection.INSUFFICIENT_DATA
+    assert single.slope_per_day is None and single.projected_depletion_on is None
+    same_day = trend_analysis([result_on("FER-1", "80", TODAY),
+                               result_on("FER-2", "70", TODAY)], Sex.MALE)
+    assert same_day.direction is TrendDirection.INSUFFICIENT_DATA
+    stable = trend_analysis([result_on("FER-1", "80", date(2026, 11, 20)),
+                             result_on("FER-2", "81", TODAY)], Sex.MALE)
+    assert stable.direction is TrendDirection.STABLE
+    rising = trend_analysis([result_on("FER-1", "20", date(2026, 11, 20)),
+                             result_on("FER-2", "50", TODAY)], Sex.FEMALE)
+    assert rising.direction is TrendDirection.RISING
+    assert rising.projected_depletion_on is None
+    deficient = trend_analysis([result_on("FER-1", "10", TODAY)], Sex.FEMALE)
+    assert deficient.days_to_deficient == Fraction(0)
+    assert deficient.projected_depletion_on == TODAY
+    refused("no_ferritin_results", lambda: trend_analysis([], Sex.FEMALE))
+    refused("mixed_donor_results", lambda: trend_analysis(
+        [result_on("FER-1", "80", TODAY),
+         make_result(result_id="FER-2", donor_id="D-2")], Sex.FEMALE))
+
+
+def test_risk_reasons() -> None:
+    falling = [result_on("FER-1", "60", date(2026, 10, 21)),
+               result_on("FER-2", "45", date(2026, 11, 20)),
+               result_on("FER-3", "30", date(2026, 12, 20))]
+    trend = trend_analysis(falling, Sex.FEMALE)
+    assert risk_reasons(falling[-1], Sex.FEMALE, trend, 0) == (
+        "projected_depletion_within_180_days",)
+    low = result_on("FER-9", "40", TODAY)
+    assert risk_reasons(low, Sex.FEMALE, None, 3) == ("frequent_donor_low_adequate",)
+    assert risk_reasons(low, Sex.FEMALE, None, 2) == ()
+    assert risk_reasons(make_result(), Sex.FEMALE, None, 0) == ("ferritin_deficient",)
+    high = result_on("FER-8", "200", TODAY)
+    assert risk_reasons(high, Sex.FEMALE, None, 6) == ()
