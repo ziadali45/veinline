@@ -1240,4 +1240,35 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
                    "session_id, occurred_at"),
         ),
     ),
+    (
+        28,
+        _migration(
+            # Donor iron management: ferritin is exact fraction text
+            # of ng/mL, never REAL; advice dose is elemental iron mg.
+            _table(
+                "ferritin_results",
+                _pk("result_id"),
+                _DONOR_REF,
+                _texts("ferritin_ng_ml assayed_on assay recorded_by"),
+                _NOTES,
+            ),
+            _index("ferritin_results_donor_idx", "ferritin_results",
+                   "donor_id, assayed_on, result_id"),
+            _table(
+                "iron_supplement_advice",
+                _pk("advice_id"),
+                _DONOR_REF,
+                _texts("advised_on preparation"),
+                "elemental_iron_mg INTEGER NOT NULL"
+                " CHECK (elemental_iron_mg BETWEEN 0 AND 200)",
+                "doses_per_week INTEGER NOT NULL CHECK (doses_per_week BETWEEN 0 AND 14)",
+                "duration_days INTEGER NOT NULL CHECK (duration_days BETWEEN 0 AND 365)",
+                _text("advised_by"),
+                _optional_ref("based_on_result_id", "ferritin_results", "result_id"),
+                _NOTES,
+            ),
+            _index("iron_advice_donor_idx", "iron_supplement_advice",
+                   "donor_id, advised_on, advice_id"),
+        ),
+    ),
 )
