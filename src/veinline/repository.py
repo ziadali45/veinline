@@ -90,6 +90,7 @@ _KEY_COLUMNS = {
     "cord_blood_units": "unit_id",
     "therapeutic_patients": "patient_ref", "therapeutic_courses": "course_id",
     "therapeutic_sessions": "session_id", "therapeutic_adverse_events": "event_id",
+    "ferritin_results": "result_id", "iron_supplement_advice": "advice_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and
