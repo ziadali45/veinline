@@ -92,13 +92,15 @@ READ_VERBS = frozenset({
     # Therapeutic reads: ``patients`` and ``volume`` above already
     # cover two; patient-add/course-add/session-record/adverse-record mutate.
     "courses", "sessions",
+    # Ferritin ``status`` is area-scoped below; record mutates and
+    # ``history`` above already covers its other read.
 })
 
-# Read verbs whose spelling is a mutation in another area: ``qc
-# status`` only reports, while ``hospital status`` suspends or closes
+# Read verbs whose spelling is a mutation in another area: ``qc``
+# and ``ferritin`` status only report, while ``hospital status`` closes
 # the hospital, so the verb alone cannot decide. Area-scoped reads
 # are listed here and checked with the area in hand.
-READ_VERBS_BY_AREA = {"qc": frozenset({"status"})}
+READ_VERBS_BY_AREA = {"qc": frozenset({"status"}), "ferritin": frozenset({"status"})}
 
 
 def minimum_role(area: str) -> Role:
