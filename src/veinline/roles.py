@@ -92,8 +92,9 @@ READ_VERBS = frozenset({
     # Therapeutic reads: ``patients`` and ``volume`` above already
     # cover two; patient-add/course-add/session-record/adverse-record mutate.
     "courses", "sessions",
-    # Ferritin ``status`` is area-scoped below; record mutates and
-    # ``history`` above already covers its other read.
+    # Ferritin reads: ``history`` above already covers one;
+    # record/advise mutate, and ``status`` is area-scoped below.
+    "at-risk", "trend",
 })
 
 # Read verbs whose spelling is a mutation in another area: ``qc``
