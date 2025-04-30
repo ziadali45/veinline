@@ -84,6 +84,7 @@ written to the audit trail), and `--version`.
 | `audit`     | Clinical audit topics, cycles, exact compliance, re-audit    |
 | `stemcell`  | Cord blood units, HLA match search, cell dose, reservation    |
 | `therapeutic` | Therapeutic apheresis patients, courses, sessions, volumes |
+| `ferritin`  | Donor ferritin, iron status, interval, trend, at-risk list  |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -140,6 +141,9 @@ guides live in `docs/`:
 - `docs/therapeutic.md` — therapeutic apheresis patients, exact
   plasma/red-cell exchange volumes, treatment courses, session
   recording, replacement units, adverse events.
+- `docs/ferritin.md` — donor ferritin results, sex-specific
+  iron status, interval adjustment, supplementation, trend and
+  projected depletion, at-risk donors.
 
 ## Configuration
 
@@ -169,7 +173,7 @@ Exit codes are stable and safe to script against:
   inter-site transfer suggestion, a short transfer receipt, an
   operator not currently competent for an area, a competency
   expired or due for renewal, an audit cycle below its compliance
-  target.
+  target, a ferritin answer that is deficient or at risk.
   opted-out donor.
   below target or short against forecast demand.
   in stock or already issued, backup verification failure,
