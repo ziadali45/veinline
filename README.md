@@ -173,20 +173,9 @@ Exit codes are stable and safe to script against:
   inter-site transfer suggestion, a short transfer receipt, an
   operator not currently competent for an area, a competency
   expired or due for renewal, an audit cycle below its compliance
-  target, a ferritin answer that is deficient or at risk.
-  opted-out donor.
-  below target or short against forecast demand.
-  in stock or already issued, backup verification failure,
-  permission denied for the actor's role, logistics plan not ready
-  to depart or a vehicle/crew double-booking.
-  permission denied for the actor's role, consumable stock below
-  par level, equipment past a calibration/maintenance due date,
-  laboratory QC warning or rejection.
-  par level, equipment past a calibration/maintenance due date, a
-  donor screening that defers the donor.
-  no inter-site transfer suggestion, a short transfer receipt,
-  no suitable unit for a neonatal aliquot plan or reserve.
-  a serology-vs-genotype discrepancy found, no adequate cord unit
+  target, a ferritin answer that is deficient or at risk, no
+  suitable unit for a neonatal aliquot plan or reserve, a
+  serology-vs-genotype discrepancy found, no adequate cord unit
   in a stem cell search.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database. The error line
