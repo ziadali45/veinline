@@ -5,6 +5,26 @@ Keep a Changelog and versions follow Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-24
+
+### Added
+
+- Clinical audit cycles (migration v25): audit topics, sampling,
+  criteria compliance analysis, action plans linked to quality
+  nonconformances and CAPA.
+- Cord blood stem cell registry (migration v26): cord units, HLA
+  typing, registry search with match scoring.
+- Therapeutic apheresis (migration v27): patient procedures,
+  exchange calculations, adverse-event recording.
+- Donor ferritin management (migration v28): exact ferritin results,
+  sex-specific iron status, interval adjustment, supplementation
+  advice, trend and projected depletion.
+
+### Fixed
+
+- README exit-code list repaired after merge-garbled fragments
+  (50% interim grade finding, verified).
+
 ## [0.7.0] - 2026-12-24
 
 ### Added

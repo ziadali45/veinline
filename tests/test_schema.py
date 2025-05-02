@@ -43,7 +43,13 @@ def columns_of(store: Store, table: str) -> set[str]:
           "competency_assessments"}),
     (23, {"neonatal_patients", "neonatal_unit_cmv", "neonatal_aliquot_sets",
           "neonatal_aliquots"}),
-    (24, {"donor_genotypes", "donor_genotype_calls"})])
+    (24, {"donor_genotypes", "donor_genotype_calls"}),
+    (25, {"audit_topics", "audit_cycles", "audit_cases", "audit_findings",
+          "audit_action_plans"}),
+    (26, {"cord_blood_units"}),
+    (27, {"therapeutic_patients", "therapeutic_courses", "therapeutic_sessions",
+          "therapeutic_adverse_events"}),
+    (28, {"ferritin_results", "iron_supplement_advice"})])
 def test_schema_tables_exist(store: Store, version: int, tables: set[str]) -> None:
     assert store.schema_version >= version
     assert tables <= table_names(store)
