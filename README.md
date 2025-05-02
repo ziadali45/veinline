@@ -81,6 +81,10 @@ written to the audit trail), and `--version`.
 | `transfer`  | Inter-site stock transfers, site targets, receipt reconciliation |
 | `competency` | Staff training, competency assessment, matrix, renewal chase |
 | `neonatal`  | Neonatal patients, weight-based volumes, aliquot sets, exposure |
+| `audit`     | Clinical audit topics, cycles, exact compliance, re-audit    |
+| `stemcell`  | Cord blood units, HLA match search, cell dose, reservation    |
+| `therapeutic` | Therapeutic apheresis patients, courses, sessions, volumes |
+| `ferritin`  | Donor ferritin, iron status, interval, trend, at-risk list  |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -129,6 +133,17 @@ guides live in `docs/`:
 - `docs/neonatal.md` — weight-based neonatal/paediatric volumes,
   irradiated/CMV-negative/fresh rules, dedicated single-donor
   aliquot sets, donor-exposure reporting.
+- `docs/audit-cycles.md` — clinical audit topics and cycles, sampled
+  cases, exact-fraction compliance, CAPA-linked action plans,
+  re-audit comparison.
+- `docs/stemcell.md` — cord blood banking, closed HLA panel, exact
+  match grading and cell-dose search, reservation, release, discard.
+- `docs/therapeutic.md` — therapeutic apheresis patients, exact
+  plasma/red-cell exchange volumes, treatment courses, session
+  recording, replacement units, adverse events.
+- `docs/ferritin.md` — donor ferritin results, sex-specific
+  iron status, interval adjustment, supplementation, trend and
+  projected depletion, at-risk donors.
 
 ## Configuration
 
@@ -157,20 +172,11 @@ Exit codes are stable and safe to script against:
   warning or rejection, a donor screening that defers the donor, no
   inter-site transfer suggestion, a short transfer receipt, an
   operator not currently competent for an area, a competency
-  expired or due for renewal.
-  opted-out donor.
-  below target or short against forecast demand.
-  in stock or already issued, backup verification failure,
-  permission denied for the actor's role, logistics plan not ready
-  to depart or a vehicle/crew double-booking.
-  permission denied for the actor's role, consumable stock below
-  par level, equipment past a calibration/maintenance due date,
-  laboratory QC warning or rejection.
-  par level, equipment past a calibration/maintenance due date, a
-  donor screening that defers the donor.
-  no inter-site transfer suggestion, a short transfer receipt,
-  no suitable unit for a neonatal aliquot plan or reserve.
-  a serology-vs-genotype discrepancy found.
+  expired or due for renewal, an audit cycle below its compliance
+  target, a ferritin answer that is deficient or at risk, no
+  suitable unit for a neonatal aliquot plan or reserve, a
+  serology-vs-genotype discrepancy found, no adequate cord unit
+  in a stem cell search.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database. The error line
   carries a stable machine-readable code, for example

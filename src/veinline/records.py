@@ -16,6 +16,7 @@ from dataclasses import fields, is_dataclass
 from datetime import date, datetime
 from decimal import Decimal
 from enum import Enum
+from fractions import Fraction
 from typing import TypeVar, Union, cast, get_args, get_origin, get_type_hints
 
 from veinline.errors import StorageError
@@ -53,6 +54,10 @@ def _render(value: object, storage: bool) -> object:
         rendered = value.isoformat()
     elif isinstance(value, bool):
         rendered = int(value) if storage else value
+    elif isinstance(value, (Decimal, Fraction)):
+        # Exact numbers travel as text in both directions: a float
+        # rendering would round the very value the type exists to keep.
+        rendered = str(value)
     elif isinstance(value, tuple):
         rendered_items = [_render(item, storage) for item in value]
         rendered = json.dumps(list(value)) if storage else rendered_items
@@ -86,7 +91,7 @@ def from_row(record_type: type[RecordT], row: sqlite3.Row, **overrides: object) 
 _SCALAR_PARSERS: dict[object, Callable[[object], object]] = {
     str: str, bool: bool, int: lambda raw: int(cast(int, raw)),
     float: lambda raw: float(cast(float, raw)), date: lambda raw: date.fromisoformat(str(raw)),
-    Decimal: lambda raw: Decimal(str(raw)),
+    Decimal: lambda raw: Decimal(str(raw)), Fraction: lambda raw: Fraction(str(raw)),
     datetime: lambda raw: stored_datetime(str(raw)),
 }
 

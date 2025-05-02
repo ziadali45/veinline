@@ -138,6 +138,19 @@ def test_complete_order_reallocates_nothing_then_release_after_discard(store: St
     assert fetch_unit(store, "U-APOS").status is ComponentStatus.DISCARDED
 
 
+def test_release_refused_when_unit_left_reserved_state(store: Store) -> None:
+    # Records disagree: allocation still reserved, unit back on shelf
+    # by another path. Ending the reservation must not paper over it.
+    seed_available_unit(store, "U-DRIFTED", group="A+")
+    drifted_allocation_id = place_and_allocate(store).allocations[0].allocation_id
+    store.execute("UPDATE component_units SET status = 'available' WHERE unit_id = 'U-DRIFTED'")
+    refused("unit_not_reserved", lambda: AllocationStore(store).release_allocation(
+        drifted_allocation_id, actor=ACTOR, at=AT, reason="shelf check found it available"))
+    still = AllocationStore(store).get_allocation(drifted_allocation_id)
+    assert still.status is AllocationStatus.RESERVED and still.released_at is None
+    assert fetch_unit(store, "U-DRIFTED").status is ComponentStatus.AVAILABLE
+
+
 def test_allocation_id_skips_a_taken_sequence(store: Store) -> None:
     # A legacy released allocation already holds the next derived id;
     # the new reservation must skip it rather than collide.
