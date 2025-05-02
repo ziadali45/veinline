@@ -28,6 +28,7 @@ still normal.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, replace
 from datetime import date
 from fractions import Fraction
@@ -43,6 +44,8 @@ IRON_DEFICIENT_FERRITIN_BELOW = Fraction(30)
 # Oral iron needs roughly four weeks to move haemoglobin; inside
 # that window intravenous iron is the route that can still work.
 ORAL_IRON_MIN_DAYS = 28
+# Below this haemoglobin oral iron cannot close the gap reliably.
+IV_IRON_HB_BELOW = Fraction(10)
 
 
 class ProcedureCategory(ParseableEnum):
@@ -196,3 +199,76 @@ def validate_screening(screening: PreopScreening, *, today: date) -> PreopScreen
                    patient_ref=ident(screening.patient_ref, "patient_ref"),
                    recorded_by=require_text(screening.recorded_by, "actor"),
                    notes=screening.notes.strip())
+
+
+class IronAction(ParseableEnum):
+    NONE = "none"
+    ORAL = "oral"
+    INTRAVENOUS = "intravenous"
+    REFERRAL = "referral"
+    MEASURE_FERRITIN = "measure_ferritin"
+
+
+@dataclass(frozen=True)
+class IronTherapyRecommendation:
+    """The standing iron plan for one screening; dose is elemental
+    iron for oral therapy and total infused iron for intravenous."""
+
+    action: IronAction
+    preparation: str
+    dose_mg: int
+    doses_per_week: int
+    duration_days: int
+    reason_code: str
+    iron_deficit_mg: Fraction | None = None
+
+
+def _iv_dose_mg(screening: PreopScreening) -> tuple[int, Fraction | None]:
+    """Ganzoni deficit rounded up to 100 mg, one infusion capped.
+
+    Deficit = weight(kg) x (target - actual Hb) x 2.4 + 500 mg for
+    stores, exact throughout; without a weight the standard 1000 mg
+    infusion is recommended and no deficit is invented.
+    """
+    if screening.weight_grams is None:
+        return 1000, None
+    gap = max(Fraction(0), screening.target_hb_g_dl - screening.haemoglobin_g_dl)
+    deficit = Fraction(screening.weight_grams, 1000) * gap * Fraction(12, 5) + 500
+    rounded = math.ceil(deficit / 100) * 100
+    return min(1000, max(500, rounded)), deficit
+
+
+def recommend_iron(screening: PreopScreening, *, oral_intolerant: bool = False
+                   ) -> IronTherapyRecommendation:
+    """Iron action for one screening, by severity, stores, and time.
+
+    Severe anaemia is a referral whatever the ferritin; anaemia
+    without iron deficiency needs investigation, not iron; unknown
+    ferritin must be measured before iron is prescribed; and iron
+    deficiency takes the oral route only when there is time for it
+    to work and the patient can tolerate it.
+    """
+    if screening.severity is AnaemiaSeverity.SEVERE:
+        return IronTherapyRecommendation(IronAction.REFERRAL, "none", 0, 0, 0,
+                                          "severe_anaemia_referral")
+    if not screening.optimisation_needed:
+        return IronTherapyRecommendation(IronAction.NONE, "none", 0, 0, 0, "meets_target")
+    if screening.iron_deficient is None:
+        return IronTherapyRecommendation(IronAction.MEASURE_FERRITIN, "none", 0, 0, 0,
+                                          "ferritin_not_measured")
+    if not screening.iron_deficient:
+        return IronTherapyRecommendation(IronAction.REFERRAL, "none", 0, 0, 0,
+                                          "anaemia_without_iron_deficiency")
+    days = screening.days_to_surgery
+    intravenous = (oral_intolerant or screening.haemoglobin_g_dl < IV_IRON_HB_BELOW
+                   or (days is not None and days < ORAL_IRON_MIN_DAYS))
+    if intravenous:
+        dose, deficit = _iv_dose_mg(screening)
+        reason = ("oral_intolerant" if oral_intolerant else
+                  "insufficient_time_for_oral_iron" if days is not None
+                  and days < ORAL_IRON_MIN_DAYS else "haemoglobin_below_10")
+        return IronTherapyRecommendation(IronAction.INTRAVENOUS, "ferric_carboxymaltose",
+                                          dose, 0, 1, reason, deficit)
+    return IronTherapyRecommendation(IronAction.ORAL, "ferrous_sulfate", 65, 3,
+                                      42 if screening.anaemic else 28,
+                                      "iron_deficiency_with_time_for_oral")
