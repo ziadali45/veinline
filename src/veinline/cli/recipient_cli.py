@@ -46,7 +46,7 @@ def register_recipient(sub: cli.SubParsers) -> None:
     recipient = sub.add_parser("recipient", help="opaque recipient references")
     commands = recipient.add_subparsers(dest="recipient_command", required=True)
     add = commands.add_parser("add", help="register a recipient reference")
-    add.add_argument("--ref", required=True, help="hospital patient reference, never a name")
+    cli.add_patient_ref_argument(add)
     add.add_argument("--blood-group", required=True, help="for example A+ or O-")
     add.add_argument("--antibody-history", action="store_true",
                      help="recipient has formed red-cell antibodies before")

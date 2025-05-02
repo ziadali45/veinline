@@ -250,3 +250,20 @@ def test_answers_payload_round_trips_every_field() -> None:
     stored = json.loads(json.dumps(answers_payload(answers)))
     assert answers_from_payload(stored) == answers
     assert answers_from_payload(answers_payload(ScreeningAnswers())) == ScreeningAnswers()
+
+
+@pytest.mark.parametrize("payload", [
+    {"medications": {"medication_class": "antibiotic"}},
+    {"risk_exposures": "needlestick_injury"},
+])
+def test_answers_payload_rejects_non_list_collections(payload: dict) -> None:
+    refused("screening_payload_invalid", lambda: answers_from_payload(payload))
+
+
+def test_undated_rules_cannot_produce_an_eligible_date() -> None:
+    permanent_rule = rule_for("risk_exposure", "injecting_drug_use")
+    assert permanent_rule.code == "risk_injecting_drug_use"
+    refused("undated_deferral_rule",
+            lambda: eligible_date(permanent_rule, date(2026, 12, 24)))
+    open_ended = rule_for("pregnancy", "current")
+    refused("undated_deferral_rule", lambda: eligible_date(open_ended, ON))

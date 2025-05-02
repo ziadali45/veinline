@@ -3,13 +3,20 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import stat
 from pathlib import Path
 
 import pytest
 
 from conftest import ACTOR, refused
-from veinline.backup import create_backup, manifest_path, restore_backup, verify_backup
+from veinline.backup import (
+    CURRENT_SCHEMA_VERSION,
+    create_backup,
+    manifest_path,
+    restore_backup,
+    verify_backup,
+)
 from veinline.hospital_store import HospitalStore
 from veinline.orders import Hospital
 from veinline.store import Store
@@ -119,3 +126,86 @@ def test_restore_refuses_corrupt_backup_and_itself(target: Path, tmp_path: Path)
     refused("restore_target_is_backup",
             lambda: restore_backup(target, target, actor=ACTOR, force=True))
     refused("blank_actor", lambda: restore_backup(target, restored_path, actor=""))
+
+
+def raw_database(path: Path, *statements: str) -> Path:
+    with sqlite3.connect(path) as raw_conn:
+        for statement in statements:
+            raw_conn.execute(statement)
+    return path
+
+
+def test_foreign_sqlite_database_is_not_a_veinline_backup(tmp_path: Path) -> None:
+    foreign = raw_database(tmp_path / "foreign.db",
+                           "CREATE TABLE widgets (widget_id INTEGER PRIMARY KEY)",
+                           "INSERT INTO widgets VALUES (7)")
+    report = verify_backup(foreign)
+    assert report.problems == (
+        "not_a_veinline_database: no schema_migrations table", "manifest_missing")
+    assert report.schema_version is None and report.table_counts == {"widgets": 1}
+
+
+@pytest.mark.parametrize(("version_row", "expected_version", "problem"), [
+    ("", 0, "schema_version_missing: no migrations applied"),
+    ("INSERT INTO schema_migrations VALUES (9999)", 9999,
+     f"schema_version_newer_than_build: 9999 > {CURRENT_SCHEMA_VERSION}"),
+])
+def test_schema_version_outside_supported_range_reported(
+        tmp_path: Path, version_row: str, expected_version: int, problem: str) -> None:
+    statements = ["CREATE TABLE schema_migrations (version INTEGER)"]
+    if version_row:
+        statements.append(version_row)
+    report = verify_backup(raw_database(tmp_path / "versioned.db", *statements))
+    assert problem in report.problems and report.schema_version == expected_version
+
+
+def test_foreign_key_violation_in_snapshot_reported(tmp_path: Path) -> None:
+    orphan = raw_database(
+        tmp_path / "orphan.db",
+        "CREATE TABLE schema_migrations (version INTEGER)",
+        "INSERT INTO schema_migrations VALUES (1)",
+        "CREATE TABLE parents (parent_id INTEGER PRIMARY KEY)",
+        "CREATE TABLE children (child_id INTEGER PRIMARY KEY,"
+        " parent_id INTEGER REFERENCES parents (parent_id))",
+        "INSERT INTO children VALUES (1, 99)")
+    report = verify_backup(orphan)
+    assert "foreign_key_check: 1 violation(s)" in report.problems
+    assert report.table_counts["children"] == 1 and report.table_counts["parents"] == 0
+
+
+def test_corrupt_page_fails_integrity_check(tmp_path: Path) -> None:
+    damaged = tmp_path / "damaged.db"
+    with sqlite3.connect(damaged) as conn:
+        conn.execute("PRAGMA page_size = 4096")
+        conn.execute("CREATE TABLE bulk_rows (row_id INTEGER PRIMARY KEY, payload TEXT)")
+        conn.executemany("INSERT INTO bulk_rows VALUES (?, ?)",
+                         [(index, "x" * 200) for index in range(200)])
+    raw = bytearray(damaged.read_bytes())
+    raw[4096 + 5] ^= 0xFF  # second page header: cell-content area pointer
+    damaged.write_bytes(raw)
+    damaged_report = verify_backup(damaged)
+    assert not damaged_report.ok and any(
+        problem.startswith("integrity_check:") for problem in damaged_report.problems)
+
+
+def test_unreadable_and_non_object_manifests_reported(target: Path) -> None:
+    manifest_file = manifest_path(target)
+    manifest_file.write_text("{not json", encoding="utf-8")
+    broken = verify_backup(target)
+    assert len(broken.problems) == 1
+    assert broken.problems[0].startswith("manifest_invalid:")
+    manifest_file.write_text("[]", encoding="utf-8")
+    listed = verify_backup(target)
+    assert listed.problems == ("manifest_invalid: top level is not an object",)
+    assert listed.created_by is None and listed.created_at is None
+
+
+def test_backup_and_restore_below_a_file_fail_cleanly(
+        target: Path, store_with_donor: Store, tmp_path: Path) -> None:
+    blocker = tmp_path / "blocker"
+    blocker.write_bytes(b"a file, not a directory")
+    refused("backup_failed",
+            lambda: create_backup(store_with_donor, blocker / "copy.db", actor=ACTOR))
+    refused("restore_failed",
+            lambda: restore_backup(target, blocker / "restored.db", actor=ACTOR))
+    assert blocker.read_bytes() == b"a file, not a directory"
