@@ -420,3 +420,161 @@ def validate_plan(plan: PbmPlan, screening: PreopScreening, *, today: date) -> P
                    txa_contraindications=contraindications,
                    planned_by=require_text(plan.planned_by, "actor"),
                    notes=plan.notes.strip())
+
+
+@dataclass(frozen=True)
+class CellSalvageRecord:
+    """Intra-operative cell salvage for one screening's procedure.
+
+    Volumes only move one way through the machine: what is returned
+    to the patient was processed, and what was processed was
+    collected. A record with zero returned is a set-up that salvaged
+    nothing, which the bundle scores as not delivered.
+    """
+
+    salvage_id: str
+    screening_id: str
+    collected_ml: int
+    processed_ml: int
+    returned_ml: int
+    recorded_on: date
+    recorded_by: str
+    notes: str = ""
+
+    @property
+    def yield_fraction(self) -> Fraction:
+        if not self.collected_ml:
+            return Fraction(0)
+        return Fraction(self.returned_ml, self.collected_ml)
+
+    @property
+    def equivalent_units(self) -> Fraction:
+        """Returned volume as red-cell units at 250 mL a unit."""
+        return Fraction(self.returned_ml, 250)
+
+
+def validate_salvage(record: CellSalvageRecord, screening: PreopScreening, *,
+                     today: date) -> CellSalvageRecord:
+    for field, volume in (("collected_ml", record.collected_ml),
+                          ("processed_ml", record.processed_ml),
+                          ("returned_ml", record.returned_ml)):
+        require_int_range(volume, field, minimum=0, maximum=10_000)
+    if not record.returned_ml <= record.processed_ml <= record.collected_ml:
+        reject("salvage volumes must satisfy returned <= processed <= collected",
+               "salvage_volume_order")
+    if record.recorded_on > today:
+        reject(f"recorded_on {record.recorded_on.isoformat()} is in the future",
+               "future_recorded_on")
+    if record.recorded_on < screening.screened_on:
+        reject("recorded_on is before the screening it belongs to", "salvage_before_screening")
+    ident = require_identifier
+    return replace(record, salvage_id=ident(record.salvage_id, "salvage_id"),
+                   screening_id=ident(record.screening_id, "screening_id"),
+                   recorded_by=require_text(record.recorded_by, "actor"),
+                   notes=record.notes.strip())
+
+
+class TransfusionException(ParseableEnum):
+    NONE = "none"
+    ACTIVE_BLEEDING = "active_bleeding"
+    HAEMODYNAMIC_INSTABILITY = "haemodynamic_instability"
+    SYMPTOMATIC_ANAEMIA = "symptomatic_anaemia"
+    CARDIAC_ISCHAEMIA = "cardiac_ischaemia"
+
+    @property
+    def bypasses_threshold(self) -> bool:
+        """Bleeding or instability is transfused on physiology, not
+        on a haemoglobin number that lags behind the loss."""
+        return self in (TransfusionException.ACTIVE_BLEEDING,
+                        TransfusionException.HAEMODYNAMIC_INSTABILITY)
+
+
+@dataclass(frozen=True)
+class TransfusionEpisode:
+    """Red cells given to one screened patient in one episode."""
+
+    episode_id: str
+    screening_id: str
+    transfused_on: date
+    pre_transfusion_hb_g_dl: Fraction
+    units_given: int
+    reassessed_between_units: bool
+    exception: TransfusionException
+    recorded_by: str
+    post_transfusion_hb_g_dl: Fraction | None = None
+    notes: str = ""
+
+
+def validate_episode(episode: TransfusionEpisode, screening: PreopScreening, *,
+                     today: date) -> TransfusionEpisode:
+    require_plausible_hb(episode.pre_transfusion_hb_g_dl)
+    if episode.post_transfusion_hb_g_dl is not None:
+        require_plausible_hb(episode.post_transfusion_hb_g_dl)
+    require_int_range(episode.units_given, "units_given", minimum=1, maximum=20)
+    if episode.transfused_on > today:
+        reject(f"transfused_on {episode.transfused_on.isoformat()} is in the future",
+               "future_transfused_on")
+    if episode.transfused_on < screening.screened_on:
+        reject("transfused_on is before the screening it belongs to",
+               "episode_before_screening")
+    ident = require_identifier
+    return replace(episode, episode_id=ident(episode.episode_id, "episode_id"),
+                   screening_id=ident(episode.screening_id, "screening_id"),
+                   recorded_by=require_text(episode.recorded_by, "actor"),
+                   notes=episode.notes.strip())
+
+
+# Restrictive threshold policy: transfuse below 7 g/dL, or below
+# 8 g/dL after cardiac surgery or with cardiac ischaemia or
+# symptomatic anaemia. The line itself does not trigger: at exactly
+# the threshold the policy answer is reassess, not transfuse.
+RESTRICTIVE_THRESHOLD_G_DL = Fraction(7)
+CARDIAC_THRESHOLD_G_DL = Fraction(8)
+
+
+@dataclass(frozen=True)
+class EpisodeEvaluation:
+    threshold_g_dl: Fraction
+    threshold_compliant: bool
+    single_unit_compliant: bool
+    reason_codes: tuple[str, ...]
+
+    @property
+    def compliant(self) -> bool:
+        return self.threshold_compliant and self.single_unit_compliant
+
+
+def restrictive_threshold(procedure: ProcedureCategory,
+                          exception: TransfusionException) -> Fraction:
+    if (procedure is ProcedureCategory.CARDIAC
+            or exception in (TransfusionException.CARDIAC_ISCHAEMIA,
+                             TransfusionException.SYMPTOMATIC_ANAEMIA)):
+        return CARDIAC_THRESHOLD_G_DL
+    return RESTRICTIVE_THRESHOLD_G_DL
+
+
+def evaluate_episode(episode: TransfusionEpisode,
+                     procedure: ProcedureCategory) -> EpisodeEvaluation:
+    """Restrictive-threshold and single-unit policy for one episode.
+
+    Single-unit policy: one unit, then reassess haemoglobin and
+    symptoms before another. Multiple units comply only with that
+    reassessment recorded, or under a bleeding/instability
+    exception where waiting to reassess would itself be unsafe.
+    """
+    threshold = restrictive_threshold(procedure, episode.exception)
+    bypass = episode.exception.bypasses_threshold
+    threshold_ok = bypass or episode.pre_transfusion_hb_g_dl < threshold
+    reasons = [f"exception:{episode.exception.value}" if bypass else
+               "below_restrictive_threshold" if threshold_ok
+               else "above_restrictive_threshold"]
+    if episode.units_given == 1:
+        single_ok, reason = True, "single_unit"
+    elif episode.reassessed_between_units:
+        single_ok, reason = True, "reassessed_between_units"
+    elif bypass:
+        single_ok, reason = True, "multiple_units_under_exception"
+    else:
+        single_ok, reason = False, "multiple_units_without_reassessment"
+    reasons.append(reason)
+    return EpisodeEvaluation(threshold, threshold_ok, single_ok, tuple(reasons))
