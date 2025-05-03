@@ -272,3 +272,151 @@ def recommend_iron(screening: PreopScreening, *, oral_intolerant: bool = False
     return IronTherapyRecommendation(IronAction.ORAL, "ferrous_sulfate", 65, 3,
                                       42 if screening.anaemic else 28,
                                       "iron_deficiency_with_time_for_oral")
+
+
+class TxaContraindication(ParseableEnum):
+    TXA_ALLERGY = "txa_allergy"
+    ACTIVE_THROMBOEMBOLISM = "active_thromboembolism"
+    DISSEMINATED_INTRAVASCULAR_COAGULATION = "disseminated_intravascular_coagulation"
+    SUBARACHNOID_HAEMORRHAGE = "subarachnoid_haemorrhage"
+    SEIZURE_HISTORY = "seizure_history"
+    ACQUIRED_COLOUR_VISION_DEFECT = "acquired_colour_vision_defect"
+    THROMBOEMBOLISM_HISTORY = "thromboembolism_history"
+    SEVERE_RENAL_IMPAIRMENT = "severe_renal_impairment"
+
+    @property
+    def absolute(self) -> bool:
+        """Cautions change the dose or the vigilance, not the decision:
+        a past clot is weighed against surgical bleeding, and severe
+        renal impairment halves the dose because tranexamic acid is
+        renally cleared and accumulates."""
+        return self not in (TxaContraindication.THROMBOEMBOLISM_HISTORY,
+                            TxaContraindication.SEVERE_RENAL_IMPAIRMENT)
+
+
+class TxaDecision(ParseableEnum):
+    GIVE = "give"
+    WITHHOLD = "withhold"
+    NOT_INDICATED = "not_indicated"
+
+
+@dataclass(frozen=True)
+class TxaAssessment:
+    indicated: bool
+    eligible: bool
+    decision: TxaDecision
+    dose_mg: int
+    absolute_contraindications: tuple[str, ...]
+    cautions: tuple[str, ...]
+    reason_codes: tuple[str, ...]
+
+
+def _txa_dose_mg(screening: PreopScreening, cautions: tuple[str, ...]) -> int:
+    """15 mg/kg capped at 1000 mg, rounded down to a 50 mg step."""
+    if screening.weight_grams is None:
+        dose = 1000
+    else:
+        exact = Fraction(screening.weight_grams, 1000) * 15
+        dose = min(1000, max(250, math.floor(exact / 50) * 50))
+    if TxaContraindication.SEVERE_RENAL_IMPAIRMENT.value in cautions:
+        dose //= 2
+    return dose
+
+
+def assess_txa(screening: PreopScreening,
+               contraindications: tuple[str, ...] = ()) -> TxaAssessment:
+    """Tranexamic acid eligibility for one screening's procedure."""
+    parsed = tuple(dict.fromkeys(TxaContraindication.parse(item)
+                                   for item in contraindications))
+    absolute = tuple(item.value for item in parsed if item.absolute)
+    cautions = tuple(item.value for item in parsed if not item.absolute)
+    indicated = screening.procedure.txa_indicated
+    if not indicated:
+        return TxaAssessment(False, False, TxaDecision.NOT_INDICATED, 0, absolute,
+                             cautions, ("procedure_not_indicated",))
+    if absolute:
+        reasons = tuple(f"contraindicated:{item}" for item in absolute)
+        return TxaAssessment(True, False, TxaDecision.WITHHOLD, 0, absolute, cautions, reasons)
+    reasons = tuple(f"caution:{item}" for item in cautions) or ("eligible",)
+    return TxaAssessment(True, True, TxaDecision.GIVE, _txa_dose_mg(screening, cautions),
+                         absolute, cautions, reasons)
+
+
+@dataclass(frozen=True)
+class PbmPlan:
+    """The recorded bundle plan for one screening: iron, tranexamic
+    acid, and whether cell salvage is set up for the procedure."""
+
+    plan_id: str
+    screening_id: str
+    planned_on: date
+    iron_action: IronAction
+    iron_preparation: str
+    iron_dose_mg: int
+    iron_doses_per_week: int
+    iron_duration_days: int
+    txa_decision: TxaDecision
+    txa_dose_mg: int
+    txa_contraindications: tuple[str, ...]
+    salvage_planned: bool
+    planned_by: str
+    notes: str = ""
+
+
+def _validate_iron_plan(plan: PbmPlan) -> None:
+    if plan.iron_action is IronAction.ORAL:
+        require_int_range(plan.iron_dose_mg, "iron_dose_mg", minimum=10, maximum=200)
+        require_int_range(plan.iron_doses_per_week, "iron_doses_per_week", minimum=1,
+                          maximum=14)
+        require_int_range(plan.iron_duration_days, "iron_duration_days", minimum=7,
+                          maximum=180)
+        require_text(plan.iron_preparation, "iron_preparation")
+    elif plan.iron_action is IronAction.INTRAVENOUS:
+        require_int_range(plan.iron_dose_mg, "iron_dose_mg", minimum=100, maximum=2000)
+        require_int_range(plan.iron_duration_days, "iron_duration_days", minimum=1, maximum=7)
+        if plan.iron_doses_per_week:
+            reject("intravenous iron is a single infusion, not doses per week",
+                   "iv_iron_doses_per_week")
+        require_text(plan.iron_preparation, "iron_preparation")
+    elif plan.iron_dose_mg or plan.iron_doses_per_week or plan.iron_duration_days:
+        reject(f"{plan.iron_action.value} iron plan carries no dose", "dose_without_iron")
+
+
+def _validate_txa_plan(plan: PbmPlan, screening: PreopScreening) -> TxaAssessment:
+    assessment = assess_txa(screening, plan.txa_contraindications)
+    if plan.txa_decision is TxaDecision.GIVE:
+        if not assessment.indicated:
+            reject("tranexamic acid is not indicated for this procedure", "txa_not_indicated")
+        if not assessment.eligible:
+            reject("tranexamic acid is contraindicated: "
+                   + ", ".join(assessment.absolute_contraindications), "txa_contraindicated")
+        require_int_range(plan.txa_dose_mg, "txa_dose_mg", minimum=250, maximum=2000)
+    elif plan.txa_dose_mg:
+        reject(f"{plan.txa_decision.value} tranexamic acid carries no dose",
+               "dose_without_txa")
+    elif plan.txa_decision is TxaDecision.NOT_INDICATED and assessment.indicated:
+        reject("tranexamic acid is indicated here; record withhold with a reason instead",
+               "txa_indicated_not_given")
+    elif (plan.txa_decision is TxaDecision.WITHHOLD and assessment.indicated
+          and not plan.txa_contraindications and not plan.notes.strip()):
+        reject("withholding indicated tranexamic acid requires a contraindication or notes",
+               "withhold_without_reason")
+    return assessment
+
+
+def validate_plan(plan: PbmPlan, screening: PreopScreening, *, today: date) -> PbmPlan:
+    """Return a normalised plan, refusing incoherent bundle decisions."""
+    if plan.planned_on > today:
+        reject(f"planned_on {plan.planned_on.isoformat()} is in the future", "future_planned_on")
+    if plan.planned_on < screening.screened_on:
+        reject("planned_on is before the screening it plans for", "plan_before_screening")
+    _validate_iron_plan(plan)
+    assessment = _validate_txa_plan(plan, screening)
+    contraindications = assessment.absolute_contraindications + assessment.cautions
+    ident = require_identifier
+    return replace(plan, plan_id=ident(plan.plan_id, "plan_id"),
+                   screening_id=ident(plan.screening_id, "screening_id"),
+                   iron_preparation=plan.iron_preparation.strip().lower() or "none",
+                   txa_contraindications=contraindications,
+                   planned_by=require_text(plan.planned_by, "actor"),
+                   notes=plan.notes.strip())
