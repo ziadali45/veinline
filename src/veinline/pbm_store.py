@@ -12,11 +12,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from datetime import date
+from typing import TypeVar
 
 from veinline import pbm
 from veinline.failures import missing
 from veinline.repository import Repository
 from veinline.timeutil import utc_now
+
+RecordT = TypeVar("RecordT")
 
 
 class PbmStore(Repository):
@@ -90,22 +93,23 @@ class PbmStore(Repository):
                 actor=recorder)
         return stored
 
-    def plans_for(self, screening_id: str) -> tuple[pbm.PbmPlan, ...]:
+    def _records_for(self, table: str, screening_id: str, order: str,
+                     record_type: type[RecordT]) -> tuple[RecordT, ...]:
+        """Every record of one kind for a screening, in record order."""
         self.get_screening(screening_id)
-        return self._page("pbm_plans", {"screening_id": screening_id.strip()},
-                          "planned_on, plan_id", pbm.PbmPlan, limit=1000, offset=0)
+        return self._page(table, {"screening_id": screening_id.strip()}, order, record_type,
+                          limit=1000, offset=0)
+
+    def plans_for(self, screening_id: str) -> tuple[pbm.PbmPlan, ...]:
+        return self._records_for("pbm_plans", screening_id, "planned_on, plan_id", pbm.PbmPlan)
 
     def salvage_for(self, screening_id: str) -> tuple[pbm.CellSalvageRecord, ...]:
-        self.get_screening(screening_id)
-        return self._page("pbm_cell_salvage", {"screening_id": screening_id.strip()},
-                          "recorded_on, salvage_id", pbm.CellSalvageRecord,
-                          limit=1000, offset=0)
+        return self._records_for("pbm_cell_salvage", screening_id,
+                                 "recorded_on, salvage_id", pbm.CellSalvageRecord)
 
     def episodes_for(self, screening_id: str) -> tuple[pbm.TransfusionEpisode, ...]:
-        self.get_screening(screening_id)
-        return self._page("pbm_transfusion_episodes", {"screening_id": screening_id.strip()},
-                          "transfused_on, episode_id", pbm.TransfusionEpisode,
-                          limit=1000, offset=0)
+        return self._records_for("pbm_transfusion_episodes", screening_id,
+                                 "transfused_on, episode_id", pbm.TransfusionEpisode)
 
     def compliance(self, screening_id: str) -> pbm.BundleCompliance:
         """Bundle score for one screening from its stored records."""
