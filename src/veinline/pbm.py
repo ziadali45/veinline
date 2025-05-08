@@ -32,6 +32,7 @@ import math
 from dataclasses import dataclass, replace
 from datetime import date
 from fractions import Fraction
+from typing import Protocol, TypeVar
 
 from veinline.donors import Sex
 from veinline.failures import reject
@@ -131,6 +132,23 @@ def require_plausible_hb(value: Fraction) -> Fraction:
     return value
 
 
+class _Attributed(Protocol):
+    @property
+    def notes(self) -> str: ...
+
+
+RecordT = TypeVar("RecordT", bound=_Attributed)
+
+
+def _normalised(record: RecordT, *id_fields: str, actor_field: str = "recorded_by") -> RecordT:
+    """Identifier, actor, and notes normalisation every record shares."""
+    values = {field: require_identifier(str(getattr(record, field)), field)
+              for field in id_fields}
+    values[actor_field] = require_text(str(getattr(record, actor_field)), "actor")
+    values["notes"] = record.notes.strip()
+    return replace(record, **values)  # type: ignore[type-var]
+
+
 @dataclass(frozen=True)
 class PreopScreening:
     """One pre-operative anaemia screen for one opaque patient."""
@@ -194,11 +212,7 @@ def validate_screening(screening: PreopScreening, *, today: date) -> PreopScreen
     if screening.weight_grams is not None:
         require_int_range(screening.weight_grams, "weight_grams", minimum=30_000,
                           maximum=300_000)
-    ident = require_identifier
-    return replace(screening, screening_id=ident(screening.screening_id, "screening_id"),
-                   patient_ref=ident(screening.patient_ref, "patient_ref"),
-                   recorded_by=require_text(screening.recorded_by, "actor"),
-                   notes=screening.notes.strip())
+    return _normalised(screening, "screening_id", "patient_ref")
 
 
 class IronAction(ParseableEnum):
@@ -238,6 +252,10 @@ def _iv_dose_mg(screening: PreopScreening) -> tuple[int, Fraction | None]:
     return min(1000, max(500, rounded)), deficit
 
 
+def _referral(reason_code: str) -> IronTherapyRecommendation:
+    return IronTherapyRecommendation(IronAction.REFERRAL, "none", 0, 0, 0, reason_code)
+
+
 def recommend_iron(screening: PreopScreening, *, oral_intolerant: bool = False
                    ) -> IronTherapyRecommendation:
     """Iron action for one screening, by severity, stores, and time.
@@ -249,16 +267,14 @@ def recommend_iron(screening: PreopScreening, *, oral_intolerant: bool = False
     to work and the patient can tolerate it.
     """
     if screening.severity is AnaemiaSeverity.SEVERE:
-        return IronTherapyRecommendation(IronAction.REFERRAL, "none", 0, 0, 0,
-                                          "severe_anaemia_referral")
+        return _referral("severe_anaemia_referral")
     if not screening.optimisation_needed:
         return IronTherapyRecommendation(IronAction.NONE, "none", 0, 0, 0, "meets_target")
     if screening.iron_deficient is None:
         return IronTherapyRecommendation(IronAction.MEASURE_FERRITIN, "none", 0, 0, 0,
                                           "ferritin_not_measured")
     if not screening.iron_deficient:
-        return IronTherapyRecommendation(IronAction.REFERRAL, "none", 0, 0, 0,
-                                          "anaemia_without_iron_deficiency")
+        return _referral("anaemia_without_iron_deficiency")
     days = screening.days_to_surgery
     intravenous = (oral_intolerant or screening.haemoglobin_g_dl < IV_IRON_HB_BELOW
                    or (days is not None and days < ORAL_IRON_MIN_DAYS))
@@ -364,20 +380,20 @@ class PbmPlan:
 
 
 def _validate_iron_plan(plan: PbmPlan) -> None:
+    if plan.iron_action in (IronAction.ORAL, IronAction.INTRAVENOUS):
+        require_text(plan.iron_preparation, "iron_preparation")
     if plan.iron_action is IronAction.ORAL:
         require_int_range(plan.iron_dose_mg, "iron_dose_mg", minimum=10, maximum=200)
         require_int_range(plan.iron_doses_per_week, "iron_doses_per_week", minimum=1,
                           maximum=14)
         require_int_range(plan.iron_duration_days, "iron_duration_days", minimum=7,
                           maximum=180)
-        require_text(plan.iron_preparation, "iron_preparation")
     elif plan.iron_action is IronAction.INTRAVENOUS:
         require_int_range(plan.iron_dose_mg, "iron_dose_mg", minimum=100, maximum=2000)
         require_int_range(plan.iron_duration_days, "iron_duration_days", minimum=1, maximum=7)
         if plan.iron_doses_per_week:
             reject("intravenous iron is a single infusion, not doses per week",
                    "iv_iron_doses_per_week")
-        require_text(plan.iron_preparation, "iron_preparation")
     elif plan.iron_dose_mg or plan.iron_doses_per_week or plan.iron_duration_days:
         reject(f"{plan.iron_action.value} iron plan carries no dose", "dose_without_iron")
 
@@ -413,13 +429,9 @@ def validate_plan(plan: PbmPlan, screening: PreopScreening, *, today: date) -> P
     _validate_iron_plan(plan)
     assessment = _validate_txa_plan(plan, screening)
     contraindications = assessment.absolute_contraindications + assessment.cautions
-    ident = require_identifier
-    return replace(plan, plan_id=ident(plan.plan_id, "plan_id"),
-                   screening_id=ident(plan.screening_id, "screening_id"),
-                   iron_preparation=plan.iron_preparation.strip().lower() or "none",
-                   txa_contraindications=contraindications,
-                   planned_by=require_text(plan.planned_by, "actor"),
-                   notes=plan.notes.strip())
+    normalised = _normalised(plan, "plan_id", "screening_id", actor_field="planned_by")
+    return replace(normalised, iron_preparation=plan.iron_preparation.strip().lower() or "none",
+                   txa_contraindications=contraindications)
 
 
 @dataclass(frozen=True)
@@ -467,11 +479,7 @@ def validate_salvage(record: CellSalvageRecord, screening: PreopScreening, *,
                "future_recorded_on")
     if record.recorded_on < screening.screened_on:
         reject("recorded_on is before the screening it belongs to", "salvage_before_screening")
-    ident = require_identifier
-    return replace(record, salvage_id=ident(record.salvage_id, "salvage_id"),
-                   screening_id=ident(record.screening_id, "screening_id"),
-                   recorded_by=require_text(record.recorded_by, "actor"),
-                   notes=record.notes.strip())
+    return _normalised(record, "salvage_id", "screening_id")
 
 
 class TransfusionException(ParseableEnum):
@@ -517,11 +525,7 @@ def validate_episode(episode: TransfusionEpisode, screening: PreopScreening, *,
     if episode.transfused_on < screening.screened_on:
         reject("transfused_on is before the screening it belongs to",
                "episode_before_screening")
-    ident = require_identifier
-    return replace(episode, episode_id=ident(episode.episode_id, "episode_id"),
-                   screening_id=ident(episode.screening_id, "screening_id"),
-                   recorded_by=require_text(episode.recorded_by, "actor"),
-                   notes=episode.notes.strip())
+    return _normalised(episode, "episode_id", "screening_id")
 
 
 # Restrictive threshold policy: transfuse below 7 g/dL, or below
