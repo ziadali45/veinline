@@ -85,6 +85,7 @@ written to the audit trail), and `--version`.
 | `stemcell`  | Cord blood units, HLA match search, cell dose, reservation    |
 | `therapeutic` | Therapeutic apheresis patients, courses, sessions, volumes |
 | `ferritin`  | Donor ferritin, iron status, interval, trend, at-risk list  |
+| `pbm`       | Pre-op anaemia screening, iron/TXA plan, salvage, bundle    |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -144,6 +145,9 @@ guides live in `docs/`:
 - `docs/ferritin.md` — donor ferritin results, sex-specific
   iron status, interval adjustment, supplementation, trend and
   projected depletion, at-risk donors.
+- `docs/pbm.md` — patient blood management: pre-operative anaemia
+  screening, iron therapy, tranexamic acid, cell salvage,
+  restrictive/single-unit transfusion policy, bundle compliance.
 
 ## Configuration
 
@@ -176,7 +180,8 @@ Exit codes are stable and safe to script against:
   target, a ferritin answer that is deficient or at risk, no
   suitable unit for a neonatal aliquot plan or reserve, a
   serology-vs-genotype discrepancy found, no adequate cord unit
-  in a stem cell search.
+  in a stem cell search, a PBM answer that is anaemic, below the
+  optimisation target, or bundle-non-compliant.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database. The error line
   carries a stable machine-readable code, for example
