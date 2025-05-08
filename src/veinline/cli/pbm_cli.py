@@ -219,8 +219,7 @@ def _salvage(args: argparse.Namespace, store: Store, out: TextIO) -> int:
                                    args.processed_ml, args.returned_ml, recorded_on,
                                    args.actor, notes=args.notes)
     stored = PbmStore(store).record_salvage(record, actor=args.actor)
-    payload: dict[str, object] = {
-        "salvage": render_values(stored),
+    payload: dict[str, object] = {"salvage": render_values(stored),
         "yield_fraction": cli.fraction_payload(stored.yield_fraction, decimal=True),
         "equivalent_units": cli.fraction_payload(stored.equivalent_units, decimal=True)}
     text = (f"{stored.salvage_id}\t{stored.screening_id}\tcollected {stored.collected_ml}ml"
@@ -253,9 +252,8 @@ def _episode(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 
 
 def _compliance(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    pbm_store = PbmStore(store)
-    screening = pbm_store.get_screening(args.screening_id)
-    bundle = pbm_store.compliance(args.screening_id)
+    screening = PbmStore(store).get_screening(args.screening_id)
+    bundle = PbmStore(store).compliance(args.screening_id)
     payload: dict[str, object] = {"patient_ref": screening.patient_ref,
                                   "bundle": _bundle_payload(bundle)}
     cli.emit(args, payload, _bundle_line(bundle), out)
