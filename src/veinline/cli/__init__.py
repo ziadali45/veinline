@@ -40,6 +40,7 @@ from veinline.cli import (
     neonatal_cli,
     operator_cli,
     order_cli,
+    pbm_cli,
     phenotype_cli,
     qc_cli,
     quality_cli,
@@ -74,6 +75,7 @@ AREAS: tuple[Area, ...] = (
     stemcell_cli.AREA,
     therapeutic_cli.AREA,
     ferritin_cli.AREA,
+    pbm_cli.AREA,
 )
 
 
