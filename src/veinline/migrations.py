@@ -1271,4 +1271,66 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
                    "donor_id, advised_on, advice_id"),
         ),
     ),
+    (
+        29,
+        _migration(
+            # Patient blood management: haemoglobin and ferritin are
+            # exact fraction text (g/dL and ng/mL), never REAL; the
+            # patient is an opaque hospital reference, as elsewhere.
+            _table(
+                "pbm_screenings",
+                _pk("screening_id"),
+                _texts("patient_ref sex procedure haemoglobin_g_dl screened_on recorded_by"),
+                _optional_texts("ferritin_ng_ml surgery_on"),
+                "weight_grams INTEGER CHECK (weight_grams BETWEEN 30000 AND 300000)",
+                _NOTES,
+            ),
+            _index("pbm_screenings_patient_idx", "pbm_screenings",
+                   "patient_ref, screened_on, screening_id"),
+            _table(
+                "pbm_plans",
+                _pk("plan_id"),
+                _ref("screening_id", "pbm_screenings", "screening_id"),
+                _texts("planned_on iron_action iron_preparation"),
+                "iron_dose_mg INTEGER NOT NULL CHECK (iron_dose_mg BETWEEN 0 AND 2000)",
+                "iron_doses_per_week INTEGER NOT NULL"
+                " CHECK (iron_doses_per_week BETWEEN 0 AND 14)",
+                "iron_duration_days INTEGER NOT NULL"
+                " CHECK (iron_duration_days BETWEEN 0 AND 180)",
+                _text("txa_decision"),
+                "txa_dose_mg INTEGER NOT NULL CHECK (txa_dose_mg BETWEEN 0 AND 2000)",
+                _text("txa_contraindications"),
+                _flag("salvage_planned"),
+                _text("planned_by"),
+                _NOTES,
+            ),
+            _index("pbm_plans_screening_idx", "pbm_plans",
+                   "screening_id, planned_on, plan_id"),
+            _table(
+                "pbm_cell_salvage",
+                _pk("salvage_id"),
+                _ref("screening_id", "pbm_screenings", "screening_id"),
+                "collected_ml INTEGER NOT NULL CHECK (collected_ml BETWEEN 0 AND 10000)",
+                "processed_ml INTEGER NOT NULL CHECK (processed_ml BETWEEN 0 AND 10000)",
+                "returned_ml INTEGER NOT NULL CHECK (returned_ml BETWEEN 0 AND 10000)",
+                _texts("recorded_on recorded_by"),
+                _NOTES,
+            ),
+            _index("pbm_salvage_screening_idx", "pbm_cell_salvage",
+                   "screening_id, recorded_on, salvage_id"),
+            _table(
+                "pbm_transfusion_episodes",
+                _pk("episode_id"),
+                _ref("screening_id", "pbm_screenings", "screening_id"),
+                _texts("transfused_on pre_transfusion_hb_g_dl"),
+                "units_given INTEGER NOT NULL CHECK (units_given BETWEEN 1 AND 20)",
+                _flag("reassessed_between_units"),
+                _texts("exception recorded_by"),
+                _optional_text("post_transfusion_hb_g_dl"),
+                _NOTES,
+            ),
+            _index("pbm_episodes_screening_idx", "pbm_transfusion_episodes",
+                   "screening_id, transfused_on, episode_id"),
+        ),
+    ),
 )
