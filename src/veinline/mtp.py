@@ -18,6 +18,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from fractions import Fraction
 
+from veinline.failures import reject
 from veinline.validation import ParseableEnum, require_identifier, require_int_range
 
 # Outside these bands a vital sign is a capture error (wrong unit,
@@ -191,3 +192,112 @@ def plan_packs(count: int) -> tuple[PackPlan, ...]:
 def adjunct_schedule(up_to_pack: int) -> tuple[AdjunctDue, ...]:
     """Every adjunct due from activation through ``up_to_pack``, in order."""
     return tuple(due for plan in plan_packs(up_to_pack) for due in plan.adjuncts)
+
+
+# Lab-guided targets during MTP. Each line is the point at which the
+# named component or adjunct is due; sitting exactly on a line meets
+# the target. Fractions keep a fibrinogen of 1.5 g/L from drifting
+# either side of its line through binary rounding.
+HB_TARGET_G_L = 70
+PLATELET_TARGET_10E9_L = 50
+FIBRINOGEN_TARGET_G_L = Fraction(3, 2)
+INR_TARGET = Fraction(3, 2)
+IONISED_CALCIUM_TARGET_MMOL_L = Fraction(11, 10)
+
+
+def parse_exact(text: str, field: str) -> Fraction:
+    """Parse an exact decimal such as ``1.5``; floats never enter."""
+    try:
+        return Fraction(text.strip())
+    except (ValueError, ZeroDivisionError):
+        reject(f"{field} {text!r} is not an exact number", f"bad_{field}")
+
+
+@dataclass(frozen=True)
+class LabPanel:
+    """One intra-protocol laboratory panel, exact where decimal."""
+
+    haemoglobin_g_l: int
+    platelets_10e9_l: int
+    fibrinogen_g_l: Fraction
+    inr: Fraction
+    ionised_calcium_mmol_l: Fraction
+
+
+def _require_fraction_range(value: Fraction, field: str,
+                            low: Fraction, high: Fraction) -> None:
+    if not isinstance(value, Fraction) or not low <= value <= high:
+        reject(f"{field} {value} is outside the recordable range {low}..{high}",
+               f"{field}_out_of_range")
+
+
+def validate_lab_panel(panel: LabPanel) -> LabPanel:
+    require_int_range(panel.haemoglobin_g_l, "haemoglobin_g_l", minimum=20, maximum=200)
+    require_int_range(panel.platelets_10e9_l, "platelets_10e9_l", minimum=0, maximum=1000)
+    _require_fraction_range(panel.fibrinogen_g_l, "fibrinogen_g_l",
+                            Fraction(1, 10), Fraction(10))
+    _require_fraction_range(panel.inr, "inr", Fraction(1, 2), Fraction(10))
+    _require_fraction_range(panel.ionised_calcium_mmol_l, "ionised_calcium_mmol_l",
+                            Fraction(3, 10), Fraction(2))
+    return panel
+
+
+@dataclass(frozen=True)
+class LabFinding:
+    """One target missed and the component or adjunct it calls for."""
+
+    code: str
+    action: str
+
+
+@dataclass(frozen=True)
+class LabVerdict:
+    compliant: bool
+    findings: tuple[LabFinding, ...]
+
+
+def evaluate_labs(panel: LabPanel) -> LabVerdict:
+    """Judge a panel against every target; all misses are reported."""
+    checked = validate_lab_panel(panel)
+    checks = (
+        (checked.haemoglobin_g_l < HB_TARGET_G_L,
+         LabFinding("haemoglobin_below_70", "red_cells")),
+        (checked.platelets_10e9_l < PLATELET_TARGET_10E9_L,
+         LabFinding("platelets_below_50", "platelets")),
+        (checked.fibrinogen_g_l < FIBRINOGEN_TARGET_G_L,
+         LabFinding("fibrinogen_below_1_5", "fibrinogen")),
+        (checked.inr > INR_TARGET, LabFinding("inr_above_1_5", "plasma")),
+        (checked.ionised_calcium_mmol_l < IONISED_CALCIUM_TARGET_MMOL_L,
+         LabFinding("ionised_calcium_below_1_1", "calcium")),
+    )
+    findings = tuple(finding for missed, finding in checks if missed)
+    return LabVerdict(not findings, findings)
+
+
+# Deactivation needs the bleeding controlled and physiology recovered:
+# systolic pressure back to at least 100, heart rate below 110, shock
+# index below 0.9, and, when a panel is supplied, every lab target met.
+DEACTIVATION_MIN_SYSTOLIC_BP = 100
+DEACTIVATION_MAX_HEART_RATE = 110
+DEACTIVATION_MAX_SHOCK_INDEX = Fraction(9, 10)
+
+
+@dataclass(frozen=True)
+class DeactivationVerdict:
+    ready: bool
+    shock_index: Fraction
+    unmet: tuple[str, ...]
+
+
+def assess_deactivation(*, bleeding_controlled: bool, systolic_bp: int, heart_rate: int,
+                        labs: LabPanel | None = None) -> DeactivationVerdict:
+    index = shock_index(heart_rate, systolic_bp)
+    unmet = [code for holds, code in (
+        (not bleeding_controlled, "bleeding_not_controlled"),
+        (systolic_bp < DEACTIVATION_MIN_SYSTOLIC_BP, "systolic_bp_below_100"),
+        (heart_rate >= DEACTIVATION_MAX_HEART_RATE, "heart_rate_at_or_above_110"),
+        (index >= DEACTIVATION_MAX_SHOCK_INDEX, "shock_index_at_or_above_0_9"),
+    ) if holds]
+    if labs is not None:
+        unmet.extend(finding.code for finding in evaluate_labs(labs).findings)
+    return DeactivationVerdict(not unmet, index, tuple(unmet))
