@@ -97,3 +97,97 @@ def assess_activation(assessment: ActivationAssessment) -> ActivationVerdict:
         (index >= SHOCK_INDEX_ACTIVATION, "shock_index_at_least_1"),
     ) if holds)
     return ActivationVerdict(len(criteria), criteria, index, bool(reasons), reasons)
+
+
+# One protocol pack is 6 red-cell units, 6 plasma units, and one
+# apheresis platelet dose. A dose carries roughly six pooled platelet
+# units, so counting it as six unit-equivalents makes the pack exactly
+# 1:1:1 red cells : plasma : platelets; counting the dose as one
+# would report a 6:6:1 ratio for the very pack designed to be balanced.
+PACK_RED_CELLS = 6
+PACK_PLASMA = 6
+PACK_PLATELET_DOSES = 1
+PLATELET_DOSE_EQUIVALENTS = 6
+MAX_PACKS_PLANNED = 20
+# Citrate in stored components chelates ionised calcium: a calcium
+# adjunct rides with the first pack and again after every four
+# red-cell units. Fibrinogen is assessed from the second pack, when
+# dilution has had a pack to declare itself, and at every pack after.
+CALCIUM_EVERY_RED_CELLS = 4
+FIBRINOGEN_FROM_PACK = 2
+
+
+class AdjunctKind(ParseableEnum):
+    CALCIUM = "calcium"
+    FIBRINOGEN = "fibrinogen"
+
+
+@dataclass(frozen=True)
+class AdjunctDue:
+    """One scheduled adjunct, keyed to cumulative red cells transfused."""
+
+    kind: AdjunctKind
+    due_after_red_cells: int
+    reason: str
+
+
+@dataclass(frozen=True)
+class PackPlan:
+    """Exact composition of one pack and the cumulative plan to it."""
+
+    pack_number: int
+    red_cells: int
+    plasma: int
+    platelet_doses: int
+    cumulative_red_cells: int
+    cumulative_plasma: int
+    cumulative_platelet_doses: int
+    adjuncts: tuple[AdjunctDue, ...]
+
+    @property
+    def platelet_equivalents(self) -> int:
+        return self.platelet_doses * PLATELET_DOSE_EQUIVALENTS
+
+    @property
+    def cumulative_platelet_equivalents(self) -> int:
+        return self.cumulative_platelet_doses * PLATELET_DOSE_EQUIVALENTS
+
+
+def _calcium_points(pack_number: int) -> tuple[int, ...]:
+    """Cumulative red-cell counts at which calcium falls due in a pack."""
+    start = (pack_number - 1) * PACK_RED_CELLS
+    points = [0] if pack_number == 1 else []
+    points.extend(point for point in range(start + 1, start + PACK_RED_CELLS + 1)
+                  if point % CALCIUM_EVERY_RED_CELLS == 0)
+    return tuple(points)
+
+
+def adjuncts_for_pack(pack_number: int) -> tuple[AdjunctDue, ...]:
+    require_int_range(pack_number, "pack_number", minimum=1, maximum=MAX_PACKS_PLANNED)
+    due = [AdjunctDue(AdjunctKind.CALCIUM, point,
+                      "with first pack" if point == 0 else
+                      f"after {point} red-cell units (citrate load)")
+           for point in _calcium_points(pack_number)]
+    if pack_number >= FIBRINOGEN_FROM_PACK:
+        due.append(AdjunctDue(AdjunctKind.FIBRINOGEN,
+                              (pack_number - 1) * PACK_RED_CELLS,
+                              f"assess fibrinogen before pack {pack_number}"))
+    return tuple(sorted(due, key=lambda item: (item.due_after_red_cells, item.kind.value)))
+
+
+def plan_pack(pack_number: int) -> PackPlan:
+    """The standard balanced pack; every pack is composed identically."""
+    adjuncts = adjuncts_for_pack(pack_number)
+    return PackPlan(pack_number, PACK_RED_CELLS, PACK_PLASMA, PACK_PLATELET_DOSES,
+                    pack_number * PACK_RED_CELLS, pack_number * PACK_PLASMA,
+                    pack_number * PACK_PLATELET_DOSES, adjuncts)
+
+
+def plan_packs(count: int) -> tuple[PackPlan, ...]:
+    require_int_range(count, "pack_count", minimum=1, maximum=MAX_PACKS_PLANNED)
+    return tuple(plan_pack(number) for number in range(1, count + 1))
+
+
+def adjunct_schedule(up_to_pack: int) -> tuple[AdjunctDue, ...]:
+    """Every adjunct due from activation through ``up_to_pack``, in order."""
+    return tuple(due for plan in plan_packs(up_to_pack) for due in plan.adjuncts)
