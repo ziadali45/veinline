@@ -91,6 +91,7 @@ _KEY_COLUMNS = {
     "therapeutic_patients": "patient_ref", "therapeutic_courses": "course_id",
     "therapeutic_sessions": "session_id", "therapeutic_adverse_events": "event_id",
     "ferritin_results": "result_id", "iron_supplement_advice": "advice_id",
+    "mtp_activations": "activation_id", "mtp_pack_issues": "pack_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and
