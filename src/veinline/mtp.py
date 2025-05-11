@@ -411,3 +411,88 @@ def validate_pack_issue(pack: PackIssue) -> PackIssue:
     return replace(pack, pack_id=require_identifier(pack.pack_id, "pack_id"),
                    activation_id=require_identifier(pack.activation_id, "activation_id"),
                    issued_by=require_text(pack.issued_by, "actor"), notes=pack.notes.strip())
+
+
+# Ratio compliance is judged on what was transfused, not issued: a
+# returned plasma unit never reached the patient. The target is the
+# pack's exact 1:1:1; the compliant band is the reciprocal pair
+# 1/2..2 for plasma:red-cells and platelet-equivalents:red-cells, so
+# half or double the balanced amount still counts as balanced care
+# while a red-cells-only resuscitation does not.
+RATIO_COMPLIANT_LOW = Fraction(1, 2)
+RATIO_COMPLIANT_HIGH = Fraction(2)
+
+
+@dataclass(frozen=True)
+class ComponentTotals:
+    issued: int = 0
+    transfused: int = 0
+    returned: int = 0
+    wasted: int = 0
+
+    @property
+    def unaccounted(self) -> int:
+        return self.issued - self.transfused - self.returned - self.wasted
+
+
+@dataclass(frozen=True)
+class PackSummary:
+    """Cumulative accounting and exact ratio compliance over packs."""
+
+    pack_count: int
+    red_cells: ComponentTotals
+    plasma: ComponentTotals
+    platelet_doses: ComponentTotals
+    platelet_equivalents_transfused: int
+    plasma_ratio: Fraction | None
+    platelet_ratio: Fraction | None
+    ratio_compliant: bool
+    wastage_rate: Fraction | None
+    return_rate: Fraction | None
+    calcium_doses_due: int
+    fibrinogen_assessments_due: int
+
+    @property
+    def unaccounted(self) -> int:
+        return (self.red_cells.unaccounted + self.plasma.unaccounted
+                + self.platelet_doses.unaccounted)
+
+
+def _totals(packs: tuple[PackIssue, ...], index: int) -> ComponentTotals:
+    rows = [_pack_components(pack)[index] for pack in packs]
+    return ComponentTotals(*(sum(row[position] for row in rows) for position in range(1, 5)))
+
+
+def summarise_packs(packs: tuple[PackIssue, ...]) -> PackSummary:
+    """Exact cumulative ratios, wastage/return rates, and adjuncts due.
+
+    Wastage and return rates count issued items (a platelet dose is
+    one item that can be wasted or returned), while the platelet
+    ratio converts transfused doses to unit-equivalents. With no red
+    cells transfused there is no ratio to call compliant.
+    """
+    checked = tuple(validate_pack_issue(pack) for pack in packs)
+    red_cells, plasma, platelets = (_totals(checked, 0), _totals(checked, 1),
+                                    _totals(checked, 2))
+    equivalents = platelets.transfused * PLATELET_DOSE_EQUIVALENTS
+    if red_cells.transfused:
+        plasma_ratio: Fraction | None = Fraction(plasma.transfused, red_cells.transfused)
+        platelet_ratio: Fraction | None = Fraction(equivalents, red_cells.transfused)
+    else:
+        plasma_ratio = platelet_ratio = None
+    compliant = plasma_ratio is not None and platelet_ratio is not None and all(
+        RATIO_COMPLIANT_LOW <= ratio <= RATIO_COMPLIANT_HIGH
+        for ratio in (plasma_ratio, platelet_ratio))
+    issued_items = red_cells.issued + plasma.issued + platelets.issued
+    wasted_items = red_cells.wasted + plasma.wasted + platelets.wasted
+    returned_items = red_cells.returned + plasma.returned + platelets.returned
+    return PackSummary(
+        pack_count=len(checked), red_cells=red_cells, plasma=plasma,
+        platelet_doses=platelets, platelet_equivalents_transfused=equivalents,
+        plasma_ratio=plasma_ratio, platelet_ratio=platelet_ratio,
+        ratio_compliant=compliant,
+        wastage_rate=Fraction(wasted_items, issued_items) if issued_items else None,
+        return_rate=Fraction(returned_items, issued_items) if issued_items else None,
+        calcium_doses_due=(1 + red_cells.transfused // CALCIUM_EVERY_RED_CELLS
+                           if checked else 0),
+        fibrinogen_assessments_due=max(0, len(checked) - 1))
