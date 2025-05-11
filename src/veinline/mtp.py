@@ -16,10 +16,12 @@ override reason (see the store), because no score sees the patient.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from datetime import datetime
 from fractions import Fraction
 
 from veinline.failures import reject
-from veinline.validation import ParseableEnum, require_identifier, require_int_range
+from veinline.timeutil import require_aware
+from veinline.validation import ParseableEnum, require_identifier, require_int_range, require_text
 
 # Outside these bands a vital sign is a capture error (wrong unit,
 # transposed digits), not a bleeding patient, so it is refused rather
@@ -301,3 +303,111 @@ def assess_deactivation(*, bleeding_controlled: bool, systolic_bp: int, heart_ra
     if labs is not None:
         unmet.extend(finding.code for finding in evaluate_labs(labs).findings)
     return DeactivationVerdict(not unmet, index, tuple(unmet))
+
+
+class ActivationStatus(ParseableEnum):
+    ACTIVE = "active"
+    DEACTIVATED = "deactivated"
+
+
+@dataclass(frozen=True)
+class Activation:
+    """One MTP activation, from criteria (or override) to deactivation."""
+
+    activation_id: str
+    patient_ref: str
+    mechanism: Mechanism
+    systolic_bp: int
+    heart_rate: int
+    fast_positive: bool
+    abc_score: int
+    shock_index: Fraction
+    status: ActivationStatus
+    activated_at: datetime
+    activated_by: str
+    override_reason: str = ""
+    deactivated_at: datetime | None = None
+    deactivated_by: str = ""
+    deactivation_reason: str = ""
+    notes: str = ""
+
+
+def validate_activation(activation: Activation) -> Activation:
+    """Normalise an activation, refusing scores its vitals contradict."""
+    verdict = assess_activation(ActivationAssessment(
+        activation.patient_ref, activation.mechanism, activation.systolic_bp,
+        activation.heart_rate, activation.fast_positive))
+    if activation.abc_score != verdict.abc_score or activation.shock_index != verdict.shock_index:
+        reject("recorded ABC score/shock index do not match the recorded vitals",
+               "inconsistent_activation_score")
+    require_aware(activation.activated_at)
+    if activation.deactivated_at is not None:
+        require_aware(activation.deactivated_at)
+        if activation.deactivated_at < activation.activated_at:
+            reject("deactivated_at is before activated_at", "deactivation_before_activation")
+    return replace(activation,
+                   activation_id=require_identifier(activation.activation_id, "activation_id"),
+                   patient_ref=require_identifier(activation.patient_ref, "patient_ref"),
+                   activated_by=require_text(activation.activated_by, "actor"),
+                   override_reason=activation.override_reason.strip(),
+                   deactivated_by=activation.deactivated_by.strip(),
+                   deactivation_reason=activation.deactivation_reason.strip(),
+                   notes=activation.notes.strip())
+
+
+@dataclass(frozen=True)
+class PackIssue:
+    """One pack issued against an activation, with its final accounting.
+
+    Per component, transfused + returned + wasted may not exceed
+    issued; the remainder is unaccounted (still at the bedside or
+    unrecorded) and is reported, never silently assumed transfused.
+    Platelets are counted in apheresis doses here; ratio maths
+    converts doses to unit-equivalents.
+    """
+
+    pack_id: str
+    activation_id: str
+    pack_number: int
+    issued_at: datetime
+    issued_by: str
+    rbc_issued: int
+    plasma_issued: int
+    platelet_doses_issued: int
+    rbc_transfused: int
+    plasma_transfused: int
+    platelet_doses_transfused: int
+    rbc_returned: int = 0
+    plasma_returned: int = 0
+    platelet_doses_returned: int = 0
+    rbc_wasted: int = 0
+    plasma_wasted: int = 0
+    platelet_doses_wasted: int = 0
+    notes: str = ""
+
+
+def _pack_components(pack: PackIssue) -> tuple[tuple[str, int, int, int, int], ...]:
+    return (
+        ("red_cells", pack.rbc_issued, pack.rbc_transfused, pack.rbc_returned, pack.rbc_wasted),
+        ("plasma", pack.plasma_issued, pack.plasma_transfused,
+         pack.plasma_returned, pack.plasma_wasted),
+        ("platelet_doses", pack.platelet_doses_issued, pack.platelet_doses_transfused,
+         pack.platelet_doses_returned, pack.platelet_doses_wasted),
+    )
+
+
+def validate_pack_issue(pack: PackIssue) -> PackIssue:
+    require_aware(pack.issued_at)
+    require_int_range(pack.pack_number, "pack_number", minimum=1, maximum=MAX_PACKS_PLANNED)
+    for name, issued, transfused, returned, wasted in _pack_components(pack):
+        for label, count in (("issued", issued), ("transfused", transfused),
+                             ("returned", returned), ("wasted", wasted)):
+            require_int_range(count, f"{name}_{label}", minimum=0, maximum=30)
+        if transfused + returned + wasted > issued:
+            reject(f"{name}: transfused+returned+wasted exceeds issued {issued}",
+                   "pack_accounting_exceeds_issued")
+    if sum(component[1] for component in _pack_components(pack)) == 0:
+        reject("a pack issue must issue at least one component", "empty_pack_issue")
+    return replace(pack, pack_id=require_identifier(pack.pack_id, "pack_id"),
+                   activation_id=require_identifier(pack.activation_id, "activation_id"),
+                   issued_by=require_text(pack.issued_by, "actor"), notes=pack.notes.strip())
