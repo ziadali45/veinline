@@ -460,7 +460,10 @@ class PackSummary:
 
 def _totals(packs: tuple[PackIssue, ...], index: int) -> ComponentTotals:
     rows = [_pack_components(pack)[index] for pack in packs]
-    return ComponentTotals(*(sum(row[position] for row in rows) for position in range(1, 5)))
+    return ComponentTotals(issued=sum(row[1] for row in rows),
+                           transfused=sum(row[2] for row in rows),
+                           returned=sum(row[3] for row in rows),
+                           wasted=sum(row[4] for row in rows))
 
 
 def summarise_packs(packs: tuple[PackIssue, ...]) -> PackSummary:
