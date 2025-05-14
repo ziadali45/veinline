@@ -10,6 +10,7 @@ always says which of the two justified the decision.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime
 
 from veinline import mtp
@@ -95,3 +96,89 @@ class MtpStore(Repository):
                               f"{current.patient_ref} shock index {verdict.shock_index} "
                               f"({reason})")
         return self.get_activation(activation_id)
+
+
+    def get_pack(self, pack_id: str) -> mtp.PackIssue:
+        return self._get("mtp_pack_issues", pack_id.strip(),
+                         "mtp_pack_not_found", mtp.PackIssue)
+
+    def list_packs(self, activation_id: str) -> tuple[mtp.PackIssue, ...]:
+        self.get_activation(activation_id)
+        return self._page("mtp_pack_issues", {"activation_id": activation_id.strip()},
+                          "pack_number", mtp.PackIssue, limit=mtp.MAX_PACKS_PLANNED)
+
+    def issue_pack(self, activation_id: str, *, actor: str, pack_id: str | None = None,
+                   at: datetime | None = None, rbc_issued: int = mtp.PACK_RED_CELLS,
+                   plasma_issued: int = mtp.PACK_PLASMA,
+                   platelet_doses_issued: int = mtp.PACK_PLATELET_DOSES,
+                   rbc_transfused: int | None = None, plasma_transfused: int | None = None,
+                   platelet_doses_transfused: int | None = None, rbc_returned: int = 0,
+                   plasma_returned: int = 0, platelet_doses_returned: int = 0,
+                   rbc_wasted: int = 0, plasma_wasted: int = 0,
+                   platelet_doses_wasted: int = 0, notes: str = "") -> mtp.PackIssue:
+        """Issue the next pack against an active activation.
+
+        Counts default to the standard balanced pack, fully transfused:
+        an unstated transfused count is issued minus returned minus
+        wasted, so recording only the exceptions still accounts for
+        every item. Pack numbers are sequential per activation.
+        """
+        def transfused(stated: int | None, issued: int, returned: int, wasted: int) -> int:
+            return issued - returned - wasted if stated is None else stated
+
+        with self._write(actor, at=at) as issuer:
+            activation = self.get_activation(activation_id)
+            if activation.status is not mtp.ActivationStatus.ACTIVE:
+                block(f"activation {activation.activation_id} is deactivated; "
+                      "no further packs may issue", "mtp_not_active")
+            number = self._count_where("mtp_pack_issues", "activation_id",
+                                       activation.activation_id) + 1
+            when = at or utc_now()
+            if when < activation.activated_at:
+                block("pack issued before activation", "pack_before_activation")
+            checked = mtp.validate_pack_issue(mtp.PackIssue(
+                pack_id=pack_id or f"{activation.activation_id}-P{number}",
+                activation_id=activation.activation_id, pack_number=number,
+                issued_at=when, issued_by=issuer, rbc_issued=rbc_issued,
+                plasma_issued=plasma_issued, platelet_doses_issued=platelet_doses_issued,
+                rbc_transfused=transfused(rbc_transfused, rbc_issued, rbc_returned, rbc_wasted),
+                plasma_transfused=transfused(plasma_transfused, plasma_issued,
+                                             plasma_returned, plasma_wasted),
+                platelet_doses_transfused=transfused(
+                    platelet_doses_transfused, platelet_doses_issued,
+                    platelet_doses_returned, platelet_doses_wasted),
+                rbc_returned=rbc_returned, plasma_returned=plasma_returned,
+                platelet_doses_returned=platelet_doses_returned, rbc_wasted=rbc_wasted,
+                plasma_wasted=plasma_wasted,
+                platelet_doses_wasted=platelet_doses_wasted, notes=notes))
+            self._require_new("mtp_pack_issues", checked.pack_id, "duplicate_mtp_pack")
+            self._insert("mtp_pack_issues", checked)
+            returned = (checked.rbc_returned + checked.plasma_returned
+                        + checked.platelet_doses_returned)
+            wasted = checked.rbc_wasted + checked.plasma_wasted + checked.platelet_doses_wasted
+            self._audit_event(
+                issuer, "mtp_pack_issue.issue", checked.pack_id,
+                f"{activation.patient_ref} pack {number}: issued "
+                f"{checked.rbc_issued}R/{checked.plasma_issued}P/"
+                f"{checked.platelet_doses_issued}Plt, transfused "
+                f"{checked.rbc_transfused}/{checked.plasma_transfused}/"
+                f"{checked.platelet_doses_transfused}, returned "
+                f"{returned}, wasted {wasted}")
+        return self.get_pack(checked.pack_id)
+
+    def summary(self, activation_id: str) -> MtpSummary:
+        """Activation, its packs, exact ratio compliance, and next pack."""
+        activation = self.get_activation(activation_id)
+        packs = self.list_packs(activation.activation_id)
+        next_pack = (mtp.plan_pack(len(packs) + 1)
+                     if activation.status is mtp.ActivationStatus.ACTIVE
+                     and len(packs) < mtp.MAX_PACKS_PLANNED else None)
+        return MtpSummary(activation, packs, mtp.summarise_packs(packs), next_pack)
+
+
+@dataclass(frozen=True)
+class MtpSummary:
+    activation: mtp.Activation
+    packs: tuple[mtp.PackIssue, ...]
+    totals: mtp.PackSummary
+    next_pack: mtp.PackPlan | None
