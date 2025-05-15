@@ -16,7 +16,7 @@ from typing import TextIO
 from veinline import mtp
 from veinline.cli import common as cli
 from veinline.failures import reject
-from veinline.mtp_store import MtpStore
+from veinline.mtp_store import MtpStore, MtpSummary
 from veinline.records import render_values
 from veinline.store import Store
 
@@ -108,7 +108,29 @@ def register(sub: cli.SubParsers) -> None:
 
 
 def _register_pack_commands(commands: cli.SubParsers) -> None:
-    """Pack, deactivate, and summary commands; filled in below."""
+    pack = commands.add_parser("pack", help="issue the next protocol pack")
+    pack.add_argument("activation_id")
+    pack.add_argument("--id", default=None, help="pack identifier (default derived)")
+    for flag, help_text in (("--rbc", "red-cell units issued (default 6)"),
+                            ("--plasma", "plasma units issued (default 6)"),
+                            ("--platelet-doses", "platelet doses issued (default 1)")):
+        pack.add_argument(flag, type=int, default=None, help=help_text)
+    for component in ("rbc", "plasma", "platelet-doses"):
+        pack.add_argument(f"--{component}-transfused", type=int, default=None)
+        pack.add_argument(f"--{component}-returned", type=int, default=0)
+        pack.add_argument(f"--{component}-wasted", type=int, default=0)
+    cli.add_mutation_arguments(pack)
+    deactivate = commands.add_parser("deactivate", help="stand the protocol down")
+    deactivate.add_argument("activation_id")
+    deactivate.add_argument("--sbp", type=int, required=True, help="systolic BP, mmHg")
+    deactivate.add_argument("--hr", type=int, required=True, help="heart rate, /min")
+    deactivate.add_argument("--bleeding-controlled", action="store_true")
+    _add_lab_arguments(deactivate)
+    deactivate.add_argument("--override-reason", default="",
+                            help="required when recovery criteria are not met")
+    cli.add_at_argument(deactivate)
+    summary = commands.add_parser("summary", help="packs, ratios, wastage, next pack")
+    summary.add_argument("activation_id")
 
 
 def _assess(args: argparse.Namespace, _store: Store, out: TextIO) -> int:
@@ -151,5 +173,91 @@ def _pack_plan_payload(plan: mtp.PackPlan) -> dict[str, object]:
     return payload
 
 
+def _totals_payload(summary: MtpSummary) -> dict[str, object]:
+    totals = summary.totals
+    return {"pack_count": totals.pack_count,
+            "red_cells": render_values(totals.red_cells),
+            "plasma": render_values(totals.plasma),
+            "platelet_doses": render_values(totals.platelet_doses),
+            "platelet_equivalents_transfused": totals.platelet_equivalents_transfused,
+            "plasma_ratio": cli.fraction_payload(totals.plasma_ratio, decimal=True),
+            "platelet_ratio": cli.fraction_payload(totals.platelet_ratio, decimal=True),
+            "ratio_compliant": totals.ratio_compliant,
+            "wastage_rate": cli.fraction_payload(totals.wastage_rate, decimal=True),
+            "return_rate": cli.fraction_payload(totals.return_rate, decimal=True),
+            "unaccounted": totals.unaccounted,
+            "calcium_doses_due": totals.calcium_doses_due,
+            "fibrinogen_assessments_due": totals.fibrinogen_assessments_due}
+
+
+def _summary_payload(summary: MtpSummary) -> dict[str, object]:
+    return {"activation": _activation_payload(summary.activation),
+            "packs": [render_values(pack) for pack in summary.packs],
+            "totals": _totals_payload(summary),
+            "next_pack": (_pack_plan_payload(summary.next_pack)
+                          if summary.next_pack is not None else None)}
+
+
+def _summary_line(summary: MtpSummary) -> str:
+    totals = summary.totals
+    line = (f"{summary.activation.activation_id}\t{summary.activation.patient_ref}"
+            f"\t{summary.activation.status.value}\t{totals.pack_count} packs"
+            f"\ttransfused {totals.red_cells.transfused}R/{totals.plasma.transfused}P/"
+            f"{totals.platelet_doses.transfused}Plt"
+            f"\tplasma ratio {totals.plasma_ratio}"
+            f"\tplatelet ratio {totals.platelet_ratio}"
+            f"\t{'ratio compliant' if totals.ratio_compliant else 'ratio NONCOMPLIANT'}"
+            f"\twastage {totals.wastage_rate}\treturns {totals.return_rate}")
+    if summary.next_pack is not None:
+        line += f"\tnext pack {summary.next_pack.pack_number}"
+    return line
+
+
+def _pack(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    mtp_store = MtpStore(store)
+    pack = mtp_store.issue_pack(
+        args.activation_id, actor=args.actor, pack_id=args.id, at=cli.at_moment(args),
+        rbc_issued=mtp.PACK_RED_CELLS if args.rbc is None else args.rbc,
+        plasma_issued=mtp.PACK_PLASMA if args.plasma is None else args.plasma,
+        platelet_doses_issued=(mtp.PACK_PLATELET_DOSES if args.platelet_doses is None
+                               else args.platelet_doses),
+        rbc_transfused=args.rbc_transfused, plasma_transfused=args.plasma_transfused,
+        platelet_doses_transfused=args.platelet_doses_transfused,
+        rbc_returned=args.rbc_returned, plasma_returned=args.plasma_returned,
+        platelet_doses_returned=args.platelet_doses_returned, rbc_wasted=args.rbc_wasted,
+        plasma_wasted=args.plasma_wasted,
+        platelet_doses_wasted=args.platelet_doses_wasted, notes=args.notes)
+    summary = mtp_store.summary(args.activation_id)
+    payload = _summary_payload(summary)
+    payload["pack"] = render_values(pack)
+    cli.emit(args, payload, _summary_line(summary), out)
+    return 0 if summary.totals.ratio_compliant else 1
+
+
+def _deactivate(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    panel = _lab_panel(args)
+    verdict = mtp.assess_deactivation(bleeding_controlled=args.bleeding_controlled,
+                                      systolic_bp=args.sbp, heart_rate=args.hr, labs=panel)
+    activation = MtpStore(store).deactivate(
+        args.activation_id, actor=args.actor, bleeding_controlled=args.bleeding_controlled,
+        systolic_bp=args.sbp, heart_rate=args.hr, labs=panel, at=cli.at_moment(args),
+        override_reason=args.override_reason)
+    payload: dict[str, object] = {
+        "activation": _activation_payload(activation), "ready": verdict.ready,
+        "shock_index": cli.fraction_payload(verdict.shock_index, decimal=True),
+        "unmet": list(verdict.unmet), "labs": _labs_payload(panel)}
+    text = (f"{activation.activation_id}\t{activation.patient_ref}\tdeactivated"
+            f"\t{activation.deactivation_reason}")
+    cli.emit(args, payload, text, out)
+    return 0
+
+
+def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    summary = MtpStore(store).summary(args.activation_id)
+    cli.emit(args, _summary_payload(summary), _summary_line(summary), out)
+    return 0 if summary.totals.ratio_compliant else 1
+
+
 AREA = cli.DbArea("mtp", register, cli.area_run(
-    {"assess": _assess, "activate": _activate}, "mtp_command"))
+    {"assess": _assess, "activate": _activate, "pack": _pack,
+     "deactivate": _deactivate, "summary": _summary}, "mtp_command"))

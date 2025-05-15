@@ -59,3 +59,56 @@ def test_read_verbs_registered() -> None:
     for verb in ("activate", "pack", "deactivate"):
         assert is_mutation([verb], "mtp"), verb
     assert is_mutation(["assess"], "competency")  # area-scoped, not global
+
+
+def activated(db: Path) -> None:
+    cli_json(db, 0, "--actor", ACTOR, "mtp", "activate", "--id", "MTP-1", *CRITICAL,
+             "--at", "2026-12-24T09:30")
+
+
+def test_pack_summary_and_deactivate_flow(db: Path) -> None:
+    activated(db)
+    empty = cli_json(db, 1, "mtp", "summary", "MTP-1")  # no ratio yet: noncompliant
+    totals = empty["totals"]
+    assert isinstance(totals, dict) and totals["plasma_ratio"] is None
+    payload = cli_json(db, 0, "--actor", ACTOR, "mtp", "pack", "MTP-1",
+                       "--at", "2026-12-24T09:35")
+    pack = payload["pack"]
+    assert isinstance(pack, dict) and pack["pack_id"] == "MTP-1-P1"
+    totals = payload["totals"]
+    assert isinstance(totals, dict)
+    ratio = totals["plasma_ratio"]
+    assert isinstance(ratio, dict) and ratio["fraction"] == "1"
+    assert totals["ratio_compliant"] is True and totals["calcium_doses_due"] == 2
+    second = cli_json(db, 0, "--actor", ACTOR, "mtp", "pack", "MTP-1",
+                      "--rbc-returned", "2", "--plasma-wasted", "1",
+                      "--at", "2026-12-24T09:50")
+    totals = second["totals"]
+    assert isinstance(totals, dict)
+    wastage = totals["wastage_rate"]
+    assert isinstance(wastage, dict) and wastage["fraction"] == "1/26"
+    text = cli_text(db, 0, "mtp", "summary", "MTP-1")
+    assert "2 packs" in text and "ratio compliant" in text and "next pack 3" in text
+    refused = cli_json(db, 1, "--actor", ACTOR, "mtp", "deactivate", "MTP-1",
+                       "--sbp", "85", "--hr", "125")
+    assert refused["error"] == "deactivation_criteria_not_met"
+    done = cli_json(db, 0, "--actor", ACTOR, "mtp", "deactivate", "MTP-1",
+                    "--sbp", "115", "--hr", "88", "--bleeding-controlled",
+                    "--at", "2026-12-24T11:30")
+    activation = done["activation"]
+    assert isinstance(activation, dict) and activation["status"] == "deactivated"
+    assert done["ready"] is True and done["unmet"] == []
+
+
+def test_noncompliant_pack_exits_one_with_payload(db: Path) -> None:
+    activated(db)
+    payload = cli_json(db, 1, "--actor", ACTOR, "mtp", "pack", "MTP-1",
+                       "--plasma", "0", "--platelet-doses", "0")
+    totals = payload["totals"]
+    assert isinstance(totals, dict) and totals["ratio_compliant"] is False
+    ratio = totals["plasma_ratio"]
+    assert isinstance(ratio, dict) and ratio["fraction"] == "0"
+    missing = cli_json(db, 1, "mtp", "summary", "MTP-404")
+    assert missing["error"] == "mtp_activation_not_found"
+    bad = cli_json(db, 2, "--actor", ACTOR, "mtp", "pack", "MTP-1", "--rbc", "-1")
+    assert bad["error"] == "red_cells_issued_out_of_range"
