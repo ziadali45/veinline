@@ -1333,4 +1333,61 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
                    "screening_id, transfused_on, episode_id"),
         ),
     ),
+    (
+        30,
+        _migration(
+            # Massive transfusion protocol: shock index is exact
+            # fraction text, never REAL; pack accounting counts are
+            # per component with platelets in apheresis doses.
+            _table(
+                "mtp_activations",
+                _pk("activation_id"),
+                _texts("patient_ref mechanism"),
+                "systolic_bp INTEGER NOT NULL CHECK (systolic_bp BETWEEN 30 AND 300)",
+                "heart_rate INTEGER NOT NULL CHECK (heart_rate BETWEEN 20 AND 250)",
+                _flag("fast_positive"),
+                "abc_score INTEGER NOT NULL CHECK (abc_score BETWEEN 0 AND 4)",
+                _text("shock_index"),
+                _text_default("status", "active"),
+                _texts("activated_at activated_by"),
+                _text_default("override_reason", ""),
+                _optional_text("deactivated_at"),
+                *_blank_texts("deactivated_by deactivation_reason"),
+                _NOTES,
+            ),
+            _index("mtp_activations_patient_idx", "mtp_activations",
+                   "patient_ref, status, activated_at"),
+            _table(
+                "mtp_pack_issues",
+                _pk("pack_id"),
+                _ref("activation_id", "mtp_activations", "activation_id"),
+                "pack_number INTEGER NOT NULL CHECK (pack_number BETWEEN 1 AND 20)",
+                _texts("issued_at issued_by"),
+                "rbc_issued INTEGER NOT NULL CHECK (rbc_issued BETWEEN 0 AND 30)",
+                "plasma_issued INTEGER NOT NULL CHECK (plasma_issued BETWEEN 0 AND 30)",
+                "platelet_doses_issued INTEGER NOT NULL"
+                " CHECK (platelet_doses_issued BETWEEN 0 AND 30)",
+                "rbc_transfused INTEGER NOT NULL CHECK (rbc_transfused BETWEEN 0 AND 30)",
+                "plasma_transfused INTEGER NOT NULL"
+                " CHECK (plasma_transfused BETWEEN 0 AND 30)",
+                "platelet_doses_transfused INTEGER NOT NULL"
+                " CHECK (platelet_doses_transfused BETWEEN 0 AND 30)",
+                "rbc_returned INTEGER NOT NULL DEFAULT 0"
+                " CHECK (rbc_returned BETWEEN 0 AND 30)",
+                "plasma_returned INTEGER NOT NULL DEFAULT 0"
+                " CHECK (plasma_returned BETWEEN 0 AND 30)",
+                "platelet_doses_returned INTEGER NOT NULL DEFAULT 0"
+                " CHECK (platelet_doses_returned BETWEEN 0 AND 30)",
+                "rbc_wasted INTEGER NOT NULL DEFAULT 0 CHECK (rbc_wasted BETWEEN 0 AND 30)",
+                "plasma_wasted INTEGER NOT NULL DEFAULT 0"
+                " CHECK (plasma_wasted BETWEEN 0 AND 30)",
+                "platelet_doses_wasted INTEGER NOT NULL DEFAULT 0"
+                " CHECK (platelet_doses_wasted BETWEEN 0 AND 30)",
+                _NOTES,
+                "UNIQUE (activation_id, pack_number)",
+            ),
+            _index("mtp_packs_activation_idx", "mtp_pack_issues",
+                   "activation_id, pack_number"),
+        ),
+    ),
 )

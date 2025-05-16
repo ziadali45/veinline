@@ -93,6 +93,7 @@ _KEY_COLUMNS = {
     "ferritin_results": "result_id", "iron_supplement_advice": "advice_id",
     "pbm_screenings": "screening_id", "pbm_plans": "plan_id",
     "pbm_cell_salvage": "salvage_id", "pbm_transfusion_episodes": "episode_id",
+    "mtp_activations": "activation_id", "mtp_pack_issues": "pack_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and

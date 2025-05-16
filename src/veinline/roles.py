@@ -104,7 +104,9 @@ READ_VERBS = frozenset({
 # and ``ferritin`` status only report, while ``hospital status`` closes
 # the hospital, so the verb alone cannot decide. Area-scoped reads
 # are listed here and checked with the area in hand.
-READ_VERBS_BY_AREA = {"qc": frozenset({"status"}), "ferritin": frozenset({"status"})}
+READ_VERBS_BY_AREA = {"qc": frozenset({"status"}), "ferritin": frozenset({"status"}),
+                      # MTP assess only judges criteria; competency assess mutates.
+                      "mtp": frozenset({"assess"})}
 
 # Mutation verbs whose spelling is a read in another area: ``pbm plan``
 # records a bundle plan, while ``neonatal plan`` only reports volumes,
