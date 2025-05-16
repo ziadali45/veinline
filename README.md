@@ -85,6 +85,7 @@ written to the audit trail), and `--version`.
 | `stemcell`  | Cord blood units, HLA match search, cell dose, reservation    |
 | `therapeutic` | Therapeutic apheresis patients, courses, sessions, volumes |
 | `ferritin`  | Donor ferritin, iron status, interval, trend, at-risk list  |
+| `mtp`       | Massive transfusion protocol: criteria, packs, ratios       |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -144,6 +145,9 @@ guides live in `docs/`:
 - `docs/ferritin.md` — donor ferritin results, sex-specific
   iron status, interval adjustment, supplementation, trend and
   projected depletion, at-risk donors.
+- `docs/mtp.md` — massive transfusion protocol: ABC/shock-index
+  activation, balanced 1:1:1 packs, adjuncts, lab targets, exact
+  ratio compliance, wastage and returns.
 
 ## Configuration
 
@@ -176,7 +180,9 @@ Exit codes are stable and safe to script against:
   target, a ferritin answer that is deficient or at risk, no
   suitable unit for a neonatal aliquot plan or reserve, a
   serology-vs-genotype discrepancy found, no adequate cord unit
-  in a stem cell search.
+  in a stem cell search, massive transfusion activation criteria
+  met, a lab panel missing its targets, or cumulative transfusion
+  ratios outside the compliant band.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database. The error line
   carries a stable machine-readable code, for example
