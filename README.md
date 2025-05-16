@@ -86,6 +86,7 @@ written to the audit trail), and `--version`.
 | `therapeutic` | Therapeutic apheresis patients, courses, sessions, volumes |
 | `ferritin`  | Donor ferritin, iron status, interval, trend, at-risk list  |
 | `pbm`       | Pre-op anaemia screening, iron/TXA plan, salvage, bundle    |
+| `mtp`       | Massive transfusion protocol: criteria, packs, ratios       |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -148,6 +149,9 @@ guides live in `docs/`:
 - `docs/pbm.md` — patient blood management: pre-operative anaemia
   screening, iron therapy, tranexamic acid, cell salvage,
   restrictive/single-unit transfusion policy, bundle compliance.
+- `docs/mtp.md` — massive transfusion protocol: ABC/shock-index
+  activation, balanced 1:1:1 packs, adjuncts, lab targets, exact
+  ratio compliance, wastage and returns.
 
 ## Configuration
 
@@ -181,7 +185,9 @@ Exit codes are stable and safe to script against:
   suitable unit for a neonatal aliquot plan or reserve, a
   serology-vs-genotype discrepancy found, no adequate cord unit
   in a stem cell search, a PBM answer that is anaemic, below the
-  optimisation target, or bundle-non-compliant.
+  optimisation target, or bundle-non-compliant, massive transfusion
+  activation criteria met, a lab panel missing its targets, or
+  cumulative transfusion ratios outside the compliant band.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database. The error line
   carries a stable machine-readable code, for example

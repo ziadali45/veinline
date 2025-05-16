@@ -37,6 +37,7 @@ from veinline.cli import (
     hospital_cli,
     inventory_cli,
     logistics_cli,
+    mtp_cli,
     neonatal_cli,
     operator_cli,
     order_cli,
@@ -76,6 +77,7 @@ AREAS: tuple[Area, ...] = (
     therapeutic_cli.AREA,
     ferritin_cli.AREA,
     pbm_cli.AREA,
+    mtp_cli.AREA,
 )
 
 
