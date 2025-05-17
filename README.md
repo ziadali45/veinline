@@ -207,3 +207,30 @@ Invalid input is never silently clamped, defaulted, or skipped.
 
 See `docs/architecture.md` for the layering, `SECURITY.md` for the
 security model, and `CONTRIBUTING.md` for the development gates.
+
+## Operations
+
+The database is a single SQLite file (WAL mode, created `0600`).
+Back it up with the built-in verified backup command rather than
+copying the file while writers are active:
+
+```sh
+uv run veinline --db veinline.db --actor ops backup create backup.db
+uv run veinline --db veinline.db backup verify backup.db
+```
+
+A container image is provided for sites that prefer not to install
+Python tooling on the workstation. The database lives on a volume;
+the container itself is stateless and runs as a non-root user:
+
+```sh
+docker build -t veinline .
+docker run --rm -v veinline-data:/data veinline donor list
+```
+
+Schema migrations are append-only and run automatically on open;
+opening a database written by a newer build is refused with a typed
+error instead of guessing. Every mutation is attributable: the
+`--actor` value and an audit row are written in the same transaction
+as the change itself, so the audit trail cannot drift from the data.
+
