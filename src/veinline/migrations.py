@@ -1271,4 +1271,70 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
                    "donor_id, advised_on, advice_id"),
         ),
     ),
+    (
+        29,
+        _migration(
+            # External quality assessment: assigned values, SDs and
+            # participant results are exact decimal text, never REAL.
+            # Assigned pair is both-null until evaluation reveals it.
+            _table(
+                "eqa_schemes",
+                _pk("scheme_id"),
+                _texts("name provider discipline"),
+                "distributions_per_year INTEGER NOT NULL"
+                " CHECK (distributions_per_year BETWEEN 1 AND 52)",
+                _text("enrolled_on"),
+                _NOTES,
+            ),
+            _index("eqa_schemes_discipline_idx", "eqa_schemes", "discipline, scheme_id"),
+            _table(
+                "eqa_distributions",
+                _pk("distribution_id"),
+                _ref("scheme_id", "eqa_schemes", "scheme_id"),
+                _texts("reference issued_on closes_on"),
+                _text_default("status", "planned"),
+                _NOTES,
+                "UNIQUE (scheme_id, reference)",
+            ),
+            _index("eqa_distributions_scheme_idx", "eqa_distributions",
+                   "scheme_id, issued_on, distribution_id"),
+            _index("eqa_distributions_status_idx", "eqa_distributions", "status, closes_on"),
+            _table(
+                "eqa_samples",
+                _pk("sample_id"),
+                _ref("distribution_id", "eqa_distributions", "distribution_id"),
+                _texts("analyte unit"),
+                _optional_texts("assigned_value assigned_sd"),
+                _NOTES,
+                "CHECK ((assigned_value IS NULL AND assigned_sd IS NULL)"
+                " OR (assigned_value IS NOT NULL AND assigned_sd IS NOT NULL))",
+            ),
+            _index("eqa_samples_distribution_idx", "eqa_samples",
+                   "distribution_id, analyte, sample_id"),
+            _table(
+                "eqa_results",
+                _pk("result_id"),
+                _ref("distribution_id", "eqa_distributions", "distribution_id"),
+                _ref("sample_id", "eqa_samples", "sample_id"),
+                _texts("participant_id value method reported_at reported_by"),
+                _NOTES,
+                "UNIQUE (sample_id, participant_id)",
+            ),
+            _index("eqa_results_participant_idx", "eqa_results",
+                   "participant_id, reported_at, result_id"),
+            _index("eqa_results_distribution_idx", "eqa_results",
+                   "distribution_id, sample_id, participant_id"),
+            _table(
+                "eqa_corrective_links",
+                _pk("link_id"),
+                _ref("result_id", "eqa_results", "result_id"),
+                _text("reason"),
+                _optional_ref("nonconformance_id", "nonconformances", "nonconformance_id"),
+                _optional_ref("capa_id", "capa_actions", "capa_id"),
+                _NOTES,
+                "CHECK (nonconformance_id IS NOT NULL OR capa_id IS NOT NULL)",
+            ),
+            _index("eqa_links_result_idx", "eqa_corrective_links", "result_id, link_id"),
+        ),
+    ),
 )
