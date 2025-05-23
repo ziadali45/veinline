@@ -12,28 +12,88 @@ link into the quality system.
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import datetime
 from decimal import Decimal
 
 from veinline.eqa import (
+    CorrectiveActionLink,
     DistributionStatus,
     EqaDiscipline,
     EqaDistribution,
     EqaSample,
     EqaScheme,
+    ParticipantResult,
+    PerformanceClass,
+    PerformanceSummary,
+    ScoredResult,
+    performance_by_analyte,
+    score_result,
+    summarise_performance,
     validate_distribution,
+    validate_link,
+    validate_result,
     validate_sample,
     validate_scheme,
 )
-from veinline.failures import block
+from veinline.failures import block, missing, reject
 from veinline.lab_qc import decimal_text
+from veinline.records import from_row
 from veinline.repository import Repository
 
 # Statuses in which participant results may still be recorded: the
 # round is live, or a late result lands after submission/evaluation.
 _RESULT_STATUSES = frozenset({DistributionStatus.OPEN, DistributionStatus.SUBMITTED,
                               DistributionStatus.EVALUATED})
+
+
+@dataclass(frozen=True)
+class ResultOutcome:
+    """A recorded result with its sample and score, if assigned yet."""
+
+    result: ParticipantResult
+    sample: EqaSample
+    scored: ScoredResult | None
+
+
+@dataclass(frozen=True)
+class ParticipantPerformance:
+    """One participant's cumulative standing across distributions."""
+
+    participant_id: str
+    overall: PerformanceSummary
+    by_analyte: dict[str, PerformanceSummary]
+    scored: tuple[ScoredResult, ...]
+    unlinked_poor: tuple[ScoredResult, ...]
+
+    @property
+    def persistent_analytes(self) -> tuple[str, ...]:
+        return tuple(analyte for analyte, summary in self.by_analyte.items()
+                     if summary.persistent_poor)
+
+
+@dataclass(frozen=True)
+class DistributionSummary:
+    """One round at a glance: samples, results, bands, open answers."""
+
+    distribution: EqaDistribution
+    sample_count: int
+    assigned_count: int
+    result_count: int
+    scored_count: int
+    satisfactory: int
+    questionable: int
+    unsatisfactory: int
+    participants: tuple[str, ...]
+    unlinked_poor: int
+
+    @property
+    def worst_classification(self) -> PerformanceClass | None:
+        if self.unsatisfactory:
+            return PerformanceClass.UNSATISFACTORY
+        if self.questionable:
+            return PerformanceClass.QUESTIONABLE
+        return PerformanceClass.SATISFACTORY if self.scored_count else None
 
 
 class EqaStore(Repository):
@@ -101,11 +161,23 @@ class EqaStore(Repository):
 
     def _guard_transition(self, moved: EqaDistribution) -> None:
         """State guards beyond the transition table, against stored rows."""
-        if moved.status is DistributionStatus.EVALUATED:
+        if moved.status is DistributionStatus.SUBMITTED:
+            if not self.list_samples(moved.distribution_id):
+                block("a distribution with no samples cannot be submitted",
+                      "distribution_has_no_samples")
+            if not self.list_results(distribution_id=moved.distribution_id):
+                block("a distribution with no results cannot be submitted",
+                      "distribution_has_no_results")
+        elif moved.status is DistributionStatus.EVALUATED:
             samples = self.list_samples(moved.distribution_id)
             if not samples or not all(sample.is_assigned for sample in samples):
                 block("every sample needs an assigned value before evaluation",
                       "samples_unassigned")
+        elif moved.status is DistributionStatus.CLOSED:
+            unlinked = self._unlinked_poor(distribution_id=moved.distribution_id)
+            if unlinked:
+                block(f"{len(unlinked)} questionable/unsatisfactory result(s) still"
+                      " need a corrective-action link", "poor_results_unlinked")
 
     def add_sample(self, sample: EqaSample, *, actor: str) -> EqaSample:
         checked = validate_sample(sample)
@@ -163,3 +235,151 @@ class EqaStore(Repository):
                       f" sd {decimal_text(assigned_sd)} {checked.unit}")
             self._audit_event(assigner, "eqa_sample.assign", sample_id, detail)
         return self.get_sample(sample_id)
+
+    def record_result(self, result: ParticipantResult, *, actor: str) -> ResultOutcome:
+        checked = validate_result(result)
+        with self._write(actor, checked.reported_at) as recorder:
+            distribution = self.get_distribution(checked.distribution_id)
+            sample = self.get_sample(checked.sample_id)
+            if sample.distribution_id != checked.distribution_id:
+                reject(f"sample {checked.sample_id} is not in distribution"
+                       f" {checked.distribution_id}", "result_sample_mismatch")
+            if distribution.status not in _RESULT_STATUSES:
+                block(f"distribution {distribution.distribution_id} is"
+                      f" {distribution.status.value}; results are not accepted",
+                      "distribution_not_accepting_results")
+            if checked.reported_at.date() < distribution.issued_on:
+                reject("a result cannot be reported before the distribution was issued",
+                       "result_before_issued")
+            self._require_new("eqa_results", checked.result_id, "duplicate_result")
+            if self._exists("SELECT 1 FROM eqa_results"
+                            " WHERE sample_id = ? AND participant_id = ?",
+                            (checked.sample_id, checked.participant_id)):
+                block(f"participant {checked.participant_id} already has a result"
+                      f" for sample {checked.sample_id}", "duplicate_participant_result")
+            self._insert("eqa_results", checked, value=decimal_text(checked.value))
+            scored = score_result(checked, sample)
+            detail = (f"{checked.participant_id} {sample.analyte}"
+                      f" {decimal_text(checked.value)} {sample.unit}")
+            detail += f" z {scored.z} {scored.classification.value}" if scored \
+                else " unassigned"
+            self._audit_event(recorder, "eqa_result.record", checked.result_id, detail)
+        stored = self.get_result(checked.result_id)
+        return ResultOutcome(stored, sample, score_result(stored, sample))
+
+    def get_result(self, result_id: str) -> ParticipantResult:
+        return self._get("eqa_results", result_id, "result_not_found", ParticipantResult)
+
+    def list_results(self, *, distribution_id: str | None = None,
+                     participant_id: str | None = None, analyte: str | None = None,
+                     limit: int = 100, offset: int = 0) -> tuple[ParticipantResult, ...]:
+        if distribution_id is not None:
+            self.get_distribution(distribution_id)
+        if analyte is None:
+            filters: dict[str, object] = {"distribution_id": distribution_id,
+                                          "participant_id": participant_id}
+            return self._page("eqa_results", filters, "reported_at, result_id",
+                              ParticipantResult, limit=limit, offset=offset)
+        rows = self._query(
+            "SELECT eqa_results.* FROM eqa_results"
+            " JOIN eqa_samples ON eqa_samples.sample_id = eqa_results.sample_id"
+            " WHERE eqa_samples.analyte = ?"
+            " AND (? IS NULL OR eqa_results.distribution_id = ?)"
+            " AND (? IS NULL OR eqa_results.participant_id = ?)"
+            " ORDER BY eqa_results.reported_at, eqa_results.result_id LIMIT ? OFFSET ?",
+            (analyte, distribution_id, distribution_id, participant_id, participant_id,
+             limit, offset))
+        return tuple(from_row(ParticipantResult, row) for row in rows)
+
+    def scored_results(self, *, participant_id: str | None = None,
+                       analyte: str | None = None,
+                       distribution_id: str | None = None) -> tuple[ScoredResult, ...]:
+        """Assigned results scored, in reported order; unassigned skipped."""
+        results = self.list_results(distribution_id=distribution_id,
+                                    participant_id=participant_id, analyte=analyte,
+                                    limit=1000)
+        scored = [score_result(result, self.get_sample(result.sample_id))
+                  for result in results]
+        return tuple(entry for entry in scored if entry is not None)
+
+    def link_corrective_action(self, link: CorrectiveActionLink, *,
+                               actor: str) -> CorrectiveActionLink:
+        """Answer one poor result through the quality system.
+
+        Only a questionable/unsatisfactory result can be linked --
+        linking a satisfactory one would pad the quality record --
+        and the nonconformance/CAPA named must already exist.
+        """
+        checked = validate_link(link)
+        with self._write(actor) as linker:
+            result = self.get_result(checked.result_id)
+            scored = score_result(result, self.get_sample(result.sample_id))
+            if scored is None or not scored.classification.is_poor:
+                block(f"result {checked.result_id} is not questionable or"
+                      " unsatisfactory", "corrective_link_requires_poor_result")
+            if checked.nonconformance_id is not None and not self._exists(
+                    "SELECT 1 FROM nonconformances WHERE nonconformance_id = ?",
+                    (checked.nonconformance_id,)):
+                missing(f"nonconformance {checked.nonconformance_id} not found",
+                        "nonconformance_not_found")
+            if checked.capa_id is not None and not self._exists(
+                    "SELECT 1 FROM capa_actions WHERE capa_id = ?", (checked.capa_id,)):
+                missing(f"CAPA action {checked.capa_id} not found", "capa_action_not_found")
+            self._require_new("eqa_corrective_links", checked.link_id, "duplicate_link")
+            if self._exists("SELECT 1 FROM eqa_corrective_links WHERE result_id = ?"
+                            " AND nonconformance_id IS ? AND capa_id IS ?",
+                            (checked.result_id, checked.nonconformance_id, checked.capa_id)):
+                block(f"result {checked.result_id} is already linked that way",
+                      "duplicate_corrective_link")
+            self._insert("eqa_corrective_links", checked)
+            target = checked.nonconformance_id or checked.capa_id
+            detail = f"{checked.result_id} {scored.classification.value} -> {target}"
+            self._audit_event(linker, "eqa_link.add", checked.link_id, detail)
+        return self.get_link(checked.link_id)
+
+    def get_link(self, link_id: str) -> CorrectiveActionLink:
+        return self._get("eqa_corrective_links", link_id, "link_not_found",
+                         CorrectiveActionLink)
+
+    def list_links(self, *, result_id: str | None = None, limit: int = 100,
+                   offset: int = 0) -> tuple[CorrectiveActionLink, ...]:
+        if result_id is not None:
+            self.get_result(result_id)
+        return self._page("eqa_corrective_links", {"result_id": result_id},
+                          "link_id", CorrectiveActionLink, limit=limit, offset=offset)
+
+    def _unlinked_poor(self, *, participant_id: str | None = None,
+                       distribution_id: str | None = None) -> tuple[ScoredResult, ...]:
+        linked = {link.result_id for link in self.list_links(limit=1000)}
+        return tuple(entry for entry in self.scored_results(
+            participant_id=participant_id, distribution_id=distribution_id)
+            if entry.classification.is_poor and entry.result.result_id not in linked)
+
+    def performance(self, participant_id: str, *,
+                    analyte: str | None = None) -> ParticipantPerformance:
+        """Cumulative standing; ``analyte`` narrows scored/unlinked lists."""
+        scored = self.scored_results(participant_id=participant_id, analyte=analyte)
+        by_analyte = performance_by_analyte(
+            self.scored_results(participant_id=participant_id))
+        return ParticipantPerformance(
+            participant_id=participant_id,
+            overall=summarise_performance(participant_id, analyte, scored),
+            by_analyte=by_analyte, scored=scored,
+            unlinked_poor=self._unlinked_poor(participant_id=participant_id))
+
+    def distribution_summary(self, distribution_id: str) -> DistributionSummary:
+        distribution = self.get_distribution(distribution_id)
+        samples = self.list_samples(distribution_id, limit=1000)
+        results = self.list_results(distribution_id=distribution_id, limit=1000)
+        scored = self.scored_results(distribution_id=distribution_id)
+        counts = {band: sum(entry.classification is band for entry in scored)
+                  for band in PerformanceClass}
+        return DistributionSummary(
+            distribution=distribution, sample_count=len(samples),
+            assigned_count=sum(sample.is_assigned for sample in samples),
+            result_count=len(results), scored_count=len(scored),
+            satisfactory=counts[PerformanceClass.SATISFACTORY],
+            questionable=counts[PerformanceClass.QUESTIONABLE],
+            unsatisfactory=counts[PerformanceClass.UNSATISFACTORY],
+            participants=tuple(sorted({result.participant_id for result in results})),
+            unlinked_poor=len(self._unlinked_poor(distribution_id=distribution_id)))
