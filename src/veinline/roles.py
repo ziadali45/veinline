@@ -95,6 +95,9 @@ READ_VERBS = frozenset({
     # Ferritin reads: ``history`` above already covers one;
     # record/advise mutate, and ``status`` is area-scoped below.
     "at-risk", "trend",
+    # EQA reads; scheme/distribution/sample/result/action verbs mutate.
+    "schemes", "distributions", "distribution-show", "samples", "results",
+    "performance", "actions",
 })
 
 # Read verbs whose spelling is a mutation in another area: ``qc``
