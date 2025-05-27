@@ -85,6 +85,7 @@ written to the audit trail), and `--version`.
 | `stemcell`  | Cord blood units, HLA match search, cell dose, reservation    |
 | `therapeutic` | Therapeutic apheresis patients, courses, sessions, volumes |
 | `ferritin`  | Donor ferritin, iron status, interval, trend, at-risk list  |
+| `eqa` | External quality assessment schemes, distributions, z-scores |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -144,6 +145,10 @@ guides live in `docs/`:
 - `docs/ferritin.md` — donor ferritin results, sex-specific
   iron status, interval adjustment, supplementation, trend and
   projected depletion, at-risk donors.
+- `docs/eqa.md` — external quality assessment schemes and
+  distributions, blind samples, exact z-score classification,
+  cumulative and persistent poor performance, corrective-action
+  linkage.
 
 ## Configuration
 
@@ -176,7 +181,8 @@ Exit codes are stable and safe to script against:
   target, a ferritin answer that is deficient or at risk, no
   suitable unit for a neonatal aliquot plan or reserve, a
   serology-vs-genotype discrepancy found, no adequate cord unit
-  in a stem cell search.
+  in a stem cell search, an EQA result or performance summary
+  that is questionable or unsatisfactory.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database. The error line
   carries a stable machine-readable code, for example
