@@ -18,7 +18,7 @@ from typing import TextIO
 
 from veinline import eqa
 from veinline.cli import common as cli
-from veinline.eqa_store import DistributionSummary, EqaStore
+from veinline.eqa_store import DistributionSummary, EqaStore, ParticipantPerformance
 from veinline.lab_qc import decimal_text, parse_qc_decimal
 from veinline.records import render_values
 from veinline.store import Store
@@ -102,6 +102,7 @@ def register(sub: cli.SubParsers) -> None:
     cli.add_page_arguments(schemes)
     _register_distributions(commands)
     _register_samples(commands)
+    _register_results(commands)
 
 
 def _register_distributions(commands: cli.SubParsers) -> None:
@@ -237,14 +238,181 @@ def _sample_assign(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         args.sample_id, parse_qc_decimal(args.assigned_value, "assigned_value"),
         parse_qc_decimal(args.assigned_sd, "assigned_sd"),
         actor=args.actor, at=cli.at_moment(args))
-    cli.emit(args, {"sample": _sample_payload(stored)}, _sample_line(stored), out)
+    scored = [entry for entry in eqa_store.scored_results(
+        distribution_id=stored.distribution_id) if entry.sample.sample_id == stored.sample_id]
+    payload: dict[str, object] = {"sample": _sample_payload(stored),
+                                  "results": [_scored_payload(entry) for entry in scored],
+                                  "count": len(scored)}
+    lines = [_sample_line(stored), *(_scored_line(entry) for entry in scored)]
+    cli.emit(args, payload, "\n".join(lines), out)
+    return 1 if any(entry.classification.is_poor for entry in scored) else 0
+
+
+
+def _register_results(commands: cli.SubParsers) -> None:
+    record = commands.add_parser("result-record",
+                                 help="record a participant result; exit 1 if scored poor")
+    record.add_argument("--id", required=True, help="unique result identifier")
+    record.add_argument("--distribution", required=True)
+    record.add_argument("--sample", required=True)
+    record.add_argument("--participant", required=True, help="participant/lab identifier")
+    record.add_argument("--value", required=True, help="measured value, exact decimal")
+    record.add_argument("--method", required=True, help="analyser/method used")
+    cli.add_mutation_arguments(record)
+    listing = commands.add_parser("results", help="list results; exit 1 if any scored poor")
+    listing.add_argument("--distribution", default=None)
+    listing.add_argument("--participant", default=None)
+    listing.add_argument("--analyte", default=None)
+    cli.add_page_arguments(listing)
+    performance = commands.add_parser(
+        "performance", help="cumulative performance; exit 1 if poor or unscored")
+    performance.add_argument("--participant", required=True)
+    performance.add_argument("--analyte", default=None)
+    link = commands.add_parser("action-link",
+                               help="link a poor result to a nonconformance and/or CAPA")
+    link.add_argument("--id", required=True, help="unique link identifier")
+    link.add_argument("--result", required=True)
+    link.add_argument("--reason", required=True)
+    link.add_argument("--nonconformance", default=None)
+    link.add_argument("--capa", default=None)
+    cli.add_notes_argument(link)
+    actions = commands.add_parser("actions", help="list corrective-action links")
+    actions.add_argument("--result", default=None)
+    cli.add_page_arguments(actions)
+
+
+def _result_payload(result: eqa.ParticipantResult, sample: eqa.EqaSample,
+                    scored: eqa.ScoredResult | None) -> dict[str, object]:
+    payload = render_values(result, value=decimal_text(result.value))
+    payload["analyte"] = sample.analyte
+    payload["unit"] = sample.unit
+    payload["z"] = cli.fraction_payload(scored.z, decimal=True) if scored else None
+    payload["classification"] = scored.classification.value if scored else None
+    payload["bias"] = cli.fraction_payload(scored.bias, decimal=True) if scored else None
+    payload["bias_percent"] = (cli.fraction_payload(scored.bias_percent, decimal=True)
+                               if scored else None)
+    return payload
+
+
+def _scored_payload(scored: eqa.ScoredResult) -> dict[str, object]:
+    return _result_payload(scored.result, scored.sample, scored)
+
+
+def _result_line(result: eqa.ParticipantResult, sample: eqa.EqaSample,
+                 scored: eqa.ScoredResult | None) -> str:
+    verdict = "unassigned" if scored is None else (
+        f"z {cli.fraction_payload(scored.z, decimal=True)['decimal']}"  # type: ignore[index]
+        f" {scored.classification.value}")
+    return (f"{result.result_id}\t{result.participant_id}\t{sample.analyte}"
+            f"\t{decimal_text(result.value)} {sample.unit}\t{verdict}\t{result.method}")
+
+
+def _scored_line(scored: eqa.ScoredResult) -> str:
+    return _result_line(scored.result, scored.sample, scored)
+
+
+def _result_record(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    result = eqa.ParticipantResult(
+        args.id, args.distribution, args.sample, args.participant,
+        parse_qc_decimal(args.value, "value"), args.method,
+        cli.at_moment(args), args.actor, notes=args.notes)
+    outcome = EqaStore(store).record_result(result, actor=args.actor)
+    cli.log.info("eqa.result_recorded", result_id=outcome.result.result_id,
+                 classification=(outcome.scored.classification.value
+                                 if outcome.scored else "unassigned"), actor=args.actor)
+    cli.emit(args, {"result": _result_payload(outcome.result, outcome.sample,
+                                              outcome.scored)},
+             _result_line(outcome.result, outcome.sample, outcome.scored), out)
+    return 1 if outcome.scored is not None and outcome.scored.classification.is_poor else 0
+
+
+def _results(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    eqa_store = EqaStore(store)
+    results = eqa_store.list_results(distribution_id=args.distribution,
+                                     participant_id=args.participant,
+                                     analyte=args.analyte, **cli.page_kwargs(args))
+    entries = [(result, eqa_store.get_sample(result.sample_id)) for result in results]
+    scored = [eqa.score_result(result, sample) for result, sample in entries]
+    cli.emit_listing(
+        args, "results",
+        [_result_payload(result, sample, entry)
+         for (result, sample), entry in zip(entries, scored, strict=True)],
+        [_result_line(result, sample, entry)
+         for (result, sample), entry in zip(entries, scored, strict=True)],
+        "no EQA results found", out=out)
+    return 1 if any(entry is not None and entry.classification.is_poor
+                    for entry in scored) else 0
+
+
+def _performance_payload(summary: eqa.PerformanceSummary) -> dict[str, object]:
+    payload = render_values(summary)
+    for name in ("satisfactory_rate", "mean_z", "mean_abs_z", "max_abs_z"):
+        payload[name] = cli.fraction_payload(getattr(summary, name), decimal=True)
+    payload["poor"] = summary.poor
+    payload["persistent_poor"] = summary.persistent_poor
+    payload["persistent_reasons"] = list(summary.persistent_reasons)
+    payload["worst_classification"] = (summary.worst_classification.value
+                                       if summary.worst_classification else None)
+    return payload
+
+
+def _performance_line(summary: eqa.PerformanceSummary) -> str:
+    scope = summary.analyte or "all analytes"
+    rate = cli.fraction_payload(summary.satisfactory_rate, decimal=True)
+    line = (f"{summary.participant_id}\t{scope}\tn {summary.count}"
+            f"\tsatisfactory {summary.satisfactory} questionable {summary.questionable}"
+            f"\tunsatisfactory {summary.unsatisfactory}"
+            f"\trate {rate['decimal'] if rate else '-'}")
+    if summary.persistent_poor:
+        line += f"\tpersistent poor: {', '.join(summary.persistent_reasons)}"
+    return line
+
+
+def _performance(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    performance: ParticipantPerformance = EqaStore(store).performance(
+        args.participant, analyte=args.analyte)
+    payload: dict[str, object] = {
+        "participant_id": performance.participant_id,
+        "overall": _performance_payload(performance.overall),
+        "by_analyte": {analyte: _performance_payload(summary)
+                       for analyte, summary in performance.by_analyte.items()},
+        "persistent_analytes": list(performance.persistent_analytes),
+        "unlinked_poor": [_scored_payload(entry) for entry in performance.unlinked_poor],
+        "results": [_scored_payload(entry) for entry in performance.scored],
+    }
+    lines = [_performance_line(performance.overall),
+             *(_performance_line(summary) for summary in performance.by_analyte.values())]
+    cli.emit(args, payload, "\n".join(lines), out)
+    return 1 if performance.overall.poor or performance.overall.count == 0 else 0
+
+
+def _action_link(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    link = eqa.CorrectiveActionLink(args.id, args.result, args.reason,
+                                    nonconformance_id=args.nonconformance,
+                                    capa_id=args.capa, notes=args.notes)
+    stored = EqaStore(store).link_corrective_action(link, actor=args.actor)
+    target = stored.nonconformance_id or stored.capa_id
+    cli.emit_record(args, "link", stored,
+                    f"{stored.link_id}\t{stored.result_id}\t-> {target}\t{stored.reason}",
+                    out)
     return 0
 
+
+def _actions(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    links = EqaStore(store).list_links(result_id=args.result, **cli.page_kwargs(args))
+    cli.emit_records(
+        args, "actions", links,
+        lambda link: (f"{link.link_id}\t{link.result_id}"
+                      f"\t-> {link.nonconformance_id or link.capa_id}\t{link.reason}"),
+        "no corrective-action links found", out=out)
+    return 0
 
 AREA = cli.DbArea("eqa", register, cli.area_run(
     {"scheme-add": _scheme_add, "schemes": _schemes,
      "distribution-add": _distribution_add, "distributions": _distributions,
      "distribution-show": _distribution_show,
      **dict.fromkeys(_TRANSITION_TARGETS, _distribution_move),
-     "sample-add": _sample_add, "samples": _samples, "sample-assign": _sample_assign},
+     "sample-add": _sample_add, "samples": _samples, "sample-assign": _sample_assign,
+     "result-record": _result_record, "results": _results,
+     "performance": _performance, "action-link": _action_link, "actions": _actions},
     "eqa_command"))
