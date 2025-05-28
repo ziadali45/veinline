@@ -7,13 +7,19 @@ from datetime import date, timedelta
 from decimal import Decimal
 from fractions import Fraction
 
+import pytest
+
 from conftest import ACTOR, NOW, refused
-from eqa_helpers import make_distribution, make_result, make_sample, make_scheme
+from eqa_helpers import blind_sample, make_distribution, make_result, make_sample, make_scheme
 from quality_helpers import make_capa, make_nc
 from veinline.eqa import CorrectiveActionLink, DistributionStatus, PerformanceClass
 from veinline.eqa_store import EqaStore
 from veinline.quality_store import QualityStore
 from veinline.store import Store
+
+
+def move(eqa: EqaStore, status: DistributionStatus) -> None:
+    eqa.transition_distribution("DIST-1", status, actor=ACTOR, at=NOW)
 
 
 def seed_open(store: Store, *, samples: int = 1) -> EqaStore:
@@ -22,18 +28,29 @@ def seed_open(store: Store, *, samples: int = 1) -> EqaStore:
     eqa.add_scheme(make_scheme(), actor=ACTOR)
     eqa.add_distribution(make_distribution(), actor=ACTOR)
     for index in range(1, samples + 1):
-        eqa.add_sample(make_sample(f"SMP-{index}", assigned_value=None, assigned_sd=None),
+        eqa.add_sample(blind_sample(f"SMP-{index}"),
                        actor=ACTOR)
-    eqa.transition_distribution("DIST-1", DistributionStatus.OPEN, actor=ACTOR, at=NOW)
+    move(eqa, DistributionStatus.OPEN)
     return eqa
 
 
 def evaluate(eqa: EqaStore, *, assigned: str = "100", sd: str = "5") -> None:
-    eqa.transition_distribution("DIST-1", DistributionStatus.SUBMITTED, actor=ACTOR, at=NOW)
+    move(eqa, DistributionStatus.SUBMITTED)
     for sample in eqa.list_samples("DIST-1"):
         eqa.assign_sample(sample.sample_id, Decimal(assigned), Decimal(sd),
                           actor=ACTOR, at=NOW)
-    eqa.transition_distribution("DIST-1", DistributionStatus.EVALUATED, actor=ACTOR, at=NOW)
+    move(eqa, DistributionStatus.EVALUATED)
+
+
+@pytest.fixture()
+def eqa(store: Store) -> EqaStore:
+    """An open distribution with one blind sample, ready for results."""
+    return seed_open(store)
+
+
+def assign(eqa: EqaStore, sample_id: str = "SMP-1", value: str = "100",
+           sd: str = "5") -> None:
+    eqa.assign_sample(sample_id, Decimal(value), Decimal(sd), actor=ACTOR, at=NOW)
 
 
 def test_scheme_and_distribution_registration(store: Store) -> None:
@@ -62,52 +79,45 @@ def test_scheme_and_distribution_registration(store: Store) -> None:
     refused("distribution_not_found", lambda: eqa.get_distribution("DIST-9"))
 
 
-def test_sample_rules(store: Store) -> None:
-    eqa = seed_open(store)
+def test_sample_rules(eqa: EqaStore) -> None:
     refused("sample_must_start_unassigned",
             lambda: eqa.add_sample(make_sample("SMP-2"), actor=ACTOR))
     refused("duplicate_sample", lambda: eqa.add_sample(
-        make_sample(assigned_value=None, assigned_sd=None), actor=ACTOR))
+        blind_sample(), actor=ACTOR))
     refused("distribution_not_found", lambda: eqa.add_sample(
         make_sample("SMP-2", distribution_id="DIST-9", assigned_value=None,
                     assigned_sd=None), actor=ACTOR))
     refused("sample_not_found", lambda: eqa.get_sample("SMP-9"))
     refused("distribution_not_found", lambda: eqa.list_samples("DIST-9"))
     assert [s.sample_id for s in eqa.list_samples("DIST-1")] == ["SMP-1"]
-    refused("distribution_not_submitted",
-            lambda: eqa.assign_sample("SMP-1", Decimal("100"), Decimal("5"),
-                                      actor=ACTOR, at=NOW))
+    refused("distribution_not_submitted", lambda: assign(eqa))
     eqa.record_result(make_result(z="1"), actor=ACTOR)
-    eqa.transition_distribution("DIST-1", DistributionStatus.SUBMITTED, actor=ACTOR, at=NOW)
+    move(eqa, DistributionStatus.SUBMITTED)
     refused("distribution_not_accepting_samples", lambda: eqa.add_sample(
-        make_sample("SMP-2", assigned_value=None, assigned_sd=None), actor=ACTOR))
-    refused("assigned_sd_not_positive",
-            lambda: eqa.assign_sample("SMP-1", Decimal("100"), Decimal("0"),
-                                      actor=ACTOR, at=NOW))
+        blind_sample("SMP-2"), actor=ACTOR))
+    refused("assigned_sd_not_positive", lambda: assign(eqa, sd="0"))
     assigned = eqa.assign_sample("SMP-1", Decimal("100.0"), Decimal("5.00"),
                                  actor=ACTOR, at=NOW)
     assert assigned.assigned_value == Decimal("100")  # canonical decimal text
-    refused("sample_already_assigned",
-            lambda: eqa.assign_sample("SMP-1", Decimal("101"), Decimal("5"),
-                                      actor=ACTOR, at=NOW))
+    refused("sample_already_assigned", lambda: assign(eqa, value="101"))
 
 
 def test_distribution_lifecycle_guards(store: Store) -> None:
     eqa = EqaStore(store)
     eqa.add_scheme(make_scheme(), actor=ACTOR)
     eqa.add_distribution(make_distribution(), actor=ACTOR)
-    eqa.transition_distribution("DIST-1", DistributionStatus.OPEN, actor=ACTOR, at=NOW)
+    move(eqa, DistributionStatus.OPEN)
     refused("distribution_has_no_samples", lambda: eqa.transition_distribution(
         "DIST-1", DistributionStatus.SUBMITTED, actor=ACTOR, at=NOW))
-    eqa.add_sample(make_sample(assigned_value=None, assigned_sd=None), actor=ACTOR)
+    eqa.add_sample(blind_sample(), actor=ACTOR)
     refused("distribution_has_no_results", lambda: eqa.transition_distribution(
         "DIST-1", DistributionStatus.SUBMITTED, actor=ACTOR, at=NOW))
     eqa.record_result(make_result(z="0.5"), actor=ACTOR)
-    eqa.transition_distribution("DIST-1", DistributionStatus.SUBMITTED, actor=ACTOR, at=NOW)
+    move(eqa, DistributionStatus.SUBMITTED)
     refused("samples_unassigned", lambda: eqa.transition_distribution(
         "DIST-1", DistributionStatus.EVALUATED, actor=ACTOR, at=NOW))
-    eqa.assign_sample("SMP-1", Decimal("100"), Decimal("5"), actor=ACTOR, at=NOW)
-    eqa.transition_distribution("DIST-1", DistributionStatus.EVALUATED, actor=ACTOR, at=NOW)
+    assign(eqa)
+    move(eqa, DistributionStatus.EVALUATED)
     closed = eqa.transition_distribution("DIST-1", DistributionStatus.CLOSED,
                                          actor=ACTOR, at=NOW)
     assert closed.status is DistributionStatus.CLOSED
@@ -115,13 +125,12 @@ def test_distribution_lifecycle_guards(store: Store) -> None:
         "DIST-1", DistributionStatus.OPEN, actor=ACTOR, at=NOW))
 
 
-def test_cancelled_distribution_accepts_nothing(store: Store) -> None:
-    eqa = seed_open(store)
-    eqa.transition_distribution("DIST-1", DistributionStatus.CANCELLED, actor=ACTOR, at=NOW)
+def test_cancelled_distribution_accepts_nothing(eqa: EqaStore) -> None:
+    move(eqa, DistributionStatus.CANCELLED)
     refused("distribution_not_accepting_results",
             lambda: eqa.record_result(make_result(), actor=ACTOR))
     refused("distribution_not_accepting_samples", lambda: eqa.add_sample(
-        make_sample("SMP-2", assigned_value=None, assigned_sd=None), actor=ACTOR))
+        blind_sample("SMP-2"), actor=ACTOR))
 
 
 def test_record_result_rules_and_scoring(store: Store) -> None:
@@ -132,8 +141,7 @@ def test_record_result_rules_and_scoring(store: Store) -> None:
     refused("duplicate_participant_result",
             lambda: eqa.record_result(make_result("RES-2", z="0"), actor=ACTOR))
     eqa.add_distribution(make_distribution("DIST-2", reference="2026/12"), actor=ACTOR)
-    eqa.add_sample(make_sample("SMP-9", distribution_id="DIST-2", assigned_value=None,
-                               assigned_sd=None), actor=ACTOR)
+    eqa.add_sample(blind_sample("SMP-9", distribution_id="DIST-2"), actor=ACTOR)
     refused("result_sample_mismatch", lambda: eqa.record_result(
         make_result("RES-2", sample_id="SMP-9", participant_id="LAB-2"), actor=ACTOR))
     refused("result_before_issued", lambda: eqa.record_result(
@@ -191,8 +199,7 @@ def test_corrective_linkage_and_close_guard(store: Store) -> None:
         is DistributionStatus.CLOSED
 
 
-def test_unassigned_result_cannot_be_linked(store: Store) -> None:
-    eqa = seed_open(store)
+def test_unassigned_result_cannot_be_linked(eqa: EqaStore, store: Store) -> None:
     eqa.record_result(make_result(z="9"), actor=ACTOR)
     seed_quality(store)
     refused("corrective_link_requires_poor_result", lambda: eqa.link_corrective_action(
@@ -208,7 +215,7 @@ def test_performance_and_distribution_summary(store: Store) -> None:
     eqa.record_result(make_result("RES-9", z="0", participant_id="LAB-2"), actor=ACTOR)
     evaluate(eqa)
     performance = eqa.performance("LAB-1")
-    assert performance.overall.unsatisfactory == 2
+    assert performance.overall.counts.unsatisfactory == 2
     assert performance.overall.satisfactory_rate == Fraction(1, 3)
     assert performance.persistent_analytes == ("haemoglobin",)
     assert [entry.result.result_id for entry in performance.unlinked_poor] == ["RES-1", "RES-2"]
@@ -218,14 +225,14 @@ def test_performance_and_distribution_summary(store: Store) -> None:
     summary = eqa.distribution_summary("DIST-1")
     assert (summary.sample_count, summary.assigned_count, summary.result_count,
             summary.scored_count) == (3, 3, 4, 4)
-    assert (summary.satisfactory, summary.questionable, summary.unsatisfactory) == (2, 0, 2)
+    assert (summary.counts.satisfactory, summary.counts.questionable,
+            summary.counts.unsatisfactory) == (2, 0, 2)
     assert summary.participants == ("LAB-1", "LAB-2") and summary.unlinked_poor == 2
     assert summary.worst_classification is PerformanceClass.UNSATISFACTORY
     refused("distribution_not_found", lambda: eqa.distribution_summary("DIST-9"))
 
 
-def test_summary_worst_classification_bands(store: Store) -> None:
-    eqa = seed_open(store)
+def test_summary_worst_classification_bands(eqa: EqaStore) -> None:
     assert eqa.distribution_summary("DIST-1").worst_classification is None
     eqa.record_result(make_result(z="2.5"), actor=ACTOR)
     evaluate(eqa)
