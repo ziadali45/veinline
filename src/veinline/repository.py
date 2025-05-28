@@ -94,6 +94,9 @@ _KEY_COLUMNS = {
     "pbm_screenings": "screening_id", "pbm_plans": "plan_id",
     "pbm_cell_salvage": "salvage_id", "pbm_transfusion_episodes": "episode_id",
     "mtp_activations": "activation_id", "mtp_pack_issues": "pack_id",
+    "eqa_schemes": "scheme_id", "eqa_distributions": "distribution_id",
+    "eqa_samples": "sample_id", "eqa_results": "result_id",
+    "eqa_corrective_links": "link_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and
