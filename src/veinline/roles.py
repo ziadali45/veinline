@@ -98,6 +98,9 @@ READ_VERBS = frozenset({
     # PBM reads: ``summary`` above already covers one;
     # screen/plan/salvage/episode mutate (plan is area-scoped below).
     "compliance", "non-compliant",
+    # EQA reads; scheme/distribution/sample/result/action verbs mutate.
+    "schemes", "distributions", "distribution-show", "samples", "results",
+    "performance", "actions",
 })
 
 # Read verbs whose spelling is a mutation in another area: ``qc``

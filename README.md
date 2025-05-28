@@ -87,6 +87,7 @@ written to the audit trail), and `--version`.
 | `ferritin`  | Donor ferritin, iron status, interval, trend, at-risk list  |
 | `pbm`       | Pre-op anaemia screening, iron/TXA plan, salvage, bundle    |
 | `mtp`       | Massive transfusion protocol: criteria, packs, ratios       |
+| `eqa` | External quality assessment schemes, distributions, z-scores |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -152,6 +153,10 @@ guides live in `docs/`:
 - `docs/mtp.md` — massive transfusion protocol: ABC/shock-index
   activation, balanced 1:1:1 packs, adjuncts, lab targets, exact
   ratio compliance, wastage and returns.
+- `docs/eqa.md` — external quality assessment schemes and
+  distributions, blind samples, exact z-score classification,
+  cumulative and persistent poor performance, corrective-action
+  linkage.
 
 ## Configuration
 
@@ -187,7 +192,9 @@ Exit codes are stable and safe to script against:
   in a stem cell search, a PBM answer that is anaemic, below the
   optimisation target, or bundle-non-compliant, massive transfusion
   activation criteria met, a lab panel missing its targets, or
-  cumulative transfusion ratios outside the compliant band.
+  cumulative transfusion ratios outside the compliant band, an
+  EQA result or performance summary that is questionable or
+  unsatisfactory.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database. The error line
   carries a stable machine-readable code, for example
