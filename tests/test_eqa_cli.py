@@ -5,6 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from conftest import cli_json, cli_text, run_cli
 
 ACTOR = ("--actor", "tech-1")
@@ -46,12 +48,23 @@ def evaluate_round(db: Path) -> None:
     assert evaluated["summary"]["worst_classification"] == "unsatisfactory"
 
 
-def test_full_round_and_corrective_link(db: Path) -> None:
+@pytest.fixture()
+def seeded_db(db: Path) -> Path:
     seed_round(db)
-    evaluate_round(db)
+    return db
+
+
+@pytest.fixture()
+def evaluated_db(seeded_db: Path) -> Path:
+    evaluate_round(seeded_db)
+    return seeded_db
+
+
+def test_full_round_and_corrective_link(evaluated_db: Path) -> None:
+    db = evaluated_db
     shown = cli_json(db, 1, "eqa", "distribution-show", "DIST-1")
     summary: dict[str, Any] = shown["summary"]
-    assert (summary["satisfactory"], summary["unsatisfactory"],
+    assert (summary["counts"]["satisfactory"], summary["counts"]["unsatisfactory"],
             summary["unlinked_poor"]) == (1, 1, 1)
     results = cli_json(db, 1, "eqa", "results", "--participant", "LAB-1")
     assert results["count"] == 2
@@ -60,7 +73,7 @@ def test_full_round_and_corrective_link(db: Path) -> None:
     assert performance["overall"]["satisfactory_rate"]["fraction"] == "1/2"
     assert performance["overall"]["mean_z"]["fraction"] == "9/4"
     assert [entry["result_id"] for entry in performance["unlinked_poor"]] == ["RES-1"]
-    assert performance["by_analyte"]["haemoglobin"]["unsatisfactory"] == 1
+    assert performance["by_analyte"]["haemoglobin"]["counts"]["unsatisfactory"] == 1
     code, text = run_cli(db, "--json", *ACTOR, "eqa", "distribution-close", "DIST-1")
     assert code == 1 and "poor_results_unlinked" in text
     cli_json(db, 0, *ACTOR, "quality", "raise", "--id", "NC-1", "--area", "testing",
@@ -83,8 +96,8 @@ def test_full_round_and_corrective_link(db: Path) -> None:
     assert closed["summary"]["distribution"]["status"] == "closed"
 
 
-def test_listings_and_text_output(db: Path) -> None:
-    seed_round(db)
+def test_listings_and_text_output(seeded_db: Path) -> None:
+    db = seeded_db
     schemes = cli_json(db, 0, "eqa", "schemes", "--discipline", "haematology")
     assert schemes["count"] == 1 and schemes["schemes"][0]["provider"] == "NEQAS"
     assert cli_json(db, 0, "eqa", "schemes", "--discipline", "coagulation")["count"] == 0
@@ -111,9 +124,8 @@ def test_performance_without_scored_results_exits_one(db: Path) -> None:
     assert payload["by_analyte"] == {} and payload["persistent_analytes"] == []
 
 
-def test_late_result_scored_poor_exits_one(db: Path) -> None:
-    seed_round(db)
-    evaluate_round(db)
+def test_late_result_scored_poor_exits_one(evaluated_db: Path) -> None:
+    db = evaluated_db
     payload = cli_json(db, 1, *ACTOR, "eqa", "result-record", "--id", "RES-3",
                        "--distribution", "DIST-1", "--sample", "SMP-1",
                        "--participant", "LAB-2", "--value", "112.5",
@@ -127,8 +139,8 @@ def test_late_result_scored_poor_exits_one(db: Path) -> None:
     assert clean["result"]["classification"] == "satisfactory"  # z exactly 2
 
 
-def test_cancel_and_invalid_input_exit_two(db: Path) -> None:
-    seed_round(db)
+def test_cancel_and_invalid_input_exit_two(seeded_db: Path) -> None:
+    db = seeded_db
     cancelled = cli_json(db, 0, *ACTOR, "eqa", "distribution-cancel", "DIST-1",
                          "--at", "2026-12-11T08:00")
     assert cancelled["summary"]["distribution"]["status"] == "cancelled"
@@ -151,8 +163,8 @@ def test_cancel_and_invalid_input_exit_two(db: Path) -> None:
     assert code == 2 and "invalid_value" in text
 
 
-def test_read_verbs_need_no_operator_role(db: Path) -> None:
-    seed_round(db)
+def test_read_verbs_need_no_operator_role(seeded_db: Path) -> None:
+    db = seeded_db
     cli_json(db, 0, "--actor", "admin-1", "operator", "add", "--actor-name", "admin-1",
              "--role", "admin")
     # Reads stay open to an unregistered name; mutations are refused.

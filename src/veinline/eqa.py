@@ -178,10 +178,7 @@ def validate_sample(sample: EqaSample) -> EqaSample:
     assigned = sd = None
     if sample.assigned_value is not None and sample.assigned_sd is not None:
         assigned = require_qc_decimal(sample.assigned_value, "assigned_value")
-        sd = require_qc_decimal(sample.assigned_sd, "assigned_sd")
-        if sd <= 0:
-            reject("assigned_sd must be positive; a zero SD scores nothing",
-                   "assigned_sd_not_positive")
+        sd = _require_positive_sd(sample.assigned_sd)
     return replace(sample, sample_id=require_identifier(sample.sample_id, "sample_id"),
                    distribution_id=require_identifier(sample.distribution_id,
                                                       "distribution_id"),
@@ -237,12 +234,43 @@ _CLASS_RANKS = {PerformanceClass.SATISFACTORY: 0, PerformanceClass.QUESTIONABLE:
                 PerformanceClass.UNSATISFACTORY: 2}
 
 
-def eqa_z_score(value: Decimal, assigned_value: Decimal, assigned_sd: Decimal) -> Fraction:
-    """Exact z of ``value`` against the assigned value and SD."""
-    checked_sd = require_qc_decimal(assigned_sd, "assigned_sd")
-    if checked_sd <= 0:
+def _require_positive_sd(assigned_sd: Decimal) -> Decimal:
+    checked = require_qc_decimal(assigned_sd, "assigned_sd")
+    if checked <= 0:
         reject("assigned_sd must be positive; a zero SD scores nothing",
                "assigned_sd_not_positive")
+    return checked
+
+
+@dataclass(frozen=True)
+class BandCounts:
+    """How many scored results fall in each proficiency band."""
+
+    satisfactory: int = 0
+    questionable: int = 0
+    unsatisfactory: int = 0
+
+    @property
+    def total(self) -> int:
+        return self.satisfactory + self.questionable + self.unsatisfactory
+
+    @property
+    def poor(self) -> int:
+        return self.questionable + self.unsatisfactory
+
+    @property
+    def worst(self) -> PerformanceClass | None:
+        """Worst band present; None when nothing is scored yet."""
+        if self.unsatisfactory:
+            return PerformanceClass.UNSATISFACTORY
+        if self.questionable:
+            return PerformanceClass.QUESTIONABLE
+        return PerformanceClass.SATISFACTORY if self.total else None
+
+
+def eqa_z_score(value: Decimal, assigned_value: Decimal, assigned_sd: Decimal) -> Fraction:
+    """Exact z of ``value`` against the assigned value and SD."""
+    checked_sd = _require_positive_sd(assigned_sd)
     return (Fraction(require_qc_decimal(value, "value"))
             - Fraction(require_qc_decimal(assigned_value, "assigned_value"))) \
         / Fraction(checked_sd)
@@ -376,10 +404,7 @@ class PerformanceSummary:
 
     participant_id: str
     analyte: str | None
-    count: int
-    satisfactory: int
-    questionable: int
-    unsatisfactory: int
+    counts: BandCounts
     satisfactory_rate: Fraction | None
     mean_z: Fraction | None
     mean_abs_z: Fraction | None
@@ -388,8 +413,12 @@ class PerformanceSummary:
     persistent_reasons: tuple[str, ...] = ()
 
     @property
+    def count(self) -> int:
+        return self.counts.total
+
+    @property
     def poor(self) -> int:
-        return self.questionable + self.unsatisfactory
+        return self.counts.poor
 
     @property
     def persistent_poor(self) -> bool:
@@ -397,28 +426,28 @@ class PerformanceSummary:
 
     @property
     def worst_classification(self) -> PerformanceClass | None:
-        if self.unsatisfactory:
-            return PerformanceClass.UNSATISFACTORY
-        if self.questionable:
-            return PerformanceClass.QUESTIONABLE
-        return PerformanceClass.SATISFACTORY if self.count else None
+        return self.counts.worst
+
+
+def band_counts(scored: Sequence[ScoredResult]) -> BandCounts:
+    """Band tally of ``scored``; every result lands in exactly one band."""
+    tally = {band: sum(entry.classification is band for entry in scored)
+             for band in PerformanceClass}
+    return BandCounts(tally[PerformanceClass.SATISFACTORY],
+                      tally[PerformanceClass.QUESTIONABLE],
+                      tally[PerformanceClass.UNSATISFACTORY])
 
 
 def summarise_performance(participant_id: str, analyte: str | None,
                           scored: Sequence[ScoredResult]) -> PerformanceSummary:
     """Cumulative summary of ``scored`` (one participant; analyte if given)."""
     ordered = _in_reported_order(scored)
-    counts = {band: sum(entry.classification is band for entry in ordered)
-              for band in PerformanceClass}
+    counts = band_counts(ordered)
     total = len(ordered)
     zs = [entry.z for entry in ordered]
     return PerformanceSummary(
-        participant_id=participant_id, analyte=analyte, count=total,
-        satisfactory=counts[PerformanceClass.SATISFACTORY],
-        questionable=counts[PerformanceClass.QUESTIONABLE],
-        unsatisfactory=counts[PerformanceClass.UNSATISFACTORY],
-        satisfactory_rate=(Fraction(counts[PerformanceClass.SATISFACTORY], total)
-                           if total else None),
+        participant_id=participant_id, analyte=analyte, counts=counts,
+        satisfactory_rate=Fraction(counts.satisfactory, total) if total else None,
         mean_z=sum(zs, Fraction(0)) / total if total else None,
         mean_abs_z=sum((abs(z) for z in zs), Fraction(0)) / total if total else None,
         max_abs_z=max((abs(z) for z in zs), default=None),
