@@ -52,7 +52,9 @@ def columns_of(store: Store, table: str) -> set[str]:
     (28, {"ferritin_results", "iron_supplement_advice"}),
     (29, {"pbm_screenings", "pbm_plans", "pbm_cell_salvage",
           "pbm_transfusion_episodes"}),
-    (30, {"mtp_activations", "mtp_pack_issues"})])
+    (30, {"mtp_activations", "mtp_pack_issues"}),
+    (31, {"eqa_schemes", "eqa_distributions", "eqa_samples",
+          "eqa_results", "eqa_corrective_links"})])
 def test_schema_tables_exist(store: Store, version: int, tables: set[str]) -> None:
     assert store.schema_version >= version
     assert tables <= table_names(store)
