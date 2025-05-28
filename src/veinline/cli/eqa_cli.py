@@ -65,13 +65,20 @@ def _sample_line(sample: eqa.EqaSample) -> str:
             f"\t{assigned} {sample.unit}")
 
 
+def _band_text(band: eqa.PerformanceClass | None) -> str | None:
+    return band.value if band is not None else None
+
+
 def _summary_payload(summary: DistributionSummary) -> dict[str, object]:
-    payload = render_values(summary)
-    payload["distribution"] = _distribution_payload(summary.distribution)
-    payload["participants"] = list(summary.participants)
-    payload["worst_classification"] = (summary.worst_classification.value
-                                       if summary.worst_classification else None)
-    return payload
+    return {**render_values(summary), "scored_count": summary.scored_count,
+            "distribution": _distribution_payload(summary.distribution),
+            "participants": list(summary.participants),
+            "worst_classification": _band_text(summary.worst_classification)}
+
+
+def _band_line(counts: eqa.BandCounts) -> str:
+    return (f"satisfactory {counts.satisfactory} questionable {counts.questionable}"
+            f"\tunsatisfactory {counts.unsatisfactory}")
 
 
 def _summary_line(summary: DistributionSummary) -> str:
@@ -79,9 +86,15 @@ def _summary_line(summary: DistributionSummary) -> str:
     return (f"{summary.distribution.distribution_id}\t{summary.distribution.status.value}"
             f"\tsamples {summary.assigned_count}/{summary.sample_count} assigned"
             f"\tresults {summary.scored_count}/{summary.result_count} scored"
-            f"\tsatisfactory {summary.satisfactory} questionable {summary.questionable}"
-            f"\tunsatisfactory {summary.unsatisfactory}\tworst {worst}"
+            f"\t{_band_line(summary.counts)}\tworst {worst}"
             f"\tunlinked poor {summary.unlinked_poor}")
+
+
+def _paged_listing(commands: cli.SubParsers, verb: str,
+                   help_text: str) -> argparse.ArgumentParser:
+    listing = commands.add_parser(verb, help=help_text)
+    cli.add_page_arguments(listing)
+    return listing
 
 
 def register(sub: cli.SubParsers) -> None:
@@ -97,9 +110,8 @@ def register(sub: cli.SubParsers) -> None:
     scheme_add.add_argument("--distributions-per-year", type=int, required=True)
     scheme_add.add_argument("--enrolled-on", default=None, help="enrolment date, YYYY-MM-DD")
     cli.add_notes_argument(scheme_add)
-    schemes = commands.add_parser("schemes", help="list EQA schemes")
+    schemes = _paged_listing(commands, "schemes", "list EQA schemes")
     schemes.add_argument("--discipline", default=None)
-    cli.add_page_arguments(schemes)
     _register_distributions(commands)
     _register_samples(commands)
     _register_results(commands)
@@ -113,11 +125,10 @@ def _register_distributions(commands: cli.SubParsers) -> None:
     add.add_argument("--issued-on", required=True, help="issue date, YYYY-MM-DD")
     add.add_argument("--closes-on", required=True, help="closing date, YYYY-MM-DD")
     cli.add_notes_argument(add)
-    listing = commands.add_parser("distributions", help="list distributions")
+    listing = _paged_listing(commands, "distributions", "list distributions")
     listing.add_argument("--scheme", default=None)
     listing.add_argument("--status", default=None)
     listing.add_argument("--on", default=None, help="as-of date for overdue, YYYY-MM-DD")
-    cli.add_page_arguments(listing)
     show = commands.add_parser("distribution-show", help="one distribution and its scores")
     show.add_argument("distribution_id")
     for verb, help_text in (("distribution-open", "open a planned distribution"),
@@ -137,9 +148,8 @@ def _register_samples(commands: cli.SubParsers) -> None:
     add.add_argument("--analyte", required=True, help="analyte identifier, e.g. haemoglobin")
     add.add_argument("--unit", required=True, help="reporting unit, e.g. g/L")
     cli.add_notes_argument(add)
-    listing = commands.add_parser("samples", help="list a distribution's samples")
+    listing = _paged_listing(commands, "samples", "list a distribution's samples")
     listing.add_argument("distribution_id")
-    cli.add_page_arguments(listing)
     assign = commands.add_parser("sample-assign",
                                  help="record assigned value/SD; exit 1 if results score poor")
     assign.add_argument("sample_id")
@@ -187,11 +197,17 @@ def _distributions(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     return 0
 
 
-def _distribution_show(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    summary = EqaStore(store).distribution_summary(args.distribution_id)
+def _emit_summary(args: argparse.Namespace, summary: DistributionSummary,
+                  out: TextIO) -> int:
+    """Emit one distribution summary; exit 1 when its worst band is poor."""
     cli.emit(args, {"summary": _summary_payload(summary)}, _summary_line(summary), out)
     worst = summary.worst_classification
     return 1 if worst is not None and worst.is_poor else 0
+
+
+def _distribution_show(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    return _emit_summary(args, EqaStore(store).distribution_summary(args.distribution_id),
+                         out)
 
 
 _TRANSITION_TARGETS = {
@@ -208,12 +224,8 @@ def _distribution_move(args: argparse.Namespace, store: Store, out: TextIO) -> i
     moved = eqa_store.transition_distribution(
         args.distribution_id, _TRANSITION_TARGETS[args.eqa_command],
         actor=args.actor, at=cli.at_moment(args))
-    summary = eqa_store.distribution_summary(moved.distribution_id)
-    cli.emit(args, {"summary": _summary_payload(summary)}, _summary_line(summary), out)
-    if args.eqa_command == "distribution-evaluate":
-        worst = summary.worst_classification
-        return 1 if worst is not None and worst.is_poor else 0
-    return 0
+    code = _emit_summary(args, eqa_store.distribution_summary(moved.distribution_id), out)
+    return code if args.eqa_command == "distribution-evaluate" else 0
 
 
 def _sample_add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -259,11 +271,11 @@ def _register_results(commands: cli.SubParsers) -> None:
     record.add_argument("--value", required=True, help="measured value, exact decimal")
     record.add_argument("--method", required=True, help="analyser/method used")
     cli.add_mutation_arguments(record)
-    listing = commands.add_parser("results", help="list results; exit 1 if any scored poor")
+    listing = _paged_listing(commands, "results",
+                             "list results; exit 1 if any scored poor")
     listing.add_argument("--distribution", default=None)
     listing.add_argument("--participant", default=None)
     listing.add_argument("--analyte", default=None)
-    cli.add_page_arguments(listing)
     performance = commands.add_parser(
         "performance", help="cumulative performance; exit 1 if poor or unscored")
     performance.add_argument("--participant", required=True)
@@ -276,22 +288,19 @@ def _register_results(commands: cli.SubParsers) -> None:
     link.add_argument("--nonconformance", default=None)
     link.add_argument("--capa", default=None)
     cli.add_notes_argument(link)
-    actions = commands.add_parser("actions", help="list corrective-action links")
+    actions = _paged_listing(commands, "actions", "list corrective-action links")
     actions.add_argument("--result", default=None)
-    cli.add_page_arguments(actions)
 
 
 def _result_payload(result: eqa.ParticipantResult, sample: eqa.EqaSample,
                     scored: eqa.ScoredResult | None) -> dict[str, object]:
-    payload = render_values(result, value=decimal_text(result.value))
-    payload["analyte"] = sample.analyte
-    payload["unit"] = sample.unit
-    payload["z"] = cli.fraction_payload(scored.z, decimal=True) if scored else None
-    payload["classification"] = scored.classification.value if scored else None
-    payload["bias"] = cli.fraction_payload(scored.bias, decimal=True) if scored else None
-    payload["bias_percent"] = (cli.fraction_payload(scored.bias_percent, decimal=True)
-                               if scored else None)
-    return payload
+    return {**render_values(result, value=decimal_text(result.value)),
+            "analyte": sample.analyte, "unit": sample.unit,
+            "z": cli.fraction_payload(scored.z, decimal=True) if scored else None,
+            "classification": _band_text(scored.classification) if scored else None,
+            "bias": cli.fraction_payload(scored.bias, decimal=True) if scored else None,
+            "bias_percent": (cli.fraction_payload(scored.bias_percent, decimal=True)
+                             if scored else None)}
 
 
 def _scored_payload(scored: eqa.ScoredResult) -> dict[str, object]:
@@ -331,37 +340,34 @@ def _results(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     results = eqa_store.list_results(distribution_id=args.distribution,
                                      participant_id=args.participant,
                                      analyte=args.analyte, **cli.page_kwargs(args))
-    entries = [(result, eqa_store.get_sample(result.sample_id)) for result in results]
-    scored = [eqa.score_result(result, sample) for result, sample in entries]
-    cli.emit_listing(
-        args, "results",
-        [_result_payload(result, sample, entry)
-         for (result, sample), entry in zip(entries, scored, strict=True)],
-        [_result_line(result, sample, entry)
-         for (result, sample), entry in zip(entries, scored, strict=True)],
-        "no EQA results found", out=out)
-    return 1 if any(entry is not None and entry.classification.is_poor
-                    for entry in scored) else 0
+    payloads: list[dict[str, object]] = []
+    lines: list[str] = []
+    poor = False
+    for result in results:
+        sample = eqa_store.get_sample(result.sample_id)
+        scored = eqa.score_result(result, sample)
+        payloads.append(_result_payload(result, sample, scored))
+        lines.append(_result_line(result, sample, scored))
+        poor = poor or (scored is not None and scored.classification.is_poor)
+    cli.emit_listing(args, "results", payloads, lines, "no EQA results found", out=out)
+    return 1 if poor else 0
 
 
 def _performance_payload(summary: eqa.PerformanceSummary) -> dict[str, object]:
-    payload = render_values(summary)
-    for name in ("satisfactory_rate", "mean_z", "mean_abs_z", "max_abs_z"):
-        payload[name] = cli.fraction_payload(getattr(summary, name), decimal=True)
-    payload["poor"] = summary.poor
-    payload["persistent_poor"] = summary.persistent_poor
-    payload["persistent_reasons"] = list(summary.persistent_reasons)
-    payload["worst_classification"] = (summary.worst_classification.value
-                                       if summary.worst_classification else None)
-    return payload
+    fractions = {name: cli.fraction_payload(getattr(summary, name), decimal=True)
+                 for name in ("satisfactory_rate", "mean_z", "mean_abs_z", "max_abs_z")}
+    return {**render_values(summary), **fractions, "count": summary.count,
+            "poor": summary.poor,
+            "persistent_poor": summary.persistent_poor,
+            "persistent_reasons": list(summary.persistent_reasons),
+            "worst_classification": _band_text(summary.worst_classification)}
 
 
 def _performance_line(summary: eqa.PerformanceSummary) -> str:
     scope = summary.analyte or "all analytes"
     rate = cli.fraction_payload(summary.satisfactory_rate, decimal=True)
     line = (f"{summary.participant_id}\t{scope}\tn {summary.count}"
-            f"\tsatisfactory {summary.satisfactory} questionable {summary.questionable}"
-            f"\tunsatisfactory {summary.unsatisfactory}"
+            f"\t{_band_line(summary.counts)}"
             f"\trate {rate['decimal'] if rate else '-'}")
     if summary.persistent_poor:
         line += f"\tpersistent poor: {', '.join(summary.persistent_reasons)}"

@@ -17,6 +17,7 @@ from datetime import datetime
 from decimal import Decimal
 
 from veinline.eqa import (
+    BandCounts,
     CorrectiveActionLink,
     DistributionStatus,
     EqaDiscipline,
@@ -27,6 +28,7 @@ from veinline.eqa import (
     PerformanceClass,
     PerformanceSummary,
     ScoredResult,
+    band_counts,
     performance_by_analyte,
     score_result,
     summarise_performance,
@@ -80,20 +82,22 @@ class DistributionSummary:
     sample_count: int
     assigned_count: int
     result_count: int
-    scored_count: int
-    satisfactory: int
-    questionable: int
-    unsatisfactory: int
+    counts: BandCounts
     participants: tuple[str, ...]
     unlinked_poor: int
 
     @property
+    def scored_count(self) -> int:
+        return self.counts.total
+
+    @property
     def worst_classification(self) -> PerformanceClass | None:
-        if self.unsatisfactory:
-            return PerformanceClass.UNSATISFACTORY
-        if self.questionable:
-            return PerformanceClass.QUESTIONABLE
-        return PerformanceClass.SATISFACTORY if self.scored_count else None
+        return self.counts.worst
+
+
+def _refuse_status(distribution: EqaDistribution, consequence: str, code: str) -> None:
+    block(f"distribution {distribution.distribution_id} is"
+          f" {distribution.status.value}; {consequence}", code)
 
 
 class EqaStore(Repository):
@@ -188,9 +192,8 @@ class EqaStore(Repository):
             distribution = self.get_distribution(checked.distribution_id)
             if distribution.status not in (DistributionStatus.PLANNED,
                                            DistributionStatus.OPEN):
-                block(f"distribution {distribution.distribution_id} is"
-                      f" {distribution.status.value}; samples are fixed",
-                      "distribution_not_accepting_samples")
+                _refuse_status(distribution, "samples are fixed",
+                               "distribution_not_accepting_samples")
             self._require_new("eqa_samples", checked.sample_id, "duplicate_sample")
             self._insert("eqa_samples", checked)
             detail = f"{checked.distribution_id} {checked.analyte} {checked.unit}"
@@ -220,9 +223,8 @@ class EqaStore(Repository):
             distribution = self.get_distribution(current.distribution_id)
             if distribution.status not in (DistributionStatus.SUBMITTED,
                                            DistributionStatus.EVALUATED):
-                block(f"distribution {distribution.distribution_id} is"
-                      f" {distribution.status.value}; assigned values land"
-                      " after submission", "distribution_not_submitted")
+                _refuse_status(distribution, "assigned values land after submission",
+                               "distribution_not_submitted")
             if current.is_assigned:
                 block(f"sample {sample_id} already has an assigned value",
                       "sample_already_assigned")
@@ -245,9 +247,8 @@ class EqaStore(Repository):
                 reject(f"sample {checked.sample_id} is not in distribution"
                        f" {checked.distribution_id}", "result_sample_mismatch")
             if distribution.status not in _RESULT_STATUSES:
-                block(f"distribution {distribution.distribution_id} is"
-                      f" {distribution.status.value}; results are not accepted",
-                      "distribution_not_accepting_results")
+                _refuse_status(distribution, "results are not accepted",
+                               "distribution_not_accepting_results")
             if checked.reported_at.date() < distribution.issued_on:
                 reject("a result cannot be reported before the distribution was issued",
                        "result_before_issued")
@@ -372,14 +373,9 @@ class EqaStore(Repository):
         samples = self.list_samples(distribution_id, limit=1000)
         results = self.list_results(distribution_id=distribution_id, limit=1000)
         scored = self.scored_results(distribution_id=distribution_id)
-        counts = {band: sum(entry.classification is band for entry in scored)
-                  for band in PerformanceClass}
         return DistributionSummary(
             distribution=distribution, sample_count=len(samples),
             assigned_count=sum(sample.is_assigned for sample in samples),
-            result_count=len(results), scored_count=len(scored),
-            satisfactory=counts[PerformanceClass.SATISFACTORY],
-            questionable=counts[PerformanceClass.QUESTIONABLE],
-            unsatisfactory=counts[PerformanceClass.UNSATISFACTORY],
+            result_count=len(results), counts=band_counts(scored),
             participants=tuple(sorted({result.participant_id for result in results})),
             unlinked_poor=len(self._unlinked_poor(distribution_id=distribution_id)))
