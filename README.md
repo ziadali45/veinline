@@ -85,6 +85,10 @@ written to the audit trail), and `--version`.
 | `stemcell`  | Cord blood units, HLA match search, cell dose, reservation    |
 | `therapeutic` | Therapeutic apheresis patients, courses, sessions, volumes |
 | `ferritin`  | Donor ferritin, iron status, interval, trend, at-risk list  |
+| `pbm`       | Pre-op anaemia screening, iron/TXA plan, salvage, bundle    |
+| `mtp`       | Massive transfusion protocol: criteria, packs, ratios       |
+| `eqa` | External quality assessment schemes, distributions, z-scores |
+| `health`    | Read-only health check (integrity/schema/recency), metrics  |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -144,6 +148,18 @@ guides live in `docs/`:
 - `docs/ferritin.md` — donor ferritin results, sex-specific
   iron status, interval adjustment, supplementation, trend and
   projected depletion, at-risk donors.
+- `docs/pbm.md` — patient blood management: pre-operative anaemia
+  screening, iron therapy, tranexamic acid, cell salvage,
+  restrictive/single-unit transfusion policy, bundle compliance.
+- `docs/mtp.md` — massive transfusion protocol: ABC/shock-index
+  activation, balanced 1:1:1 packs, adjuncts, lab targets, exact
+  ratio compliance, wastage and returns.
+- `docs/eqa.md` — external quality assessment schemes and
+  distributions, blind samples, exact z-score classification,
+  cumulative and persistent poor performance, corrective-action
+  linkage.
+- `docs/health.md` — read-only operational health check
+  (ok/degraded/failed with exact reasons) and exact metrics snapshot.
 
 ## Configuration
 
@@ -176,9 +192,15 @@ Exit codes are stable and safe to script against:
   target, a ferritin answer that is deficient or at risk, no
   suitable unit for a neonatal aliquot plan or reserve, a
   serology-vs-genotype discrepancy found, no adequate cord unit
-  in a stem cell search.
+  in a stem cell search, a PBM answer that is anaemic, below the
+  optimisation target, or bundle-non-compliant, massive transfusion
+  activation criteria met, a lab panel missing its targets, or
+  cumulative transfusion ratios outside the compliant band, an
+  EQA result or performance summary that is questionable or
+  unsatisfactory, or a degraded health check.
 - `2` — unusable input or environment: unknown identifiers, invalid
-  values, missing `--actor`, unreadable database. The error line
+  values, missing `--actor`, unreadable database, or a failed
+  health check. The error line
   carries a stable machine-readable code, for example
   `error [donor_not_found]: ...`.
 
@@ -196,3 +218,30 @@ Invalid input is never silently clamped, defaulted, or skipped.
 
 See `docs/architecture.md` for the layering, `SECURITY.md` for the
 security model, and `CONTRIBUTING.md` for the development gates.
+
+## Operations
+
+The database is a single SQLite file (WAL mode, created `0600`).
+Back it up with the built-in verified backup command rather than
+copying the file while writers are active:
+
+```sh
+uv run veinline --db veinline.db --actor ops backup create backup.db
+uv run veinline --db veinline.db backup verify backup.db
+```
+
+A container image is provided for sites that prefer not to install
+Python tooling on the workstation. The database lives on a volume;
+the container itself is stateless and runs as a non-root user:
+
+```sh
+docker build -t veinline .
+docker run --rm -v veinline-data:/data veinline donor list
+```
+
+Schema migrations are append-only and run automatically on open;
+opening a database written by a newer build is refused with a typed
+error instead of guessing. Every mutation is attributable: the
+`--actor` value and an audit row are written in the same transaction
+as the change itself, so the audit trail cannot drift from the data.
+
