@@ -71,7 +71,8 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _table_counts(conn: sqlite3.Connection) -> dict[str, int]:
+def table_counts(conn: sqlite3.Connection) -> dict[str, int]:
+    """Per-table row counts; shared by backup manifests and health."""
     tables = [str(row[0]) for row in conn.execute(
         "SELECT name FROM sqlite_master WHERE type = 'table'"
         " AND name NOT LIKE 'sqlite_%' ORDER BY name")]
@@ -101,7 +102,7 @@ def _inspect(path: Path) -> tuple[list[str], int | None, dict[str, int]]:
             violations = conn.execute("PRAGMA foreign_key_check").fetchall()
             if violations:
                 problems.append(f"foreign_key_check: {len(violations)} violation(s)")
-            counts = _table_counts(conn)
+            counts = table_counts(conn)
             if "schema_migrations" not in counts:
                 problems.append("not_a_veinline_database: no schema_migrations table")
             else:
@@ -244,7 +245,7 @@ def create_backup(store: Store, target: Path, *, actor: str, force: bool = False
                 destination.execute("PRAGMA journal_mode = DELETE")
                 if _integrity_rows(destination) != ["ok"]:
                     raise StorageError("backup failed its integrity check", code="backup_failed")
-                counts = _table_counts(destination)
+                counts = table_counts(destination)
             finally:
                 destination.close()
             manifest = {

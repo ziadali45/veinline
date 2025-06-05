@@ -88,6 +88,7 @@ written to the audit trail), and `--version`.
 | `pbm`       | Pre-op anaemia screening, iron/TXA plan, salvage, bundle    |
 | `mtp`       | Massive transfusion protocol: criteria, packs, ratios       |
 | `eqa` | External quality assessment schemes, distributions, z-scores |
+| `health`    | Read-only health check (integrity/schema/recency), metrics  |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -157,6 +158,8 @@ guides live in `docs/`:
   distributions, blind samples, exact z-score classification,
   cumulative and persistent poor performance, corrective-action
   linkage.
+- `docs/health.md` — read-only operational health check
+  (ok/degraded/failed with exact reasons) and exact metrics snapshot.
 
 ## Configuration
 
@@ -194,9 +197,10 @@ Exit codes are stable and safe to script against:
   activation criteria met, a lab panel missing its targets, or
   cumulative transfusion ratios outside the compliant band, an
   EQA result or performance summary that is questionable or
-  unsatisfactory.
+  unsatisfactory, or a degraded health check.
 - `2` — unusable input or environment: unknown identifiers, invalid
-  values, missing `--actor`, unreadable database. The error line
+  values, missing `--actor`, unreadable database, or a failed
+  health check. The error line
   carries a stable machine-readable code, for example
   `error [donor_not_found]: ...`.
 
