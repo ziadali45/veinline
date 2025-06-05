@@ -108,8 +108,7 @@ def test_check_does_not_mutate_the_database(store: Store) -> None:
 def test_missing_and_corrupt_databases_fail_cleanly(tmp_path: Path) -> None:
     missing = HealthStore(tmp_path / "absent.db")
     report = missing.check(now=NOW)
-    assert report.status is HealthStatus.FAILED
-    assert report.exit_code == 2
+    assert (report.status, report.status.exit_code) == (HealthStatus.FAILED, 2)
     assert report.reasons[0].startswith("database_missing: ")
     refused("database_missing", lambda: missing.metrics(now=NOW))
     corrupt_path = tmp_path / "corrupt.db"

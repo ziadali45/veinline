@@ -91,7 +91,7 @@ def run(args: argparse.Namespace, out: TextIO) -> int:
     if args.health_command == "check":
         report = store.check(now=at_moment(args))
         emit(args, _check_payload(report), _check_text(report), out)
-        return report.exit_code
+        return report.status.exit_code
     snapshot = store.metrics(now=at_moment(args))
     emit(args, _metrics_payload(snapshot), _metrics_text(snapshot), out)
     return 0

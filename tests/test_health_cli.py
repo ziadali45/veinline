@@ -8,6 +8,18 @@ from conftest import cli_json, cli_text, register_donor, run_cli
 from veinline.roles import is_mutation
 
 
+def health_of(payload: dict[str, object]) -> dict[str, object]:
+    health = payload["health"]
+    assert isinstance(health, dict)
+    return health
+
+
+def first_reason(health: dict[str, object]) -> str:
+    reasons = health["reasons"]
+    assert isinstance(reasons, list) and reasons
+    return str(reasons[0])
+
+
 def test_health_verbs_are_reads() -> None:
     assert not is_mutation(["check"], "health")
     assert not is_mutation(["metrics"], "health")
@@ -16,8 +28,7 @@ def test_health_verbs_are_reads() -> None:
 def test_check_degraded_then_ok_after_backup(db: Path, tmp_path: Path) -> None:
     register_donor(db)
     payload = cli_json(db, 1, "health", "check")
-    health = payload["health"]
-    assert isinstance(health, dict)
+    health = health_of(payload)
     assert health["status"] == "degraded"
     assert health["reasons"] == ["backup_never_recorded"]
     assert health["journal_mode"] == "wal"
@@ -26,8 +37,7 @@ def test_check_degraded_then_ok_after_backup(db: Path, tmp_path: Path) -> None:
                       str(tmp_path / "backup.db"))
     assert code == 0
     payload = cli_json(db, 0, "health", "check")
-    health = payload["health"]
-    assert isinstance(health, dict)
+    health = health_of(payload)
     assert health["status"] == "ok"
     assert health["reasons"] == []
     assert health["backup_age_seconds"] is not None
@@ -60,12 +70,9 @@ def test_metrics_exact_counts_and_fractions(db: Path) -> None:
 def test_check_and_metrics_on_missing_database_exit_2(tmp_path: Path) -> None:
     absent = tmp_path / "absent.db"
     payload = cli_json(absent, 2, "health", "check")
-    health = payload["health"]
-    assert isinstance(health, dict)
+    health = health_of(payload)
     assert health["status"] == "failed"
-    reasons = health["reasons"]
-    assert isinstance(reasons, list)
-    assert str(reasons[0]).startswith("database_missing: ")
+    assert first_reason(health).startswith("database_missing: ")
     assert not absent.exists()  # the check must not create the file
     payload = cli_json(absent, 2, "health", "metrics")
     assert payload["error"] == "database_missing"
@@ -75,12 +82,9 @@ def test_check_on_corrupt_database_reports_failed_exit_2(tmp_path: Path) -> None
     corrupt = tmp_path / "corrupt.db"
     corrupt.write_bytes(b"garbage, not sqlite" * 128)
     payload = cli_json(corrupt, 2, "health", "check")
-    health = payload["health"]
-    assert isinstance(health, dict)
+    health = health_of(payload)
     assert health["status"] == "failed"
-    reasons = health["reasons"]
-    assert isinstance(reasons, list)
-    assert str(reasons[0]).startswith("database_unreadable: ")
+    assert first_reason(health).startswith("database_unreadable: ")
     text = cli_text(corrupt, 2, "health", "check")
     assert text.startswith("health: failed\n")
     assert "reason: database_unreadable: " in text
