@@ -84,10 +84,6 @@ class HealthReport:
     backup_last_at: datetime | None
 
     @property
-    def exit_code(self) -> int:
-        return self.status.exit_code
-
-    @property
     def total_rows(self) -> int:
         return sum(self.table_counts.values())
 
@@ -102,9 +98,7 @@ class HealthReport:
         return Fraction(self.freelist_count, self.page_count)
 
     def _age_seconds(self, moment: datetime | None) -> int | None:
-        if moment is None:
-            return None
-        return int((self.checked_at - moment).total_seconds())
+        return None if moment is None else int((self.checked_at - moment).total_seconds())
 
     @property
     def audit_age_seconds(self) -> int | None:
@@ -144,7 +138,8 @@ def classify_health(facts: HealthFacts) -> HealthReport:
     if facts.foreign_key_violations > 0:
         failed.append(f"foreign_key_violations: {facts.foreign_key_violations}")
     schema, build = facts.schema_version, facts.build_schema_version
-    if facts.unreadable_reason is None:
+    readable = facts.unreadable_reason is None
+    if readable:
         if schema is None or schema < 1:
             failed.append("schema_version_missing: no migrations applied")
         elif schema > build:
@@ -159,7 +154,7 @@ def classify_health(facts: HealthFacts) -> HealthReport:
         ratio = Fraction(facts.freelist_count, facts.page_count)
         if ratio > FREELIST_DEGRADED_ABOVE:
             degraded.append(f"freelist_ratio_high: {ratio} of pages free")
-    if facts.unreadable_reason is None:
+    if readable:
         degraded.extend(_recency_reasons(facts))
     status = (HealthStatus.FAILED if failed else
               HealthStatus.DEGRADED if degraded else HealthStatus.OK)

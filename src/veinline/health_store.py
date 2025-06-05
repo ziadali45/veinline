@@ -22,7 +22,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
-from veinline.backup import CURRENT_SCHEMA_VERSION
+from veinline.backup import CURRENT_SCHEMA_VERSION, table_counts
 from veinline.components import ComponentStatus
 from veinline.errors import StorageError
 from veinline.health import (
@@ -51,25 +51,9 @@ def _scalar_int(conn: sqlite3.Connection, sql: str,
     return int(row[0]) if row is not None and row[0] is not None else 0
 
 
-def _pragma_text(conn: sqlite3.Connection, name: str) -> str:
+def _pragma(conn: sqlite3.Connection, name: str) -> object:
     row = conn.execute(f"PRAGMA {name}").fetchone()
-    return str(row[0]) if row is not None else ""
-
-
-def _pragma_int(conn: sqlite3.Connection, name: str) -> int:
-    row = conn.execute(f"PRAGMA {name}").fetchone()
-    return int(row[0]) if row is not None else 0
-
-
-def _table_counts(conn: sqlite3.Connection) -> dict[str, int]:
-    tables = [str(row[0]) for row in conn.execute(
-        "SELECT name FROM sqlite_master WHERE type = 'table'"
-        " AND name NOT LIKE 'sqlite_%' ORDER BY name")]
-    counts: dict[str, int] = {}
-    for table in tables:
-        quoted = '"' + table.replace('"', '""') + '"'
-        counts[table] = _scalar_int(conn, f"SELECT COUNT(*) FROM {quoted}")
-    return counts
+    return row[0] if row is not None else None
 
 
 def _last_audit(conn: sqlite3.Connection, action: str | None) -> datetime | None:
@@ -91,20 +75,22 @@ class HealthStore:
     def check(self, *, now: datetime | None = None) -> HealthReport:
         checked_at = now or utc_now()
         if not self._path.is_file():
-            return classify_health(HealthFacts(
-                checked_at=checked_at, build_schema_version=CURRENT_SCHEMA_VERSION,
-                unreadable_reason=f"database_missing: {self._path}"))
+            return self._failed(checked_at, f"database_missing: {self._path}")
         try:
             with _read_only(self._path) as conn:
                 facts = self._gather(conn, checked_at)
         except sqlite3.Error as exc:
-            facts = HealthFacts(
-                checked_at=checked_at, build_schema_version=CURRENT_SCHEMA_VERSION,
-                unreadable_reason=f"database_unreadable: {exc}")
+            return self._failed(checked_at, f"database_unreadable: {exc}")
         return classify_health(facts)
 
+    @staticmethod
+    def _failed(checked_at: datetime, reason: str) -> HealthReport:
+        return classify_health(HealthFacts(
+            checked_at=checked_at, build_schema_version=CURRENT_SCHEMA_VERSION,
+            unreadable_reason=reason))
+
     def _gather(self, conn: sqlite3.Connection, checked_at: datetime) -> HealthFacts:
-        counts = _table_counts(conn)
+        counts = table_counts(conn)
         schema_version: int | None = None
         if "schema_migrations" in counts:
             schema_version = _scalar_int(
@@ -121,10 +107,10 @@ class HealthStore:
                 conn.execute("PRAGMA foreign_key_check").fetchall()),
             schema_version=schema_version,
             build_schema_version=CURRENT_SCHEMA_VERSION,
-            journal_mode=_pragma_text(conn, "journal_mode"),
-            page_count=_pragma_int(conn, "page_count"),
-            freelist_count=_pragma_int(conn, "freelist_count"),
-            page_size=_pragma_int(conn, "page_size"),
+            journal_mode=str(_pragma(conn, "journal_mode") or ""),
+            page_count=int(str(_pragma(conn, "page_count") or 0)),
+            freelist_count=int(str(_pragma(conn, "freelist_count") or 0)),
+            page_size=int(str(_pragma(conn, "page_size") or 0)),
             table_counts=counts, audit_last_at=audit_last, backup_last_at=backup_last)
 
     def metrics(self, *, now: datetime | None = None) -> MetricsSnapshot:
