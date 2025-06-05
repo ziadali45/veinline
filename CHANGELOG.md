@@ -5,6 +5,24 @@ Keep a Changelog and versions follow Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-24
+
+### Added
+
+- Patient blood management (migration v29): pre-operative anaemia
+  screening, iron/TXA plans, cell salvage, restrictive and
+  single-unit policy, bundle compliance.
+- Massive transfusion protocol (migration v30): ABC/shock-index
+  activation, balanced 1:1:1 packs, adjuncts, lab targets, exact
+  ratio compliance.
+- External quality assessment (migration v31): schemes,
+  distributions, blind samples, exact z-scores, persistent poor
+  performance detection, corrective-action linkage.
+- Operational health and metrics: read-only health check
+  (integrity, schema, recency) and exact metrics snapshot.
+- Container image (Dockerfile) with volume-backed database and an
+  Operations section in the README.
+
 ## [0.8.0] - 2026-12-24
 
 ### Added

@@ -95,13 +95,28 @@ READ_VERBS = frozenset({
     # Ferritin reads: ``history`` above already covers one;
     # record/advise mutate, and ``status`` is area-scoped below.
     "at-risk", "trend",
+    # PBM reads: ``summary`` above already covers one;
+    # screen/plan/salvage/episode mutate (plan is area-scoped below).
+    "compliance", "non-compliant",
+    # EQA reads; scheme/distribution/sample/result/action verbs mutate.
+    "schemes", "distributions", "distribution-show", "samples", "results",
+    "performance", "actions",
+    # Health reads: ``check`` above already covers one; both only report.
+    "metrics",
 })
 
 # Read verbs whose spelling is a mutation in another area: ``qc``
 # and ``ferritin`` status only report, while ``hospital status`` closes
 # the hospital, so the verb alone cannot decide. Area-scoped reads
 # are listed here and checked with the area in hand.
-READ_VERBS_BY_AREA = {"qc": frozenset({"status"}), "ferritin": frozenset({"status"})}
+READ_VERBS_BY_AREA = {"qc": frozenset({"status"}), "ferritin": frozenset({"status"}),
+                      # MTP assess only judges criteria; competency assess mutates.
+                      "mtp": frozenset({"assess"})}
+
+# Mutation verbs whose spelling is a read in another area: ``pbm plan``
+# records a bundle plan, while ``neonatal plan`` only reports volumes,
+# so the verb alone cannot decide. Checked before the read set.
+MUTATION_VERBS_BY_AREA = {"pbm": frozenset({"screen", "plan", "salvage", "episode"})}
 
 
 def minimum_role(area: str) -> Role:
@@ -111,6 +126,8 @@ def minimum_role(area: str) -> Role:
 
 def is_mutation(verbs: Iterable[str], area: str | None = None) -> bool:
     """True when any subcommand verb in the chain mutates."""
+    if any(verb in MUTATION_VERBS_BY_AREA.get(area or "", frozenset()) for verb in verbs):
+        return True
     reads = READ_VERBS | READ_VERBS_BY_AREA.get(area or "", frozenset())
     return any(verb not in reads for verb in verbs)
 

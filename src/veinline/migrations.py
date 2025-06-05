@@ -1271,4 +1271,189 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
                    "donor_id, advised_on, advice_id"),
         ),
     ),
+    (
+        29,
+        _migration(
+            # Patient blood management: haemoglobin and ferritin are
+            # exact fraction text (g/dL and ng/mL), never REAL; the
+            # patient is an opaque hospital reference, as elsewhere.
+            _table(
+                "pbm_screenings",
+                _pk("screening_id"),
+                _texts("patient_ref sex procedure haemoglobin_g_dl screened_on recorded_by"),
+                _optional_texts("ferritin_ng_ml surgery_on"),
+                "weight_grams INTEGER CHECK (weight_grams BETWEEN 30000 AND 300000)",
+                _NOTES,
+            ),
+            _index("pbm_screenings_patient_idx", "pbm_screenings",
+                   "patient_ref, screened_on, screening_id"),
+            _table(
+                "pbm_plans",
+                _pk("plan_id"),
+                _ref("screening_id", "pbm_screenings", "screening_id"),
+                _texts("planned_on iron_action iron_preparation"),
+                "iron_dose_mg INTEGER NOT NULL CHECK (iron_dose_mg BETWEEN 0 AND 2000)",
+                "iron_doses_per_week INTEGER NOT NULL"
+                " CHECK (iron_doses_per_week BETWEEN 0 AND 14)",
+                "iron_duration_days INTEGER NOT NULL"
+                " CHECK (iron_duration_days BETWEEN 0 AND 180)",
+                _text("txa_decision"),
+                "txa_dose_mg INTEGER NOT NULL CHECK (txa_dose_mg BETWEEN 0 AND 2000)",
+                _text("txa_contraindications"),
+                _flag("salvage_planned"),
+                _text("planned_by"),
+                _NOTES,
+            ),
+            _index("pbm_plans_screening_idx", "pbm_plans",
+                   "screening_id, planned_on, plan_id"),
+            _table(
+                "pbm_cell_salvage",
+                _pk("salvage_id"),
+                _ref("screening_id", "pbm_screenings", "screening_id"),
+                "collected_ml INTEGER NOT NULL CHECK (collected_ml BETWEEN 0 AND 10000)",
+                "processed_ml INTEGER NOT NULL CHECK (processed_ml BETWEEN 0 AND 10000)",
+                "returned_ml INTEGER NOT NULL CHECK (returned_ml BETWEEN 0 AND 10000)",
+                _texts("recorded_on recorded_by"),
+                _NOTES,
+            ),
+            _index("pbm_salvage_screening_idx", "pbm_cell_salvage",
+                   "screening_id, recorded_on, salvage_id"),
+            _table(
+                "pbm_transfusion_episodes",
+                _pk("episode_id"),
+                _ref("screening_id", "pbm_screenings", "screening_id"),
+                _texts("transfused_on pre_transfusion_hb_g_dl"),
+                "units_given INTEGER NOT NULL CHECK (units_given BETWEEN 1 AND 20)",
+                _flag("reassessed_between_units"),
+                _texts("exception recorded_by"),
+                _optional_text("post_transfusion_hb_g_dl"),
+                _NOTES,
+            ),
+            _index("pbm_episodes_screening_idx", "pbm_transfusion_episodes",
+                   "screening_id, transfused_on, episode_id"),
+        ),
+    ),
+    (
+        30,
+        _migration(
+            # Massive transfusion protocol: shock index is exact
+            # fraction text, never REAL; pack accounting counts are
+            # per component with platelets in apheresis doses.
+            _table(
+                "mtp_activations",
+                _pk("activation_id"),
+                _texts("patient_ref mechanism"),
+                "systolic_bp INTEGER NOT NULL CHECK (systolic_bp BETWEEN 30 AND 300)",
+                "heart_rate INTEGER NOT NULL CHECK (heart_rate BETWEEN 20 AND 250)",
+                _flag("fast_positive"),
+                "abc_score INTEGER NOT NULL CHECK (abc_score BETWEEN 0 AND 4)",
+                _text("shock_index"),
+                _text_default("status", "active"),
+                _texts("activated_at activated_by"),
+                _text_default("override_reason", ""),
+                _optional_text("deactivated_at"),
+                *_blank_texts("deactivated_by deactivation_reason"),
+                _NOTES,
+            ),
+            _index("mtp_activations_patient_idx", "mtp_activations",
+                   "patient_ref, status, activated_at"),
+            _table(
+                "mtp_pack_issues",
+                _pk("pack_id"),
+                _ref("activation_id", "mtp_activations", "activation_id"),
+                "pack_number INTEGER NOT NULL CHECK (pack_number BETWEEN 1 AND 20)",
+                _texts("issued_at issued_by"),
+                "rbc_issued INTEGER NOT NULL CHECK (rbc_issued BETWEEN 0 AND 30)",
+                "plasma_issued INTEGER NOT NULL CHECK (plasma_issued BETWEEN 0 AND 30)",
+                "platelet_doses_issued INTEGER NOT NULL"
+                " CHECK (platelet_doses_issued BETWEEN 0 AND 30)",
+                "rbc_transfused INTEGER NOT NULL CHECK (rbc_transfused BETWEEN 0 AND 30)",
+                "plasma_transfused INTEGER NOT NULL"
+                " CHECK (plasma_transfused BETWEEN 0 AND 30)",
+                "platelet_doses_transfused INTEGER NOT NULL"
+                " CHECK (platelet_doses_transfused BETWEEN 0 AND 30)",
+                "rbc_returned INTEGER NOT NULL DEFAULT 0"
+                " CHECK (rbc_returned BETWEEN 0 AND 30)",
+                "plasma_returned INTEGER NOT NULL DEFAULT 0"
+                " CHECK (plasma_returned BETWEEN 0 AND 30)",
+                "platelet_doses_returned INTEGER NOT NULL DEFAULT 0"
+                " CHECK (platelet_doses_returned BETWEEN 0 AND 30)",
+                "rbc_wasted INTEGER NOT NULL DEFAULT 0 CHECK (rbc_wasted BETWEEN 0 AND 30)",
+                "plasma_wasted INTEGER NOT NULL DEFAULT 0"
+                " CHECK (plasma_wasted BETWEEN 0 AND 30)",
+                "platelet_doses_wasted INTEGER NOT NULL DEFAULT 0"
+                " CHECK (platelet_doses_wasted BETWEEN 0 AND 30)",
+                _NOTES,
+                "UNIQUE (activation_id, pack_number)",
+            ),
+            _index("mtp_packs_activation_idx", "mtp_pack_issues",
+                   "activation_id, pack_number"),
+        ),
+    ),
+    (
+        31,
+        _migration(
+            # External quality assessment: assigned values, SDs and
+            # participant results are exact decimal text, never REAL.
+            # Assigned pair is both-null until evaluation reveals it.
+            _table(
+                "eqa_schemes",
+                _pk("scheme_id"),
+                _texts("name provider discipline"),
+                "distributions_per_year INTEGER NOT NULL"
+                " CHECK (distributions_per_year BETWEEN 1 AND 52)",
+                _text("enrolled_on"),
+                _NOTES,
+            ),
+            _index("eqa_schemes_discipline_idx", "eqa_schemes", "discipline, scheme_id"),
+            _table(
+                "eqa_distributions",
+                _pk("distribution_id"),
+                _ref("scheme_id", "eqa_schemes", "scheme_id"),
+                _texts("reference issued_on closes_on"),
+                _text_default("status", "planned"),
+                _NOTES,
+                "UNIQUE (scheme_id, reference)",
+            ),
+            _index("eqa_distributions_scheme_idx", "eqa_distributions",
+                   "scheme_id, issued_on, distribution_id"),
+            _index("eqa_distributions_status_idx", "eqa_distributions", "status, closes_on"),
+            _table(
+                "eqa_samples",
+                _pk("sample_id"),
+                _ref("distribution_id", "eqa_distributions", "distribution_id"),
+                _texts("analyte unit"),
+                _optional_texts("assigned_value assigned_sd"),
+                _NOTES,
+                "CHECK ((assigned_value IS NULL AND assigned_sd IS NULL)"
+                " OR (assigned_value IS NOT NULL AND assigned_sd IS NOT NULL))",
+            ),
+            _index("eqa_samples_distribution_idx", "eqa_samples",
+                   "distribution_id, analyte, sample_id"),
+            _table(
+                "eqa_results",
+                _pk("result_id"),
+                _ref("distribution_id", "eqa_distributions", "distribution_id"),
+                _ref("sample_id", "eqa_samples", "sample_id"),
+                _texts("participant_id value method reported_at reported_by"),
+                _NOTES,
+                "UNIQUE (sample_id, participant_id)",
+            ),
+            _index("eqa_results_participant_idx", "eqa_results",
+                   "participant_id, reported_at, result_id"),
+            _index("eqa_results_distribution_idx", "eqa_results",
+                   "distribution_id, sample_id, participant_id"),
+            _table(
+                "eqa_corrective_links",
+                _pk("link_id"),
+                _ref("result_id", "eqa_results", "result_id"),
+                _text("reason"),
+                _optional_ref("nonconformance_id", "nonconformances", "nonconformance_id"),
+                _optional_ref("capa_id", "capa_actions", "capa_id"),
+                _NOTES,
+                "CHECK (nonconformance_id IS NOT NULL OR capa_id IS NOT NULL)",
+            ),
+            _index("eqa_links_result_idx", "eqa_corrective_links", "result_id, link_id"),
+        ),
+    ),
 )
