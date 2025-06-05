@@ -101,6 +101,8 @@ READ_VERBS = frozenset({
     # EQA reads; scheme/distribution/sample/result/action verbs mutate.
     "schemes", "distributions", "distribution-show", "samples", "results",
     "performance", "actions",
+    # Health reads: ``check`` above already covers one; both only report.
+    "metrics",
 })
 
 # Read verbs whose spelling is a mutation in another area: ``qc``
