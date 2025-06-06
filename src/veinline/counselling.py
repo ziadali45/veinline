@@ -218,3 +218,143 @@ def escalation_for(notification: DonorNotification,
                 if last is not None else notification.triggered_on)
     return Escalation(made, made, remaining, _ESCALATION_ACTIONS[made], channel,
                       retry_on, False)
+
+
+# Topics a complete session must cover, per trigger. A session that
+# skips one is recorded honestly as incomplete; it never completes
+# the notification by being filed.
+REQUIRED_TOPICS: dict[NotificationTrigger, tuple[str, ...]] = {
+    NotificationTrigger.CONFIRMED_POSITIVE: (
+        "result_meaning", "transmission_risk", "partner_testing", "treatment_referral",
+        "future_donation", "confidentiality"),
+    NotificationTrigger.INCIDENTAL_FINDING: (
+        "result_meaning", "follow_up_testing", "referral_options", "future_donation"),
+    NotificationTrigger.FERRITIN_DEFICIENT: (
+        "iron_deficiency", "diet", "supplementation", "donation_interval", "recheck"),
+    NotificationTrigger.DEFERRAL: (
+        "deferral_reason", "duration", "return_criteria", "health_advice"),
+}
+KNOWN_TOPICS = frozenset(topic for topics in REQUIRED_TOPICS.values() for topic in topics)
+
+
+@dataclass(frozen=True)
+class CounsellingSession:
+    """One counselling conversation, mirroring its table.
+
+    ``topics`` is the checklist actually covered; ``referral_to`` is
+    where the donor was sent when a referral was made, and must be
+    blank when none was, so the pair can never disagree.
+    """
+
+    session_id: str
+    notification_id: str
+    held_at: datetime
+    counsellor: str
+    topics: tuple[str, ...]
+    referral_made: bool
+    referral_to: str
+    understanding_confirmed: bool
+    notes: str = ""
+
+
+def validate_session(session: CounsellingSession) -> CounsellingSession:
+    require_aware(session.held_at, message="held_at must carry a timezone")
+    topics = tuple(topic.strip().lower().replace("-", "_") for topic in session.topics)
+    if not topics:
+        reject("a counselling session must cover at least one topic", "no_topics_covered")
+    unknown = [topic for topic in topics if topic not in KNOWN_TOPICS]
+    if unknown:
+        reject(f"unknown counselling topics: {', '.join(sorted(set(unknown)))}",
+               "unknown_counselling_topic")
+    if len(set(topics)) != len(topics):
+        reject("counselling topics must not repeat", "duplicate_counselling_topic")
+    referral_to = session.referral_to.strip()
+    if session.referral_made and not referral_to:
+        reject("a made referral must name where the donor was referred", "referral_without_to")
+    if referral_to and not session.referral_made:
+        reject("referral_to without a made referral", "referral_to_without_referral")
+    return replace(session, session_id=require_identifier(session.session_id, "session_id"),
+                   notification_id=require_identifier(session.notification_id,
+                                                      "notification_id"),
+                   counsellor=require_text(session.counsellor, "actor"), topics=topics,
+                   referral_to=referral_to, notes=session.notes.strip())
+
+
+def missing_topics(session: CounsellingSession,
+                   trigger: NotificationTrigger) -> tuple[str, ...]:
+    """Required topics this session did not cover, in policy order."""
+    return tuple(topic for topic in REQUIRED_TOPICS[trigger] if topic not in session.topics)
+
+
+def session_completes(session: CounsellingSession, trigger: NotificationTrigger) -> bool:
+    """True when one session discharges the counselling duty.
+
+    Every required topic, confirmed understanding, and -- where the
+    trigger demands it -- a referral actually made. Anything less is
+    a partial session the donor is still owed the rest of.
+    """
+    if missing_topics(session, trigger) or not session.understanding_confirmed:
+        return False
+    return session.referral_made or not policy_for(trigger).requires_referral
+
+
+class PartnerTaskStatus(ParseableEnum):
+    PENDING = "pending"
+    NOTIFIED = "notified"
+    DECLINED = "declined"
+    UNREACHABLE = "unreachable"
+
+
+PARTNER_NOTIFY_WITHIN_DAYS = 14
+
+
+@dataclass(frozen=True)
+class PartnerNotificationTask:
+    """One partner to notify after a confirmed positive (lookback).
+
+    The partner is an opaque reference, never a name, matching how
+    recipients are held elsewhere; the donor's own notification is
+    the only link back.
+    """
+
+    task_id: str
+    notification_id: str
+    partner_ref: str
+    created_on: date
+    due_on: date
+    status: PartnerTaskStatus = PartnerTaskStatus.PENDING
+    resolved_on: date | None = None
+    resolved_by: str = ""
+    notes: str = ""
+
+    @property
+    def is_resolved(self) -> bool:
+        return self.status is not PartnerTaskStatus.PENDING
+
+    def is_overdue_on(self, day: date) -> bool:
+        """Pending past its due date; the due date itself is in time."""
+        return not self.is_resolved and day > self.due_on
+
+
+def make_partner_task(task_id: str, notification_id: str, partner_ref: str,
+                      created_on: date, *, notes: str = "") -> PartnerNotificationTask:
+    due = created_on + timedelta(days=PARTNER_NOTIFY_WITHIN_DAYS)
+    return validate_partner_task(PartnerNotificationTask(
+        task_id, notification_id, partner_ref, created_on, due, notes=notes))
+
+
+def validate_partner_task(task: PartnerNotificationTask) -> PartnerNotificationTask:
+    expected = task.created_on + timedelta(days=PARTNER_NOTIFY_WITHIN_DAYS)
+    if task.due_on != expected:
+        reject(f"partner task due_on must be {expected.isoformat()}", "partner_due_mismatch")
+    if task.is_resolved:
+        if task.resolved_on is None or not task.resolved_by.strip():
+            reject("a resolved partner task needs when and by whom", "partner_resolution_blank")
+        if task.resolved_on < task.created_on:
+            reject("resolved_on cannot precede created_on", "partner_resolved_before_created")
+    elif task.resolved_on is not None or task.resolved_by.strip():
+        reject("a pending partner task carries no resolution", "partner_pending_resolved")
+    return replace(task, task_id=require_identifier(task.task_id, "task_id"),
+                   notification_id=require_identifier(task.notification_id, "notification_id"),
+                   partner_ref=require_identifier(task.partner_ref, "partner_ref"),
+                   resolved_by=task.resolved_by.strip(), notes=task.notes.strip())

@@ -111,3 +111,55 @@ def test_escalation_terminal_and_invalid_contact() -> None:
     assert esc.next_attempt_on == ON
     routine = co.escalation_for(_note(co.NotificationTrigger.DEFERRAL), ())
     assert routine.next_channel is co.ContactChannel.LETTER
+
+
+def _session(trigger, topics=None, *, referral=True, understood=True):
+    return co.CounsellingSession(
+        "S-1", "N-1", datetime(2026, 12, 27, 11, tzinfo=timezone.utc), "counsellor-1",
+        topics if topics is not None else co.REQUIRED_TOPICS[trigger], referral,
+        "sexual-health clinic" if referral else "", understood)
+
+
+@pytest.mark.parametrize("trigger", list(co.NotificationTrigger))
+def test_complete_session_needs_every_topic_and_understanding(trigger) -> None:
+    full = _session(trigger)
+    assert co.validate_session(full) == full
+    assert co.session_completes(full, trigger) and co.missing_topics(full, trigger) == ()
+    short = _session(trigger, co.REQUIRED_TOPICS[trigger][:-1])
+    assert co.missing_topics(short, trigger) == (co.REQUIRED_TOPICS[trigger][-1],)
+    assert not co.session_completes(short, trigger)
+    assert not co.session_completes(_session(trigger, understood=False), trigger)
+
+
+def test_session_referral_rule_follows_trigger() -> None:
+    positive = co.NotificationTrigger.CONFIRMED_POSITIVE
+    assert not co.session_completes(_session(positive, referral=False), positive)
+    ferritin = co.NotificationTrigger.FERRITIN_DEFICIENT
+    assert co.session_completes(_session(ferritin, referral=False), ferritin)
+    refused("referral_without_to", lambda: co.validate_session(
+        replace(_session(positive), referral_to=" ")))
+    refused("referral_to_without_referral", lambda: co.validate_session(
+        replace(_session(ferritin, referral=False), referral_to="gp")))
+    refused("unknown_counselling_topic", lambda: co.validate_session(
+        _session(positive, ("result_meaning", "small_talk"))))
+    refused("duplicate_counselling_topic", lambda: co.validate_session(
+        _session(positive, ("diet", "diet"))))
+    refused("no_topics_covered", lambda: co.validate_session(_session(positive, ())))
+
+
+def test_partner_task_lifecycle_rules() -> None:
+    task = co.make_partner_task("PT-1", "N-1", "PARTNER-1", ON)
+    assert task.due_on == date(2027, 1, 7) and not task.is_resolved
+    assert not task.is_overdue_on(date(2027, 1, 7)) and task.is_overdue_on(date(2027, 1, 8))
+    done = replace(task, status=co.PartnerTaskStatus.NOTIFIED,
+                   resolved_on=date(2027, 1, 20), resolved_by="nurse-1")
+    assert co.validate_partner_task(done).is_resolved
+    assert not done.is_overdue_on(date(2027, 2, 1))
+    refused("partner_due_mismatch",
+            lambda: co.validate_partner_task(replace(task, due_on=ON)))
+    refused("partner_resolution_blank", lambda: co.validate_partner_task(
+        replace(task, status=co.PartnerTaskStatus.DECLINED)))
+    refused("partner_resolved_before_created", lambda: co.validate_partner_task(
+        replace(done, resolved_on=date(2026, 12, 23))))
+    refused("partner_pending_resolved", lambda: co.validate_partner_task(
+        replace(task, resolved_by="nurse-1")))
