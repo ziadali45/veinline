@@ -7,10 +7,12 @@ Deadlines, attempt limits, and escalation are policy stated here once.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 from veinline.failures import reject
+from veinline.timeutil import require_aware
 from veinline.validation import ParseableEnum, require_identifier, require_text
 
 
@@ -117,3 +119,102 @@ _OUTCOME_CHANNELS = {
     AttemptOutcome.DELIVERED_UNCONFIRMED: _WRITTEN,
     AttemptOutcome.INVALID_CONTACT: frozenset(ContactChannel) - {ContactChannel.IN_PERSON},
 }
+
+MAX_ATTEMPTS = 5
+# Days to wait after the nth unsuccessful attempt before trying again:
+# soon enough to stay inside the deadline, spaced enough that five
+# attempts are five real chances and not one afternoon of redialling.
+_RETRY_DELAY_DAYS = {1: 2, 2: 4, 3: 7, 4: 7}
+_URGENT_CHANNELS = (ContactChannel.PHONE, ContactChannel.SMS, ContactChannel.PHONE,
+                    ContactChannel.EMAIL, ContactChannel.REGISTERED_LETTER)
+_ROUTINE_CHANNELS = (ContactChannel.LETTER, ContactChannel.PHONE, ContactChannel.SMS,
+                     ContactChannel.PHONE, ContactChannel.REGISTERED_LETTER)
+_ESCALATION_ACTIONS = ("initial_attempt", "retry", "switch_channel", "supervisor_review",
+                       "registered_letter")
+
+
+@dataclass(frozen=True)
+class NotificationAttempt:
+    """One try at reaching the donor, mirroring its table."""
+
+    attempt_id: str
+    notification_id: str
+    attempted_at: datetime
+    channel: ContactChannel
+    outcome: AttemptOutcome
+    attempted_by: str
+    notes: str = ""
+
+
+def validate_attempt(attempt: NotificationAttempt) -> NotificationAttempt:
+    if attempt.channel not in _OUTCOME_CHANNELS[attempt.outcome]:
+        reject(f"{attempt.outcome.value} cannot happen by {attempt.channel.value}",
+               "outcome_channel_mismatch")
+    require_aware(attempt.attempted_at, message="attempted_at must carry a timezone")
+    return replace(attempt, attempt_id=require_identifier(attempt.attempt_id, "attempt_id"),
+                   notification_id=require_identifier(attempt.notification_id,
+                                                      "notification_id"),
+                   attempted_by=require_text(attempt.attempted_by, "actor"),
+                   notes=attempt.notes.strip())
+
+
+def attempt_notifies(attempt: NotificationAttempt, trigger: NotificationTrigger) -> bool:
+    """True when this attempt means the donor has been told.
+
+    Contact always tells. An unconfirmed delivery tells only where
+    the trigger does not require contact: a ferritin letter may land
+    unread, a confirmed positive may not be left to the post.
+    """
+    if attempt.outcome is AttemptOutcome.CONTACTED:
+        return True
+    return (attempt.outcome is AttemptOutcome.DELIVERED_UNCONFIRMED
+            and not policy_for(trigger).requires_contact)
+
+
+def notified_at(attempts: Sequence[NotificationAttempt],
+                trigger: NotificationTrigger) -> datetime | None:
+    """Earliest telling attempt, or None while the donor is untold."""
+    telling = [a.attempted_at for a in attempts if attempt_notifies(a, trigger)]
+    return min(telling) if telling else None
+
+
+@dataclass(frozen=True)
+class Escalation:
+    """Where the chase stands: level, next move, and when it is due."""
+
+    level: int
+    attempts_made: int
+    attempts_remaining: int
+    next_action: str
+    next_channel: ContactChannel | None
+    next_attempt_on: date | None
+    exhausted: bool
+
+
+def escalation_for(notification: DonorNotification,
+                   attempts: tuple[NotificationAttempt, ...]) -> Escalation:
+    """Exact escalation from the attempt history of one notification."""
+    ordered = sorted(attempts, key=lambda a: (a.attempted_at, a.attempt_id))
+    made = len(ordered)
+    remaining = max(0, MAX_ATTEMPTS - made)
+    if notified_at(ordered, notification.trigger) is not None:
+        return Escalation(0, made, remaining, "counselling", None, None, False)
+    if any(a.outcome is AttemptOutcome.DECLINED for a in ordered):
+        return Escalation(0, made, remaining, "donor_declined", None, None, False)
+    if made >= MAX_ATTEMPTS:
+        return Escalation(MAX_ATTEMPTS, made, 0, "supervisor_review_unreachable",
+                          None, None, True)
+    sequence = _URGENT_CHANNELS if notification.policy.requires_contact else _ROUTINE_CHANNELS
+    channel = sequence[made]
+    last = ordered[-1] if ordered else None
+    if last is not None and last.outcome is AttemptOutcome.INVALID_CONTACT:
+        # The address or number itself is wrong: trace it before the
+        # next try, and never retry through the channel that bounced.
+        if channel is last.channel:
+            channel = next(c for c in sequence[made:] if c is not last.channel)
+        return Escalation(made, made, remaining, "trace_contact_details", channel,
+                          last.attempted_at.date(), False)
+    retry_on = (last.attempted_at.date() + timedelta(days=_RETRY_DELAY_DAYS[made])
+                if last is not None else notification.triggered_on)
+    return Escalation(made, made, remaining, _ESCALATION_ACTIONS[made], channel,
+                      retry_on, False)
