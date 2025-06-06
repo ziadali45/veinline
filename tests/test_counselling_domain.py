@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import date, datetime, timezone
+from fractions import Fraction
 
 import pytest
 
@@ -163,3 +164,57 @@ def test_partner_task_lifecycle_rules() -> None:
         replace(done, resolved_on=date(2026, 12, 23))))
     refused("partner_pending_resolved", lambda: co.validate_partner_task(
         replace(task, resolved_by="nurse-1")))
+
+
+def test_assessment_states_and_exact_overdue() -> None:
+    note = _note()  # confirmed positive, due 2026-12-31
+    pending = co.assess(note, (), (), (), as_of=date(2026, 12, 31))
+    assert pending.state is co.NotificationState.PENDING and not pending.is_overdue
+    late = co.assess(note, (), (), (), as_of=date(2027, 1, 3))
+    assert late.is_overdue and late.days_overdue == 3
+    contacted = (_attempt(1, co.AttemptOutcome.CONTACTED),)
+    awaiting = co.assess(note, contacted, (), (), as_of=date(2026, 12, 28))
+    assert awaiting.state is co.NotificationState.AWAITING_COUNSELLING
+    session = (_session(note.trigger),)
+    task = co.make_partner_task("PT-1", "N-1", "PARTNER-1", ON)
+    partner = co.assess(note, contacted, session, (task,), as_of=date(2027, 1, 8))
+    assert partner.state is co.NotificationState.AWAITING_PARTNER_TASKS
+    assert partner.partner_pending == 1 and partner.partner_overdue == 1
+    done_task = replace(task, status=co.PartnerTaskStatus.NOTIFIED,
+                        resolved_on=date(2027, 1, 8), resolved_by="nurse-1")
+    complete = co.assess(note, contacted, session, (done_task,), as_of=date(2027, 2, 1))
+    assert complete.complete and not complete.is_overdue and complete.days_overdue == 0
+    declined = co.assess(note, (_attempt(1, co.AttemptOutcome.DECLINED),), (), (),
+                         as_of=date(2027, 2, 1))
+    assert declined.state is co.NotificationState.DECLINED and not declined.is_overdue
+    five = tuple(_attempt(i + 1, co.AttemptOutcome.NO_ANSWER) for i in range(5))
+    unreachable = co.assess(note, five, (), (), as_of=date(2027, 1, 1))
+    assert unreachable.state is co.NotificationState.UNREACHABLE and unreachable.is_overdue
+
+
+def test_completion_rates_are_exact_fractions() -> None:
+    assert co.completion_rates(()).completion_rate is None
+    positive, deferral = _note(), _note(co.NotificationTrigger.DEFERRAL)
+    contacted = (_attempt(1, co.AttemptOutcome.CONTACTED),)
+    letter = (_attempt(1, co.AttemptOutcome.DELIVERED_UNCONFIRMED, co.ContactChannel.LETTER),)
+    task = co.make_partner_task("PT-1", "N-1", "PARTNER-1", ON)
+    done_task = replace(task, status=co.PartnerTaskStatus.UNREACHABLE,
+                        resolved_on=ON, resolved_by="nurse-1")
+    items = [
+        co.assess(positive, contacted, (_session(positive.trigger),), (done_task, task),
+                  as_of=ON),
+        co.assess(deferral, letter, (), (), as_of=ON),
+        co.assess(_note(co.NotificationTrigger.FERRITIN_DEFICIENT), letter, (), (),
+                  as_of=date(2027, 2, 1)),
+        co.assess(positive, (), (), (), as_of=ON),
+    ]
+    rates = co.completion_rates(items)
+    assert (rates.total, rates.notified, rates.completed, rates.overdue) == (4, 3, 1, 1)
+    assert rates.notification_rate == Fraction(3, 4)
+    assert rates.completion_rate == Fraction(1, 4)
+    # Counselling owed by the positive and the ferritin donor; one done.
+    assert rates.counselling_rate == Fraction(1, 2)
+    assert rates.partner_rate == Fraction(1, 2)
+    by_trigger = co.rates_by_trigger(items)
+    assert by_trigger[co.NotificationTrigger.CONFIRMED_POSITIVE].total == 2
+    assert by_trigger[co.NotificationTrigger.DEFERRAL].completion_rate == Fraction(1, 1)

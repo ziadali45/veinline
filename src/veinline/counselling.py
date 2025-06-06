@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
+from fractions import Fraction
 
 from veinline.failures import reject
 from veinline.timeutil import require_aware
@@ -358,3 +359,129 @@ def validate_partner_task(task: PartnerNotificationTask) -> PartnerNotificationT
                    notification_id=require_identifier(task.notification_id, "notification_id"),
                    partner_ref=require_identifier(task.partner_ref, "partner_ref"),
                    resolved_by=task.resolved_by.strip(), notes=task.notes.strip())
+
+
+class NotificationState(ParseableEnum):
+    PENDING = "pending"
+    AWAITING_COUNSELLING = "awaiting_counselling"
+    AWAITING_PARTNER_TASKS = "awaiting_partner_tasks"
+    COMPLETE = "complete"
+    DECLINED = "declined"
+    UNREACHABLE = "unreachable"
+
+
+@dataclass(frozen=True)
+class NotificationAssessment:
+    """One notification judged whole, as of one date."""
+
+    notification: DonorNotification
+    state: NotificationState
+    notified_at: datetime | None
+    attempts_made: int
+    escalation: Escalation
+    counselling_required: bool
+    counselling_complete: bool
+    partner_total: int
+    partner_resolved: int
+    partner_overdue: int
+    is_overdue: bool
+    days_overdue: int
+
+    @property
+    def complete(self) -> bool:
+        return self.state is NotificationState.COMPLETE
+
+    @property
+    def partner_pending(self) -> int:
+        return self.partner_total - self.partner_resolved
+
+
+def assess(notification: DonorNotification, attempts: Sequence[NotificationAttempt],
+           sessions: Sequence[CounsellingSession],
+           partner_tasks: Sequence[PartnerNotificationTask], *,
+           as_of: date) -> NotificationAssessment:
+    """Derive state and overdue-ness; nothing here is stored stale.
+
+    Overdue means incomplete past the trigger deadline -- the due
+    date itself is still in time -- except a donor who declined,
+    whose refusal closes the chase however late it came. An
+    unreachable donor stays overdue: exhaustion is a supervisor
+    decision still owed, not a completion.
+    """
+    told_at = notified_at(attempts, notification.trigger)
+    counselled = (not notification.policy.requires_counselling
+                  or any(session_completes(s, notification.trigger) for s in sessions))
+    resolved = sum(1 for task in partner_tasks if task.is_resolved)
+    escalation = escalation_for(notification, tuple(attempts))
+    declined = any(a.outcome is AttemptOutcome.DECLINED for a in attempts)
+    if told_at is not None and counselled and resolved == len(partner_tasks):
+        state = NotificationState.COMPLETE
+    elif told_at is not None and not counselled:
+        state = NotificationState.AWAITING_COUNSELLING
+    elif told_at is not None:
+        state = NotificationState.AWAITING_PARTNER_TASKS
+    elif declined:
+        state = NotificationState.DECLINED
+    elif escalation.exhausted:
+        state = NotificationState.UNREACHABLE
+    else:
+        state = NotificationState.PENDING
+    overdue = (state not in (NotificationState.COMPLETE, NotificationState.DECLINED)
+               and as_of > notification.due_on)
+    return NotificationAssessment(
+        notification, state, told_at, len(attempts), escalation,
+        notification.policy.requires_counselling,
+        counselled and told_at is not None, len(partner_tasks), resolved,
+        sum(1 for task in partner_tasks if task.is_overdue_on(as_of)), overdue,
+        (as_of - notification.due_on).days if overdue else 0)
+
+
+@dataclass(frozen=True)
+class CompletionRates:
+    """Exact rates over a set of assessments; None means no denominator."""
+
+    total: int
+    notified: int
+    completed: int
+    declined: int
+    unreachable: int
+    overdue: int
+    notification_rate: Fraction | None
+    completion_rate: Fraction | None
+    counselling_rate: Fraction | None
+    partner_rate: Fraction | None
+
+
+def _rate(numerator: int, denominator: int) -> Fraction | None:
+    return Fraction(numerator, denominator) if denominator else None
+
+
+def completion_rates(assessments: Sequence[NotificationAssessment]) -> CompletionRates:
+    """Notification, completion, counselling, and partner rates.
+
+    Counselling is rated only over notified donors whose trigger
+    requires it, and partner notification over tasks actually
+    opened, so neither denominator is padded by duties never owed.
+    """
+    notified = [a for a in assessments if a.notified_at is not None]
+    owed = [a for a in notified if a.counselling_required]
+    partner_total = sum(a.partner_total for a in assessments)
+    return CompletionRates(
+        total=len(assessments), notified=len(notified),
+        completed=sum(1 for a in assessments if a.complete),
+        declined=sum(1 for a in assessments if a.state is NotificationState.DECLINED),
+        unreachable=sum(1 for a in assessments if a.state is NotificationState.UNREACHABLE),
+        overdue=sum(1 for a in assessments if a.is_overdue),
+        notification_rate=_rate(len(notified), len(assessments)),
+        completion_rate=_rate(sum(1 for a in assessments if a.complete), len(assessments)),
+        counselling_rate=_rate(sum(1 for a in owed if a.counselling_complete), len(owed)),
+        partner_rate=_rate(sum(a.partner_resolved for a in assessments), partner_total))
+
+
+def rates_by_trigger(assessments: Sequence[NotificationAssessment]
+                     ) -> dict[NotificationTrigger, CompletionRates]:
+    """The same rates split by trigger; triggers with none are absent."""
+    grouped: dict[NotificationTrigger, list[NotificationAssessment]] = {}
+    for item in assessments:
+        grouped.setdefault(item.notification.trigger, []).append(item)
+    return {trigger: completion_rates(items) for trigger, items in grouped.items()}
