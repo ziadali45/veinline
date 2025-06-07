@@ -122,6 +122,7 @@ _OUTCOME_CHANNELS = {
 }
 
 MAX_ATTEMPTS = 5
+REGISTERED_LETTER_AFTER_ATTEMPTS = 3
 # Days to wait after the nth unsuccessful attempt before trying again:
 # soon enough to stay inside the deadline, spaced enough that five
 # attempts are five real chances and not one afternoon of redialling.
