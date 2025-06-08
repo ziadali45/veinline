@@ -8,7 +8,7 @@ attempts, sessions, and partner tasks, so they can never go stale.
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from typing import TypeVar
 
@@ -17,6 +17,7 @@ from veinline.failures import block, reject
 from veinline.records import from_row
 from veinline.repository import Repository
 from veinline.timeutil import utc_now
+from veinline.validation import validate_page
 
 ChildT = TypeVar("ChildT")
 
@@ -210,3 +211,128 @@ class CounsellingStore(Repository):
             self._audit_event(counsellor, "notification.counselling", note.notification_id,
                               f"session {stored.session_id} {detail}")
         return stored
+    def get_partner_task(self, task_id: str) -> co.PartnerNotificationTask:
+        return self._get("partner_notification_tasks", task_id.strip(),
+                         "partner_task_not_found", co.PartnerNotificationTask)
+
+    def create_partner_task(self, task: co.PartnerNotificationTask, *, actor: str,
+                            today: date | None = None) -> co.PartnerNotificationTask:
+        """Open a lookback partner task; confirmed positives only."""
+        with self._write(actor) as creator:
+            note = self.get_notification(task.notification_id)
+            if not note.policy.partner_tasks_allowed:
+                block(f"partner tasks follow a confirmed positive, not {note.trigger.value}",
+                      "partner_tasks_not_allowed")
+            stored = co.validate_partner_task(replace(task, notification_id=note.notification_id,
+                                                      status=co.PartnerTaskStatus.PENDING,
+                                                      resolved_on=None, resolved_by=""))
+            if stored.created_on < note.triggered_on:
+                reject("created_on precedes the trigger", "partner_task_before_trigger")
+            if stored.created_on > (today or utc_now().date()):
+                reject("created_on is in the future", "future_partner_task")
+            state = self.assessment(note.notification_id, as_of=stored.created_on).state
+            if state in (co.NotificationState.COMPLETE, co.NotificationState.DECLINED):
+                block(f"{note.notification_id} is {state.value}", "notification_closed")
+            self._require_new("partner_notification_tasks", stored.task_id,
+                              "duplicate_partner_task")
+            if any(t.partner_ref == stored.partner_ref
+                   for t in self.partner_tasks_for(note.notification_id)):
+                block(f"partner {stored.partner_ref} already tasked on {note.notification_id}",
+                      "duplicate_partner_ref")
+            self._insert("partner_notification_tasks", stored)
+            self._audit_event(creator, "notification.partner_task", note.notification_id,
+                              f"task {stored.task_id} partner {stored.partner_ref} "
+                              f"due {stored.due_on.isoformat()}")
+        return stored
+
+    def resolve_partner_task(self, task_id: str, *, outcome: co.PartnerTaskStatus,
+                             actor: str, resolved_on: date | None = None,
+                             today: date | None = None) -> co.PartnerNotificationTask:
+        """Close a pending partner task exactly once."""
+        if outcome is co.PartnerTaskStatus.PENDING:
+            reject("a partner task resolves to notified, declined, or unreachable",
+                   "partner_resolution_pending")
+        with self._write(actor) as resolver:
+            current = self.get_partner_task(task_id)
+            if current.is_resolved:
+                block(f"partner task {current.task_id} already {current.status.value}",
+                      "partner_task_resolved")
+            resolved = co.validate_partner_task(replace(
+                current, status=outcome, resolved_on=resolved_on or today or utc_now().date(),
+                resolved_by=resolver))
+            if (resolved.resolved_on is not None
+                    and resolved.resolved_on > (today or utc_now().date())):
+                reject("resolved_on is in the future", "future_partner_resolution")
+            self._update("partner_notification_tasks", resolved.task_id,
+                         {"status": outcome.value,
+                          "resolved_on": resolved.resolved_on.isoformat()
+                          if resolved.resolved_on else None,
+                          "resolved_by": resolver})
+            self._audit_event(resolver, "notification.partner_resolved",
+                              resolved.notification_id,
+                              f"task {resolved.task_id} {outcome.value}")
+        return self.get_partner_task(task_id)
+
+    def _all_assessments(self, as_of: date) -> tuple[co.NotificationAssessment, ...]:
+        rows = self._query("SELECT * FROM donor_notifications"
+                           " ORDER BY triggered_on, notification_id")
+        notes = tuple(from_row(co.DonorNotification, row) for row in rows)
+        return self.assessments(notes, as_of=as_of)
+
+    def donor_summary(self, donor_id: str, *,
+                      as_of: date | None = None) -> DonorNotificationSummary:
+        """One donor's duties, states, and exact rates."""
+        donor = self._store.get_donor(donor_id.strip())
+        day = as_of or utc_now().date()
+        notes = self.list_notifications(donor_id=donor.donor_id, limit=1000)
+        items = self.assessments(notes, as_of=day)
+        return DonorNotificationSummary(donor.donor_id, day, items, co.completion_rates(items))
+
+    def overdue(self, *, as_of: date | None = None, limit: int = 100,
+                offset: int = 0) -> tuple[co.NotificationAssessment, ...]:
+        """Incomplete past deadline, most overdue first.
+
+        A partner task past its own due date lists its notification
+        even when the notification deadline itself has not passed.
+        """
+        validate_page(limit, offset)
+        day = as_of or utc_now().date()
+        flagged = [a for a in self._all_assessments(day) if a.is_overdue or a.partner_overdue]
+        flagged.sort(key=lambda a: (-a.days_overdue, -a.partner_overdue,
+                                    a.notification.due_on, a.notification.notification_id))
+        return tuple(flagged[offset:offset + limit])
+
+    def completion_summary(self, *, as_of: date | None = None) -> CompletionSummary:
+        """Service-wide rates, overall and split by trigger."""
+        day = as_of or utc_now().date()
+        items = self._all_assessments(day)
+        return CompletionSummary(day, co.completion_rates(items), co.rates_by_trigger(items))
+
+
+@dataclass(frozen=True)
+class DonorNotificationSummary:
+    """One donor's notification picture, derived on read."""
+
+    donor_id: str
+    as_of: date
+    assessments: tuple[co.NotificationAssessment, ...]
+    rates: co.CompletionRates
+
+    @property
+    def incomplete(self) -> tuple[co.NotificationAssessment, ...]:
+        return tuple(a for a in self.assessments if not a.complete
+                     and a.state is not co.NotificationState.DECLINED)
+
+    @property
+    def overdue_count(self) -> int:
+        return sum(1 for a in self.assessments if a.is_overdue or a.partner_overdue)
+
+
+@dataclass(frozen=True)
+class CompletionSummary:
+    """Service-wide completion rates as of one date."""
+
+    as_of: date
+    rates: co.CompletionRates
+    by_trigger: dict[co.NotificationTrigger, co.CompletionRates]
+

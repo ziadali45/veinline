@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
+from fractions import Fraction
 
 from conftest import ACTOR, TODAY, refused
 from veinline import counselling as co
@@ -122,3 +123,38 @@ def test_session_requires_notification_then_completes(store_with_donor: Store) -
         session(3, topics), actor=ACTOR, now=now))
     refused("future_session", lambda: counselling.record_session(
         session(4, topics), actor=ACTOR, now=datetime(2026, 12, 26, tzinfo=timezone.utc)))
+
+
+def test_partner_tasks_summary_overdue_and_rates(store_with_donor: Store) -> None:
+    _open(store_with_donor)
+    counselling = CounsellingStore(store_with_donor)
+    task = co.make_partner_task("PT-1", "N-1", "PARTNER-1", TODAY)
+    assert counselling.create_partner_task(task, actor=ACTOR, today=TODAY) == task
+    refused("duplicate_partner_ref", lambda: counselling.create_partner_task(
+        co.make_partner_task("PT-2", "N-1", "PARTNER-1", TODAY), actor=ACTOR, today=TODAY))
+    _open(store_with_donor, "N-2", co.NotificationTrigger.FERRITIN_DEFICIENT, "FER-1")
+    refused("partner_tasks_not_allowed", lambda: counselling.create_partner_task(
+        co.make_partner_task("PT-3", "N-2", "PARTNER-2", TODAY), actor=ACTOR, today=TODAY))
+    refused("partner_resolution_pending", lambda: counselling.resolve_partner_task(
+        "PT-1", outcome=co.PartnerTaskStatus.PENDING, actor=ACTOR, today=TODAY))
+    resolved = counselling.resolve_partner_task(
+        "PT-1", outcome=co.PartnerTaskStatus.NOTIFIED, actor=ACTOR, today=TODAY)
+    assert resolved.resolved_by == ACTOR and resolved.resolved_on == TODAY
+    refused("partner_task_resolved", lambda: counselling.resolve_partner_task(
+        "PT-1", outcome=co.PartnerTaskStatus.DECLINED, actor=ACTOR, today=TODAY))
+    _attempt(store_with_donor, 1, co.AttemptOutcome.CONTACTED)
+    topics = co.REQUIRED_TOPICS[co.NotificationTrigger.CONFIRMED_POSITIVE]
+    counselling.record_session(
+        co.CounsellingSession("S-1", "N-1", datetime(2026, 12, 27, tzinfo=timezone.utc),
+                              ACTOR, topics, True, "clinic", True),
+        actor=ACTOR, now=datetime(2026, 12, 28, tzinfo=timezone.utc))
+    summary = counselling.donor_summary("D-1", as_of=date(2027, 2, 1))
+    assert summary.rates.completion_rate == Fraction(1, 2)
+    assert [a.notification.notification_id for a in summary.incomplete] == ["N-2"]
+    assert summary.overdue_count == 1
+    overdue = counselling.overdue(as_of=date(2027, 2, 1))
+    assert [a.notification.notification_id for a in overdue] == ["N-2"]
+    assert overdue[0].days_overdue == 9  # ferritin due 2027-01-23
+    service = counselling.completion_summary(as_of=date(2027, 2, 1))
+    assert service.rates.partner_rate == Fraction(1, 1)
+    assert service.by_trigger[co.NotificationTrigger.CONFIRMED_POSITIVE].completed == 1
