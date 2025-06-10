@@ -103,6 +103,8 @@ READ_VERBS = frozenset({
     "performance", "actions",
     # Health reads: ``check`` above already covers one; both only report.
     "metrics",
+    # Counselling reads: ``overdue`` and ``summary`` above already
+    # cover both; notify/attempt/session/partner verbs mutate.
 })
 
 # Read verbs whose spelling is a mutation in another area: ``qc``
