@@ -158,3 +158,34 @@ def test_partner_tasks_summary_overdue_and_rates(store_with_donor: Store) -> Non
     service = counselling.completion_summary(as_of=date(2027, 2, 1))
     assert service.rates.partner_rate == Fraction(1, 1)
     assert service.by_trigger[co.NotificationTrigger.CONFIRMED_POSITIVE].completed == 1
+
+
+def test_store_remaining_refusals(store_with_donor: Store) -> None:
+    counselling = CounsellingStore(store_with_donor)
+    assert counselling.assessments((), as_of=TODAY) == ()
+    _open(store_with_donor)
+    future = co.NotificationAttempt(
+        "A-9", "N-1", datetime(2027, 2, 1, tzinfo=timezone.utc), co.ContactChannel.PHONE,
+        co.AttemptOutcome.CONTACTED, ACTOR)
+    refused("future_attempt", lambda: counselling.record_attempt(
+        future, actor=ACTOR, now=datetime(2027, 1, 31, tzinfo=timezone.utc)))
+    _attempt(store_with_donor, 1, co.AttemptOutcome.INVALID_CONTACT,
+             channel=co.ContactChannel.SMS, day=26)
+    refused("attempt_out_of_order", lambda: _attempt(
+        store_with_donor, 2, co.AttemptOutcome.CONTACTED, day=25))
+    refused("partner_task_before_trigger", lambda: counselling.create_partner_task(
+        co.make_partner_task("PT-1", "N-1", "PARTNER-1", date(2026, 12, 23)),
+        actor=ACTOR, today=TODAY))
+    refused("future_partner_task", lambda: counselling.create_partner_task(
+        co.make_partner_task("PT-1", "N-1", "PARTNER-1", date(2026, 12, 25)),
+        actor=ACTOR, today=TODAY))
+    counselling.create_partner_task(
+        co.make_partner_task("PT-1", "N-1", "PARTNER-1", TODAY), actor=ACTOR, today=TODAY)
+    refused("future_partner_resolution", lambda: counselling.resolve_partner_task(
+        "PT-1", outcome=co.PartnerTaskStatus.NOTIFIED, actor=ACTOR,
+        resolved_on=date(2026, 12, 25), today=TODAY))
+    _attempt(store_with_donor, 3, co.AttemptOutcome.DECLINED, day=26)
+    refused("notification_closed", lambda: counselling.create_partner_task(
+        co.make_partner_task("PT-2", "N-1", "PARTNER-2", TODAY), actor=ACTOR, today=TODAY))
+    # A declined duty may be reopened for the same reference.
+    assert _open(store_with_donor, "N-2").notification_id == "N-2"
