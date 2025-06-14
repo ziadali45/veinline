@@ -89,6 +89,7 @@ written to the audit trail), and `--version`.
 | `mtp`       | Massive transfusion protocol: criteria, packs, ratios       |
 | `eqa` | External quality assessment schemes, distributions, z-scores |
 | `health`    | Read-only health check (integrity/schema/recency), metrics  |
+| `counselling` | Donor notification, attempts, counselling, partner tasks, overdue |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -160,6 +161,9 @@ guides live in `docs/`:
   linkage.
 - `docs/health.md` — read-only operational health check
   (ok/degraded/failed with exact reasons) and exact metrics snapshot.
+- `docs/counselling.md` — donor notification triggers and deadlines,
+  attempt escalation, counselling checklists, partner-notification
+  tasks, overdue chase, exact completion rates.
 
 ## Configuration
 
@@ -197,7 +201,8 @@ Exit codes are stable and safe to script against:
   activation criteria met, a lab panel missing its targets, or
   cumulative transfusion ratios outside the compliant band, an
   EQA result or performance summary that is questionable or
-  unsatisfactory, or a degraded health check.
+  unsatisfactory, a degraded health check, or a donor notification
+  duty still incomplete or overdue.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database, or a failed
   health check. The error line
