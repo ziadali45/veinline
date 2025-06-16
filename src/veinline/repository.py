@@ -97,6 +97,7 @@ _KEY_COLUMNS = {
     "eqa_schemes": "scheme_id", "eqa_distributions": "distribution_id",
     "eqa_samples": "sample_id", "eqa_results": "result_id",
     "eqa_corrective_links": "link_id",
+    "lab_samples": "sample_id", "lab_sample_transfers": "transfer_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and
