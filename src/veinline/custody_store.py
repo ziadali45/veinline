@@ -14,22 +14,54 @@ they cannot disagree with the domain rules.
 
 from __future__ import annotations
 
-from dataclasses import replace
+import json
+from dataclasses import dataclass, replace
 from datetime import datetime
 from decimal import Decimal
 
 from veinline.custody import (
+    AcceptanceDecision,
+    Container,
+    CustodyGap,
     CustodyTransfer,
     LabSample,
     SampleCondition,
     SampleStatus,
+    assess_acceptance,
+    current_holder,
+    derive_aliquot,
+    detect_gaps,
+    disposal_due,
+    retention_deadline,
+    validate_disposal,
     validate_sample,
     validate_transfer,
 )
 from veinline.failures import block, reject
 from veinline.lab_qc import decimal_text
+from veinline.records import from_row
 from veinline.repository import Repository
 from veinline.timeutil import format_datetime
+from veinline.validation import validate_page
+
+
+@dataclass(frozen=True)
+class AcceptanceOutcome:
+    """A decided sample with the exact decision behind it."""
+
+    sample: LabSample
+    decision: AcceptanceDecision
+
+
+@dataclass(frozen=True)
+class SampleTimeline:
+    """One sample's whole chain: transfers, aliquots, gaps, holder."""
+
+    sample: LabSample
+    transfers: tuple[CustodyTransfer, ...]
+    aliquots: tuple[LabSample, ...]
+    gaps: tuple[CustodyGap, ...]
+    holder: str
 
 
 class CustodyStore(Repository):
@@ -124,3 +156,106 @@ class CustodyStore(Repository):
                 detail += f" {decimal_text(temperature_celsius)}C"
             self._audit_event(receiver, "custody.receive", transfer_id, detail)
         return self.get_transfer(transfer_id)
+
+    def decide(self, sample_id: str, *, condition: SampleCondition | None = None,
+               temperature_celsius: Decimal | None = None, actor: str,
+               at: datetime) -> AcceptanceOutcome:
+        """Accept or reject a registered sample against its criteria.
+
+        Condition flags merge with the latest receipt's (a clot seen
+        on receipt is still seen at the bench), and the receipt
+        temperature stands unless the bench measured its own.
+        """
+        seen = condition or SampleCondition()
+        with self._write(actor, at) as decider:
+            sample = self.get_sample(sample_id)
+            if sample.status is not SampleStatus.REGISTERED:
+                block(f"sample {sample_id} is already {sample.status.value}",
+                      "sample_already_decided")
+            received = [entry for entry in self.list_transfers(sample_id, limit=1000)
+                        if not entry.is_open]
+            latest = received[-1] if received else None
+            merged = SampleCondition(
+                seen.haemolysed or bool(latest and latest.haemolysed),
+                seen.clotted or bool(latest and latest.clotted),
+                seen.mislabelled or bool(latest and latest.mislabelled))
+            temperature = temperature_celsius
+            if temperature is None and latest is not None:
+                temperature = latest.temperature_celsius
+            decision = assess_acceptance(sample, merged, decided_at=at,
+                                         temperature_celsius=temperature)
+            status = SampleStatus.ACCEPTED if decision.accepted else SampleStatus.REJECTED
+            retain_until = retention_deadline(sample, decided_at=at,
+                                              accepted=decision.accepted)
+            self._update("lab_samples", sample_id, {
+                "status": status.value, "decided_at": format_datetime(at),
+                "decided_by": decider,
+                "rejection_reasons": _reasons_json(decision.reason_codes),
+                "retain_until": format_datetime(retain_until)})
+            detail = (f"{sample.sample_type.value} transit {decision.transit_minutes}min"
+                      + ("" if decision.accepted
+                         else f" {','.join(decision.reason_codes)}"))
+            action = "custody.accept" if decision.accepted else "custody.reject"
+            self._audit_event(decider, action, sample_id, detail)
+        return AcceptanceOutcome(self.get_sample(sample_id), decision)
+
+    def derive_aliquot(self, parent_id: str, aliquot_id: str, volume_ml: Decimal,
+                       container: Container, *, actor: str,
+                       at: datetime) -> LabSample:
+        """Derive an aliquot; sibling volumes share the parent's volume."""
+        with self._write(actor, at) as deriver:
+            parent = self.get_sample(parent_id)
+            child = derive_aliquot(parent, aliquot_id, volume_ml, container,
+                                   derived_at=at, derived_by=deriver)
+            siblings = self.list_samples(parent_sample_id=parent_id, limit=1000)
+            taken = sum((entry.volume_ml for entry in siblings), Decimal(0))
+            if taken + child.volume_ml > parent.volume_ml:
+                reject(f"aliquots of {parent_id} would take {taken + child.volume_ml}ml"
+                       f" of {parent.volume_ml}ml", "aliquot_exceeds_parent_remaining")
+            self._require_new("lab_samples", child.sample_id, "duplicate_sample")
+            self._insert("lab_samples", child, volume_ml=decimal_text(child.volume_ml))
+            detail = f"from {parent_id} {decimal_text(child.volume_ml)}ml {container.value}"
+            self._audit_event(deriver, "custody.aliquot", child.sample_id, detail)
+        return self.get_sample(child.sample_id)
+
+    def dispose(self, sample_id: str, *, method: str, actor: str,
+                at: datetime) -> LabSample:
+        """Dispose of a decided sample once retention has expired."""
+        with self._write(actor, at) as disposer:
+            sample = self.get_sample(sample_id)
+            cleaned = validate_disposal(sample, disposed_at=at, method=method)
+            self._update("lab_samples", sample_id, {
+                "status": SampleStatus.DISPOSED.value,
+                "disposed_at": format_datetime(at), "disposed_by": disposer,
+                "disposal_method": cleaned})
+            self._audit_event(disposer, "custody.dispose", sample_id, cleaned)
+        return self.get_sample(sample_id)
+
+    def list_rejected(self, *, limit: int = 100,
+                      offset: int = 0) -> tuple[LabSample, ...]:
+        return self.list_samples(status=SampleStatus.REJECTED, limit=limit, offset=offset)
+
+    def retention_due(self, as_of: datetime, *, limit: int = 100,
+                      offset: int = 0) -> tuple[LabSample, ...]:
+        """Decided samples whose retention deadline has passed."""
+        validate_page(limit, offset)
+        rows = self._query(
+            "SELECT * FROM lab_samples WHERE status IN ('accepted', 'rejected')"
+            " AND retain_until IS NOT NULL AND retain_until <= ?"
+            " ORDER BY retain_until, sample_id LIMIT ? OFFSET ?",
+            (format_datetime(as_of), limit, offset))
+        due = tuple(from_row(LabSample, row) for row in rows)
+        return tuple(sample for sample in due if disposal_due(sample, as_of))
+
+    def timeline(self, sample_id: str, *,
+                 as_of: datetime | None = None) -> SampleTimeline:
+        sample = self.get_sample(sample_id)
+        transfers = self.list_transfers(sample_id, limit=1000)
+        aliquots = self.list_samples(parent_sample_id=sample_id, limit=1000)
+        return SampleTimeline(sample, transfers, aliquots,
+                              detect_gaps(sample, transfers, as_of=as_of),
+                              current_holder(sample, transfers))
+
+
+def _reasons_json(reason_codes: tuple[str, ...]) -> str:
+    return json.dumps(list(reason_codes))
