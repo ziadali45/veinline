@@ -17,7 +17,7 @@ from typing import TextIO
 
 from veinline import custody
 from veinline.cli import common as cli
-from veinline.custody_store import AcceptanceOutcome, CustodyStore
+from veinline.custody_store import AcceptanceOutcome, CustodyStore, SampleTimeline
 from veinline.lab_qc import decimal_text, parse_qc_decimal
 from veinline.records import render_values
 from veinline.store import Store
@@ -129,6 +129,30 @@ def register(sub: cli.SubParsers) -> None:
     accept.add_argument("sample_id")
     cli.add_at_argument(accept)
     _add_condition_arguments(accept)
+    _register_reads(commands)
+
+
+def _register_reads(commands: cli.SubParsers) -> None:
+    timeline = commands.add_parser(
+        "timeline", help="sample chain and gaps; exit 1 if rejected or gapped")
+    timeline.add_argument("sample_id")
+    cli.add_at_argument(timeline)
+    aliquot = commands.add_parser("aliquot", help="derive an aliquot from a sample")
+    aliquot.add_argument("sample_id")
+    aliquot.add_argument("--id", required=True, help="unique aliquot identifier")
+    aliquot.add_argument("--volume-ml", required=True, help="exact decimal millilitres")
+    aliquot.add_argument("--container", default="plain_bottle")
+    cli.add_at_argument(aliquot)
+    rejected = commands.add_parser("rejected",
+                                   help="list rejected samples; exit 1 if any")
+    cli.add_page_arguments(rejected)
+    due = commands.add_parser("retention-due", help="samples past retention deadline")
+    cli.add_at_argument(due)
+    cli.add_page_arguments(due)
+    dispose = commands.add_parser("dispose", help="dispose of a retained sample")
+    dispose.add_argument("sample_id")
+    dispose.add_argument("--method", required=True)
+    cli.add_at_argument(dispose)
 
 
 def _register(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -173,6 +197,72 @@ def _accept(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     return 0 if decision.accepted else 1
 
 
+def _gap_payload(gap: custody.CustodyGap) -> dict[str, object]:
+    return {**render_values(gap),
+            "minutes": cli.fraction_payload(gap.minutes, decimal=True)}
+
+
+def _timeline_payload(timeline: SampleTimeline) -> dict[str, object]:
+    return {"sample": _sample_payload(timeline.sample), "holder": timeline.holder,
+            "transfers": [_transfer_payload(entry) for entry in timeline.transfers],
+            "aliquots": [_sample_payload(entry) for entry in timeline.aliquots],
+            "gaps": [_gap_payload(entry) for entry in timeline.gaps]}
+
+
+def _timeline(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    as_of = cli.moment_or_now(args.at, "at") if args.at else None
+    timeline = CustodyStore(store).timeline(args.sample_id, as_of=as_of)
+    lines = [_sample_line(timeline.sample), f"holder	{timeline.holder}"]
+    lines += [_transfer_line(entry) for entry in timeline.transfers]
+    lines += [_sample_line(entry) for entry in timeline.aliquots]
+    for gap in timeline.gaps:
+        minutes = cli.fraction_payload(gap.minutes, decimal=True)
+        lines.append(f"gap	{gap.reason}	{gap.start_at.isoformat()}"
+                     f" -> {gap.end_at.isoformat()}"
+                     f"	{minutes['decimal'] if minutes else '0'}min"
+                     f"	expected {gap.expected_holder}"
+                     f" recorded {gap.recorded_holder or '-'}")
+    cli.emit(args, _timeline_payload(timeline), "\n".join(lines), out)
+    rejected = timeline.sample.status is custody.SampleStatus.REJECTED
+    return 1 if rejected or timeline.gaps else 0
+
+
+def _aliquot(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    child = CustodyStore(store).derive_aliquot(
+        args.sample_id, args.id, parse_qc_decimal(args.volume_ml, "volume_ml"),
+        custody.Container.parse(args.container), actor=args.actor,
+        at=cli.at_moment(args))
+    cli.emit(args, {"sample": _sample_payload(child)}, _sample_line(child), out)
+    return 0
+
+
+def _rejected(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    samples = CustodyStore(store).list_rejected(**cli.page_kwargs(args))
+    cli.emit_listing(args, "rejected", [_sample_payload(entry) for entry in samples],
+                     [_sample_line(entry) for entry in samples],
+                     "no rejected samples", out=out)
+    return 1 if samples else 0
+
+
+def _retention_due(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    samples = CustodyStore(store).retention_due(cli.at_moment(args),
+                                                **cli.page_kwargs(args))
+    cli.emit_listing(args, "retention_due",
+                     [_sample_payload(entry) for entry in samples],
+                     [_sample_line(entry) for entry in samples],
+                     "no samples past retention", out=out)
+    return 0
+
+
+def _dispose(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    sample = CustodyStore(store).dispose(args.sample_id, method=args.method,
+                                         actor=args.actor, at=cli.at_moment(args))
+    cli.emit(args, {"sample": _sample_payload(sample)}, _sample_line(sample), out)
+    return 0
+
+
 AREA = cli.DbArea("custody", register, cli.area_run(
     {"register": _register, "transfer": _transfer, "receive": _receive,
-     "accept": _accept}, "custody_command"))
+     "accept": _accept, "timeline": _timeline, "aliquot": _aliquot,
+     "rejected": _rejected, "retention-due": _retention_due,
+     "dispose": _dispose}, "custody_command"))
