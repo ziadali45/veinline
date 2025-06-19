@@ -1511,4 +1511,41 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
                    "status, due_on, task_id"),
         ),
     ),
+    (
+        33,
+        _migration(
+            # Laboratory sample custody: volume and receipt
+            # temperature are exact decimal text, never REAL;
+            # rejection reasons are a JSON list of stable codes.
+            _table(
+                "lab_samples",
+                _pk("sample_id"),
+                _texts("sample_type source_ref collected_at collected_by container volume_ml"),
+                _optional_ref("parent_sample_id", "lab_samples", "sample_id"),
+                _text_default("status", "registered"),
+                _optional_text("decided_at"),
+                _text_default("decided_by", ""),
+                _text_default("rejection_reasons", "[]"),
+                _optional_texts("retain_until disposed_at"),
+                *_blank_texts("disposed_by disposal_method"),
+                _NOTES,
+            ),
+            _index("lab_samples_source_idx", "lab_samples",
+                   "source_ref, collected_at, sample_id"),
+            _index("lab_samples_status_idx", "lab_samples", "status, retain_until"),
+            _index("lab_samples_parent_idx", "lab_samples", "parent_sample_id, sample_id"),
+            _table(
+                "lab_sample_transfers",
+                _pk("transfer_id"),
+                _ref("sample_id", "lab_samples", "sample_id"),
+                _texts("from_holder to_holder dispatched_at"),
+                _optional_text("received_at"),
+                *_flags("haemolysed clotted mislabelled"),
+                _optional_text("temperature_celsius"),
+                _NOTES,
+            ),
+            _index("lab_transfers_sample_idx", "lab_sample_transfers",
+                   "sample_id, dispatched_at, transfer_id"),
+        ),
+    ),
 )

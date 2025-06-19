@@ -99,6 +99,7 @@ _KEY_COLUMNS = {
     "eqa_corrective_links": "link_id",
     "donor_notifications": "notification_id", "notification_attempts": "attempt_id",
     "counselling_sessions": "session_id", "partner_notification_tasks": "task_id",
+    "lab_samples": "sample_id", "lab_sample_transfers": "transfer_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and
