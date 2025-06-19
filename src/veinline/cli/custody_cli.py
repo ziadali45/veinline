@@ -53,9 +53,7 @@ def _transfer_payload(transfer: custody.CustodyTransfer) -> dict[str, object]:
 def _transfer_line(transfer: custody.CustodyTransfer) -> str:
     received = (f"received {transfer.received_at.isoformat()}"
                 if transfer.received_at else "open")
-    flags = [name for name, seen in (("haemolysed", transfer.haemolysed),
-                                     ("clotted", transfer.clotted),
-                                     ("mislabelled", transfer.mislabelled)) if seen]
+    flags = transfer.condition.flag_names
     line = (f"{transfer.transfer_id}\t{transfer.from_holder} -> {transfer.to_holder}"
             f"\tdispatched {transfer.dispatched_at.isoformat()}\t{received}")
     if flags:
@@ -63,6 +61,19 @@ def _transfer_line(transfer: custody.CustodyTransfer) -> str:
     if transfer.temperature_celsius is not None:
         line += f"\t{decimal_text(transfer.temperature_celsius)}C"
     return line
+
+
+def _emit_sample(args: argparse.Namespace, sample: custody.LabSample,
+                 out: TextIO) -> int:
+    cli.emit(args, {"sample": _sample_payload(sample)}, _sample_line(sample), out)
+    return 0
+
+
+def _emit_transfer(args: argparse.Namespace, transfer: custody.CustodyTransfer,
+                   out: TextIO) -> int:
+    cli.emit(args, {"transfer": _transfer_payload(transfer)},
+             _transfer_line(transfer), out)
+    return 0
 
 
 def _decision_payload(outcome: AcceptanceOutcome) -> dict[str, object]:
@@ -162,8 +173,7 @@ def _register(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         custody.Container.parse(args.container),
         parse_qc_decimal(args.volume_ml, "volume_ml"), notes=args.notes)
     stored = CustodyStore(store).register_sample(sample, actor=args.actor)
-    cli.emit(args, {"sample": _sample_payload(stored)}, _sample_line(stored), out)
-    return 0
+    return _emit_sample(args, stored, out)
 
 
 def _transfer(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -171,16 +181,14 @@ def _transfer(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         args.id, args.sample_id, args.from_holder, args.to_holder,
         parse_datetime(args.dispatched_at, "dispatched-at"), notes=args.notes)
     stored = CustodyStore(store).dispatch(transfer, actor=args.actor)
-    cli.emit(args, {"transfer": _transfer_payload(stored)}, _transfer_line(stored), out)
-    return 0
+    return _emit_transfer(args, stored, out)
 
 
 def _receive(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     stored = CustodyStore(store).receive(
         args.transfer_id, received_at=cli.at_moment(args), condition=_condition(args),
         temperature_celsius=_temperature(args), actor=args.actor)
-    cli.emit(args, {"transfer": _transfer_payload(stored)}, _transfer_line(stored), out)
-    return 0
+    return _emit_transfer(args, stored, out)
 
 
 def _accept(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -232,8 +240,7 @@ def _aliquot(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         args.sample_id, args.id, parse_qc_decimal(args.volume_ml, "volume_ml"),
         custody.Container.parse(args.container), actor=args.actor,
         at=cli.at_moment(args))
-    cli.emit(args, {"sample": _sample_payload(child)}, _sample_line(child), out)
-    return 0
+    return _emit_sample(args, child, out)
 
 
 def _rejected(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -257,8 +264,7 @@ def _retention_due(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 def _dispose(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     sample = CustodyStore(store).dispose(args.sample_id, method=args.method,
                                          actor=args.actor, at=cli.at_moment(args))
-    cli.emit(args, {"sample": _sample_payload(sample)}, _sample_line(sample), out)
-    return 0
+    return _emit_sample(args, sample, out)
 
 
 AREA = cli.DbArea("custody", register, cli.area_run(

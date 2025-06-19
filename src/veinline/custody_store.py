@@ -147,9 +147,7 @@ class CustodyStore(Repository):
                 "mislabelled": int(seen.mislabelled),
                 "temperature_celsius": (decimal_text(temperature_celsius)
                                         if temperature_celsius is not None else None)})
-            flags = [name for name, seen in (("haemolysed", seen.haemolysed),
-                                             ("clotted", seen.clotted),
-                                             ("mislabelled", seen.mislabelled)) if seen]
+            flags = seen.flag_names
             detail = f"{checked.sample_id} received by {checked.to_holder}"
             detail += f" {','.join(flags)}" if flags else " clean"
             if temperature_celsius is not None:

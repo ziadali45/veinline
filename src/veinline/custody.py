@@ -176,6 +176,12 @@ class SampleCondition:
     clotted: bool = False
     mislabelled: bool = False
 
+    @property
+    def flag_names(self) -> tuple[str, ...]:
+        """Names of the flags actually seen, in criteria order."""
+        return tuple(name for name in ("haemolysed", "clotted", "mislabelled")
+                     if getattr(self, name))
+
 
 @dataclass(frozen=True)
 class AcceptanceDecision:

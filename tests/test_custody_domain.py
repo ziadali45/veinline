@@ -3,16 +3,16 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from decimal import Decimal
 from fractions import Fraction
 
 import pytest
 
 from conftest import refused
+from custody_helpers import COLLECTED, at, make_sample, make_transfer
 from veinline.custody import (
     Container,
-    CustodyTransfer,
     LabSample,
     SampleCondition,
     SampleStatus,
@@ -28,17 +28,6 @@ from veinline.custody import (
     validate_transfer,
 )
 
-COLLECTED = datetime(2026, 12, 24, 8, 0, tzinfo=timezone.utc)
-
-
-def make_sample(**overrides: object) -> LabSample:
-    values: dict[str, object] = {
-        "sample_id": "SMP-1", "sample_type": SampleType.EDTA_WHOLE_BLOOD,
-        "source_ref": "DON-1", "collected_at": COLLECTED, "collected_by": "ward-1",
-        "container": Container.EDTA_TUBE, "volume_ml": Decimal("4.5")}
-    values.update(overrides)
-    return LabSample(**values)  # type: ignore[arg-type]
-
 
 def decide(sample: LabSample, *, minutes: int = 60, condition: SampleCondition | None = None,
            temperature: str | None = "5"):
@@ -46,7 +35,6 @@ def decide(sample: LabSample, *, minutes: int = 60, condition: SampleCondition |
         sample, condition or SampleCondition(),
         decided_at=COLLECTED + timedelta(minutes=minutes),
         temperature_celsius=Decimal(temperature) if temperature is not None else None)
-
 
 def test_clean_sample_is_accepted_with_exact_transit() -> None:
     decision = decide(make_sample(), minutes=90)
@@ -75,7 +63,6 @@ def test_each_criterion_rejects_by_name(overrides: dict[str, object],
                       temperature=temperature)
     assert not decision.accepted and decision.reason_codes == reasons
 
-
 def test_bounds_are_inclusive_and_shortfall_is_exact() -> None:
     at_bounds = make_sample(volume_ml=Decimal("3"))
     assert decide(at_bounds, minutes=4320, temperature="8").accepted
@@ -84,7 +71,6 @@ def test_bounds_are_inclusive_and_shortfall_is_exact() -> None:
     assert short.volume_shortfall_ml == Fraction(1, 4)
     warm = decide(make_sample(), temperature="9.25")
     assert warm.temperature_deviation_celsius == Fraction(5, 4)
-
 
 def test_criteria_follow_the_sample_type() -> None:
     serum = make_sample(sample_type=SampleType.SERUM, container=Container.SERUM_TUBE)
@@ -97,7 +83,6 @@ def test_criteria_follow_the_sample_type() -> None:
     late = decide(citrate, minutes=241, temperature="25")
     assert late.reason_codes == ("expired_transit_time",)
 
-
 def test_all_failures_are_named_in_order() -> None:
     sample = make_sample(container=Container.SERUM_TUBE, volume_ml=Decimal("1"))
     decision = decide(sample, minutes=5000,
@@ -107,7 +92,6 @@ def test_all_failures_are_named_in_order() -> None:
     assert decision.reason_codes == (
         "mislabelled", "wrong_container", "haemolysed", "clotted",
         "insufficient_volume", "expired_transit_time", "temperature_out_of_range")
-
 
 def test_registration_refuses_unusable_input() -> None:
     refused("volume_ml_out_of_range",
@@ -121,27 +105,15 @@ def test_registration_refuses_unusable_input() -> None:
             lambda: decide(make_sample(), temperature="99"))
     assert decide(make_sample(), temperature=None).temperature_deviation_celsius is None
 
-
-def make_transfer(**overrides: object):
-
-    values: dict[str, object] = {
-        "transfer_id": "TR-1", "sample_id": "SMP-1", "from_holder": "ward-1",
-        "to_holder": "courier-1", "dispatched_at": COLLECTED + timedelta(hours=1),
-        "received_at": COLLECTED + timedelta(hours=2)}
-    values.update(overrides)
-    return CustodyTransfer(**values)  # type: ignore[arg-type]
-
-
 def test_clean_chain_has_no_gaps_and_tracks_holder() -> None:
 
-    first = make_transfer()
+    first = make_transfer(received_at=at(2))
     second = make_transfer(transfer_id="TR-2", from_holder="courier-1",
                            to_holder="lab-1", dispatched_at=COLLECTED + timedelta(hours=3),
                            received_at=COLLECTED + timedelta(hours=3, minutes=30))
     assert detect_gaps(make_sample(), (second, first)) == ()
     assert current_holder(make_sample(), (first, second)) == "lab-1"
     assert current_holder(make_sample(), ()) == "ward-1"
-
 
 def test_missing_handover_gap_is_exact() -> None:
 
@@ -152,7 +124,6 @@ def test_missing_handover_gap_is_exact() -> None:
     assert gap.reason == "unaccounted_holder"
     assert gap.expected_holder == "ward-1" and gap.recorded_holder == "porter-9"
     assert gap.start_at == COLLECTED and gap.minutes == Fraction(135)
-
 
 def test_overlap_and_overdue_receipt_gaps() -> None:
 
@@ -169,7 +140,6 @@ def test_overlap_and_overdue_receipt_gaps() -> None:
     assert detect_gaps(make_sample(), (open_transfer,),
                        as_of=COLLECTED + timedelta(hours=2)) == ()
 
-
 def test_transfer_validation() -> None:
 
     refused("transfer_same_holder",
@@ -178,9 +148,9 @@ def test_transfer_validation() -> None:
             lambda: validate_transfer(make_transfer(received_at=COLLECTED)))
     refused("receipt_facts_without_receipt",
             lambda: validate_transfer(make_transfer(received_at=None, clotted=True)))
-    received = validate_transfer(make_transfer(temperature_celsius=Decimal("4.5")))
+    received = validate_transfer(make_transfer(received_at=at(2),
+                                               temperature_celsius=Decimal("4.5")))
     assert received.temperature_celsius == Decimal("4.5") and not received.is_open
-
 
 def test_aliquot_derivation_and_retention() -> None:
     retain_until = COLLECTED + timedelta(days=7)
