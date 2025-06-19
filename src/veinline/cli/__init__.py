@@ -28,6 +28,7 @@ from veinline.cli import (
     component_cli,
     consumables_cli,
     counselling_cli,
+    custody_cli,
     data_cli,
     dispatch_cli,
     donation_cli,
@@ -82,6 +83,7 @@ AREAS: tuple[Area, ...] = (
     pbm_cli.AREA,
     mtp_cli.AREA,
     eqa_cli.AREA,
+    custody_cli.AREA,
     health_cli.AREA,
     counselling_cli.AREA,
 )
