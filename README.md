@@ -88,6 +88,7 @@ written to the audit trail), and `--version`.
 | `pbm`       | Pre-op anaemia screening, iron/TXA plan, salvage, bundle    |
 | `mtp`       | Massive transfusion protocol: criteria, packs, ratios       |
 | `eqa` | External quality assessment schemes, distributions, z-scores |
+| `custody`   | Lab sample chain of custody, acceptance, aliquots, disposal |
 | `health`    | Read-only health check (integrity/schema/recency), metrics  |
 
 Run `uv run veinline <command> --help` for subcommands and
@@ -158,6 +159,9 @@ guides live in `docs/`:
   distributions, blind samples, exact z-score classification,
   cumulative and persistent poor performance, corrective-action
   linkage.
+- `docs/custody.md` — laboratory sample registration, custody
+  transfers and gap detection, per-type acceptance criteria,
+  aliquot derivation, retention and disposal.
 - `docs/health.md` — read-only operational health check
   (ok/degraded/failed with exact reasons) and exact metrics snapshot.
 
