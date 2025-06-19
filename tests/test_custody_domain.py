@@ -178,3 +178,15 @@ def test_aliquot_derivation_and_retention() -> None:
                              method=" incineration ") == "incineration"
     refused("sample_not_disposable", lambda: validate_disposal(
         make_sample(), disposed_at=retain_until, method="incineration"))
+
+
+def test_gap_and_aliquot_refuse_impossible_chains() -> None:
+    refused("transfer_sample_mismatch", lambda: detect_gaps(
+        make_sample(), (make_transfer(sample_id="SMP-2", received_at=at(2)),)))
+    refused("dispatched_before_collected", lambda: detect_gaps(
+        make_sample(), (make_transfer(dispatched_at=COLLECTED - timedelta(hours=1),
+                                      received_at=at(1)),)))
+    parent = replace(make_sample(), status=SampleStatus.ACCEPTED)
+    refused("derived_before_collected", lambda: derive_aliquot(
+        parent, "SMP-1A", Decimal("1"), Container.PLAIN_BOTTLE,
+        derived_at=COLLECTED - timedelta(hours=1), derived_by="tech-1"))

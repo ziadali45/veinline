@@ -66,7 +66,7 @@ def test_gap_timeline_exits_1(db: Path) -> None:
              "--from", "porter-9", "--to", "lab-1",
              "--dispatched-at", "2026-12-24T10:15")
     cli_json(db, 0, "--actor", ACTOR, "custody", "receive", "TR-1",
-             "--at", "2026-12-24T11:00")
+             "--at", "2026-12-24T11:00", "--clotted")
     timeline = cli_json(db, 1, "custody", "timeline", "SMP-1")
     gaps = timeline["gaps"]
     assert isinstance(gaps, list) and len(gaps) == 1
@@ -74,7 +74,8 @@ def test_gap_timeline_exits_1(db: Path) -> None:
     assert isinstance(gap, dict) and gap["reason"] == "unaccounted_holder"
     minutes = gap["minutes"]
     assert isinstance(minutes, dict) and minutes["fraction"] == "135"
-    assert "gap\tunaccounted_holder" in cli_text(db, 1, "custody", "timeline", "SMP-1")
+    text = cli_text(db, 1, "custody", "timeline", "SMP-1")
+    assert "gap\tunaccounted_holder" in text and "\tclotted" in text
 
 
 def test_unusable_input_exits_2(db: Path) -> None:

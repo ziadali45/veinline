@@ -95,3 +95,12 @@ def test_unknown_sample_and_blank_actor(store: Store) -> None:
     refused("sample_must_start_registered", lambda: custody.register_sample(
         make_sample(status=SampleStatus.ACCEPTED), actor=ACTOR))
     assert custody.list_samples() == ()
+
+
+def test_dispatch_refuses_closed_or_early_transfers(store: Store) -> None:
+    custody = CustodyStore(store)
+    custody.register_sample(make_sample(), actor=ACTOR)
+    refused("transfer_must_start_open", lambda: custody.dispatch(
+        make_transfer(received_at=at(2)), actor=ACTOR))
+    refused("dispatched_before_collected", lambda: custody.dispatch(
+        make_transfer(dispatched_at=at(-1)), actor=ACTOR))
