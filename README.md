@@ -91,6 +91,7 @@ written to the audit trail), and `--version`.
 | `custody`   | Lab sample chain of custody, acceptance, aliquots, disposal |
 | `health`    | Read-only health check (integrity/schema/recency), metrics  |
 | `counselling` | Donor notification, attempts, counselling, partner tasks, overdue |
+| `pathogen`  | Pathogen reduction treatment, quality checks, release state |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -168,6 +169,9 @@ guides live in `docs/`:
 - `docs/counselling.md` — donor notification triggers and deadlines,
   attempt escalation, counselling checklists, partner-notification
   tasks, overdue chase, exact completion rates.
+- `docs/pathogen.md` — pathogen reduction treatment (amotosalen,
+  riboflavin, methylene blue), exact dose and efficacy, quality
+  checks, and release eligibility.
 
 ## Configuration
 
@@ -205,8 +209,9 @@ Exit codes are stable and safe to script against:
   activation criteria met, a lab panel missing its targets, or
   cumulative transfusion ratios outside the compliant band, an
   EQA result or performance summary that is questionable or
-  unsatisfactory, a degraded health check, or a donor notification
-  duty still incomplete or overdue.
+  unsatisfactory, a degraded health check, a donor notification
+  duty still incomplete or overdue, or a pathogen-reduction check
+  or unit summary that is ineligible or failed its quality limits.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database, or a failed
   health check. The error line

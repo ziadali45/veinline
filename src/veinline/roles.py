@@ -107,6 +107,8 @@ READ_VERBS = frozenset({
     # cover both; notify/attempt/session/partner verbs mutate.
     # Custody reads; register/transfer/receive/accept/aliquot/dispose mutate.
     "timeline", "rejected", "retention-due",
+    # Pathogen reads: ``summary`` above already covers one; ``treat``
+    # mutates and ``check`` records a quality check (area-scoped below).
 })
 
 # Read verbs whose spelling is a mutation in another area: ``qc``
@@ -119,8 +121,11 @@ READ_VERBS_BY_AREA = {"qc": frozenset({"status"}), "ferritin": frozenset({"statu
 
 # Mutation verbs whose spelling is a read in another area: ``pbm plan``
 # records a bundle plan, while ``neonatal plan`` only reports volumes,
-# so the verb alone cannot decide. Checked before the read set.
-MUTATION_VERBS_BY_AREA = {"pbm": frozenset({"screen", "plan", "salvage", "episode"})}
+# and ``pathogen check`` records a quality check while other areas'
+# ``check`` only reports, so the verb alone cannot decide. Checked
+# before the read set.
+MUTATION_VERBS_BY_AREA = {"pbm": frozenset({"screen", "plan", "salvage", "episode"}),
+                          "pathogen": frozenset({"check"})}
 
 
 def minimum_role(area: str) -> Role:

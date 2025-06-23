@@ -1548,4 +1548,38 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
                    "sample_id, dispatched_at, transfer_id"),
         ),
     ),
+    (
+        34,
+        _migration(
+            # Pathogen reduction: dose, energy, illumination, yields,
+            # and haemolysis are exact fraction text, never REAL.
+            # One treatment per unit; quality checks hang off the
+            # treatment and measure yield pair and/or haemolysis.
+            _table(
+                "pathogen_treatments",
+                _pk("treatment_id"),
+                _UNIT_REF,
+                _texts("method component_type"),
+                "volume_ml INTEGER NOT NULL CHECK (volume_ml > 0)",
+                _texts("dose_umol energy_dose energy_unit illumination_minutes"),
+                _texts("treated_at treated_by expiry_before expiry_after"),
+                _NOTES,
+                "UNIQUE (unit_id)",
+            ),
+            _index("pathogen_treatments_method_idx", "pathogen_treatments",
+                   "method, component_type, treated_at"),
+            _table(
+                "pathogen_quality_checks",
+                _pk("check_id"),
+                _ref("treatment_id", "pathogen_treatments", "treatment_id"),
+                _texts("checked_at checked_by"),
+                _optional_texts("pre_platelet_yield post_platelet_yield haemolysis_percent"),
+                _NOTES,
+                "CHECK ((pre_platelet_yield IS NULL) = (post_platelet_yield IS NULL))",
+                "CHECK (pre_platelet_yield IS NOT NULL OR haemolysis_percent IS NOT NULL)",
+            ),
+            _index("pathogen_checks_treatment_idx", "pathogen_quality_checks",
+                   "treatment_id, checked_at, check_id"),
+        ),
+    ),
 )
