@@ -2,35 +2,40 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from datetime import timedelta
 from fractions import Fraction
+from pathlib import Path
 
-from conftest import ACTOR, NOW, refused, seed_donation, seed_unit
-from pathogen_helpers import CHECKED_AT, COLLECTED_AT, TREATED_AT
-from veinline import pathogen
+import pytest
+
+from conftest import ACTOR, NOW, refused, seed_unit
+from pathogen_helpers import (
+    AMOTOSALEN,
+    CHECKED_AT,
+    COLLECTED_AT,
+    METHYLENE_BLUE,
+    RIBOFLAVIN,
+    TREATED_AT,
+    seed_plasma,
+    seed_platelets,
+)
 from veinline.blood import ComponentType
 from veinline.pathogen_store import PathogenStore
 from veinline.store import Store
 
-AMOTOSALEN = pathogen.PrtMethod.AMOTOSALEN_UVA
-RIBOFLAVIN = pathogen.PrtMethod.RIBOFLAVIN_UV
-METHYLENE_BLUE = pathogen.PrtMethod.METHYLENE_BLUE
-PLATELET_EXPIRY = COLLECTED_AT + timedelta(days=7)
+
+@pytest.fixture()
+def store(tmp_path: Path) -> Iterator[Store]:
+    """Every store test starts from one seeded platelet unit."""
+    with Store(tmp_path / "service.db") as opened:
+        seed_platelets(opened)
+        yield opened
 
 
-def seed_platelets(store: Store, unit_id: str = "DON-1-PLT1", volume_ml: int = 300) -> str:
-    seed_donation(store)
-    seed_unit(store, unit_id, "DON-1", component_type="platelets", volume_ml=volume_ml,
-              collected_at=COLLECTED_AT, expires_at=PLATELET_EXPIRY)
-    return unit_id
-
-
-def seed_plasma(store: Store, unit_id: str = "DON-1-PLS1", volume_ml: int = 280) -> str:
-    if not store.exists("SELECT 1 FROM donations WHERE donation_id = 'DON-1'"):
-        seed_donation(store)
-    seed_unit(store, unit_id, "DON-1", component_type="plasma", volume_ml=volume_ml,
-              collected_at=COLLECTED_AT, expires_at=COLLECTED_AT + timedelta(days=365))
-    return unit_id
+@pytest.fixture()
+def pathogen_store(store: Store) -> PathogenStore:
+    return PathogenStore(store)
 
 
 def treat_platelets(store: Store, unit_id: str = "DON-1-PLT1",
@@ -40,8 +45,14 @@ def treat_platelets(store: Store, unit_id: str = "DON-1-PLT1",
         treated_at=TREATED_AT, actor=ACTOR)
 
 
+def check_platelets(store: Store, check_id: str = "QC-1", *, post: Fraction = Fraction(288),
+                    at: object = CHECKED_AT, haemolysis: Fraction | None = None) -> object:
+    return PathogenStore(store).record_quality_check(
+        check_id, "DON-1-PLT1", checked_at=at, pre_platelet_yield=Fraction(320),  # type: ignore[arg-type]
+        post_platelet_yield=post, haemolysis_percent=haemolysis, actor=ACTOR)
+
+
 def test_treat_links_unit_caps_expiry_and_audits(store: Store) -> None:
-    seed_platelets(store)
     early = COLLECTED_AT + timedelta(days=1)
     detail = PathogenStore(store).treat(
         "PRT-1", "DON-1-PLT1", AMOTOSALEN, volume_ml=300, illumination_minutes=Fraction(9, 2),
@@ -60,9 +71,7 @@ def test_treat_links_unit_caps_expiry_and_audits(store: Store) -> None:
     assert all(row["actor"] == ACTOR for row in rows)
 
 
-def test_treat_refusals(store: Store) -> None:
-    seed_platelets(store)
-    pathogen_store = PathogenStore(store)
+def test_treat_refusals(store: Store, pathogen_store: PathogenStore) -> None:
     refused("unit_not_found", lambda: pathogen_store.treat(
         "PRT-1", "NOPE-1", AMOTOSALEN, volume_ml=None, illumination_minutes=Fraction(4),
         treated_at=TREATED_AT, actor=ACTOR))
@@ -80,18 +89,12 @@ def test_treat_refusals(store: Store) -> None:
     refused("already_treated", lambda: treat_platelets(store, treatment_id="PRT-2"))
 
 
-def test_quality_check_flow_and_latest_decides(store: Store) -> None:
-    seed_platelets(store)
+def test_quality_check_flow_and_latest_decides(store: Store, pathogen_store: PathogenStore) -> None:
     treat_platelets(store)
-    pathogen_store = PathogenStore(store)
-    failed = pathogen_store.record_quality_check(
-        "QC-1", "DON-1-PLT1", checked_at=CHECKED_AT, pre_platelet_yield=Fraction(320),
-        post_platelet_yield=Fraction(200), actor=ACTOR)
+    failed = check_platelets(store, post=Fraction(200))
     assert failed.verdict is not None and not failed.verdict.passed
     assert failed.assessment.reason_codes == ("quality_check_failed",)
-    passed = pathogen_store.record_quality_check(
-        "QC-2", "DON-1-PLT1", checked_at=CHECKED_AT + timedelta(hours=1),
-        pre_platelet_yield=Fraction(320), post_platelet_yield=Fraction(288), actor=ACTOR)
+    passed = check_platelets(store, "QC-2", at=CHECKED_AT + timedelta(hours=1))
     assert passed.assessment.eligible
     assert [check.check_id for check in pathogen_store.list_checks("DON-1-PLT1")] == \
         ["QC-1", "QC-2"]
@@ -103,35 +106,24 @@ def test_quality_check_flow_and_latest_decides(store: Store) -> None:
     assert actions == ["pathogen_quality_check.record"] * 2
 
 
-def test_quality_check_refusals(store: Store) -> None:
-    seed_platelets(store)
-    pathogen_store = PathogenStore(store)
+def test_quality_check_refusals(store: Store, pathogen_store: PathogenStore) -> None:
     refused("unit_not_found", lambda: pathogen_store.record_quality_check(
         "QC-1", "NOPE-1", checked_at=CHECKED_AT, haemolysis_percent=Fraction(1, 2),
         actor=ACTOR))
-    refused("no_treatment", lambda: pathogen_store.record_quality_check(
-        "QC-1", "DON-1-PLT1", checked_at=CHECKED_AT, pre_platelet_yield=Fraction(320),
-        post_platelet_yield=Fraction(288), actor=ACTOR))
+    refused("no_treatment", lambda: check_platelets(store))
     treat_platelets(store)
-    refused("check_before_treatment", lambda: pathogen_store.record_quality_check(
-        "QC-1", "DON-1-PLT1", checked_at=TREATED_AT - timedelta(minutes=1),
-        pre_platelet_yield=Fraction(320), post_platelet_yield=Fraction(288), actor=ACTOR))
+    refused("check_before_treatment",
+            lambda: check_platelets(store, at=TREATED_AT - timedelta(minutes=1)))
     refused("yield_pair_incomplete", lambda: pathogen_store.record_quality_check(
         "QC-1", "DON-1-PLT1", checked_at=CHECKED_AT, haemolysis_percent=Fraction(1, 2),
         actor=ACTOR))
-    pathogen_store.record_quality_check(
-        "QC-1", "DON-1-PLT1", checked_at=CHECKED_AT, pre_platelet_yield=Fraction(320),
-        post_platelet_yield=Fraction(288), actor=ACTOR)
-    refused("duplicate_quality_check", lambda: pathogen_store.record_quality_check(
-        "QC-1", "DON-1-PLT1", checked_at=CHECKED_AT, pre_platelet_yield=Fraction(320),
-        post_platelet_yield=Fraction(288), actor=ACTOR))
+    check_platelets(store)
+    refused("duplicate_quality_check", lambda: check_platelets(store))
     refused("unit_not_found", lambda: pathogen_store.list_checks("NOPE-1"))
     refused("unit_not_found", lambda: pathogen_store.detail("NOPE-1", NOW))
 
 
-def test_untreated_detail_and_empty_summary(store: Store) -> None:
-    seed_platelets(store)
-    pathogen_store = PathogenStore(store)
+def test_untreated_detail_and_empty_summary(store: Store, pathogen_store: PathogenStore) -> None:
     detail = pathogen_store.detail("DON-1-PLT1", NOW)
     assert detail.treatment is None and detail.latest_check is None
     assert detail.assessment.reason_codes == ("no_treatment",)
@@ -143,20 +135,16 @@ def test_untreated_detail_and_empty_summary(store: Store) -> None:
     assert summary.releasable == 0
 
 
-def test_summary_aggregates_exactly(store: Store) -> None:
-    seed_platelets(store)
+def test_summary_aggregates_exactly(store: Store, pathogen_store: PathogenStore) -> None:
     seed_plasma(store)
     seed_unit(store, "DON-1-PLT2", "DON-1", component_type="platelets", volume_ml=200,
-              collected_at=COLLECTED_AT, expires_at=PLATELET_EXPIRY)
-    pathogen_store = PathogenStore(store)
+              collected_at=COLLECTED_AT, expires_at=COLLECTED_AT + timedelta(days=7))
     treat_platelets(store)
     pathogen_store.treat("PRT-2", "DON-1-PLS1", METHYLENE_BLUE, volume_ml=None,
                          illumination_minutes=Fraction(20), treated_at=TREATED_AT, actor=ACTOR)
     pathogen_store.treat("PRT-3", "DON-1-PLT2", RIBOFLAVIN, volume_ml=None,
                          illumination_minutes=Fraction(10), treated_at=TREATED_AT, actor=ACTOR)
-    pathogen_store.record_quality_check(
-        "QC-1", "DON-1-PLT1", checked_at=CHECKED_AT, pre_platelet_yield=Fraction(320),
-        post_platelet_yield=Fraction(288), haemolysis_percent=Fraction(1, 2), actor=ACTOR)
+    check_platelets(store, haemolysis=Fraction(1, 2))
     pathogen_store.record_quality_check(
         "QC-2", "DON-1-PLS1", checked_at=CHECKED_AT, haemolysis_percent=Fraction(9, 10),
         actor=ACTOR)
