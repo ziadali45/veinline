@@ -100,6 +100,7 @@ _KEY_COLUMNS = {
     "donor_notifications": "notification_id", "notification_attempts": "attempt_id",
     "counselling_sessions": "session_id", "partner_notification_tasks": "task_id",
     "lab_samples": "sample_id", "lab_sample_transfers": "transfer_id",
+    "pathogen_treatments": "treatment_id", "pathogen_quality_checks": "check_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and
