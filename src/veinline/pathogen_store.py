@@ -13,12 +13,13 @@ from __future__ import annotations
 
 import json
 from collections import Counter
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from fractions import Fraction
 
 from veinline.blood import ComponentType
-from veinline.component_records import UNIT_COLUMNS, fetch_unit
+from veinline.component_records import UNIT_COLUMNS, ComponentRepository
 from veinline.components import ComponentUnit
 from veinline.failures import block
 from veinline.pathogen import (
@@ -33,7 +34,7 @@ from veinline.pathogen import (
     validate_quality_check,
 )
 from veinline.records import from_row
-from veinline.repository import Repository, chosen
+from veinline.repository import chosen
 from veinline.timeutil import format_datetime
 
 
@@ -68,7 +69,15 @@ class PathogenSummary:
     releasable: int
 
 
-class PathogenStore(Repository):
+# Bound JSON array membership, as component preparation spells it.
+_IN_JSON_EACH = " IN (SELECT value FROM json_each(?))"
+
+
+def _counts(values: Iterable[str]) -> dict[str, int]:
+    return dict(Counter(values))
+
+
+class PathogenStore(ComponentRepository):
     """PRT treatments and their quality checks against one database."""
 
     def treat(self, treatment_id: str, unit_id: str, method: PrtMethod, *,
@@ -76,7 +85,7 @@ class PathogenStore(Repository):
               notes: str = "", actor: str) -> UnitPathogenDetail:
         """Record one treatment and cap the unit expiry, atomically."""
         with self._write(actor, treated_at) as treater:
-            unit = fetch_unit(self._store, unit_id)
+            unit = self._fetch(unit_id)
             self._require_new("pathogen_treatments", treatment_id, "duplicate_treatment")
             if self.treatment_for_unit(unit_id) is not None:
                 block(f"unit {unit_id} is already treated", "already_treated")
@@ -92,7 +101,7 @@ class PathogenStore(Repository):
                       f" expiry {treatment.expiry_before.isoformat()}"
                       f" -> {treatment.expiry_after.isoformat()}")
             self._audit_event(treater, "pathogen_treatment.record", treatment_id, detail)
-            self._audit(treater, "pathogen_treatment.applied", "component_unit", unit_id, detail)
+            self._audit_unit(treater, "pathogen_treatment.applied", unit_id, detail)
         return self.detail(unit_id, treated_at)
 
     def treatment_for_unit(self, unit_id: str) -> PathogenTreatment | None:
@@ -113,7 +122,7 @@ class PathogenStore(Repository):
                              actor: str) -> UnitPathogenDetail:
         """Record one post-treatment quality check for a treated unit."""
         with self._write(actor, checked_at) as checker:
-            unit = fetch_unit(self._store, unit_id)
+            unit = self._fetch(unit_id)
             treatment = self.treatment_for_unit(unit_id)
             if treatment is None:
                 block(f"unit {unit_id} has no pathogen treatment to check", "no_treatment")
@@ -133,7 +142,7 @@ class PathogenStore(Repository):
 
     def list_checks(self, unit_id: str) -> tuple[QualityCheck, ...]:
         """Every quality check for one unit, in recorded order."""
-        fetch_unit(self._store, unit_id)
+        self._fetch(unit_id)
         rows = self._query(
             "SELECT checks.* FROM pathogen_quality_checks checks"
             " JOIN pathogen_treatments treatments"
@@ -150,7 +159,7 @@ class PathogenStore(Repository):
 
     def detail(self, unit_id: str, at: datetime) -> UnitPathogenDetail:
         """One unit's treatment state and release assessment at ``at``."""
-        unit = fetch_unit(self._store, unit_id)
+        unit = self._fetch(unit_id)
         treatment = self.treatment_for_unit(unit_id)
         latest = self._latest_check(treatment.treatment_id) if treatment is not None else None
         return UnitPathogenDetail(unit, treatment, latest,
@@ -188,9 +197,8 @@ class PathogenStore(Repository):
             for treatment in treatments)
         return PathogenSummary(
             total_treatments=len(treatments),
-            by_method=dict(Counter(treatment.method.value for treatment in treatments)),
-            by_component=dict(Counter(treatment.component_type.value
-                                      for treatment in treatments)),
+            by_method=_counts(treatment.method.value for treatment in treatments),
+            by_component=_counts(treatment.component_type.value for treatment in treatments),
             quality_checks=len(checks),
             checks_passed=sum(verdict.passed for verdict in verdicts),
             checks_failed=sum(not verdict.passed for verdict in verdicts),
@@ -206,8 +214,7 @@ class PathogenStore(Repository):
         if not treatments:
             return []
         rows = self._query(
-            "SELECT * FROM pathogen_quality_checks"
-            " WHERE treatment_id IN (SELECT value FROM json_each(?))"
+            "SELECT * FROM pathogen_quality_checks WHERE treatment_id" + _IN_JSON_EACH +
             " ORDER BY checked_at, check_id",
             (json.dumps([treatment.treatment_id for treatment in treatments]),))
         return [from_row(QualityCheck, row) for row in rows]
@@ -222,7 +229,6 @@ class PathogenStore(Repository):
         if not treatments:
             return {}
         rows = self._query(
-            f"SELECT {UNIT_COLUMNS} FROM component_units"
-            " WHERE unit_id IN (SELECT value FROM json_each(?))",
+            f"SELECT {UNIT_COLUMNS} FROM component_units WHERE unit_id" + _IN_JSON_EACH,
             (json.dumps([treatment.unit_id for treatment in treatments]),))
         return {str(row["unit_id"]): from_row(ComponentUnit, row) for row in rows}

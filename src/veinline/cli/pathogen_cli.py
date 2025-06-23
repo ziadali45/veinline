@@ -86,8 +86,11 @@ def _detail_line(detail: UnitPathogenDetail) -> str:
             f"\t{treated}\t{checked}\t{release}")
 
 
-def _emit_detail(args: argparse.Namespace, detail: UnitPathogenDetail, out: TextIO) -> int:
+def _emit_detail(args: argparse.Namespace, detail: UnitPathogenDetail, out: TextIO,
+                 *, exit_code: int | None = None) -> int:
     cli.emit(args, _detail_payload(detail), _detail_line(detail), out)
+    if exit_code is not None:
+        return exit_code
     return 0 if detail.assessment.eligible else 1
 
 
@@ -146,8 +149,9 @@ def _treat(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         illumination_minutes=pathogen.parse_exact_fraction(args.illumination_minutes,
                                                            "illumination_minutes"),
         treated_at=cli.at_moment(args), notes=args.notes, actor=args.actor)
-    cli.emit(args, _detail_payload(detail), _detail_line(detail), out)
-    return 0
+    # Recording the treatment succeeded even though release still
+    # waits on a quality check, so treat always exits 0.
+    return _emit_detail(args, detail, out, exit_code=0)
 
 
 def _check(args: argparse.Namespace, store: Store, out: TextIO) -> int:
