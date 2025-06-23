@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
 from pathlib import Path
 from typing import cast
 
-from conftest import ACTOR, cli_json, cli_text, run_cli, seed_donation, seed_unit
-from pathogen_helpers import COLLECTED_AT
+import pytest
+
+from conftest import ACTOR, cli_json, cli_text, run_cli
+from pathogen_helpers import seed_plasma, seed_platelets
 from veinline.store import Store
 
 TREAT_AT = "2026-12-21T09:30"
@@ -16,12 +17,15 @@ CHECK_AT = "2026-12-21T11:00"
 
 def seed_units(db: Path) -> Path:
     with Store(db) as store:
-        seed_donation(store)
-        seed_unit(store, "DON-1-PLT1", "DON-1", component_type="platelets", volume_ml=300,
-                  collected_at=COLLECTED_AT, expires_at=COLLECTED_AT + timedelta(days=7))
-        seed_unit(store, "DON-1-PLS1", "DON-1", component_type="plasma", volume_ml=280,
-                  collected_at=COLLECTED_AT, expires_at=COLLECTED_AT + timedelta(days=365))
+        seed_platelets(store)
+        seed_plasma(store)
     return db
+
+
+@pytest.fixture()
+def db(tmp_path: Path) -> Path:
+    """Every CLI test starts from the seeded platelet and plasma units."""
+    return seed_units(tmp_path / "service.db")
 
 
 def treat_platelets(db: Path) -> dict[str, object]:
@@ -30,12 +34,26 @@ def treat_platelets(db: Path) -> dict[str, object]:
                     "--at", TREAT_AT)
 
 
+def treat_cli(db: Path, *, treatment_id: str = "PRT-1", method: str = "amotosalen_uva",
+              illumination: str = "4", actor: str = ACTOR) -> tuple[int, str]:
+    return run_cli(db, "--json", "--actor", actor, "pathogen", "treat", "DON-1-PLT1",
+                   "--id", treatment_id, "--method", method,
+                   "--illumination-minutes", illumination, "--at", TREAT_AT)
+
+
+def check_cli(db: Path, expect: int, check_id: str, post: str, at: str = CHECK_AT,
+              *extra: str) -> dict[str, object]:
+    return cli_json(db, expect, "--actor", ACTOR, "pathogen", "check", "DON-1-PLT1",
+                    "--id", check_id, "--pre-platelet-yield", "320",
+                    "--post-platelet-yield", post, *extra, "--at", at)
+
+
 def nested(payload: dict[str, object], key: str) -> dict[str, object]:
     return cast("dict[str, object]", payload[key])
 
 
 def test_treat_payload_is_exact(db: Path) -> None:
-    payload = treat_platelets(seed_units(db))
+    payload = treat_platelets(db)
     treatment = nested(payload, "treatment")
     assert nested(treatment, "dose_umol") == {"fraction": "45", "numerator": 45,
                                                "denominator": 1, "decimal": "45"}
@@ -53,7 +71,7 @@ def test_treat_payload_is_exact(db: Path) -> None:
 
 
 def test_check_untreated_is_ineligible_payload(db: Path) -> None:
-    payload = cli_json(seed_units(db), 1, "--actor", ACTOR, "pathogen", "check", "DON-1-PLT1",
+    payload = cli_json(db, 1, "--actor", ACTOR, "pathogen", "check", "DON-1-PLT1",
                        "--id", "QC-1", "--pre-platelet-yield", "320",
                        "--post-platelet-yield", "288", "--at", CHECK_AT)
     assert payload["treatment"] is None
@@ -63,18 +81,13 @@ def test_check_untreated_is_ineligible_payload(db: Path) -> None:
 
 
 def test_check_failed_then_passing(db: Path) -> None:
-    seed_units(db)
     treat_platelets(db)
-    failed = cli_json(db, 1, "--actor", ACTOR, "pathogen", "check", "DON-1-PLT1", "--id", "QC-1",
-                      "--pre-platelet-yield", "320", "--post-platelet-yield", "200",
-                      "--at", CHECK_AT)
+    failed = check_cli(db, 1, "QC-1", "200")
     assert nested(failed, "verdict") == {
         "passed": False,
         "reason_codes": ["platelet_yield_loss_excessive", "platelet_yield_below_minimum"]}
     assert nested(nested(failed, "latest_check"), "yield_loss_percent")["fraction"] == "75/2"
-    passed = cli_json(db, 0, "--actor", ACTOR, "pathogen", "check", "DON-1-PLT1", "--id", "QC-2",
-                      "--pre-platelet-yield", "320", "--post-platelet-yield", "288",
-                      "--at", "2026-12-21T12:00")
+    passed = check_cli(db, 0, "QC-2", "288", "2026-12-21T12:00")
     assert nested(passed, "release") == {"eligible": True, "reason_codes": []}
     text = cli_text(db, 0, "pathogen", "summary", "--unit", "DON-1-PLT1",
                     "--at", "2026-12-21T12:00")
@@ -82,13 +95,10 @@ def test_check_failed_then_passing(db: Path) -> None:
 
 
 def test_summary_aggregate_and_filters(db: Path) -> None:
-    seed_units(db)
     treat_platelets(db)
     cli_json(db, 0, "--actor", ACTOR, "pathogen", "treat", "DON-1-PLS1", "--id", "PRT-2",
              "--method", "methylene_blue", "--illumination-minutes", "20", "--at", TREAT_AT)
-    cli_json(db, 0, "--actor", ACTOR, "pathogen", "check", "DON-1-PLT1", "--id", "QC-1",
-             "--pre-platelet-yield", "320", "--post-platelet-yield", "288",
-             "--haemolysis-percent", "0.5", "--at", CHECK_AT)
+    check_cli(db, 0, "QC-1", "288", CHECK_AT, "--haemolysis-percent", "0.5")
     payload = cli_json(db, 0, "pathogen", "summary", "--at", CHECK_AT)
     summary = nested(payload, "summary")
     assert summary["total_treatments"] == 2
@@ -106,18 +116,11 @@ def test_summary_aggregate_and_filters(db: Path) -> None:
 
 
 def test_invalid_input_exits_two(db: Path) -> None:
-    seed_units(db)
-    code, text = run_cli(db, "--json", "--actor", ACTOR, "pathogen", "treat", "DON-1-PLT1",
-                         "--id", "PRT-1", "--method", "gamma", "--illumination-minutes", "4",
-                         "--at", TREAT_AT)
+    code, text = treat_cli(db, method="gamma")
     assert code == 2 and "unknown_method" in text
-    code, text = run_cli(db, "--json", "--actor", ACTOR, "pathogen", "treat", "DON-1-PLT1",
-                         "--id", "PRT-1", "--method", "amotosalen_uva",
-                         "--illumination-minutes", "soon", "--at", TREAT_AT)
+    code, text = treat_cli(db, illumination="soon")
     assert code == 2 and "invalid_illumination_minutes" in text
-    code, text = run_cli(db, "--json", "--actor", ACTOR, "pathogen", "treat", "DON-1-PLT1",
-                         "--id", "PRT-1", "--method", "amotosalen_uva",
-                         "--illumination-minutes", "30", "--at", TREAT_AT)
+    code, text = treat_cli(db, illumination="30")
     assert code == 2 and "illumination_out_of_range" in text
     code, text = run_cli(db, "--json", "pathogen", "summary", "--component-type", "soup")
     assert code == 2 and "unknown_component_type" in text
@@ -128,36 +131,26 @@ def test_invalid_input_exits_two(db: Path) -> None:
 
 
 def test_state_conflicts_exit_one(db: Path) -> None:
-    seed_units(db)
-    code, text = run_cli(db, "--json", "--actor", ACTOR, "pathogen", "treat", "DON-1-PLT1",
-                         "--id", "PRT-1", "--method", "methylene_blue",
-                         "--illumination-minutes", "20", "--at", TREAT_AT)
+    code, text = treat_cli(db, method="methylene_blue", illumination="20")
     assert code == 1 and "method_not_applicable" in text
     code, text = run_cli(db, "--json", "pathogen", "summary", "--unit", "NOPE-1")
     assert code == 1 and "unit_not_found" in text
-    code, text = run_cli(db, "--json", "--actor", ACTOR, "pathogen", "treat", "DON-1-PLT1",
-                         "--id", "PRT-1", "--method", "amotosalen_uva",
-                         "--illumination-minutes", "4", "--at", TREAT_AT)
+    code, text = treat_cli(db)
     assert code == 0, text
-    code, text = run_cli(db, "--json", "--actor", ACTOR, "pathogen", "treat", "DON-1-PLT1",
-                         "--id", "PRT-2", "--method", "riboflavin_uv",
-                         "--illumination-minutes", "10", "--at", TREAT_AT)
+    code, text = treat_cli(db, treatment_id="PRT-2", method="riboflavin_uv", illumination="10")
     assert code == 1 and "already_treated" in text
 
 
 def test_viewer_cannot_treat_or_check_but_can_summarise(db: Path) -> None:
-    seed_units(db)
     for actor, role in (("admin-1", "admin"), ("auditor-1", "viewer")):
         code, text = run_cli(db, "--actor", "admin-1", "operator", "add", "--actor-name", actor,
                              "--role", role)
         assert code == 0, text
-    code, text = run_cli(db, "--json", "--actor", "auditor-1", "pathogen", "treat",
-                         "DON-1-PLT1", "--id", "PRT-1", "--method", "amotosalen_uva",
-                         "--illumination-minutes", "4", "--at", TREAT_AT)
-    assert code == 1 and "permission_denied" in text
-    code, text = run_cli(db, "--json", "--actor", "auditor-1", "pathogen", "check",
-                         "DON-1-PLT1", "--id", "QC-1", "--pre-platelet-yield", "320",
-                         "--post-platelet-yield", "288", "--at", CHECK_AT)
-    assert code == 1 and "permission_denied" in text
+    denied = [treat_cli(db, actor="auditor-1"),
+              run_cli(db, "--json", "--actor", "auditor-1", "pathogen", "check",
+                      "DON-1-PLT1", "--id", "QC-1", "--pre-platelet-yield", "320",
+                      "--post-platelet-yield", "288", "--at", CHECK_AT)]
+    for code, text in denied:
+        assert code == 1 and "permission_denied" in text
     payload = cli_json(db, 0, "--actor", "auditor-1", "pathogen", "summary", "--at", CHECK_AT)
     assert nested(payload, "summary")["total_treatments"] == 0

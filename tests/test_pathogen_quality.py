@@ -9,15 +9,22 @@ from fractions import Fraction
 import pytest
 
 from conftest import refused
-from pathogen_helpers import CHECKED_AT, make_check, make_treatment, make_unit, plasma_unit
+from pathogen_helpers import (
+    AMOTOSALEN,
+    CHECKED_AT,
+    METHYLENE_BLUE,
+    RIBOFLAVIN,
+    make_check,
+    make_treatment,
+    make_unit,
+    plasma_unit,
+)
 from veinline import pathogen
 from veinline.blood import ComponentType
 from veinline.components import ComponentStatus, DiscardReason
 
-AMOTOSALEN = pathogen.PrtMethod.AMOTOSALEN_UVA
-RIBOFLAVIN = pathogen.PrtMethod.RIBOFLAVIN_UV
-METHYLENE_BLUE = pathogen.PrtMethod.METHYLENE_BLUE
 ENVELOPED = pathogen.PathogenClass.ENVELOPED_VIRUS
+NO_YIELD = {"pre_platelet_yield": None, "post_platelet_yield": None}
 SPORE = pathogen.PathogenClass.BACTERIAL_SPORE
 
 
@@ -72,23 +79,21 @@ def test_yield_loss_percent_is_exact() -> None:
     assert check.yield_loss_percent == Fraction(10)
     awkward = make_check(pre_platelet_yield=Fraction(333), post_platelet_yield=Fraction(300))
     assert awkward.yield_loss_percent == Fraction(1100, 111)
-    assert make_check(pre_platelet_yield=None, post_platelet_yield=None,
-                      haemolysis_percent=Fraction(1, 2)).yield_loss_percent is None
+    assert make_check(**NO_YIELD, haemolysis_percent=Fraction(1, 2)).yield_loss_percent is None
 
 
 @pytest.mark.parametrize(("changes", "component", "code"), [
     ({"post_platelet_yield": None}, ComponentType.PLATELETS, "yield_pair_incomplete"),
-    ({"pre_platelet_yield": None, "post_platelet_yield": None,
-      "haemolysis_percent": Fraction(1, 2)}, ComponentType.PLATELETS, "yield_pair_incomplete"),
+    ({**NO_YIELD, "haemolysis_percent": Fraction(1, 2)}, ComponentType.PLATELETS,
+     "yield_pair_incomplete"),
     ({"pre_platelet_yield": Fraction(0)}, ComponentType.PLATELETS, "yield_out_of_range"),
     ({"post_platelet_yield": Fraction(-1)}, ComponentType.PLATELETS, "yield_out_of_range"),
     ({}, ComponentType.PLASMA, "yield_not_applicable"),
-    ({"pre_platelet_yield": None, "post_platelet_yield": None},
-     ComponentType.PLASMA, "haemolysis_required"),
-    ({"pre_platelet_yield": None, "post_platelet_yield": None,
-      "haemolysis_percent": Fraction(101)}, ComponentType.PLASMA, "haemolysis_out_of_range"),
-    ({"pre_platelet_yield": None, "post_platelet_yield": None,
-      "haemolysis_percent": Fraction(-1, 10)}, ComponentType.PLASMA, "haemolysis_out_of_range"),
+    (NO_YIELD, ComponentType.PLASMA, "haemolysis_required"),
+    ({**NO_YIELD, "haemolysis_percent": Fraction(101)}, ComponentType.PLASMA,
+     "haemolysis_out_of_range"),
+    ({**NO_YIELD, "haemolysis_percent": Fraction(-1, 10)}, ComponentType.PLASMA,
+     "haemolysis_out_of_range"),
     ({"check_id": "bad id!"}, ComponentType.PLATELETS, "invalid_check_id"),
     ({"checked_by": " "}, ComponentType.PLATELETS, "blank_checked_by"),
 ])
@@ -101,8 +106,7 @@ def test_quality_check_validation(changes: dict[str, object], component: Compone
 def test_quality_check_component_shapes_accepted() -> None:
     platelet = pathogen.validate_quality_check(make_check(), ComponentType.PLATELETS)
     assert platelet.checked_by == "tech-2"
-    plasma = make_check(pre_platelet_yield=None, post_platelet_yield=None,
-                        haemolysis_percent=Fraction(3, 10), notes=" clear ")
+    plasma = make_check(**NO_YIELD, haemolysis_percent=Fraction(3, 10), notes=" clear ")
     cleaned = pathogen.validate_quality_check(plasma, ComponentType.PLASMA)
     assert cleaned.notes == "clear"
     whole_blood = make_check(haemolysis_percent=Fraction(1, 2))
@@ -161,6 +165,5 @@ def test_release_refuses_terminal_and_expired_units() -> None:
 def test_plasma_release_on_haemolysis_alone() -> None:
     unit = plasma_unit()
     treatment = make_treatment(unit, METHYLENE_BLUE)
-    check = make_check(pre_platelet_yield=None, post_platelet_yield=None,
-                       haemolysis_percent=Fraction(1, 5))
+    check = make_check(**NO_YIELD, haemolysis_percent=Fraction(1, 5))
     assert pathogen.assess_release(unit, treatment, check, CHECKED_AT).eligible

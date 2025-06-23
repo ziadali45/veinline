@@ -9,14 +9,19 @@ from fractions import Fraction
 import pytest
 
 from conftest import refused
-from pathogen_helpers import COLLECTED_AT, TREATED_AT, make_treatment, make_unit, plasma_unit
+from pathogen_helpers import (
+    AMOTOSALEN,
+    COLLECTED_AT,
+    METHYLENE_BLUE,
+    RIBOFLAVIN,
+    TREATED_AT,
+    make_treatment,
+    make_unit,
+    plasma_unit,
+)
 from veinline import pathogen
 from veinline.blood import ComponentType
 from veinline.components import ComponentStatus, DiscardReason
-
-AMOTOSALEN = pathogen.PrtMethod.AMOTOSALEN_UVA
-RIBOFLAVIN = pathogen.PrtMethod.RIBOFLAVIN_UV
-METHYLENE_BLUE = pathogen.PrtMethod.METHYLENE_BLUE
 
 
 @pytest.mark.parametrize(("component", "methods"), [
@@ -112,9 +117,7 @@ def test_available_and_thawed_units_may_be_treated() -> None:
 
 def test_platelet_expiry_capped_five_days_after_treatment() -> None:
     early = COLLECTED_AT + timedelta(days=1)
-    treatment = pathogen.build_treatment(
-        "PRT-1", make_unit(), AMOTOSALEN, volume_ml=300, illumination_minutes=Fraction(4),
-        treated_at=early, treated_by="tech-1")
+    treatment = make_treatment(treated_at=early)
     assert treatment.expiry_before == COLLECTED_AT + timedelta(days=7)
     assert treatment.expiry_after == early + timedelta(days=5)
     # Treated on day four, the cap lands past the collection expiry
@@ -124,9 +127,7 @@ def test_platelet_expiry_capped_five_days_after_treatment() -> None:
 
 def test_cap_never_extends_a_shorter_collection_expiry() -> None:
     early = COLLECTED_AT + timedelta(days=1)
-    treatment = pathogen.build_treatment(
-        "PRT-1", make_unit(), RIBOFLAVIN, volume_ml=300,
-        illumination_minutes=Fraction(10), treated_at=early, treated_by="tech-1")
+    treatment = make_treatment(method=RIBOFLAVIN, treated_at=early)
     assert treatment.expiry_after == COLLECTED_AT + timedelta(days=7)
 
 
@@ -141,16 +142,13 @@ def test_plasma_expiry_stands_and_methylene_blue_caps_a_day() -> None:
 
 @pytest.mark.parametrize("minutes", [Fraction(5, 2), Fraction(13, 2)])
 def test_illumination_band_refused(minutes: Fraction) -> None:
-    refused("illumination_out_of_range", lambda: pathogen.build_treatment(
-        "PRT-1", make_unit(), AMOTOSALEN, volume_ml=300, illumination_minutes=minutes,
-        treated_at=TREATED_AT, treated_by="tech-1"))
+    refused("illumination_out_of_range",
+            lambda: make_treatment(illumination_minutes=minutes))
 
 
 @pytest.mark.parametrize("minutes", [Fraction(3), Fraction(6)])
 def test_illumination_band_edges_accepted(minutes: Fraction) -> None:
-    treatment = pathogen.build_treatment(
-        "PRT-1", make_unit(), AMOTOSALEN, volume_ml=300, illumination_minutes=minutes,
-        treated_at=TREATED_AT, treated_by="tech-1")
+    treatment = make_treatment(illumination_minutes=minutes)
     assert treatment.illumination_minutes == minutes
 
 

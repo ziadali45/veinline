@@ -139,6 +139,16 @@ def capped_expiry(unit: ComponentUnit, method: PrtMethod, treated_at: datetime) 
     return min(unit.expires_at, treated_at + timedelta(hours=protocol.expiry_cap_hours))
 
 
+def _unit_state_reasons(unit: ComponentUnit, at: datetime, status_code: str) -> list[str]:
+    """Status and expiry reasons shared by treatment and release."""
+    reasons = []
+    if unit.status not in (ComponentStatus.QUARANTINED, ComponentStatus.AVAILABLE):
+        reasons.append(status_code)
+    if at >= unit.expires_at:
+        reasons.append("component_expired")
+    return reasons
+
+
 @dataclass(frozen=True)
 class TreatmentAssessment:
     """Whether a unit may be treated now, with every reason it may not."""
@@ -165,12 +175,9 @@ def assess_treatment(unit: ComponentUnit, method: PrtMethod, volume_ml: int,
         reasons.append("volume_out_of_range")
     if volume_ml != unit.volume_ml:
         reasons.append("volume_mismatch")
-    if unit.status not in (ComponentStatus.QUARANTINED, ComponentStatus.AVAILABLE):
-        reasons.append("unit_not_treatable")
+    reasons.extend(_unit_state_reasons(unit, at, "unit_not_treatable"))
     if at < unit.created_at:
         reasons.append("processing_before_creation")
-    if at >= unit.expires_at:
-        reasons.append("component_expired")
     if unit.frozen_at is not None and unit.thawed_at is None:
         reasons.append("unit_frozen")
     return TreatmentAssessment(unit.unit_id, method, not reasons, tuple(reasons))
@@ -463,8 +470,5 @@ def assess_release(unit: ComponentUnit, treatment: PathogenTreatment | None,
         reasons.append("quality_check_missing")
     elif verdict is not None and not verdict.passed:
         reasons.append("quality_check_failed")
-    if unit.status not in (ComponentStatus.QUARANTINED, ComponentStatus.AVAILABLE):
-        reasons.append("unit_not_releasable")
-    if at >= unit.expires_at:
-        reasons.append("component_expired")
+    reasons.extend(_unit_state_reasons(unit, at, "unit_not_releasable"))
     return ReleaseAssessment(unit.unit_id, not reasons, tuple(reasons), verdict)
