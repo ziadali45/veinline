@@ -175,3 +175,38 @@ def test_read_verbs_need_no_operator_role(seeded_db: Path) -> None:
                          "--id", "EQA-2", "--name", "X", "--provider", "Y",
                          "--discipline", "haematology", "--distributions-per-year", "6")
     assert code == 1 and "permission_denied" in text
+
+
+def test_empty_results_listing_is_clean_exit(db: Path) -> None:
+    assert cli_text(db, 0, "eqa", "results") == "no EQA results found\n"
+    payload = cli_json(db, 0, "eqa", "results", "--participant", "LAB-404")
+    assert payload == {"count": 0, "results": []}
+
+
+
+def test_persistent_poor_analyte_named_in_performance_text(seeded_db: Path) -> None:
+    # A second unsatisfactory haemoglobin result (z 4 again) makes the
+    # analyte persistently poor, which the text line must spell out.
+    db = seeded_db
+    cli_json(db, 0, *ACTOR, "eqa", "sample-add", "--id", "SMP-3", "--distribution",
+             "DIST-1", "--analyte", "haemoglobin", "--unit", "g/L")
+    cli_json(db, 0, *ACTOR, "eqa", "result-record", "--id", "RES-5", "--distribution",
+             "DIST-1", "--sample", "SMP-3", "--participant", "LAB-1", "--value", "120",
+             "--method", "analyser-x", "--at", "2026-12-11T08:00")
+    cli_json(db, 0, *ACTOR, "eqa", "distribution-submit", "DIST-1",
+             "--at", "2026-12-15T08:00")
+    for sample_id in ("SMP-1", "SMP-3"):
+        cli_json(db, 1, *ACTOR, "eqa", "sample-assign", sample_id,
+                 "--assigned-value", "100", "--assigned-sd", "5",
+                 "--at", "2026-12-22T08:00")
+    cli_json(db, 0, *ACTOR, "eqa", "sample-assign", "SMP-2", "--assigned-value", "100",
+             "--assigned-sd", "5", "--at", "2026-12-22T08:05")
+    cli_json(db, 1, *ACTOR, "eqa", "distribution-evaluate", "DIST-1",
+             "--at", "2026-12-22T09:00")
+    payload = cli_json(db, 1, "eqa", "performance", "--participant", "LAB-1")
+    assert payload["persistent_analytes"] == ["haemoglobin"]
+    analyte = payload["by_analyte"]["haemoglobin"]  # type: ignore[index]
+    assert analyte["persistent_poor"] is True
+    assert analyte["persistent_reasons"] == ["unsatisfactory_two_of_last_three"]
+    text = cli_text(db, 1, "eqa", "performance", "--participant", "LAB-1")
+    assert "persistent poor: unsatisfactory_two_of_last_three" in text
