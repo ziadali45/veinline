@@ -251,7 +251,8 @@ class NeonatalStore(Repository):
                 notes.strip())
             self._insert("neonatal_aliquot_sets", aliquot_set)
             parent = result.parent
-            assert parent is not None  # suitable plans always carry their parent
+            if parent is None:  # suitable plans always carry their parent
+                block("suitable plan without parent unit", "plan_without_parent")
             aliquots = tuple(self._split_aliquot(aliquot_set, parent, sequence,
                                                  volume_ml=volume, at=at, actor=reserver)
                              for sequence, volume in enumerate(plan.volumes_ml, start=1))
