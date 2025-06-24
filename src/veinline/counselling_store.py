@@ -126,6 +126,7 @@ class CounsellingStore(Repository):
         rows = self._children("partner_notification_tasks", co.PartnerNotificationTask,
                               [notification_id.strip()], "due_on, task_id")
         return tuple(rows[notification_id.strip()])
+
     def record_attempt(self, attempt: co.NotificationAttempt, *, actor: str,
                        now: datetime | None = None) -> co.NotificationAttempt:
         """Record one try, enforcing limit, spacing, and escalation.
