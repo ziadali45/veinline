@@ -1,9 +1,12 @@
 import io
+import runpy
 import sqlite3
+import sys
 from pathlib import Path
 
 import pytest
 
+import veinline.cli
 from conftest import cli_json, cli_text, register_donor, run_cli
 from veinline.cli import main
 
@@ -96,3 +99,17 @@ def test_damaged_database_is_exit_2_storage_error(db: Path,
     assert code == 2
     assert "error [storage_error]:" in text
     assert capsys.readouterr().err == ""
+
+
+def test_module_entry_points_show_help(monkeypatch: pytest.MonkeyPatch,
+                                       capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setattr(sys, "argv", ["veinline", "--help"])
+    with pytest.raises(SystemExit) as module_exit:
+        runpy.run_module("veinline", run_name="__main__")
+    assert module_exit.value.code == 0
+    assert "usage:" in capsys.readouterr().out
+    assert veinline.cli.__file__ is not None
+    with pytest.raises(SystemExit) as script_exit:
+        runpy.run_path(veinline.cli.__file__, run_name="__main__")
+    assert script_exit.value.code == 0
+    assert "usage:" in capsys.readouterr().out
