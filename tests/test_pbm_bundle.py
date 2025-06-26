@@ -139,3 +139,35 @@ def test_bundle_applicability_and_breaches() -> None:
                                                  units_given=2),))
     assert breached.score == Fraction(2, 3)
     assert breached.missed == ("restrictive_threshold", "single_unit")
+
+
+def test_txa_unweighed_patient_gets_capped_dose() -> None:
+    unweighed = pbm.assess_txa(make_screening(weight_grams=None))
+    assert unweighed.eligible and unweighed.dose_mg == 1000
+    renal = pbm.assess_txa(make_screening(weight_grams=None),
+                           ("severe_renal_impairment",))
+    assert renal.dose_mg == 500 and renal.cautions == ("severe_renal_impairment",)
+
+
+def test_plan_and_record_future_dates_refused() -> None:
+    refused("dose_without_txa", lambda: pbm.validate_plan(
+        make_plan(txa_decision=pbm.TxaDecision.WITHHOLD, txa_dose_mg=500,
+                  notes="declined"), SCREENING, today=TODAY))
+    refused("future_planned_on", lambda: pbm.validate_plan(
+        make_plan(planned_on=date(2026, 12, 25)), SCREENING, today=TODAY))
+    refused("future_recorded_on", lambda: pbm.validate_salvage(
+        make_salvage(recorded_on=date(2026, 12, 25)), SCREENING, today=TODAY))
+    refused("salvage_before_screening", lambda: pbm.validate_salvage(
+        make_salvage(recorded_on=date(2026, 10, 31)), SCREENING, today=TODAY))
+    refused("future_transfused_on", lambda: pbm.validate_episode(
+        make_episode(transfused_on=date(2026, 12, 25)), SCREENING, today=TODAY))
+
+
+def test_bundle_without_surgery_date_credits_screening() -> None:
+    unscheduled = make_screening(surgery_on=None)
+    bundle = pbm.evaluate_bundle(unscheduled, make_plan(), (make_salvage(),),
+                                 (make_episode(),))
+    screening = next(e for e in bundle.elements if e.name == "screening_timely")
+    assert screening.applicable and screening.satisfied
+    assert screening.reason_code == "surgery_date_not_set"
+    assert bundle.score == 1 and bundle.missed == ()
