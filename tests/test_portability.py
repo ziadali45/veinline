@@ -150,11 +150,12 @@ def test_export_refuses_live_database_and_unwritable_target(
     refused("export_target_is_source",
             lambda: export_data(store_with_donor, store_with_donor.path, actor=ACTOR,
                                 entities=["donor"], force=True))
-    missing_dir = tmp_path / "absent" / "export.jsonl"
+    directory_target = tmp_path / "a-directory"
+    directory_target.mkdir()
     refused("export_failed",
-            lambda: export_data(store_with_donor, missing_dir, actor=ACTOR,
-                                entities=["donor"]))
-    assert not missing_dir.exists()
+            lambda: export_data(store_with_donor, directory_target, actor=ACTOR,
+                                entities=["donor"], force=True))
+    assert list(directory_target.iterdir()) == []
     assert store_with_donor.count_donors() == 1  # source untouched
 
 
