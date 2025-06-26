@@ -119,3 +119,10 @@ def test_wastage_balance_and_median() -> None:
 def test_zero_demand_forecasts_stay_zero(units: tuple[int, ...]) -> None:
     assert moving_average(series(*units), len(units)) == Fraction(0)
     assert exponential_smoothing(series(*units), Fraction(3, 10)) == Fraction(0)
+
+
+def test_demand_series_length_cap_is_exact() -> None:
+    at_cap = DemandSeries(ComponentType.PLATELETS, BloodGroup.B_POS, series(*([1] * 3660)))
+    assert at_cap.total_units == 3660 and at_cap.mean_daily == Fraction(1)
+    refused("demand_series_too_long", lambda: DemandSeries(
+        ComponentType.PLATELETS, BloodGroup.B_POS, series(*([1] * 3661))))
