@@ -143,3 +143,32 @@ def test_import_strict_validation(store: Store, tmp_path: Path) -> None:
     refused("import_not_found",
             lambda: import_data(store, tmp_path / "absent.jsonl", actor=ACTOR, today=TODAY))
     assert store.count_donors() == 0
+
+
+def test_export_refuses_live_database_and_unwritable_target(
+        store_with_donor: Store, tmp_path: Path) -> None:
+    refused("export_target_is_source",
+            lambda: export_data(store_with_donor, store_with_donor.path, actor=ACTOR,
+                                entities=["donor"], force=True))
+    missing_dir = tmp_path / "absent" / "export.jsonl"
+    refused("export_failed",
+            lambda: export_data(store_with_donor, missing_dir, actor=ACTOR,
+                                entities=["donor"]))
+    assert not missing_dir.exists()
+    assert store_with_donor.count_donors() == 1  # source untouched
+
+
+def test_import_refuses_non_utf8_empty_and_misshapen_entries(
+        store: Store, tmp_path: Path) -> None:
+    binary = tmp_path / "binary.jsonl"
+    binary.write_bytes(b"\xff\xfe not utf-8 \x80\n")
+    refused("import_invalid", lambda: import_data(store, binary, actor=ACTOR, today=TODAY))
+    blank = tmp_path / "blank.jsonl"
+    blank.write_text("", encoding="utf-8")
+    refused("import_invalid", lambda: import_data(store, blank, actor=ACTOR, today=TODAY))
+    extra_key = donor_entry()
+    extra_key["comment"] = "surprise"
+    misshapen = write_import(tmp_path / "misshapen.jsonl", [extra_key])
+    refused("import_invalid",
+            lambda: import_data(store, misshapen, actor=ACTOR, today=TODAY))
+    assert store.count_donors() == 0
