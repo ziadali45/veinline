@@ -152,3 +152,9 @@ def test_readiness_seat_overflow_and_exact_boxes() -> None:
     verdict = lg.assess_readiness(loaded, VAN, crowded, checked)
     assert not verdict.ready and verdict.crew_size == 9
     assert verdict.capacity_seats == VAN.capacity_seats
+
+
+def test_boxes_needed_refuses_non_positive_yield() -> None:
+    refused("expected_units_out_of_range", lambda: lg.boxes_needed(0))
+    refused("expected_units_out_of_range", lambda: lg.boxes_needed(-25))
+    assert lg.boxes_needed(61) == 7  # one unit into the seventh box
