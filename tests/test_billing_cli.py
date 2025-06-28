@@ -123,17 +123,17 @@ def test_cancel_then_rebill_via_cli(invoiced_db: Path) -> None:
 
 
 def test_invoice_without_returns_has_no_credit_note(db: Path) -> None:
-    with Store(db) as store:
-        issue_emergency_units(store)  # both units stay at the hospital
+    with Store(db) as seeded_store:
+        issue_emergency_units(seeded_store)  # both units stay at the hospital
     add_tariff_and_contract(db)
-    payload = generate(db)
-    invoice = payload["invoice"]
-    assert payload["credit_note"] is None
+    generated = generate(db)
+    invoice = generated["invoice"]
+    assert generated["credit_note"] is None
     # 2 x 18250 components + 1150 irradiated + 2300 washed + 7500 emergency.
     assert (invoice["subtotal_minor"], invoice["discount_minor"]) == (47_450, 4_745)
     assert (invoice["tax_minor"], invoice["total_minor"]) == (8_541, 51_246)
-    text = cli_text(db, 0, "billing", "invoices", "--hospital", "H-1")
-    assert "INV-1\tH-1\tdraft" in text and "total 512.46" in text
+    listing = cli_text(db, 0, "billing", "invoices", "--hospital", "H-1")
+    assert "INV-1\tH-1\tdraft" in listing and "total 512.46" in listing
     issued_text = cli_text(db, 0, "--actor", ACTOR, "billing", "invoice-issue", "INV-1",
                            "--on", "2027-01-05")
     assert "credit note" not in issued_text

@@ -106,13 +106,11 @@ def test_module_entry_points_show_help(monkeypatch: pytest.MonkeyPatch,
     monkeypatch.setattr(sys, "argv", ["veinline", "--help"])
     with pytest.raises(SystemExit) as module_exit:
         runpy.run_module("veinline", run_name="__main__")
-    assert module_exit.value.code == 0
-    assert "usage:" in capsys.readouterr().out
+    assert module_exit.value.code == 0 and "usage:" in capsys.readouterr().out
     assert veinline.cli.__file__ is not None
     with pytest.raises(SystemExit) as script_exit:
         runpy.run_path(veinline.cli.__file__, run_name="__main__")
-    assert script_exit.value.code == 0
-    assert "usage:" in capsys.readouterr().out
+    assert script_exit.value.code == 0 and "usage:" in capsys.readouterr().out
 
 
 def test_hospital_show_reports_registered_customer(db: Path) -> None:
