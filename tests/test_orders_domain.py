@@ -176,3 +176,11 @@ def test_line_progress_shortfall() -> None:
 def test_order_cancel_refusal(current: OrderStatus, lines: tuple[LineProgress, ...],
                               refusal: str | None) -> None:
     assert order_cancel_refusal(current, lines) == refusal
+
+
+def test_order_line_count_cap_is_exactly_fifty() -> None:
+    fifty = tuple(make_line(line_id=f"ORD-1-L{index}") for index in range(1, 51))
+    order, kept = validate_order(make_order(), fifty)
+    assert order.order_id == "ORD-1" and kept[-1].line_id == "ORD-1-L50"
+    fifty_one = (*fifty, make_line(line_id="ORD-1-L51"))
+    refused("too_many_order_lines", lambda: validate_order(make_order(), fifty_one))

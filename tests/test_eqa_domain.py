@@ -183,3 +183,11 @@ def test_performance_by_analyte_groups_and_refuses_mixed() -> None:
                     result=replace(scored_at_z(4, "0").result, participant_id="LAB-2"))
     refused("mixed_participants", lambda: eqa.performance_by_analyte([*scored, other]))
     assert eqa.performance_by_analyte([]) == {}
+
+
+def test_performance_class_rank_orders_bands_worst_last() -> None:
+    bands = (eqa.PerformanceClass.SATISFACTORY, eqa.PerformanceClass.QUESTIONABLE,
+             eqa.PerformanceClass.UNSATISFACTORY)
+    assert [band.rank for band in bands] == [0, 1, 2]
+    assert max(bands, key=lambda band: band.rank) is eqa.PerformanceClass.UNSATISFACTORY
+    assert [band.is_poor for band in bands] == [False, True, True]
