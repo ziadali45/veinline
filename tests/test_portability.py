@@ -98,7 +98,7 @@ def test_import_dry_run_writes_nothing(store: Store, tmp_path: Path) -> None:
     source = write_import(tmp_path / "in.jsonl", [donor_entry(), donor_entry("D-10")])
     report = import_data(store, source, actor=ACTOR, dry_run=True, today=TODAY)
     assert report.dry_run and report.counts["donor"] == 2 and report.total == 2
-    assert store.count_donors() == 0
+    assert store.count_donors() == 0  # nothing imported
     refused("blank_actor", lambda: import_data(store, source, actor="", today=TODAY))
 
 
