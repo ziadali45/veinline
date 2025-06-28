@@ -113,3 +113,15 @@ def test_module_entry_points_show_help(monkeypatch: pytest.MonkeyPatch,
         runpy.run_path(veinline.cli.__file__, run_name="__main__")
     assert script_exit.value.code == 0
     assert "usage:" in capsys.readouterr().out
+
+
+def test_hospital_show_reports_registered_customer(db: Path) -> None:
+    added = cli_json(db, 0, "--actor", "nurse-1", "hospital", "add", "--id", "H-9",
+                     "--name", "North General", "--contact", "lab@north.example")
+    assert added["hospital"]["status"] == "active"  # type: ignore[index]
+    shown = cli_json(db, 0, "hospital", "show", "H-9")
+    assert shown["hospital"]["name"] == "North General"  # type: ignore[index]
+    assert shown["hospital"]["contact"] == "lab@north.example"  # type: ignore[index]
+    assert cli_text(db, 0, "hospital", "show", "H-9") == "H-9\tactive\tNorth General\n"
+    missing = cli_json(db, 1, "hospital", "show", "H-404")
+    assert missing["error"] == "hospital_not_found"
