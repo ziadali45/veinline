@@ -202,3 +202,27 @@ def test_risk_reasons() -> None:
     assert risk_reasons(make_result(), Sex.FEMALE, None, 0) == ("ferritin_deficient",)
     high = result_on("FER-8", "200", TODAY)
     assert risk_reasons(high, Sex.FEMALE, None, 6) == ()
+
+
+def test_no_supplement_advice_and_future_advice_refused() -> None:
+    none_advice = IronSupplementAdvice("ADV-9", "D-1", TODAY,
+                                       SupplementPreparation.NONE, 0, 0, 0, "nurse-1")
+    stored = validate_advice(none_advice, today=TODAY)
+    assert stored.ends_on is None and stored.preparation is SupplementPreparation.NONE
+    refused("duration_without_advice", lambda: validate_advice(
+        IronSupplementAdvice("ADV-10", "D-1", TODAY, SupplementPreparation.NONE,
+                             0, 0, 30, "nurse-1"), today=TODAY))
+    refused("future_advised_on", lambda: validate_advice(
+        IronSupplementAdvice("ADV-11", "D-1", date(2026, 12, 25),
+                             SupplementPreparation.DIETARY_ONLY, 0, 0, 30, "nurse-1"),
+        today=TODAY))
+    refused("duration_days_out_of_range", lambda: validate_advice(
+        IronSupplementAdvice("ADV-12", "D-1", TODAY, SupplementPreparation.DIETARY_ONLY,
+                             0, 0, 366, "nurse-1"), today=TODAY))
+
+
+def test_single_result_trend_projects_nothing() -> None:
+    trend = trend_analysis([result_on("FER-7", "80", TODAY)], Sex.FEMALE)
+    assert trend.slope_per_30_days is None
+    assert trend.projected_value_on(date(2027, 6, 1)) is None
+    assert trend.days_to_deficient is None and trend.latest_ng_ml == Fraction(80)

@@ -239,8 +239,6 @@ def _invoices(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     return 0
 
 
-
-
 def _statement(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     statement = BillingStore(store).statement(args.hospital_id, as_of=on_date(args))
     payload: dict[str, object] = {"hospital_id": statement.customer_id,
