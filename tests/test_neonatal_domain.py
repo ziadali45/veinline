@@ -107,3 +107,15 @@ def test_neonatal_order_rules() -> None:
     later = datetime(2027, 2, 1, tzinfo=timezone.utc)  # infant: strict rules relax
     relaxed = neo.validate_neonatal_order(BABY, RC, neo.NeonatalRequirements(), at=later)
     assert relaxed.band == "infant"
+
+
+def test_leap_day_birthday_turns_adult_on_feb_28() -> None:
+    leap_born = neo.NeonatalPatient("LEAP-1", BloodGroup.O_NEG, date(2008, 2, 29),
+                                    60000, datetime(2026, 2, 27, 9, tzinfo=timezone.utc),
+                                    "nurse-9")
+    assert neo.validate_patient(leap_born).patient_ref == "LEAP-1"  # still 17
+    adult = neo.NeonatalPatient("LEAP-1", BloodGroup.O_NEG, date(2008, 2, 29),
+                                60000, datetime(2026, 2, 28, 9, tzinfo=timezone.utc),
+                                "nurse-9")
+    refused("patient_adult", lambda: neo.validate_patient(adult))
+    assert neo.age_band(leap_born, date(2026, 2, 27)) == "child"

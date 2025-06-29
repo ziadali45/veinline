@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from billing_helpers import issue_and_return
+from billing_helpers import issue_and_return, issue_emergency_units
 from conftest import ACTOR, cli_json, cli_text
 from veinline.store import Store
 
@@ -120,3 +120,21 @@ def test_cancel_then_rebill_via_cli(invoiced_db: Path) -> None:
     assert rebilled["invoice"]["total_minor"] == 31_536
     text = cli_text(invoiced_db, 0, "billing", "statement", "H-1", "--on", "2027-01-06")
     assert "balance 0.00" in text and "draft 315.36" in text
+
+
+def test_invoice_without_returns_has_no_credit_note(db: Path) -> None:
+    with Store(db) as seeded_store:
+        issue_emergency_units(seeded_store)  # both units stay at the hospital
+    add_tariff_and_contract(db)
+    generated = generate(db)
+    invoice = generated["invoice"]
+    assert generated["credit_note"] is None
+    # 2 x 18250 components + 1150 irradiated + 2300 washed + 7500 emergency.
+    assert (invoice["subtotal_minor"], invoice["discount_minor"]) == (47_450, 4_745)
+    assert (invoice["tax_minor"], invoice["total_minor"]) == (8_541, 51_246)
+    listing = cli_text(db, 0, "billing", "invoices", "--hospital", "H-1")
+    assert "INV-1\tH-1\tdraft" in listing and "total 512.46" in listing
+    issued_text = cli_text(db, 0, "--actor", ACTOR, "billing", "invoice-issue", "INV-1",
+                           "--on", "2027-01-05")
+    assert "credit note" not in issued_text
+    assert "subtotal 474.50\tdiscount 47.45\ttax 85.41\ttotal 512.46" in issued_text

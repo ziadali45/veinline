@@ -67,3 +67,27 @@ def test_read_verbs_registered() -> None:
     for verb in ("record", "advise"):
         assert is_mutation([verb], "ferritin"), verb
     assert is_mutation(["status"], "hospital")  # area-scoped, not global
+
+
+def test_status_without_any_result_and_adequate_text(db_with_donor: Path) -> None:
+    empty = cli_json(db_with_donor, 1, "ferritin", "status", "D-1", "--on", "2026-12-24")
+    assert empty["status"] is None and empty["latest"] is None
+    assert empty["result_count"] == 0 and empty["at_risk"] is False
+    assert cli_text(db_with_donor, 1, "ferritin", "status", "D-1") == \
+        "D-1\tno ferritin result recorded\n"
+    record(db_with_donor, "FER-1", "60", "2026-12-20", 0)
+    text = cli_text(db_with_donor, 0, "ferritin", "status", "D-1", "--on", "2026-12-24")
+    assert text == "D-1\t60 ng/mL\tadequate\t0 donations/year\tinterval 84d\n"
+
+
+def test_rising_trend_text_has_no_projected_depletion(db_with_donor: Path) -> None:
+    record(db_with_donor, "FER-1", "30", "2026-11-20", 0)
+    record(db_with_donor, "FER-2", "60", "2026-12-20", 0)
+    payload = cli_json(db_with_donor, 0, "ferritin", "trend", "D-1")
+    body = payload["trend"]
+    assert isinstance(body, dict) and body["direction"] == "rising"
+    assert body["projected_depletion_on"] is None
+    slope = body["slope_per_day"]
+    assert isinstance(slope, dict) and slope["fraction"] == "1"
+    text = cli_text(db_with_donor, 0, "ferritin", "trend", "D-1")
+    assert text == "D-1\trising\tslope 30 ng/mL/30d\n"

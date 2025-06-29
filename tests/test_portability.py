@@ -98,7 +98,7 @@ def test_import_dry_run_writes_nothing(store: Store, tmp_path: Path) -> None:
     source = write_import(tmp_path / "in.jsonl", [donor_entry(), donor_entry("D-10")])
     report = import_data(store, source, actor=ACTOR, dry_run=True, today=TODAY)
     assert report.dry_run and report.counts["donor"] == 2 and report.total == 2
-    assert store.count_donors() == 0
+    assert store.count_donors() == 0  # nothing imported
     refused("blank_actor", lambda: import_data(store, source, actor="", today=TODAY))
 
 
@@ -142,4 +142,34 @@ def test_import_strict_validation(store: Store, tmp_path: Path) -> None:
     refused("import_invalid", lambda: import_data(store, empty, actor=ACTOR, today=TODAY))
     refused("import_not_found",
             lambda: import_data(store, tmp_path / "absent.jsonl", actor=ACTOR, today=TODAY))
+    assert store.count_donors() == 0
+
+
+def test_export_refuses_live_database_and_unwritable_target(
+        store_with_donor: Store, tmp_path: Path) -> None:
+    refused("export_target_is_source",
+            lambda: export_data(store_with_donor, store_with_donor.path, actor=ACTOR,
+                                entities=["donor"], force=True))
+    directory_target = tmp_path / "a-directory"
+    directory_target.mkdir()
+    refused("export_failed",
+            lambda: export_data(store_with_donor, directory_target, actor=ACTOR,
+                                entities=["donor"], force=True))
+    assert list(directory_target.iterdir()) == []
+    assert store_with_donor.count_donors() == 1  # source untouched
+
+
+def test_import_refuses_non_utf8_empty_and_misshapen_entries(
+        store: Store, tmp_path: Path) -> None:
+    binary = tmp_path / "binary.jsonl"
+    binary.write_bytes(b"\xff\xfe not utf-8 \x80\n")
+    refused("import_invalid", lambda: import_data(store, binary, actor=ACTOR, today=TODAY))
+    blank = tmp_path / "blank.jsonl"
+    blank.write_text("", encoding="utf-8")
+    refused("import_invalid", lambda: import_data(store, blank, actor=ACTOR, today=TODAY))
+    extra_key = donor_entry()
+    extra_key["comment"] = "surprise"
+    misshapen = write_import(tmp_path / "misshapen.jsonl", [extra_key])
+    refused("import_invalid",
+            lambda: import_data(store, misshapen, actor=ACTOR, today=TODAY))
     assert store.count_donors() == 0

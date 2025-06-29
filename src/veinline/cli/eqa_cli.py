@@ -260,7 +260,6 @@ def _sample_assign(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     return 1 if any(entry.classification.is_poor for entry in scored) else 0
 
 
-
 def _register_results(commands: cli.SubParsers) -> None:
     record = commands.add_parser("result-record",
                                  help="record a participant result; exit 1 if scored poor")
