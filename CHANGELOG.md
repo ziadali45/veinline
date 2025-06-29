@@ -5,6 +5,23 @@ Keep a Changelog and versions follow Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.10.0] - 2024-12-24
+
+### Added
+
+- Donor notification and counselling (migration v32): triggers,
+  attempt escalation, session checklists, partner tasks, overdue
+  detection, exact completion rates.
+- Laboratory sample chain of custody (migration v33): acceptance
+  criteria, transfers, gap detection, aliquots, retention.
+- Pathogen reduction (migration v34): PRT protocols, exact dose,
+  efficacy/residual risk, quality checks, release eligibility.
+
+### Fixed
+
+- Bare assert in neonatal store replaced with typed guard; stray
+  blank lines (60% interim grade findings, verified).
+
 ## [0.9.0] - 2024-12-24
 
 ### Added

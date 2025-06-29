@@ -205,3 +205,10 @@ def test_invoice_overdue_derivation() -> None:
     assert issued.status.is_open and not issued.is_overdue_on(date(2027, 3, 3))
     assert issued.is_overdue_on(date(2027, 3, 4))
     assert not make_invoice().is_overdue_on(date(2028, 1, 1))
+
+
+def test_overdue_status_is_overdue_regardless_of_due_date() -> None:
+    flagged = make_invoice(status=InvoiceStatus.OVERDUE, issued_on=date(2027, 2, 1),
+                           due_date=date(2027, 3, 3))
+    assert flagged.is_overdue_on(date(2027, 2, 2))  # status already says overdue
+    assert flagged.status.is_open and flagged.total_minor == flagged.totals.total_minor
