@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timezone
+from fractions import Fraction
 
 from conftest import refused
 from veinline import accreditation as ac
@@ -149,3 +150,110 @@ def test_action_overdue_exact_days() -> None:
     assert done.transition_to(CapaStatus.VERIFIED).status is CapaStatus.VERIFIED
     refused("invalid_accreditation_action_transition",
             lambda: action.transition_to(CapaStatus.VERIFIED))
+
+
+def catalogue() -> tuple[ac.Clause, ...]:
+    return (
+        make_clause("CL-1", "4.1", "governance"),
+        make_clause("CL-2", "4.2", "governance"),
+        make_clause("CL-3", "5.1", "testing"),
+        make_clause("CL-4", "5.2", "testing", ac.RequirementLevel.RECOMMENDED),
+        make_clause("CL-5", "6.1", "facilities", ac.RequirementLevel.ADVISORY),
+    )
+
+
+def judged() -> tuple[ac.Finding, ...]:
+    return (
+        make_finding("CL-1", ac.FindingOutcome.CONFORMING),
+        make_finding("CL-2", ac.FindingOutcome.MINOR),
+        make_finding("CL-3", ac.FindingOutcome.OBSERVATION),
+        make_finding("CL-4", ac.FindingOutcome.MAJOR),
+    )
+
+
+def test_compliance_score_exact_by_group() -> None:
+    score = ac.compliance_score("STD-1", catalogue(), judged(), assessment_id="AS-1")
+    groups = {group.clause_group: group for group in score.groups}
+    assert groups["governance"].score == Fraction(1, 2)
+    assert groups["testing"].score == Fraction(1, 2)  # observation conforms, major does not
+    assert groups["facilities"].score is None  # unassessed group still listed
+    assert groups["facilities"].assessed == 0
+    assert score.overall == Fraction(1, 2)  # pooled 2 of 4, not a mean of groups
+    assert (score.assessed, score.major, score.minor, score.observations) == (4, 1, 1, 1)
+    assert score.weakest_group == "governance"  # tie breaks by group name
+    empty = ac.compliance_score("STD-1", catalogue(), ())
+    assert empty.overall is None and empty.weakest_group is None
+
+
+def test_compliance_score_refuses_double_or_foreign_judgement() -> None:
+    duplicate = (*judged(), make_finding("CL-1", ac.FindingOutcome.MINOR))
+    refused("clause_judged_twice",
+            lambda: ac.compliance_score("STD-1", catalogue(), duplicate))
+    foreign = (make_finding("CL-99", ac.FindingOutcome.MINOR),)
+    refused("finding_clause_outside_standard",
+            lambda: ac.compliance_score("STD-1", catalogue(), foreign))
+
+
+def evidence_for_all() -> tuple[ac.Evidence, ...]:
+    return tuple(make_evidence(clause.clause_id) for clause in catalogue())
+
+
+def test_readiness_ready_when_evidence_current_and_no_blockers() -> None:
+    result = ac.readiness(make_standard(), catalogue(), evidence_for_all(), (), (),
+                          as_of=AS_OF)
+    assert result.ready and result.blockers == ()
+    assert result.evidence_coverage == Fraction(1, 1)
+    assert result.mandatory_coverage == Fraction(1, 1)
+    assert result.score.overall is None  # no assessment yet is not a failure
+    assert result.missing_evidence == () and result.expired_evidence == ()
+
+
+def test_readiness_blockers_name_mandatory_gaps_only() -> None:
+    evidence = (
+        make_evidence("CL-1", expires_on=date(2026, 12, 1)),  # expired mandatory
+        # CL-2 mandatory missing entirely; CL-4 recommended and CL-5
+        # advisory missing lower coverage but never block.
+        make_evidence("CL-3"),
+    )
+    result = ac.readiness(make_standard(), catalogue(), evidence, (), (), as_of=AS_OF)
+    assert not result.ready
+    assert result.blockers == ("expired_evidence:4.1", "missing_evidence:4.2")
+    assert result.missing_evidence == ("4.2", "5.2", "6.1")
+    assert result.expired_evidence == ("4.1",)
+    assert result.evidence_coverage == Fraction(1, 5)
+    assert result.mandatory_coverage == Fraction(1, 3)
+    future = (make_evidence("CL-1", collected_on=date(2027, 1, 1),
+                            expires_on=date(2028, 1, 1)),)
+    not_yet = ac.readiness(make_standard(), catalogue()[:1], future, (), (), as_of=AS_OF)
+    assert not_yet.blockers == ("missing_evidence:4.1",)  # future evidence is not held
+
+
+def test_readiness_major_and_overdue_block_until_verified() -> None:
+    findings = judged()
+    overdue = ac.CorrectiveAction("CA-2", "F-CL-2", "fix minor", "owner",
+                                  date(2027, 3, 1))
+    major_action = ac.CorrectiveAction("CA-4", "F-CL-4", "fix major", "owner",
+                                       date(2026, 12, 31), status=CapaStatus.DONE)
+    result = ac.readiness(make_standard(), catalogue(), evidence_for_all(), findings,
+                          (overdue, major_action), as_of=date(2027, 3, 2),
+                          assessment_id="AS-1")
+    # Done-but-unverified major still blocks; the minor action is a
+    # day overdue. Evidence expired 2027-06-01 is still current here.
+    assert result.blockers == ("open_major_finding:5.2", "overdue_action:CA-2")
+    assert result.overdue_actions == ("CA-2",)
+    assert result.score.overall == Fraction(1, 2)
+    verified = ac.CorrectiveAction("CA-4", "F-CL-4", "fix major", "owner",
+                                   date(2026, 12, 31), status=CapaStatus.VERIFIED)
+    cleared = ac.readiness(make_standard(), catalogue(), evidence_for_all(), findings,
+                           (verified,), as_of=AS_OF)
+    assert cleared.ready
+
+
+def test_readiness_empty_catalogue_and_stale_standard() -> None:
+    empty = ac.readiness(make_standard(), (), (), (), (), as_of=AS_OF)
+    assert empty.blockers == ("no_clauses",)
+    assert empty.evidence_coverage is None and empty.mandatory_coverage is None
+    stale = ac.readiness(make_standard(), catalogue(), evidence_for_all(), (), (),
+                         as_of=date(2029, 1, 15))
+    assert "standard_not_current" in stale.blockers
+    assert not stale.ready
