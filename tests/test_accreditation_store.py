@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date
+from fractions import Fraction
 
 from conftest import ACTOR, NOW, refused
 from test_accreditation_domain import (
@@ -14,6 +15,7 @@ from test_accreditation_domain import (
 )
 from veinline import accreditation as ac
 from veinline.accreditation_store import AccreditationStore
+from veinline.quality import CapaStatus
 from veinline.store import Store
 
 AS_OF = date(2026, 12, 24)
@@ -120,3 +122,92 @@ def test_findings_only_while_running_and_once_per_clause(store: Store) -> None:
         actor=ACTOR))
     assert [item.finding_id for item in area.findings_for("AS-1")] == ["F-1"]
     refused("assessment_not_found", lambda: area.findings_for("AS-99"))
+
+
+def test_actions_derive_deadline_and_progress(store: Store) -> None:
+    area = seeded(store)
+    running_cycle(area)
+    judge_all(area)
+    refused("finding_conforming", lambda: area.add_action(
+        "CA-1", "F-CL-1", "nothing owed", "owner", actor=ACTOR))
+    minor = area.add_action("CA-2", "F-CL-2", "fix minor", "owner", actor=ACTOR)
+    major = area.add_action("CA-4", "F-CL-4", "fix major", "owner", actor=ACTOR)
+    assert minor.due_date == date(2027, 3, 1)  # minor: raised + 90 days
+    assert major.due_date == date(2026, 12, 31)  # major: raised + 30 days
+    refused("duplicate_action", lambda: area.add_action(
+        "CA-2", "F-CL-3", "again", "owner", actor=ACTOR))
+    refused("finding_not_found", lambda: area.add_action(
+        "CA-9", "F-99", "x", "owner", actor=ACTOR))
+    assert [item.action_id for item in area.list_actions(finding_id="F-CL-2")] == ["CA-2"]
+    refused("finding_not_found", lambda: area.list_actions(finding_id="F-99"))
+    assert area.overdue_actions(date(2026, 12, 31)) == ()
+    assert [item.action_id for item in area.overdue_actions(date(2027, 1, 1))] == ["CA-4"]
+    moved = area.progress_action("CA-4", CapaStatus.IN_PROGRESS, actor=ACTOR, at=NOW)
+    assert moved.status is CapaStatus.IN_PROGRESS
+    refused("invalid_accreditation_action_transition", lambda: area.progress_action(
+        "CA-4", CapaStatus.VERIFIED, actor=ACTOR, at=NOW))
+    area.progress_action("CA-4", CapaStatus.DONE, actor=ACTOR, at=NOW)
+    assert area.overdue_actions(date(2027, 1, 1)) == ()  # done meets the deadline
+
+
+def test_close_requires_every_clause_judged_and_answered(store: Store) -> None:
+    area = seeded(store)
+    running_cycle(area)
+    refused("assessment_clauses_unjudged", lambda: area.close_assessment(
+        "AS-1", actor=ACTOR, at=NOW, conclusion="done"))
+    judge_all(area)
+    refused("finding_action_required", lambda: area.close_assessment(
+        "AS-1", actor=ACTOR, at=NOW, conclusion="done"))
+    area.add_action("CA-2", "F-CL-2", "fix minor", "owner", actor=ACTOR)
+    refused("finding_action_required", lambda: area.close_assessment(
+        "AS-1", actor=ACTOR, at=NOW, conclusion="done"))
+    area.add_action("CA-4", "F-CL-4", "fix major", "owner", actor=ACTOR)
+    closed = area.close_assessment("AS-1", actor=ACTOR, at=NOW,
+                                   conclusion="accredited with actions")
+    assert closed.is_closed and closed.closed_at == NOW
+    refused("invalid_assessment_transition", lambda: area.close_assessment(
+        "AS-1", actor=ACTOR, at=NOW, conclusion="again"))
+    score = area.score_for("AS-1")
+    assert score.overall == Fraction(3, 5)
+    groups = {group.clause_group: group.score for group in score.groups}
+    assert groups == {"facilities": Fraction(1, 1), "governance": Fraction(1, 2),
+                      "testing": Fraction(1, 2)}
+
+
+def test_readiness_and_summary_from_store(store: Store) -> None:
+    area = seeded(store)
+    before = area.readiness_for("STD-1", as_of=AS_OF)
+    assert before.ready and before.score.overall is None
+    running_cycle(area)
+    judge_all(area)
+    area.add_action("CA-2", "F-CL-2", "fix minor", "owner", actor=ACTOR)
+    area.add_action("CA-4", "F-CL-4", "fix major", "owner", actor=ACTOR)
+    during = area.readiness_for("STD-1", as_of=AS_OF)
+    assert during.blockers == ("open_major_finding:5.2",)
+    assert during.score.assessment_id == "AS-1"
+    later = area.readiness_for("STD-1", as_of=date(2027, 1, 15))
+    assert later.blockers == ("open_major_finding:5.2", "overdue_action:CA-4")
+    summary = area.summary(as_of=date(2027, 1, 15))
+    assert (summary.standards, summary.ready_standards) == (1, 0)
+    assert (summary.clauses, summary.mandatory_clauses) == (5, 3)
+    assert summary.clauses_with_current_evidence == 5
+    assert summary.open_major_findings == 1 and summary.overdue_actions == 1
+    area.progress_action("CA-4", CapaStatus.DONE, actor=ACTOR, at=NOW)
+    area.progress_action("CA-4", CapaStatus.VERIFIED, actor=ACTOR, at=NOW)
+    assert area.readiness_for("STD-1", as_of=AS_OF).ready
+    assert area.summary(as_of=AS_OF).ready_standards == 1
+
+
+def test_every_mutation_audited_with_actor(store: Store) -> None:
+    area = seeded(store)
+    running_cycle(area)
+    judge_all(area)
+    area.add_action("CA-4", "F-CL-4", "fix major", "owner", actor=ACTOR)
+    rows = store.query(
+        "SELECT action, actor FROM audit_log WHERE entity_type LIKE 'accreditation%'")
+    actions = {str(row["action"]) for row in rows}
+    assert {"accreditation_standard.add", "accreditation_clause.add",
+            "accreditation_evidence.add", "accreditation_assessment.add",
+            "accreditation_assessment.start", "accreditation_finding.add",
+            "accreditation_action.add"} <= actions
+    assert {str(row["actor"]) for row in rows} == {ACTOR}
