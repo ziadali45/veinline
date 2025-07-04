@@ -14,6 +14,8 @@ from typing import TextIO
 from veinline import accreditation as ac
 from veinline.accreditation_store import AccreditationStore
 from veinline.cli import common
+from veinline.quality import CapaStatus
+from veinline.records import render_values
 from veinline.store import Store
 from veinline.timeutil import parse_date, parse_date_or_none
 
@@ -184,3 +186,141 @@ def _evidence(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     common.emit_records(args, "evidence", listed, _evidence_line,
                         "no evidence recorded", out=out)
     return 0
+
+
+def _assessment_line(cycle: ac.Assessment) -> str:
+    return (f"{cycle.assessment_id}\t{cycle.standard_id}\t{cycle.status.value}"
+            f"\t{cycle.scheduled_on}\t{cycle.assessor}")
+
+
+def _finding_line(finding: ac.Finding) -> str:
+    due = f"\tdue {finding.due_on}" if finding.due_on else ""
+    return (f"{finding.finding_id}\t{finding.assessment_id}\t{finding.clause_id}"
+            f"\t{finding.outcome.value}\t{finding.raised_on}{due}\t{finding.description}")
+
+
+def _action_line(action: ac.CorrectiveAction) -> str:
+    return (f"{action.action_id}\t{action.finding_id}\t{action.status.value}"
+            f"\tdue {action.due_date}\t{action.owner}\t{action.description}")
+
+
+def _score_payload(score: ac.ComplianceScore) -> dict[str, object]:
+    return {
+        "standard_id": score.standard_id, "assessment_id": score.assessment_id,
+        "assessed": score.assessed,
+        "overall": common.fraction_payload(score.overall, decimal=True),
+        "major": score.major, "minor": score.minor, "observations": score.observations,
+        "weakest_group": score.weakest_group,
+        "groups": [{"clause_group": group.clause_group, "assessed": group.assessed,
+                    "conforming": group.conforming, "observations": group.observations,
+                    "minor": group.minor, "major": group.major,
+                    "score": common.fraction_payload(group.score, decimal=True)}
+                   for group in score.groups]}
+
+
+def _score_lines(score: ac.ComplianceScore) -> list[str]:
+    overall = str(score.overall) if score.overall is not None else "unassessed"
+    lines = [f"{score.assessment_id}\t{score.standard_id}\toverall {overall}"
+             f"\t{score.major} major\t{score.minor} minor"
+             f"\t{score.observations} observations"]
+    lines += [f"{group.clause_group}\t{group.score}\t{group.assessed} assessed"
+              f"\t{group.major} major\t{group.minor} minor" for group in score.groups]
+    return lines
+
+
+def _assessment_add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    cycle = ac.Assessment(args.id, args.standard, args.assessor or args.actor,
+                          parse_date(args.scheduled_on, "scheduled-on"))
+    added = AccreditationStore(store).add_assessment(cycle, actor=args.actor)
+    common.emit_record(args, "assessment", added, _assessment_line(added), out)
+    return 0
+
+
+def _assessments(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    listed = AccreditationStore(store).list_assessments(
+        standard_id=args.standard,
+        status=common.parse_or_none(ac.AssessmentStatus, args.status),
+        **common.page_kwargs(args))
+    common.emit_records(args, "assessments", listed, _assessment_line,
+                        "no assessment cycles planned", out=out)
+    return 0
+
+
+def _assessment_start(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    started = AccreditationStore(store).start_assessment(
+        args.assessment_id, actor=args.actor, at=common.at_moment(args))
+    common.emit_record(args, "assessment", started, _assessment_line(started), out)
+    return 0
+
+
+def _assess(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    finding = ac.Finding(args.id, args.assessment_id, args.clause,
+                         ac.FindingOutcome.parse(args.outcome),
+                         parse_date(args.raised_on, "raised-on"),
+                         description=args.description, evidence_id=args.evidence)
+    added = AccreditationStore(store).record_finding(finding, actor=args.actor)
+    payload: dict[str, object] = {"finding": render_values(added),
+                                  "due_on": common.iso_or_none(added.due_on)}
+    common.emit(args, payload, _finding_line(added), out)
+    return 0
+
+
+def _findings(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    listed = AccreditationStore(store).findings_for(args.assessment_id)
+    common.emit_records(args, "findings", listed, _finding_line,
+                        "no findings recorded", out=out)
+    return 0
+
+
+def _score(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    score = AccreditationStore(store).score_for(args.assessment_id)
+    common.emit(args, {"score": _score_payload(score)}, "\n".join(_score_lines(score)), out)
+    return 1 if score.major else 0
+
+
+def _action_add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    added = AccreditationStore(store).add_action(
+        args.id, args.finding, args.description, args.owner, actor=args.actor)
+    common.emit_record(args, "action", added, _action_line(added), out)
+    return 0
+
+
+def _actions(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    listed = AccreditationStore(store).list_actions(finding_id=args.finding,
+                                                    **common.page_kwargs(args))
+    common.emit_records(args, "actions", listed, _action_line,
+                        "no corrective actions recorded", out=out)
+    return 0
+
+
+def _action_progress(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    moved = AccreditationStore(store).progress_action(
+        args.action_id, CapaStatus.parse(args.status), actor=args.actor,
+        at=common.at_moment(args))
+    common.emit_record(args, "action", moved, _action_line(moved), out)
+    return 0
+
+
+def _overdue(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    as_of = common.on_date(args)
+    listed = AccreditationStore(store).overdue_actions(as_of)
+    entries = [{**render_values(action), "days_overdue": action.days_overdue_on(as_of)}
+               for action in listed]
+    lines = [f"{_action_line(action)}\t{action.days_overdue_on(as_of)} days overdue"
+             for action in listed]
+    common.emit(args, {"as_of": as_of.isoformat(), "overdue_actions": entries,
+                       "count": len(entries)},
+                "\n".join(lines) or f"no corrective actions overdue on {as_of}", out)
+    return 1 if listed else 0
+
+
+def _assessment_close(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    area = AccreditationStore(store)
+    closed = area.close_assessment(args.assessment_id, actor=args.actor,
+                                   at=common.at_moment(args), conclusion=args.conclusion)
+    score = area.score_for(args.assessment_id)
+    payload: dict[str, object] = {"assessment": render_values(closed),
+                                  "score": _score_payload(score)}
+    common.emit(args, payload,
+                _assessment_line(closed) + f"\toverall {score.overall}", out)
+    return 1 if score.major else 0
