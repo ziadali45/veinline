@@ -109,6 +109,10 @@ READ_VERBS = frozenset({
     "timeline", "rejected", "retention-due",
     # Pathogen reads: ``summary`` above already covers one; ``treat``
     # mutates and ``check`` records a quality check (area-scoped below).
+    # Accreditation reads; standard/clause/evidence/assessment adds,
+    # assessment-start/close, assess and action verbs mutate. ``actions``,
+    # ``assessments``, ``overdue`` and ``summary`` above cover three more.
+    "standards", "clauses", "evidence", "findings", "score", "readiness",
 })
 
 # Read verbs whose spelling is a mutation in another area: ``qc``

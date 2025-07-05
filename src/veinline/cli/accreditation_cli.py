@@ -324,3 +324,59 @@ def _assessment_close(args: argparse.Namespace, store: Store, out: TextIO) -> in
     common.emit(args, payload,
                 _assessment_line(closed) + f"\toverall {score.overall}", out)
     return 1 if score.major else 0
+
+
+def _readiness_payload(report: ac.Readiness) -> dict[str, object]:
+    return {
+        "standard_id": report.standard_id, "as_of": report.as_of.isoformat(),
+        "ready": report.ready, "blockers": list(report.blockers),
+        "clauses": report.clauses, "mandatory_clauses": report.mandatory_clauses,
+        "clauses_with_current_evidence": report.clauses_with_current_evidence,
+        "mandatory_with_current_evidence": report.mandatory_with_current_evidence,
+        "evidence_coverage": common.fraction_payload(report.evidence_coverage,
+                                                      decimal=True),
+        "mandatory_coverage": common.fraction_payload(report.mandatory_coverage,
+                                                       decimal=True),
+        "missing_evidence": list(report.missing_evidence),
+        "expired_evidence": list(report.expired_evidence),
+        "overdue_actions": list(report.overdue_actions),
+        "score": _score_payload(report.score)}
+
+
+def _readiness(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    report = AccreditationStore(store).readiness_for(args.standard_id,
+                                                     as_of=common.on_date(args))
+    verdict = "ready" if report.ready else "not ready: " + ", ".join(report.blockers)
+    lines = [f"{report.standard_id}\t{report.as_of}\t{verdict}",
+             f"evidence {report.clauses_with_current_evidence}/{report.clauses} clauses"
+             f"\tmandatory {report.mandatory_with_current_evidence}"
+             f"/{report.mandatory_clauses}\toverall {report.score.overall}"]
+    common.emit(args, {"readiness": _readiness_payload(report)}, "\n".join(lines), out)
+    return 0 if report.ready else 1
+
+
+def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    summary = AccreditationStore(store).summary(as_of=common.on_date(args))
+    text = (f"{summary.as_of}\t{summary.ready_standards}/{summary.standards} standards ready"
+            f"\t{summary.clauses_with_current_evidence}/{summary.clauses} clauses evidenced"
+            f"\t{summary.open_major_findings} open major findings"
+            f"\t{summary.overdue_actions} overdue actions")
+    common.emit(args, {"summary": render_values(summary)}, text, out)
+    ready = summary.ready_standards == summary.standards and not summary.overdue_actions
+    return 0 if ready else 1
+
+
+AREA = common.DbArea(
+    name="accreditation", register=register,
+    run=common.area_run({
+        "standard-add": _standard_add, "standards": _standards,
+        "clause-add": _clause_add, "clauses": _clauses,
+        "evidence-add": _evidence_add, "evidence": _evidence,
+        "assessment-add": _assessment_add, "assessments": _assessments,
+        "assessment-start": _assessment_start, "assess": _assess,
+        "findings": _findings, "score": _score,
+        "action-add": _action_add, "actions": _actions,
+        "action-progress": _action_progress, "overdue": _overdue,
+        "assessment-close": _assessment_close, "readiness": _readiness,
+        "summary": _summary,
+    }, "accreditation_command"))
