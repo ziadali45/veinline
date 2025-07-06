@@ -73,8 +73,7 @@ def validate_standard(standard: Standard) -> Standard:
     """Return a normalised standard, refusing an incoherent issue window."""
     if standard.review_due_on <= standard.effective_on:
         reject("review_due_on must fall after effective_on", "standard_window_inverted")
-    return replace(
-        standard,
+    return replace(standard,
         standard_id=validation.require_identifier(standard.standard_id, "standard_id"),
         title=validation.require_text(standard.title, "title"),
         body=validation.require_text(standard.body, "body"),
@@ -104,8 +103,7 @@ def validate_clause(clause: Clause) -> Clause:
     if not _CLAUSE_REF.match(ref):
         reject(f"clause_ref {clause.clause_ref!r} is not a dotted clause reference",
                "invalid_clause_ref")
-    return replace(
-        clause,
+    return replace(clause,
         clause_id=validation.require_identifier(clause.clause_id, "clause_id"),
         standard_id=validation.require_identifier(clause.standard_id, "standard_id"),
         clause_ref=ref,
@@ -147,8 +145,7 @@ def validate_evidence(evidence: Evidence) -> Evidence:
     """Normalise evidence, refusing expiry before it was collected."""
     if evidence.expires_on is not None and evidence.expires_on < evidence.collected_on:
         reject("expires_on must not precede collected_on", "evidence_expiry_inverted")
-    return replace(
-        evidence,
+    return replace(evidence,
         evidence_id=validation.require_identifier(evidence.evidence_id, "evidence_id"),
         clause_id=validation.require_identifier(evidence.clause_id, "clause_id"),
         title=validation.require_text(evidence.title, "title"),
@@ -209,8 +206,7 @@ def validate_assessment(assessment: Assessment) -> Assessment:
             reject("a closed assessment records its conclusion", "conclusion_required")
     elif assessment.closed_at is not None:
         reject("only a closed assessment carries closed_at", "closed_at_on_open_assessment")
-    return replace(
-        assessment,
+    return replace(assessment,
         assessment_id=validation.require_identifier(assessment.assessment_id, "assessment_id"),
         standard_id=validation.require_identifier(assessment.standard_id, "standard_id"),
         assessor=validation.require_text(assessment.assessor, "assessor"),
@@ -283,8 +279,7 @@ def validate_finding(finding: Finding) -> Finding:
     if finding.outcome.needs_action and not finding.description.strip():
         reject("a nonconforming finding describes what was found",
                "finding_description_required")
-    return replace(
-        finding,
+    return replace(finding,
         finding_id=validation.require_identifier(finding.finding_id, "finding_id"),
         assessment_id=validation.require_identifier(finding.assessment_id, "assessment_id"),
         clause_id=validation.require_identifier(finding.clause_id, "clause_id"),
@@ -325,14 +320,11 @@ class CorrectiveAction:
 
 def validate_action(action: CorrectiveAction, finding: Finding) -> CorrectiveAction:
     """Normalise an action; its due date is the finding's deadline."""
-    expected = finding.due_on
-    if expected is None:
-        reject("a conforming finding needs no corrective action", "finding_conforming")
+    expected = action_deadline(finding.outcome, finding.raised_on)
     if action.due_date != expected:
         reject(f"action for a {finding.outcome.value} finding raised {finding.raised_on}"
                f" is due {expected}, not {action.due_date}", "action_deadline_mismatch")
-    return replace(
-        action,
+    return replace(action,
         action_id=validation.require_identifier(action.action_id, "action_id"),
         finding_id=validation.require_identifier(action.finding_id, "finding_id"),
         description=validation.require_text(action.description, "description"),
@@ -414,9 +406,7 @@ def compliance_score(standard_id: str, clauses: tuple[Clause, ...],
     """
     by_clause = {clause.clause_id: clause for clause in clauses}
     judged: set[str] = set()
-    counts: dict[str, dict[FindingOutcome, int]] = {}
-    for clause in clauses:
-        counts.setdefault(clause.clause_group, dict.fromkeys(FindingOutcome, 0))
+    counts = {clause.clause_group: dict.fromkeys(FindingOutcome, 0) for clause in clauses}
     for finding in findings:
         judged_clause = by_clause.get(finding.clause_id)
         if judged_clause is None:
@@ -507,11 +497,10 @@ def readiness(standard: Standard, clauses: tuple[Clause, ...],
     if not standard.is_current_on(as_of):
         blockers.append("standard_not_current")
     refs = {clause.clause_id: clause.clause_ref for clause in clauses}
-    for clause in clauses:
-        if clause.is_mandatory and clause.clause_ref in missing:
-            blockers.append(f"missing_evidence:{clause.clause_ref}")
-        if clause.is_mandatory and clause.clause_ref in expired:
-            blockers.append(f"expired_evidence:{clause.clause_ref}")
+    blockers += [f"{'missing' if clause.clause_ref in missing else 'expired'}"
+                 f"_evidence:{clause.clause_ref}" for clause in clauses
+                 if clause.is_mandatory
+                 and clause.clause_ref in missing + expired]
     verified = {action.finding_id for action in actions
                 if action.status is CapaStatus.VERIFIED}
     for finding in findings:

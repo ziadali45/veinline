@@ -14,34 +14,32 @@ REVIEW = date(2028, 12, 31)
 AS_OF = date(2026, 12, 24)
 
 
+def _merged(defaults: dict[str, object], changes: dict[str, object]) -> dict[str, object]:
+    return {**defaults, **changes}
+
+
 def make_standard(**changes: object) -> ac.Standard:
-    values: dict[str, object] = {
+    return ac.Standard(**_merged({  # type: ignore[arg-type]
         "standard_id": "STD-1", "title": "Transfusion Service Standard",
         "body": "National Accreditation Board", "version": "2026.1",
-        "effective_on": EFFECTIVE, "review_due_on": REVIEW}
-    values.update(changes)
-    return ac.Standard(**values)  # type: ignore[arg-type]
+        "effective_on": EFFECTIVE, "review_due_on": REVIEW}, changes))
 
 
 def make_clause(clause_id: str = "CL-1", ref: str = "4.2.1", group: str = "governance",
                 level: ac.RequirementLevel = ac.RequirementLevel.MANDATORY,
                 **changes: object) -> ac.Clause:
-    values: dict[str, object] = {
+    return ac.Clause(**_merged({  # type: ignore[arg-type]
         "clause_id": clause_id, "standard_id": "STD-1", "clause_ref": ref,
         "clause_group": group, "title": "Quality manual", "requirement_level": level,
-        "requirement": "A controlled quality manual shall be maintained."}
-    values.update(changes)
-    return ac.Clause(**values)  # type: ignore[arg-type]
+        "requirement": "A controlled quality manual shall be maintained."}, changes))
 
 
 def make_evidence(clause_id: str = "CL-1", **changes: object) -> ac.Evidence:
-    values: dict[str, object] = {
+    return ac.Evidence(**_merged({  # type: ignore[arg-type]
         "evidence_id": f"EV-{clause_id}", "clause_id": clause_id,
         "kind": ac.EvidenceKind.DOCUMENT, "title": "Quality manual",
         "reference": "QM-001 v7", "collected_on": date(2026, 6, 1),
-        "collected_by": "quality-lead", "expires_on": date(2027, 6, 1)}
-    values.update(changes)
-    return ac.Evidence(**values)  # type: ignore[arg-type]
+        "collected_by": "quality-lead", "expires_on": date(2027, 6, 1)}, changes))
 
 
 def make_finding(clause_id: str, outcome: ac.FindingOutcome,
