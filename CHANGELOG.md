@@ -5,6 +5,13 @@ Keep a Changelog and versions follow Semantic Versioning.
 
 ## [Unreleased]
 
+### Added
+
+- Accreditation and standards compliance (migration v35): standards
+  catalogue with clause groups and requirement levels, evidence
+  currency, assessment cycles with exact group compliance scores,
+  severity-fixed corrective deadlines, overdue detection, readiness.
+
 ## [0.10.0] - 2026-12-24
 
 ### Added
