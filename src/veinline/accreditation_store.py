@@ -41,12 +41,12 @@ class AccreditationStore(Repository):
 
     def add_standard(self, standard: ac.Standard, *, actor: str) -> ac.Standard:
         checked = ac.validate_standard(standard)
-        with self._write(actor) as creator:
+        with self._write(actor) as registrar:
             self._require_new("accreditation_standards", checked.standard_id,
                               "duplicate_standard")
             self._insert("accreditation_standards", checked)
             detail = f"{checked.body} {checked.version}: {checked.title}"
-            self._audit_event(creator, "accreditation_standard.add",
+            self._audit_event(registrar, "accreditation_standard.add",
                               checked.standard_id, detail)
         return self.get_standard(checked.standard_id)
 
@@ -61,7 +61,7 @@ class AccreditationStore(Repository):
 
     def add_clause(self, clause: ac.Clause, *, actor: str) -> ac.Clause:
         checked = ac.validate_clause(clause)
-        with self._write(actor) as creator:
+        with self._write(actor) as cataloguer:
             self.get_standard(checked.standard_id)
             self._require_new("accreditation_clauses", checked.clause_id, "duplicate_clause")
             if self._exists("SELECT 1 FROM accreditation_clauses"
@@ -73,7 +73,7 @@ class AccreditationStore(Repository):
             detail = (f"{checked.standard_id} {checked.clause_ref}"
                       f" ({checked.clause_group}, {checked.requirement_level.value})"
                       f": {checked.title}")
-            self._audit_event(creator, "accreditation_clause.add", checked.clause_id, detail)
+            self._audit_event(cataloguer, "accreditation_clause.add", checked.clause_id, detail)
         return self.get_clause(checked.clause_id)
 
     def get_clause(self, clause_id: str) -> ac.Clause:
@@ -90,7 +90,7 @@ class AccreditationStore(Repository):
 
     def add_evidence(self, evidence: ac.Evidence, *, actor: str) -> ac.Evidence:
         checked = ac.validate_evidence(evidence)
-        with self._write(actor) as creator:
+        with self._write(actor) as filer:
             clause = self.get_clause(checked.clause_id)
             self._require_new("accreditation_evidence", checked.evidence_id,
                               "duplicate_evidence")
@@ -98,7 +98,7 @@ class AccreditationStore(Repository):
             expiry = f" expires {checked.expires_on}" if checked.expires_on else ""
             detail = (f"clause {clause.clause_ref} {checked.kind.value}"
                       f" {checked.reference}{expiry}: {checked.title}")
-            self._audit_event(creator, "accreditation_evidence.add",
+            self._audit_event(filer, "accreditation_evidence.add",
                               checked.evidence_id, detail)
         return self.get_evidence(checked.evidence_id)
 
@@ -108,8 +108,7 @@ class AccreditationStore(Repository):
 
     def evidence_for_standard(self, standard_id: str) -> tuple[ac.Evidence, ...]:
         self.get_standard(standard_id)
-        rows = self._query(
-            "SELECT e.* FROM accreditation_evidence e"
+        rows = self._query("SELECT e.* FROM accreditation_evidence e"
             " JOIN accreditation_clauses c ON c.clause_id = e.clause_id"
             " WHERE c.standard_id = ? ORDER BY e.clause_id, e.collected_on, e.evidence_id",
             (standard_id.strip(),))
@@ -120,8 +119,7 @@ class AccreditationStore(Repository):
         if clause_id is not None:
             self.get_clause(clause_id)
         return self._page("accreditation_evidence", {"clause_id": clause_id},
-                          "collected_on, evidence_id", ac.Evidence,
-                          limit=limit, offset=offset)
+                          "collected_on, evidence_id", ac.Evidence, limit=limit, offset=offset)
 
     def add_assessment(self, assessment: ac.Assessment, *, actor: str) -> ac.Assessment:
         checked = ac.validate_assessment(assessment)
@@ -151,8 +149,7 @@ class AccreditationStore(Repository):
             self.get_standard(standard_id)
         return self._page("accreditation_assessments",
                           {"standard_id": standard_id, "status": status},
-                          "scheduled_on, assessment_id", ac.Assessment,
-                          limit=limit, offset=offset)
+                          "scheduled_on, assessment_id", ac.Assessment, limit=limit, offset=offset)
 
     def start_assessment(self, assessment_id: str, *, actor: str,
                          at: datetime) -> ac.Assessment:
@@ -164,7 +161,7 @@ class AccreditationStore(Repository):
                          {"status": moved.status.value})
             self._audit_event(starter, "accreditation_assessment.start",
                               cycle.assessment_id, cycle.standard_id)
-        return self.get_assessment(assessment_id)
+        return moved
 
     def record_finding(self, finding: ac.Finding, *, actor: str) -> ac.Finding:
         checked = ac.validate_finding(finding)
@@ -173,24 +170,25 @@ class AccreditationStore(Repository):
             if cycle.status is not ac.AssessmentStatus.IN_PROGRESS:
                 block(f"assessment {cycle.assessment_id} is {cycle.status.value};"
                       " findings land only while it runs", "assessment_not_in_progress")
-            clause = self.get_clause(checked.clause_id)
-            if clause.standard_id != cycle.standard_id:
-                block(f"clause {clause.clause_ref} belongs to {clause.standard_id},"
-                      f" not {cycle.standard_id}", "finding_clause_outside_standard")
+            judged_clause = self.get_clause(checked.clause_id)
+            if judged_clause.standard_id != cycle.standard_id:
+                block(f"clause {judged_clause.clause_ref} belongs to"
+                      f" {judged_clause.standard_id}, not {cycle.standard_id}",
+                      "finding_clause_outside_standard")
             if checked.evidence_id is not None:
                 evidence = self.get_evidence(checked.evidence_id)
-                if evidence.clause_id != clause.clause_id:
+                if evidence.clause_id != judged_clause.clause_id:
                     block(f"evidence {evidence.evidence_id} is for another clause",
                           "evidence_clause_mismatch")
             self._require_new("accreditation_findings", checked.finding_id,
                               "duplicate_finding")
             if self._exists("SELECT 1 FROM accreditation_findings"
                             " WHERE assessment_id = ? AND clause_id = ?",
-                            (cycle.assessment_id, clause.clause_id)):
-                block(f"clause {clause.clause_ref} is already judged in"
+                            (cycle.assessment_id, judged_clause.clause_id)):
+                block(f"clause {judged_clause.clause_ref} is already judged in"
                       f" {cycle.assessment_id}", "clause_already_judged")
             self._insert("accreditation_findings", checked)
-            detail = (f"{cycle.assessment_id} clause {clause.clause_ref}"
+            detail = (f"{cycle.assessment_id} clause {judged_clause.clause_ref}"
                       f" {checked.outcome.value}: {checked.description}")
             self._audit_event(assessor, "accreditation_finding.add",
                               checked.finding_id, detail)
@@ -240,8 +238,7 @@ class AccreditationStore(Repository):
         if finding_id is not None:
             self.get_finding(finding_id)
         return self._page("accreditation_actions", {"finding_id": finding_id},
-                          "due_date, action_id", ac.CorrectiveAction,
-                          limit=limit, offset=offset)
+                          "due_date, action_id", ac.CorrectiveAction, limit=limit, offset=offset)
 
     def progress_action(self, action_id: str, target: CapaStatus, *, actor: str,
                         at: datetime) -> ac.CorrectiveAction:
@@ -253,14 +250,17 @@ class AccreditationStore(Repository):
             detail = f"{action.status.value} -> {moved.status.value} due {action.due_date}"
             self._audit_event(mover, "accreditation_action.progress",
                               action.action_id, detail)
-        return self.get_action(action_id)
+        return moved
 
     def overdue_actions(self, as_of: date) -> tuple[ac.CorrectiveAction, ...]:
-        rows = self._query(
+        return self._action_rows(
             "SELECT * FROM accreditation_actions"
             " WHERE status IN ('planned', 'in_progress') AND due_date < ?"
             " ORDER BY due_date, action_id", (as_of.isoformat(),))
-        return tuple(from_row(ac.CorrectiveAction, row) for row in rows)
+
+    def _action_rows(self, sql: str, params: tuple[object, ...],
+                     ) -> tuple[ac.CorrectiveAction, ...]:
+        return tuple(from_row(ac.CorrectiveAction, row) for row in self._query(sql, params))
 
     def close_assessment(self, assessment_id: str, *, actor: str, at: datetime,
                          conclusion: str) -> ac.Assessment:
@@ -301,12 +301,11 @@ class AccreditationStore(Repository):
         return self.get_assessment(assessment_id)
 
     def _actions_for_standard(self, standard_id: str) -> tuple[ac.CorrectiveAction, ...]:
-        rows = self._query(
+        return self._action_rows(
             "SELECT a.* FROM accreditation_actions a"
             " JOIN accreditation_findings f ON f.finding_id = a.finding_id"
             " JOIN accreditation_assessments s ON s.assessment_id = f.assessment_id"
             " WHERE s.standard_id = ? ORDER BY a.due_date, a.action_id", (standard_id,))
-        return tuple(from_row(ac.CorrectiveAction, row) for row in rows)
 
     def readiness_for(self, standard_id: str, *, as_of: date) -> ac.Readiness:
         """Readiness from current evidence and the latest cycle's findings."""

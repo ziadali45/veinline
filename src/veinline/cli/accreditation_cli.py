@@ -63,6 +63,10 @@ def register(sub: common.SubParsers) -> None:
     _register_assessment(commands)
 
 
+def _add_on_argument(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--on", default=None, help="as-of date, YYYY-MM-DD")
+
+
 def _register_assessment(commands: common.SubParsers) -> None:
     assessment_add = commands.add_parser("assessment-add", help="plan an assessment cycle")
     assessment_add.add_argument("--id", required=True)
@@ -105,7 +109,7 @@ def _register_assessment(commands: common.SubParsers) -> None:
                           help="in_progress, done or verified")
     common.add_at_argument(progress)
     overdue = commands.add_parser("overdue", help="corrective actions past their deadline")
-    overdue.add_argument("--on", default=None, help="as-of date, YYYY-MM-DD")
+    _add_on_argument(overdue)
     close = commands.add_parser("assessment-close", help="close a fully judged cycle")
     close.add_argument("assessment_id")
     close.add_argument("--conclusion", required=True)
@@ -113,9 +117,9 @@ def _register_assessment(commands: common.SubParsers) -> None:
     readiness = commands.add_parser("readiness",
                                     help="would this standard survive an assessor?")
     readiness.add_argument("standard_id")
-    readiness.add_argument("--on", default=None, help="as-of date, YYYY-MM-DD")
+    _add_on_argument(readiness)
     summary = commands.add_parser("summary", help="service-wide accreditation position")
-    summary.add_argument("--on", default=None, help="as-of date, YYYY-MM-DD")
+    _add_on_argument(summary)
 
 
 def _standard_line(standard: ac.Standard) -> str:
@@ -140,8 +144,7 @@ def _standard_add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
                            parse_date(args.effective, "effective"),
                            parse_date(args.review_due, "review-due"))
     added = AccreditationStore(store).add_standard(standard, actor=args.actor)
-    common.log.info("accreditation.standard_added", standard_id=added.standard_id,
-                    actor=args.actor)
+    common.log.info("accreditation.standard_added", standard_id=added.standard_id, actor=args.actor)
     common.emit_record(args, "standard", added, _standard_line(added), out)
     return 0
 
@@ -239,8 +242,7 @@ def _assessment_add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 def _assessments(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     listed = AccreditationStore(store).list_assessments(
         standard_id=args.standard,
-        status=common.parse_or_none(ac.AssessmentStatus, args.status),
-        **common.page_kwargs(args))
+        status=common.parse_or_none(ac.AssessmentStatus, args.status), **common.page_kwargs(args))
     common.emit_records(args, "assessments", listed, _assessment_line,
                         "no assessment cycles planned", out=out)
     return 0
@@ -333,10 +335,8 @@ def _readiness_payload(report: ac.Readiness) -> dict[str, object]:
         "clauses": report.clauses, "mandatory_clauses": report.mandatory_clauses,
         "clauses_with_current_evidence": report.clauses_with_current_evidence,
         "mandatory_with_current_evidence": report.mandatory_with_current_evidence,
-        "evidence_coverage": common.fraction_payload(report.evidence_coverage,
-                                                      decimal=True),
-        "mandatory_coverage": common.fraction_payload(report.mandatory_coverage,
-                                                       decimal=True),
+        "evidence_coverage": common.fraction_payload(report.evidence_coverage, decimal=True),
+        "mandatory_coverage": common.fraction_payload(report.mandatory_coverage, decimal=True),
         "missing_evidence": list(report.missing_evidence),
         "expired_evidence": list(report.expired_evidence),
         "overdue_actions": list(report.overdue_actions),

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from conftest import ACTOR, cli_json, cli_text
 
 CLAUSES = (("CL-1", "4.1", "governance", "mandatory"),
@@ -28,6 +30,18 @@ def catalogue(db: Path) -> None:
                  "--collected-on", "2026-06-01", "--expires-on", "2027-06-01")
 
 
+@pytest.fixture()
+def seeded_db(db: Path) -> Path:
+    catalogue(db)
+    return db
+
+
+def add_action(db: Path, action_id: str, finding_id: str, owner: str = "owner") -> dict:
+    return cli_json(db, 0, "--actor", ACTOR, "accreditation", "action-add",
+                    "--id", action_id, "--finding", finding_id,
+                    "--description", f"answer {finding_id}", "--owner", owner)
+
+
 def assess_all(db: Path) -> None:
     cli_json(db, 0, "--actor", ACTOR, "accreditation", "assessment-add", "--id", "AS-1",
              "--standard", "STD-1", "--scheduled-on", "2026-12-01")
@@ -45,17 +59,16 @@ def assess_all(db: Path) -> None:
         assert isinstance(finding, dict) and finding["outcome"] == outcome
 
 
-def test_catalogue_commands_and_listings(db: Path) -> None:
-    catalogue(db)
-    standards = cli_json(db, 0, "accreditation", "standards")
+def test_catalogue_commands_and_listings(seeded_db: Path) -> None:
+    standards = cli_json(seeded_db, 0, "accreditation", "standards")
     assert standards["count"] == 1
-    clauses = cli_json(db, 0, "accreditation", "clauses", "STD-1", "--group", "testing")
+    clauses = cli_json(seeded_db, 0, "accreditation", "clauses", "STD-1", "--group", "testing")
     assert clauses["count"] == 2
-    evidence = cli_json(db, 0, "accreditation", "evidence", "--clause", "CL-1")
+    evidence = cli_json(seeded_db, 0, "accreditation", "evidence", "--clause", "CL-1")
     assert evidence["count"] == 1
-    text = cli_text(db, 0, "accreditation", "standards")
+    text = cli_text(seeded_db, 0, "accreditation", "standards")
     assert "STD-1\tNational Board\t2026.1" in text
-    ready = cli_json(db, 0, "accreditation", "readiness", "STD-1", "--on", "2026-12-24")
+    ready = cli_json(seeded_db, 0, "accreditation", "readiness", "STD-1", "--on", "2026-12-24")
     report = ready["readiness"]
     assert isinstance(report, dict)
     assert report["ready"] is True and report["blockers"] == []
@@ -63,12 +76,11 @@ def test_catalogue_commands_and_listings(db: Path) -> None:
                                            "denominator": 1, "decimal": "1"}
 
 
-def test_assessment_score_actions_and_close(db: Path) -> None:
-    catalogue(db)
-    assess_all(db)
-    findings = cli_json(db, 0, "accreditation", "findings", "AS-1")
+def test_assessment_score_actions_and_close(seeded_db: Path) -> None:
+    assess_all(seeded_db)
+    findings = cli_json(seeded_db, 0, "accreditation", "findings", "AS-1")
     assert findings["count"] == 4
-    score = cli_json(db, 1, "accreditation", "score", "AS-1")  # major present: exit 1
+    score = cli_json(seeded_db, 1, "accreditation", "score", "AS-1")  # major present: exit 1
     payload = score["score"]
     assert isinstance(payload, dict)
     assert payload["overall"] == {"fraction": "1/2", "numerator": 1,
@@ -77,65 +89,58 @@ def test_assessment_score_actions_and_close(db: Path) -> None:
     groups = {group["clause_group"]: group["score"] for group in payload["groups"]}
     assert groups["governance"]["fraction"] == "1/2"
     assert groups["testing"]["fraction"] == "1/2"
-    minor = cli_json(db, 0, "--actor", ACTOR, "accreditation", "action-add",
-                     "--id", "CA-2", "--finding", "F-CL-2", "--description", "fix minor",
-                     "--owner", "quality-lead")
+    minor = add_action(seeded_db, "CA-2", "F-CL-2", owner="quality-lead")
     action = minor["action"]
     assert isinstance(action, dict) and action["due_date"] == "2027-03-01"
-    cli_json(db, 0, "--actor", ACTOR, "accreditation", "action-add", "--id", "CA-4",
-             "--finding", "F-CL-4", "--description", "fix major", "--owner", "lab-lead")
-    actions = cli_json(db, 0, "accreditation", "actions", "--finding", "F-CL-4")
+    add_action(seeded_db, "CA-4", "F-CL-4", owner="lab-lead")
+    actions = cli_json(seeded_db, 0, "accreditation", "actions", "--finding", "F-CL-4")
     assert actions["count"] == 1
-    closed = cli_json(db, 1, "--actor", ACTOR, "accreditation", "assessment-close", "AS-1",
+    closed = cli_json(seeded_db, 1, "--actor", ACTOR, "accreditation", "assessment-close", "AS-1",
                       "--conclusion", "accredited with actions",
                       "--at", "2026-12-20T09:00")
     assessment = closed["assessment"]
     assert isinstance(assessment, dict) and assessment["status"] == "closed"
-    listed = cli_json(db, 0, "accreditation", "assessments", "--standard", "STD-1",
+    listed = cli_json(seeded_db, 0, "accreditation", "assessments", "--standard", "STD-1",
                       "--status", "closed")
     assert listed["count"] == 1
 
 
-def test_readiness_overdue_and_summary_exit_one_with_payload(db: Path) -> None:
-    catalogue(db)
-    assess_all(db)
-    cli_json(db, 0, "--actor", ACTOR, "accreditation", "action-add", "--id", "CA-2",
-             "--finding", "F-CL-2", "--description", "fix minor", "--owner", "owner")
-    cli_json(db, 0, "--actor", ACTOR, "accreditation", "action-add", "--id", "CA-4",
-             "--finding", "F-CL-4", "--description", "fix major", "--owner", "owner")
-    report = cli_json(db, 1, "accreditation", "readiness", "STD-1",
+def test_readiness_overdue_and_summary_exit_one_with_payload(seeded_db: Path) -> None:
+    assess_all(seeded_db)
+    add_action(seeded_db, "CA-2", "F-CL-2")
+    add_action(seeded_db, "CA-4", "F-CL-4")
+    report = cli_json(seeded_db, 1, "accreditation", "readiness", "STD-1",
                       "--on", "2027-01-15")["readiness"]
     assert isinstance(report, dict) and report["ready"] is False
     assert report["blockers"] == ["open_major_finding:5.2", "overdue_action:CA-4"]
-    overdue = cli_json(db, 1, "accreditation", "overdue", "--on", "2027-01-15")
+    overdue = cli_json(seeded_db, 1, "accreditation", "overdue", "--on", "2027-01-15")
     assert overdue["count"] == 1
     entries = overdue["overdue_actions"]
     assert isinstance(entries, list) and entries[0]["days_overdue"] == 15
-    summary = cli_json(db, 1, "accreditation", "summary", "--on", "2027-01-15")["summary"]
+    summary = cli_json(seeded_db, 1, "accreditation", "summary", "--on", "2027-01-15")["summary"]
     assert isinstance(summary, dict)
     assert (summary["ready_standards"], summary["overdue_actions"]) == (0, 1)
     for status in ("done", "verified"):
-        cli_json(db, 0, "--actor", ACTOR, "accreditation", "action-progress", "CA-4",
+        cli_json(seeded_db, 0, "--actor", ACTOR, "accreditation", "action-progress", "CA-4",
                  "--status", status, "--at", "2026-12-24T09:00")
-    assert cli_json(db, 0, "accreditation", "overdue", "--on", "2027-01-15")["count"] == 0
-    ready = cli_json(db, 0, "accreditation", "readiness", "STD-1",
+    assert cli_json(seeded_db, 0, "accreditation", "overdue", "--on", "2027-01-15")["count"] == 0
+    ready = cli_json(seeded_db, 0, "accreditation", "readiness", "STD-1",
                      "--on", "2026-12-24")["readiness"]
     assert isinstance(ready, dict) and ready["ready"] is True
-    assert cli_json(db, 0, "accreditation", "summary", "--on", "2026-12-24")
+    assert cli_json(seeded_db, 0, "accreditation", "summary", "--on", "2026-12-24")
 
 
-def test_unusable_input_exits_two(db: Path) -> None:
-    catalogue(db)
-    unknown = cli_json(db, 1, "accreditation", "readiness", "STD-99")  # not found: exit 1
+def test_unusable_input_exits_two(seeded_db: Path) -> None:
+    unknown = cli_json(seeded_db, 1, "accreditation", "readiness", "STD-99")  # not found: exit 1
     assert unknown["error"] == "standard_not_found"
-    bad_level = cli_json(db, 2, "--actor", ACTOR, "accreditation", "clause-add",
+    bad_level = cli_json(seeded_db, 2, "--actor", ACTOR, "accreditation", "clause-add",
                          "--id", "CL-9", "--standard", "STD-1", "--ref", "9.1",
                          "--group", "other", "--title", "X", "--level", "optional",
                          "--requirement", "Y")
     assert bad_level["error"] == "unknown_requirement_level"
-    no_actor = cli_json(db, 2, "accreditation", "standard-add", "--id", "STD-2",
+    no_actor = cli_json(seeded_db, 2, "accreditation", "standard-add", "--id", "STD-2",
                         "--title", "X", "--body", "Y", "--version", "1",
                         "--effective", "2026-01-01", "--review-due", "2027-01-01")
     assert no_actor["error"] == "blank_actor"
-    text = cli_text(db, 1, "accreditation", "summary", "--on", "2029-06-01")
+    text = cli_text(seeded_db, 1, "accreditation", "summary", "--on", "2029-06-01")
     assert "0/1 standards ready" in text  # review window passed, evidence expired
