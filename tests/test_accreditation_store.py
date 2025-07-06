@@ -5,6 +5,8 @@ from __future__ import annotations
 from datetime import date
 from fractions import Fraction
 
+import pytest
+
 from conftest import ACTOR, NOW, refused
 from test_accreditation_domain import (
     catalogue,
@@ -32,9 +34,26 @@ def seeded(store: Store) -> AccreditationStore:
     return area
 
 
+@pytest.fixture()
+def area(store: Store) -> AccreditationStore:
+    return seeded(store)
+
+
+def answer(area: AccreditationStore, action_id: str, finding_id: str) -> ac.CorrectiveAction:
+    return area.add_action(action_id, finding_id, f"answer {finding_id}", "owner",
+                           actor=ACTOR)
+
+
 def running_cycle(area: AccreditationStore) -> ac.Assessment:
     area.add_assessment(ac.Assessment("AS-1", "STD-1", "assessor-1", RAISED), actor=ACTOR)
     return area.start_assessment("AS-1", actor=ACTOR, at=NOW)
+
+
+@pytest.fixture()
+def judged(area: AccreditationStore) -> AccreditationStore:
+    running_cycle(area)
+    judge_all(area)
+    return area
 
 
 def judge_all(area: AccreditationStore) -> None:
@@ -48,8 +67,7 @@ def judge_all(area: AccreditationStore) -> None:
             evidence_id=f"EV-{clause_id}"), actor=ACTOR)
 
 
-def test_catalogue_round_trip_and_duplicates(store: Store) -> None:
-    area = seeded(store)
+def test_catalogue_round_trip_and_duplicates(area: AccreditationStore) -> None:
     assert area.get_standard("STD-1").version == "2026.1"
     assert [item.standard_id for item in area.list_standards()] == ["STD-1"]
     assert [item.clause_ref for item in area.clauses_for("STD-1")] == [
@@ -98,8 +116,7 @@ def test_assessment_must_start_planned_with_clauses(store: Store) -> None:
             lambda: area.start_assessment("AS-1", actor=ACTOR, at=NOW))
 
 
-def test_findings_only_while_running_and_once_per_clause(store: Store) -> None:
-    area = seeded(store)
+def test_findings_only_while_running_and_once_per_clause(area: AccreditationStore) -> None:
     area.add_assessment(ac.Assessment("AS-1", "STD-1", "assessor-1", RAISED), actor=ACTOR)
     finding = ac.Finding("F-1", "AS-1", "CL-1", ac.FindingOutcome.CONFORMING, RAISED)
     refused("assessment_not_in_progress",
@@ -124,14 +141,12 @@ def test_findings_only_while_running_and_once_per_clause(store: Store) -> None:
     refused("assessment_not_found", lambda: area.findings_for("AS-99"))
 
 
-def test_actions_derive_deadline_and_progress(store: Store) -> None:
-    area = seeded(store)
-    running_cycle(area)
-    judge_all(area)
+def test_actions_derive_deadline_and_progress(judged: AccreditationStore) -> None:
+    area = judged
     refused("finding_conforming", lambda: area.add_action(
         "CA-1", "F-CL-1", "nothing owed", "owner", actor=ACTOR))
-    minor = area.add_action("CA-2", "F-CL-2", "fix minor", "owner", actor=ACTOR)
-    major = area.add_action("CA-4", "F-CL-4", "fix major", "owner", actor=ACTOR)
+    minor = answer(area, "CA-2", "F-CL-2")
+    major = answer(area, "CA-4", "F-CL-4")
     assert minor.due_date == date(2027, 3, 1)  # minor: raised + 90 days
     assert major.due_date == date(2026, 12, 31)  # major: raised + 30 days
     refused("duplicate_action", lambda: area.add_action(
@@ -150,18 +165,17 @@ def test_actions_derive_deadline_and_progress(store: Store) -> None:
     assert area.overdue_actions(date(2027, 1, 1)) == ()  # done meets the deadline
 
 
-def test_close_requires_every_clause_judged_and_answered(store: Store) -> None:
-    area = seeded(store)
+def test_close_requires_every_clause_judged_and_answered(area: AccreditationStore) -> None:
     running_cycle(area)
     refused("assessment_clauses_unjudged", lambda: area.close_assessment(
         "AS-1", actor=ACTOR, at=NOW, conclusion="done"))
     judge_all(area)
     refused("finding_action_required", lambda: area.close_assessment(
         "AS-1", actor=ACTOR, at=NOW, conclusion="done"))
-    area.add_action("CA-2", "F-CL-2", "fix minor", "owner", actor=ACTOR)
+    answer(area, "CA-2", "F-CL-2")
     refused("finding_action_required", lambda: area.close_assessment(
         "AS-1", actor=ACTOR, at=NOW, conclusion="done"))
-    area.add_action("CA-4", "F-CL-4", "fix major", "owner", actor=ACTOR)
+    answer(area, "CA-4", "F-CL-4")
     closed = area.close_assessment("AS-1", actor=ACTOR, at=NOW,
                                    conclusion="accredited with actions")
     assert closed.is_closed and closed.closed_at == NOW
@@ -174,14 +188,13 @@ def test_close_requires_every_clause_judged_and_answered(store: Store) -> None:
                       "testing": Fraction(1, 2)}
 
 
-def test_readiness_and_summary_from_store(store: Store) -> None:
-    area = seeded(store)
+def test_readiness_and_summary_from_store(area: AccreditationStore) -> None:
     before = area.readiness_for("STD-1", as_of=AS_OF)
     assert before.ready and before.score.overall is None
     running_cycle(area)
     judge_all(area)
-    area.add_action("CA-2", "F-CL-2", "fix minor", "owner", actor=ACTOR)
-    area.add_action("CA-4", "F-CL-4", "fix major", "owner", actor=ACTOR)
+    answer(area, "CA-2", "F-CL-2")
+    answer(area, "CA-4", "F-CL-4")
     during = area.readiness_for("STD-1", as_of=AS_OF)
     assert during.blockers == ("open_major_finding:5.2",)
     assert during.score.assessment_id == "AS-1"
@@ -198,11 +211,10 @@ def test_readiness_and_summary_from_store(store: Store) -> None:
     assert area.summary(as_of=AS_OF).ready_standards == 1
 
 
-def test_every_mutation_audited_with_actor(store: Store) -> None:
-    area = seeded(store)
-    running_cycle(area)
-    judge_all(area)
-    area.add_action("CA-4", "F-CL-4", "fix major", "owner", actor=ACTOR)
+def test_every_mutation_audited_with_actor(judged: AccreditationStore,
+                                           store: Store) -> None:
+    area = judged
+    answer(area, "CA-4", "F-CL-4")
     rows = store.query(
         "SELECT action, actor FROM audit_log WHERE entity_type LIKE 'accreditation%'")
     actions = {str(row["action"]) for row in rows}
