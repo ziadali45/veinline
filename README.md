@@ -92,6 +92,7 @@ written to the audit trail), and `--version`.
 | `health`    | Read-only health check (integrity/schema/recency), metrics  |
 | `counselling` | Donor notification, attempts, counselling, partner tasks, overdue |
 | `pathogen`  | Pathogen reduction treatment, quality checks, release state |
+| `accreditation` | Standards catalogue, clause evidence, assessment, readiness |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -172,6 +173,9 @@ guides live in `docs/`:
 - `docs/pathogen.md` — pathogen reduction treatment (amotosalen,
   riboflavin, methylene blue), exact dose and efficacy, quality
   checks, and release eligibility.
+- `docs/accreditation.md` — standards catalogue and clause groups,
+  evidence currency, assessment cycles with exact compliance
+  scores, severity deadlines, overdue actions, readiness.
 
 ## Configuration
 
@@ -210,8 +214,10 @@ Exit codes are stable and safe to script against:
   cumulative transfusion ratios outside the compliant band, an
   EQA result or performance summary that is questionable or
   unsatisfactory, a degraded health check, a donor notification
-  duty still incomplete or overdue, or a pathogen-reduction check
-  or unit summary that is ineligible or failed its quality limits.
+  duty still incomplete or overdue, a pathogen-reduction check
+  or unit summary that is ineligible or failed its quality limits,
+  or an accreditation standard that is not ready, a compliance
+  score carrying a major finding, or a corrective action overdue.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database, or a failed
   health check. The error line
