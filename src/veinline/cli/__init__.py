@@ -19,6 +19,7 @@ from typing import TextIO
 
 from veinline import __version__
 from veinline.cli import (
+    accreditation_cli,
     apheresis_cli,
     audit_cli,
     backup_cli,
@@ -88,6 +89,7 @@ AREAS: tuple[Area, ...] = (
     health_cli.AREA,
     counselling_cli.AREA,
     pathogen_cli.AREA,
+    accreditation_cli.AREA,
 )
 
 
