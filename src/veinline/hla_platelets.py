@@ -242,3 +242,149 @@ def check_specificities_not_self(typing: PlateletHlaTyping, panel: AntibodyPanel
     if own:
         reject(f"antibody specificity {', '.join(own)} targets the patient's own antigen",
                "antibody_against_self")
+
+
+class CciTiming(ParseableEnum):
+    """When the post-transfusion count was taken.
+
+    The one-hour count measures recovery -- platelets destroyed by
+    antibody never circulate -- while the 24-hour count measures
+    survival, which consumption (bleeding, sepsis, splenomegaly)
+    shortens even without antibody. The thresholds differ because
+    the questions differ.
+    """
+
+    ONE_HOUR = "one_hour"
+    TWENTY_FOUR_HOUR = "twenty_four_hour"
+
+    @property
+    def threshold(self) -> Fraction:
+        """CCI below this is a poor increment for this timing."""
+        return Fraction(7500) if self is CciTiming.ONE_HOUR else Fraction(4500)
+
+
+@dataclass(frozen=True)
+class CciEpisode:
+    """One platelet transfusion judged by its count increment.
+
+    Counts are x10^9/L, body-surface area m2, and dose x10^11
+    platelets transfused -- all exact fractions, so the CCI
+    ``increment x BSA / dose`` (with the x1000 converting the count
+    to per-microlitre) never rounds at the threshold.
+    """
+
+    episode_id: str
+    patient_ref: str
+    transfused_at: datetime
+    timing: CciTiming
+    pre_count: Fraction
+    post_count: Fraction
+    bsa_m2: Fraction
+    dose_e11: Fraction
+    notes: str = ""
+
+    @property
+    def increment(self) -> Fraction:
+        return self.post_count - self.pre_count
+
+    @property
+    def cci(self) -> Fraction:
+        return self.increment * 1000 * self.bsa_m2 / self.dose_e11
+
+    @property
+    def poor(self) -> bool:
+        return self.cci < self.timing.threshold
+
+
+def _fraction_range(value: Fraction, field: str, low: Fraction, high: Fraction,
+                    code: str) -> Fraction:
+    if not low <= value <= high:
+        reject(f"{field} {value} is outside the recordable range {low}..{high}", code)
+    return value
+
+
+def validate_cci_episode(episode: CciEpisode) -> CciEpisode:
+    require_aware(episode.transfused_at)
+    episode_id = require_identifier(episode.episode_id, "episode_id")
+    ref = require_text(episode.patient_ref, "patient_ref",
+                       message="patient reference must not be blank")
+    _fraction_range(episode.pre_count, "pre_count", Fraction(0), Fraction(2000),
+                    "implausible_platelet_count")
+    _fraction_range(episode.post_count, "post_count", Fraction(0), Fraction(2000),
+                    "implausible_platelet_count")
+    _fraction_range(episode.bsa_m2, "bsa_m2", Fraction(1, 5), Fraction(3),
+                    "implausible_bsa")
+    _fraction_range(episode.dose_e11, "dose_e11", Fraction(1, 2), Fraction(10),
+                    "implausible_platelet_dose")
+    return replace(episode, episode_id=episode_id, patient_ref=ref,
+                   notes=episode.notes.strip())
+
+
+class RefractorinessStatus(ParseableEnum):
+    NO_EPISODES = "no_episodes"
+    ADEQUATE = "adequate"
+    POOR_RESPONSE = "poor_response"
+    REFRACTORY = "refractory"
+
+
+# Refractoriness is a pattern, not one bad increment: this many
+# consecutive poor one-hour CCIs, with no adequate one-hour recovery
+# between them, is the service's definition.
+REFRACTORY_POOR_STREAK = 2
+
+
+@dataclass(frozen=True)
+class RefractorinessAssessment:
+    """The CCI pattern for one patient, derived from every episode."""
+
+    status: RefractorinessStatus
+    episodes: int
+    latest_episode_id: str | None
+    latest_timing: CciTiming | None
+    latest_cci: Fraction | None
+    poor_one_hour: int
+    poor_twenty_four_hour: int
+    consecutive_poor_one_hour: int
+    reason_codes: tuple[str, ...]
+
+    @property
+    def refractory(self) -> bool:
+        return self.status is RefractorinessStatus.REFRACTORY
+
+
+def assess_refractoriness(episodes: tuple[CciEpisode, ...]) -> RefractorinessAssessment:
+    """Judge the episode pattern; the latest episode decides adequacy.
+
+    Two consecutive poor one-hour increments mean refractory whatever
+    a later 24-hour count says, because recovery is the antibody
+    question. A single poor increment, or poor 24-hour survival with
+    adequate recovery, is a poor response to investigate -- bleeding
+    and consumption first -- not yet an HLA-matching problem.
+    """
+    ordered = tuple(sorted(episodes, key=lambda e: (e.transfused_at, e.episode_id)))
+    if not ordered:
+        return RefractorinessAssessment(
+            RefractorinessStatus.NO_EPISODES, 0, None, None, None, 0, 0, 0,
+            ("no_cci_episodes",))
+    one_hour = [episode for episode in ordered if episode.timing is CciTiming.ONE_HOUR]
+    streak = 0
+    for episode in reversed(one_hour):
+        if not episode.poor:
+            break
+        streak += 1
+    poor_1h = sum(episode.poor for episode in one_hour)
+    poor_24h = sum(episode.poor for episode in ordered
+                   if episode.timing is CciTiming.TWENTY_FOUR_HOUR)
+    latest = ordered[-1]
+    reasons: tuple[str, ...]
+    if streak >= REFRACTORY_POOR_STREAK:
+        status, reasons = RefractorinessStatus.REFRACTORY, ("consecutive_poor_one_hour_cci",)
+    elif latest.poor:
+        status = RefractorinessStatus.POOR_RESPONSE
+        reasons = ("poor_one_hour_cci",) if latest.timing is CciTiming.ONE_HOUR \
+            else ("poor_twenty_four_hour_cci",)
+    else:
+        status, reasons = RefractorinessStatus.ADEQUATE, ()
+    return RefractorinessAssessment(
+        status, len(ordered), latest.episode_id, latest.timing, latest.cci,
+        poor_1h, poor_24h, streak, reasons)
