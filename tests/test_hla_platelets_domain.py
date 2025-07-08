@@ -2,19 +2,24 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from fractions import Fraction
 
 from conftest import refused
 from veinline.hla_platelets import (
     AntibodyPanel,
+    CciEpisode,
+    CciTiming,
     PlateletHlaTyping,
+    RefractorinessStatus,
     Sensitisation,
     antigen_of,
+    assess_refractoriness,
     check_specificities_not_self,
     parse_platelet_typing,
     parse_specificities,
     validate_antibody_panel,
+    validate_cci_episode,
     validate_platelet_typing,
 )
 
@@ -92,3 +97,85 @@ def test_antibody_against_own_antigen_is_refused() -> None:
             lambda: check_specificities_not_self(typing, validate_antibody_panel(panel())))
     other = validate_antibody_panel(panel(specificities=("A11", "B35")))
     check_specificities_not_self(typing, other)
+
+
+def episode(episode_id: str, *, timing: CciTiming | None = None, pre: int = 10, post: int = 30,
+            at: datetime = AT, bsa: Fraction = Fraction(9, 5),
+            dose: Fraction = Fraction(3)) -> CciEpisode:
+
+    return CciEpisode(episode_id, "P-1", at, timing or CciTiming.ONE_HOUR,
+                      Fraction(pre), Fraction(post), bsa, dose)
+
+
+def test_cci_is_exact_fraction_from_counts_bsa_and_dose() -> None:
+    # Increment 20 x10^9/L, BSA 1.8 m2, dose 3 x10^11: 20*1000*1.8/3.
+    checked = validate_cci_episode(episode("CCI-1"))
+    assert checked.increment == Fraction(20)
+    assert checked.cci == Fraction(12000)
+    assert not checked.poor
+    # A third-of-a-unit dose keeps the fraction exact, never 11999.99.
+    odd = validate_cci_episode(episode("CCI-2", dose=Fraction(10, 3)))
+    assert odd.cci == Fraction(10800)
+
+
+def test_cci_thresholds_differ_by_timing_and_boundary_passes() -> None:
+
+    # CCI exactly 7500 at one hour is adequate; one count less is poor.
+    boundary = episode("CCI-1", pre=10, post=35, bsa=Fraction(3, 2), dose=Fraction(5))
+    assert boundary.cci == Fraction(7500)
+    assert not boundary.poor
+    below = episode("CCI-2", pre=10, post=34, bsa=Fraction(3, 2), dose=Fraction(5))
+    assert below.cci == Fraction(7200)
+    assert below.poor
+    # The same 7200 at 24 hours clears the lower survival threshold.
+    survival = episode("CCI-3", timing=CciTiming.TWENTY_FOUR_HOUR, pre=10, post=34,
+                       bsa=Fraction(3, 2), dose=Fraction(5))
+    assert not survival.poor
+    fallen = episode("CCI-4", timing=CciTiming.TWENTY_FOUR_HOUR, pre=30, post=20)
+    assert fallen.cci == Fraction(-6000)
+    assert fallen.poor
+
+
+def test_implausible_cci_inputs_are_refused() -> None:
+    refused("implausible_platelet_count",
+            lambda: validate_cci_episode(episode("CCI-1", pre=-1)))
+    refused("implausible_bsa", lambda: validate_cci_episode(episode("CCI-1", bsa=Fraction(4))))
+    refused("implausible_platelet_dose",
+            lambda: validate_cci_episode(episode("CCI-1", dose=Fraction(0))))
+
+
+def test_refractoriness_needs_two_consecutive_poor_one_hour_ccis() -> None:
+
+    poor = {"pre": 10, "post": 15}  # CCI 3000 at the default BSA/dose
+    first = episode("CCI-1", at=AT, **poor)  # type: ignore[arg-type]
+    second = episode("CCI-2", at=AT + timedelta(days=1), **poor)  # type: ignore[arg-type]
+    single = assess_refractoriness((first,))
+    assert single.status is RefractorinessStatus.POOR_RESPONSE
+    assert single.reason_codes == ("poor_one_hour_cci",)
+    assert not single.refractory
+    both = assess_refractoriness((second, first))  # order is derived, not trusted
+    assert both.status is RefractorinessStatus.REFRACTORY
+    assert both.refractory
+    assert both.consecutive_poor_one_hour == 2
+    assert both.latest_episode_id == "CCI-2"
+    assert both.latest_cci == Fraction(3000)
+    # An adequate one-hour recovery breaks the streak.
+    recovered = episode("CCI-3", at=AT + timedelta(days=2))
+    after = assess_refractoriness((first, second, recovered))
+    assert after.status is RefractorinessStatus.ADEQUATE
+    assert after.consecutive_poor_one_hour == 0
+    assert after.poor_one_hour == 2
+    # Poor 24-hour survival alone is consumption to investigate.
+    survival = episode("CCI-4", timing=CciTiming.TWENTY_FOUR_HOUR, **poor)  # type: ignore[arg-type]
+    judged = assess_refractoriness((survival,))
+    assert judged.status is RefractorinessStatus.POOR_RESPONSE
+    assert judged.reason_codes == ("poor_twenty_four_hour_cci",)
+    assert judged.poor_twenty_four_hour == 1
+
+
+def test_no_episodes_is_its_own_status() -> None:
+
+    empty = assess_refractoriness(())
+    assert empty.status is RefractorinessStatus.NO_EPISODES
+    assert empty.latest_cci is None
+    assert empty.reason_codes == ("no_cci_episodes",)
