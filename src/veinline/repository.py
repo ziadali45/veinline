@@ -101,6 +101,8 @@ _KEY_COLUMNS = {
     "counselling_sessions": "session_id", "partner_notification_tasks": "task_id",
     "lab_samples": "sample_id", "lab_sample_transfers": "transfer_id",
     "pathogen_treatments": "treatment_id", "pathogen_quality_checks": "check_id",
+    "hla_patient_typings": "patient_ref", "hla_donor_typings": "donor_id",
+    "hla_antibody_panels": "panel_id", "hla_cci_episodes": "episode_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and
