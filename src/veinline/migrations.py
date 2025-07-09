@@ -1582,4 +1582,47 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
                    "treatment_id, checked_at, check_id"),
         ),
     ),
+    (
+        35,
+        _migration(
+            # HLA-matched platelet support: A/B typing for patients and
+            # donors, antibody panels (specificities JSON, PRA derived
+            # from counts), and CCI episodes (counts/BSA/dose exact
+            # fraction text, never REAL).
+            _table(
+                "hla_patient_typings",
+                _pk("patient_ref"),
+                _texts("hla_a_one hla_a_two hla_b_one hla_b_two typed_at"),
+                _NOTES,
+            ),
+            _table(
+                "hla_donor_typings",
+                _ref("donor_id", "donors", "donor_id"),
+                _texts("hla_a_one hla_a_two hla_b_one hla_b_two typed_at"),
+                _NOTES,
+                _composite_pk("donor_id"),
+            ),
+            _table(
+                "hla_antibody_panels",
+                _pk("panel_id"),
+                _texts("patient_ref tested_at"),
+                _text_default("specificities", "[]"),
+                "panel_reactive INTEGER NOT NULL CHECK (panel_reactive >= 0)",
+                "panel_total INTEGER NOT NULL CHECK (panel_total > 0)",
+                _NOTES,
+                "CHECK (panel_reactive <= panel_total)",
+            ),
+            _index("hla_antibody_panels_patient_idx", "hla_antibody_panels",
+                   "patient_ref, tested_at, panel_id"),
+            _table(
+                "hla_cci_episodes",
+                _pk("episode_id"),
+                _texts("patient_ref transfused_at timing"),
+                _texts("pre_count post_count bsa_m2 dose_e11"),
+                _NOTES,
+            ),
+            _index("hla_cci_episodes_patient_idx", "hla_cci_episodes",
+                   "patient_ref, transfused_at, episode_id"),
+        ),
+    ),
 )
