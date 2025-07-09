@@ -10,14 +10,18 @@ from veinline.hla_platelets import (
     AntibodyPanel,
     CciEpisode,
     CciTiming,
+    CrossmatchResult,
     PlateletHlaTyping,
+    PlateletMatchGrade,
     RefractorinessStatus,
     Sensitisation,
     antigen_of,
     assess_refractoriness,
     check_specificities_not_self,
+    grade_donor,
     parse_platelet_typing,
     parse_specificities,
+    select_donors,
     validate_antibody_panel,
     validate_cci_episode,
     validate_platelet_typing,
@@ -179,3 +183,76 @@ def test_no_episodes_is_its_own_status() -> None:
     assert empty.status is RefractorinessStatus.NO_EPISODES
     assert empty.latest_cci is None
     assert empty.reason_codes == ("no_cci_episodes",)
+
+
+PATIENT = parse_platelet_typing("02:01,03:01", "07:02,44:02")  # A2 A3 B7 B44
+
+
+def donor(a: str, b: str) -> PlateletHlaTyping:
+    return parse_platelet_typing(a, b)
+
+
+def test_match_grades_count_mismatched_antigens() -> None:
+    exact = grade_donor(PATIENT, donor("02:05,03:01", "44:03,07:02"), donor_id="D-1")
+    assert exact.grade is PlateletMatchGrade.A  # allele differs, antigen matches
+    assert exact.mismatch_count == 0
+    # A11 is cross-reactive with the patient's A3 (A1 group): BU.
+    bu = grade_donor(PATIENT, donor("02:01,11:01", "07:02,44:02"), donor_id="D-2")
+    assert bu.grade is PlateletMatchGrade.BU
+    assert bu.mismatched_antigens == ("A11",)
+    assert bu.cross_reactive_antigens == ("A11",)
+    # A26 shares no group with A2/A3/B7/B44: BX.
+    bx = grade_donor(PATIENT, donor("02:01,26:01", "07:02,44:02"), donor_id="D-3")
+    assert bx.grade is PlateletMatchGrade.BX
+    assert bx.cross_reactive_antigens == ()
+    c_grade = grade_donor(PATIENT, donor("11:01,26:01", "07:02,44:02"), donor_id="D-4")
+    assert c_grade.grade is PlateletMatchGrade.C
+    assert c_grade.mismatch_count == 2
+    d_grade = grade_donor(PATIENT, donor("11:01,26:01", "35:01,44:02"), donor_id="D-5")
+    assert d_grade.grade is PlateletMatchGrade.D
+    assert d_grade.mismatched_antigens == ("A11", "A26", "B35")
+    four = grade_donor(PATIENT, donor("11:01,26:01", "35:01,51:01"), donor_id="D-6")
+    assert four.grade is PlateletMatchGrade.D
+    assert four.mismatch_count == 4
+
+
+def test_homozygous_mismatch_counts_one_antigen() -> None:
+    judged = grade_donor(PATIENT, donor("11:01,11:01", "07:02,44:02"), donor_id="D-1")
+    assert judged.mismatched_antigens == ("A11",)
+    assert judged.grade is PlateletMatchGrade.BU
+
+
+def test_antibody_conflict_excludes_even_a_good_grade() -> None:
+    judged = grade_donor(PATIENT, donor("02:01,11:01", "07:02,44:02"), donor_id="D-1",
+                         specificities=("A11",))
+    assert judged.grade is PlateletMatchGrade.BU
+    assert judged.antibody_conflicts == ("A11",)
+    assert not judged.antigen_negative
+    assert not judged.selectable
+    assert judged.reason_codes == ("antibody_targeted_antigen",)
+
+
+def test_selection_ranks_grade_then_crossmatch_and_reports_excluded() -> None:
+    pool = (
+        ("D-BX", donor("02:01,26:01", "07:02,44:02")),
+        ("D-BU-UNTESTED", donor("02:01,11:01", "07:02,44:02")),
+        ("D-BU-XM", donor("03:01,01:01", "07:02,44:02")),  # A1, cross-reactive
+        ("D-A", donor("02:01,03:01", "07:02,44:02")),
+        ("D-TARGETED", donor("02:01,32:01", "07:02,44:02")),
+        ("D-XM-BAD", donor("02:01,03:01", "07:02,35:01")),
+    )
+    selection = select_donors(
+        PATIENT, pool, specificities=("A32",),
+        crossmatch={"D-BU-XM": CrossmatchResult.COMPATIBLE,
+                    "D-XM-BAD": CrossmatchResult.INCOMPATIBLE})
+    assert [match.donor_id for match in selection.ranked] == [
+        "D-A", "D-BU-XM", "D-BU-UNTESTED", "D-BX"]
+    assert selection.best is not None and selection.best.donor_id == "D-A"
+    assert selection.has_match
+    excluded = {match.donor_id: match.reason_codes for match in selection.excluded}
+    assert excluded == {"D-TARGETED": ("antibody_targeted_antigen",),
+                        "D-XM-BAD": ("crossmatch_incompatible",)}
+    empty = select_donors(PATIENT, pool[4:], specificities=("A32",),
+                          crossmatch={"D-XM-BAD": CrossmatchResult.INCOMPATIBLE})
+    assert not empty.has_match
+    assert empty.best is None
