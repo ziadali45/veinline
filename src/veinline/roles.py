@@ -109,6 +109,8 @@ READ_VERBS = frozenset({
     "timeline", "rejected", "retention-due",
     # Pathogen reads: ``summary`` above already covers one; ``treat``
     # mutates and ``check`` records a quality check (area-scoped below).
+    # HLA reads: ``match`` above already covers the ranked donor list;
+    # type/antibody/cci mutate.
 })
 
 # Read verbs whose spelling is a mutation in another area: ``qc``
