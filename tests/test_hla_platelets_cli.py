@@ -9,6 +9,12 @@ from conftest import ACTOR, cli_json, cli_text, register_donor, run_cli
 AT = "2026-12-24T09:30"
 
 
+def entry(payload: dict[str, object], key: str) -> dict[str, object]:
+    value = payload[key]
+    assert isinstance(value, dict)
+    return value
+
+
 def type_patient(db: Path) -> dict[str, object]:
     return cli_json(db, 0, "--actor", ACTOR, "hla", "type", "--patient", "P-1",
                     "--a", "02:01,03:01", "--b", "07:02,44:02", "--at", AT)
@@ -24,8 +30,7 @@ def type_donor(db: Path, donor_id: str, a: str = "02:01,03:01",
 
 def test_type_patient_and_donor_payloads(db: Path) -> None:
     payload = type_patient(db)
-    typing = payload["typing"]
-    assert isinstance(typing, dict)
+    typing = entry(payload, "typing")
     assert typing["patient_ref"] == "P-1"
     assert typing["antigens"] == ["A2", "A3", "B7", "B44"]
     type_donor(db, "D-1")
@@ -51,8 +56,7 @@ def test_antibody_panel_exact_pra_payload(db: Path) -> None:
     payload = cli_json(db, 0, "--actor", ACTOR, "hla", "antibody", "P-1", "--id", "AB-1",
                        "--specificities", "A11,B35", "--reactive", "1",
                        "--panel-total", "3", "--at", AT)
-    panel = payload["panel"]
-    assert isinstance(panel, dict)
+    panel = entry(payload, "panel")
     assert panel["pra_percent"] == {"fraction": "100/3", "numerator": 100,
                                     "denominator": 3, "decimal": "33.333333"}
     assert panel["sensitisation"] == "sensitised"
@@ -72,23 +76,18 @@ def cci(db: Path, episode_id: str, expect: int, *, pre: str = "10", post: str = 
 
 def test_cci_exact_payload_and_refractory_exit_one(db: Path) -> None:
     first = cci(db, "CCI-1", 0)  # poor, but one episode is not refractory
-    episode = first["episode"]
-    assert isinstance(episode, dict)
+    episode = entry(first, "episode")
     assert episode["cci"] == {"fraction": "3000", "numerator": 3000,
                               "denominator": 1, "decimal": "3000"}
     assert episode["poor"] is True
     second = cci(db, "CCI-2", 1, at="2026-12-25T09:30")  # refractory: payload, exit 1
-    summary = second["summary"]
-    assert isinstance(summary, dict)
-    assessment = summary["assessment"]
-    assert isinstance(assessment, dict)
+    assessment = entry(entry(second, "summary"), "assessment")
     assert assessment["status"] == "refractory"
     assert assessment["refractory"] is True
     assert assessment["consecutive_poor_one_hour"] == 2
     # An adequate recovery exits 0 again.
     recovered = cci(db, "CCI-3", 0, post="40", at="2026-12-26T09:30")
-    assert isinstance(recovered["episode"], dict)
-    assert recovered["episode"]["poor"] is False
+    assert entry(recovered, "episode")["poor"] is False
     bad = cli_json(db, 2, "--actor", ACTOR, "hla", "cci", "P-1", "--id", "CCI-4",
                    "--timing", "one_hour", "--pre", "ten", "--post", "15",
                    "--bsa", "1.8", "--dose", "3", "--at", AT)

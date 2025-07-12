@@ -109,6 +109,11 @@ def parse_qc_decimal(text: str, field: str) -> Decimal:
     return require_qc_decimal(value, field)
 
 
+def parse_exact_fraction(text: str, field: str) -> Fraction:
+    """Operator decimal text as an exact fraction, never a float."""
+    return Fraction(parse_qc_decimal(text, field))
+
+
 def require_qc_decimal(value: Decimal, field: str) -> Decimal:
     """Refuse non-finite, over-precise, or absurd-magnitude decimals."""
     if not value.is_finite() or len(value.as_tuple().digits) > MAX_QC_DIGITS:

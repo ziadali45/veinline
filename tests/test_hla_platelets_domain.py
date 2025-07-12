@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from dataclasses import replace
+from datetime import datetime, timedelta
 from fractions import Fraction
 
+from conftest import NOW as AT
 from conftest import refused
 from veinline.hla_platelets import (
     AntibodyPanel,
@@ -27,16 +29,11 @@ from veinline.hla_platelets import (
     validate_platelet_typing,
 )
 
-AT = datetime(2026, 12, 24, 9, 30, tzinfo=timezone.utc)
+_BASE_PANEL = AntibodyPanel("AB-1", "P-1", ("B44", "A2"), 45, 90, AT)
 
 
 def panel(**changes: object) -> AntibodyPanel:
-    values: dict[str, object] = {
-        "panel_id": "AB-1", "patient_ref": "P-1", "specificities": ("B44", "A2"),
-        "panel_reactive": 45, "panel_total": 90, "tested_at": AT,
-    }
-    values.update(changes)
-    return AntibodyPanel(**values)  # type: ignore[arg-type]
+    return replace(_BASE_PANEL, **changes)  # type: ignore[arg-type]
 
 
 def test_typing_canonicalises_sorts_and_derives_antigens() -> None:
