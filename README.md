@@ -92,6 +92,7 @@ written to the audit trail), and `--version`.
 | `health`    | Read-only health check (integrity/schema/recency), metrics  |
 | `counselling` | Donor notification, attempts, counselling, partner tasks, overdue |
 | `pathogen`  | Pathogen reduction treatment, quality checks, release state |
+| `hla`       | HLA-A/B typing, antibody PRA, CCI refractoriness, donor match |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -172,6 +173,9 @@ guides live in `docs/`:
 - `docs/pathogen.md` — pathogen reduction treatment (amotosalen,
   riboflavin, methylene blue), exact dose and efficacy, quality
   checks, and release eligibility.
+- `docs/hla-platelets.md` — HLA-matched platelet support: A/B
+  typing, antibody specificities and exact PRA, CCI refractoriness,
+  A/BU/BX/C/D donor grading, antigen-negative ranking.
 
 ## Configuration
 
