@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import timedelta
 from fractions import Fraction
+
+import pytest
 
 from conftest import ACTOR, NOW, make_donor, refused
 from veinline.hla_platelets import (
@@ -19,22 +22,28 @@ from veinline.hla_platelets import (
 from veinline.hla_platelets_store import HlaPlateletStore
 from veinline.store import Store
 
+
+@pytest.fixture()
+def hla(store: Store) -> HlaPlateletStore:
+    return HlaPlateletStore(store)
+
+
 PATIENT_A = ("A*02:01", "A*03:01")
 PATIENT_B = ("B*07:02", "B*44:02")
 
 
+_BASE_PATIENT = PatientHlaTyping(
+    patient_ref="P-1", hla_a_one=PATIENT_A[0], hla_a_two=PATIENT_A[1],
+    hla_b_one=PATIENT_B[0], hla_b_two=PATIENT_B[1], typed_at=NOW)
+
+
 def patient_typing(**changes: object) -> PatientHlaTyping:
-    values: dict[str, object] = {
-        "patient_ref": "P-1", "hla_a_one": PATIENT_A[0], "hla_a_two": PATIENT_A[1],
-        "hla_b_one": PATIENT_B[0], "hla_b_two": PATIENT_B[1], "typed_at": NOW,
-    }
-    values.update(changes)
-    return PatientHlaTyping(**values)
+    return replace(_BASE_PATIENT, **changes)  # type: ignore[arg-type]
 
 
 def donor_typing(donor_id: str, a: tuple[str, str] = PATIENT_A,
                  b: tuple[str, str] = PATIENT_B) -> DonorHlaTyping:
-    return DonorHlaTyping(donor_id, a[0], a[1], b[0], b[1], NOW)
+    return DonorHlaTyping(a[0], a[1], b[0], b[1], NOW, donor_id=donor_id)
 
 
 def seed_donors(store: Store, *donor_ids: str) -> None:
@@ -42,8 +51,7 @@ def seed_donors(store: Store, *donor_ids: str) -> None:
         store.add_donor(make_donor(donor_id), actor=ACTOR, today=NOW.date())
 
 
-def test_typing_snapshots_replace_whole_and_audit(store: Store) -> None:
-    hla = HlaPlateletStore(store)
+def test_typing_snapshots_replace_whole_and_audit(store: Store, hla: HlaPlateletStore) -> None:
     hla.record_patient_typing(patient_typing(), actor=ACTOR)
     retyped = hla.record_patient_typing(
         patient_typing(hla_a_two="A*11:01", typed_at=NOW + timedelta(days=1)), actor=ACTOR)
@@ -65,14 +73,12 @@ def test_typing_snapshots_replace_whole_and_audit(store: Store) -> None:
     ]
 
 
-def test_donor_typing_needs_a_registered_donor_and_an_actor(store: Store) -> None:
-    hla = HlaPlateletStore(store)
+def test_donor_typing_needs_a_registered_donor_and_an_actor(hla: HlaPlateletStore) -> None:
     refused("donor_not_found", lambda: hla.record_donor_typing(donor_typing("D-9"), actor=ACTOR))
     refused("blank_actor", lambda: hla.record_patient_typing(patient_typing(), actor=" "))
 
 
-def test_antibody_history_latest_panel_decides(store: Store) -> None:
-    hla = HlaPlateletStore(store)
+def test_antibody_history_latest_panel_decides(hla: HlaPlateletStore) -> None:
     hla.record_patient_typing(patient_typing(), actor=ACTOR)
     first = AntibodyPanel("AB-1", "P-1", ("A11",), 10, 100, NOW)
     second = AntibodyPanel("AB-2", "P-1", ("A11", "B35"), 85, 100, NOW + timedelta(days=30))
@@ -88,8 +94,7 @@ def test_antibody_history_latest_panel_decides(store: Store) -> None:
     refused("duplicate_antibody_panel", lambda: hla.record_antibody_panel(second, actor=ACTOR))
 
 
-def test_self_antibody_refused_from_either_direction(store: Store) -> None:
-    hla = HlaPlateletStore(store)
+def test_self_antibody_refused_from_either_direction(hla: HlaPlateletStore) -> None:
     # Panel first: a later typing that makes it a self-antibody is refused.
     hla.record_antibody_panel(AntibodyPanel("AB-1", "P-1", ("A2",), 10, 100, NOW), actor=ACTOR)
     refused("antibody_against_self",
@@ -105,8 +110,7 @@ def poor_episode(episode_id: str, days: int) -> CciEpisode:
                       Fraction(10), Fraction(15), Fraction(9, 5), Fraction(3))
 
 
-def test_cci_episodes_drive_the_patient_summary(store: Store) -> None:
-    hla = HlaPlateletStore(store)
+def test_cci_episodes_drive_the_patient_summary(store: Store, hla: HlaPlateletStore) -> None:
     hla.record_cci_episode(poor_episode("CCI-1", 0), actor=ACTOR)
     summary = hla.patient_summary("P-1")
     assert summary.typing is None
@@ -122,8 +126,8 @@ def test_cci_episodes_drive_the_patient_summary(store: Store) -> None:
     assert audit and "CCI 3000 poor" in audit[0]["detail"]
 
 
-def test_ranked_donors_exclude_targeted_and_report_untyped(store: Store) -> None:
-    hla = HlaPlateletStore(store)
+def test_ranked_donors_exclude_targeted_and_report_untyped(
+        store: Store, hla: HlaPlateletStore) -> None:
     untyped = hla.ranked_donors("P-1")
     assert untyped.selection is None
     assert untyped.reason_codes == ("patient_not_typed",)

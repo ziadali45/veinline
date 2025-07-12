@@ -15,21 +15,18 @@ rounded decimal.
 from __future__ import annotations
 
 import argparse
-from fractions import Fraction
 from typing import TextIO
 
 from veinline import hla_platelets as hla
 from veinline.cli import common as cli
 from veinline.failures import reject
 from veinline.hla_platelets_store import HlaPlateletStore, PatientHlaSummary, RankedDonors
-from veinline.lab_qc import parse_qc_decimal
+from veinline.lab_qc import parse_exact_fraction
 from veinline.records import render_values
 from veinline.store import Store
 from veinline.validation import validate_page
 
-
-def _fraction(value: Fraction | None) -> dict[str, object] | None:
-    return cli.fraction_payload(value, decimal=True)
+_fraction = cli.decimal_fraction_payload
 
 
 def _typing_payload(record: hla.PatientHlaTyping | hla.DonorHlaTyping | None
@@ -117,24 +114,20 @@ def register(sub: cli.SubParsers) -> None:
     match.add_argument("--limit", type=int, default=20, help="ranked donors to show")
 
 
-def _exact(text: str, field: str) -> Fraction:
-    return Fraction(parse_qc_decimal(text, field))
-
-
 def _type(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     if bool(args.patient) == bool(args.donor):
         reject("type needs exactly one of --patient or --donor", "hla_typing_subject")
     typing = hla.parse_platelet_typing(args.a, args.b)
     hla_store = HlaPlateletStore(store)
     at = cli.at_moment(args)
-    fields = (typing.a[0], typing.a[1], typing.b[0], typing.b[1], at)
+    alleles = (*typing.a, *typing.b, at, args.notes)
     if args.patient:
         record: hla.PatientHlaTyping | hla.DonorHlaTyping = hla_store.record_patient_typing(
-            hla.PatientHlaTyping(args.patient, *fields, args.notes), actor=args.actor)
+            hla.PatientHlaTyping(*alleles, patient_ref=args.patient), actor=args.actor)
         subject = args.patient
     else:
         record = hla_store.record_donor_typing(
-            hla.DonorHlaTyping(args.donor, *fields, args.notes), actor=args.actor)
+            hla.DonorHlaTyping(*alleles, donor_id=args.donor), actor=args.actor)
         subject = args.donor
     cli.emit(args, {"typing": _typing_payload(record)},
              f"{subject}\t{typing.describe()}\tantigens {','.join(typing.antigens)}", out)
@@ -157,8 +150,10 @@ def _cci(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     hla_store = HlaPlateletStore(store)
     episode = hla_store.record_cci_episode(hla.CciEpisode(
         args.id, args.patient_ref, cli.at_moment(args), hla.CciTiming.parse(args.timing),
-        _exact(args.pre, "pre_count"), _exact(args.post, "post_count"),
-        _exact(args.bsa, "bsa_m2"), _exact(args.dose, "dose_e11"), args.notes),
+        parse_exact_fraction(args.pre, "pre_count"),
+        parse_exact_fraction(args.post, "post_count"),
+        parse_exact_fraction(args.bsa, "bsa_m2"),
+        parse_exact_fraction(args.dose, "dose_e11"), args.notes),
         actor=args.actor)
     summary = hla_store.patient_summary(args.patient_ref)
     episode_payload = render_values(episode, increment=_fraction(episode.increment),

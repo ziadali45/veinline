@@ -19,7 +19,7 @@ from datetime import datetime
 from fractions import Fraction
 
 from veinline.failures import reject
-from veinline.stemcell import HLA_PANEL, parse_hla_pair
+from veinline.stemcell import HLA_PANEL, checked_hla_allele, parse_hla_pair
 from veinline.timeutil import require_aware
 from veinline.validation import ParseableEnum, require_identifier, require_int_range, require_text
 
@@ -61,23 +61,9 @@ def antigen_of(allele: str) -> str:
     return f"{locus}{int(suffix.split(':')[0])}"
 
 
-def _checked_platelet_allele(locus: str, allele: str) -> str:
-    cleaned = allele.strip().upper()
-    prefix, star, suffix = cleaned.partition("*")
-    if star and prefix != locus:
-        reject(f"allele {allele!r} is not an HLA-{locus} allele", "hla_locus_mismatch")
-    if not star:
-        suffix = cleaned
-    if suffix not in HLA_PANEL[locus]:
-        known = ", ".join(sorted(HLA_PANEL[locus]))
-        reject(f"allele {allele!r} is not on the HLA-{locus} panel; expected {known}",
-               "unknown_hla_allele")
-    return f"{locus}*{suffix}"
-
-
 def validate_platelet_typing(typing: PlateletHlaTyping) -> PlateletHlaTyping:
     """Normalise a typing: canonical alleles, sorted within each locus."""
-    pairs = [tuple(sorted(_checked_platelet_allele(locus, allele) for allele in pair))
+    pairs = [tuple(sorted(checked_hla_allele(locus, allele) for allele in pair))
              for locus, pair in typing.loci()]
     return PlateletHlaTyping(a=(pairs[0][0], pairs[0][1]), b=(pairs[1][0], pairs[1][1]))
 
@@ -89,56 +75,55 @@ def parse_platelet_typing(a_text: str, b_text: str) -> PlateletHlaTyping:
 
 
 @dataclass(frozen=True)
-class PatientHlaTyping:
+class _TypingSnapshot:
+    """Flat allele columns shared by the patient and donor snapshots."""
+
+    hla_a_one: str
+    hla_a_two: str
+    hla_b_one: str
+    hla_b_two: str
+    typed_at: datetime
+    notes: str = ""
+
+    @property
+    def typing(self) -> PlateletHlaTyping:
+        return PlateletHlaTyping(a=(self.hla_a_one, self.hla_a_two),
+                                 b=(self.hla_b_one, self.hla_b_two))
+
+
+@dataclass(frozen=True, kw_only=True)
+class PatientHlaTyping(_TypingSnapshot):
     """One patient's stored HLA-A/B typing, replaced whole on re-type."""
 
     patient_ref: str
-    hla_a_one: str
-    hla_a_two: str
-    hla_b_one: str
-    hla_b_two: str
-    typed_at: datetime
-    notes: str = ""
-
-    @property
-    def typing(self) -> PlateletHlaTyping:
-        return PlateletHlaTyping(a=(self.hla_a_one, self.hla_a_two),
-                                 b=(self.hla_b_one, self.hla_b_two))
 
 
-@dataclass(frozen=True)
-class DonorHlaTyping:
+@dataclass(frozen=True, kw_only=True)
+class DonorHlaTyping(_TypingSnapshot):
     """One donor's stored HLA-A/B typing, replaced whole on re-type."""
 
     donor_id: str
-    hla_a_one: str
-    hla_a_two: str
-    hla_b_one: str
-    hla_b_two: str
-    typed_at: datetime
-    notes: str = ""
 
-    @property
-    def typing(self) -> PlateletHlaTyping:
-        return PlateletHlaTyping(a=(self.hla_a_one, self.hla_a_two),
-                                 b=(self.hla_b_one, self.hla_b_two))
+
+def _patient_ref(value: str) -> str:
+    return require_text(value, "patient_ref",
+                        message="patient reference must not be blank")
 
 
 def validate_patient_typing(record: PatientHlaTyping) -> PatientHlaTyping:
     require_aware(record.typed_at)
-    ref = require_text(record.patient_ref, "patient_ref",
-                       message="patient reference must not be blank")
+    ref = _patient_ref(record.patient_ref)
     checked = validate_platelet_typing(record.typing)
-    return PatientHlaTyping(ref, checked.a[0], checked.a[1], checked.b[0], checked.b[1],
-                            record.typed_at, record.notes.strip())
+    return PatientHlaTyping(*checked.a, *checked.b, record.typed_at,
+                            record.notes.strip(), patient_ref=ref)
 
 
 def validate_donor_typing(record: DonorHlaTyping) -> DonorHlaTyping:
     require_aware(record.typed_at)
     donor_id = require_identifier(record.donor_id, "donor_id")
     checked = validate_platelet_typing(record.typing)
-    return DonorHlaTyping(donor_id, checked.a[0], checked.a[1], checked.b[0], checked.b[1],
-                          record.typed_at, record.notes.strip())
+    return DonorHlaTyping(*checked.a, *checked.b, record.typed_at,
+                          record.notes.strip(), donor_id=donor_id)
 
 
 # Every antigen the closed panel can express: the only specificities
@@ -212,8 +197,7 @@ class AntibodyPanel:
 def validate_antibody_panel(panel: AntibodyPanel) -> AntibodyPanel:
     require_aware(panel.tested_at)
     panel_id = require_identifier(panel.panel_id, "panel_id")
-    ref = require_text(panel.patient_ref, "patient_ref",
-                       message="patient reference must not be blank")
+    ref = _patient_ref(panel.patient_ref)
     total = require_int_range(panel.panel_total, "panel_total", minimum=1, maximum=1000,
                               message="antibody panel must test 1..1000 cells",
                               code="implausible_panel_total")
@@ -306,8 +290,7 @@ def _fraction_range(value: Fraction, field: str, low: Fraction, high: Fraction,
 def validate_cci_episode(episode: CciEpisode) -> CciEpisode:
     require_aware(episode.transfused_at)
     episode_id = require_identifier(episode.episode_id, "episode_id")
-    ref = require_text(episode.patient_ref, "patient_ref",
-                       message="patient reference must not be blank")
+    ref = _patient_ref(episode.patient_ref)
     _fraction_range(episode.pre_count, "pre_count", Fraction(0), Fraction(2000),
                     "implausible_platelet_count")
     _fraction_range(episode.post_count, "post_count", Fraction(0), Fraction(2000),
