@@ -63,6 +63,9 @@ def test_typing_snapshots_replace_whole_and_audit(store: Store, hla: HlaPlatelet
     hla.record_donor_typing(donor_typing("D-1"), actor=ACTOR)
     hla.record_donor_typing(donor_typing("D-1", a=("A*01:01", "A*02:01")), actor=ACTOR)
     assert [record.donor_id for record in hla.list_donor_typings()] == ["D-1"]
+    stored_donor = hla.donor_typing("D-1")
+    assert stored_donor is not None and stored_donor.typing.antigens[0] == "A1"
+    assert hla.donor_typing("D-UNKNOWN") is None
     rows = store.query("SELECT action, entity_type, actor FROM audit_log"
                        " WHERE action LIKE 'hla%' ORDER BY audit_id")
     assert [(row["action"], row["entity_type"], row["actor"]) for row in rows] == [
