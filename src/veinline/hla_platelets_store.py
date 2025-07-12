@@ -11,7 +11,9 @@ into the audit trail in the same transaction, through the shared
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
+from typing import TypeVar
 
 from veinline.hla_platelets import (
     AntibodyPanel,
@@ -62,27 +64,38 @@ class RankedDonors:
     reason_codes: tuple[str, ...]
 
 
+RecordT = TypeVar("RecordT")
+TypingT = TypeVar("TypingT", bound="PatientHlaTyping | DonorHlaTyping")
+
+
 class HlaPlateletStore(Repository):
     """HLA typing, antibody panels, and CCI episodes in one database."""
 
     def record_patient_typing(self, record: PatientHlaTyping, *, actor: str
                               ) -> PatientHlaTyping:
         checked = validate_patient_typing(record)
-        with self._write(actor, checked.typed_at) as recorder:
+
+        def guard() -> None:
             panel = self.latest_antibody_panel(checked.patient_ref)
             if panel is not None:
                 check_specificities_not_self(checked.typing, panel)
-            self._upsert("hla_patient_typings", "patient_ref", checked, checked.patient_ref)
-            self._audit_event(recorder, "hla_patient_typing.record", checked.patient_ref,
-                              checked.typing.describe())
-        return checked
+
+        return self._record_typing("hla_patient_typings", "patient_ref", checked,
+                                   checked.patient_ref, actor=actor, guard=guard)
 
     def record_donor_typing(self, record: DonorHlaTyping, *, actor: str) -> DonorHlaTyping:
         checked = validate_donor_typing(record)
+        return self._record_typing(
+            "hla_donor_typings", "donor_id", checked, checked.donor_id, actor=actor,
+            guard=lambda: self._store.get_donor(checked.donor_id))
+
+    def _record_typing(self, table: str, key_column: str, checked: TypingT, subject: str, *,
+                       actor: str, guard: Callable[[], object]) -> TypingT:
+        """Upsert one typing snapshot under its guard, audited as one write."""
         with self._write(actor, checked.typed_at) as recorder:
-            self._store.get_donor(checked.donor_id)
-            self._upsert("hla_donor_typings", "donor_id", checked, checked.donor_id)
-            self._audit_event(recorder, "hla_donor_typing.record", checked.donor_id,
+            guard()
+            self._upsert(table, key_column, checked, subject)
+            self._audit_event(recorder, f"{table[:-1]}.record", subject,
                               checked.typing.describe())
         return checked
 
@@ -101,14 +114,16 @@ class HlaPlateletStore(Repository):
             self._insert(table, record)
 
     def patient_typing(self, patient_ref: str) -> PatientHlaTyping | None:
-        row = self._query_one("SELECT * FROM hla_patient_typings WHERE patient_ref = ?",
-                              (patient_ref.strip(),))
-        return from_row(PatientHlaTyping, row) if row is not None else None
+        return self._typing_row("hla_patient_typings", "patient_ref", patient_ref,
+                                PatientHlaTyping)
 
     def donor_typing(self, donor_id: str) -> DonorHlaTyping | None:
-        row = self._query_one("SELECT * FROM hla_donor_typings WHERE donor_id = ?",
-                              (donor_id.strip(),))
-        return from_row(DonorHlaTyping, row) if row is not None else None
+        return self._typing_row("hla_donor_typings", "donor_id", donor_id, DonorHlaTyping)
+
+    def _typing_row(self, table: str, key_column: str, key: str,
+                    record_type: type[RecordT]) -> RecordT | None:
+        row = self._query_one(f"SELECT * FROM {table} WHERE {key_column} = ?", (key.strip(),))
+        return from_row(record_type, row) if row is not None else None
 
     def list_donor_typings(self) -> tuple[DonorHlaTyping, ...]:
         rows = self._query("SELECT * FROM hla_donor_typings ORDER BY donor_id")
@@ -130,10 +145,8 @@ class HlaPlateletStore(Repository):
         return checked
 
     def antibody_history(self, patient_ref: str) -> tuple[AntibodyPanel, ...]:
-        rows = self._query(
-            "SELECT * FROM hla_antibody_panels WHERE patient_ref = ?"
-            " ORDER BY tested_at, panel_id", (patient_ref.strip(),))
-        return tuple(from_row(AntibodyPanel, row) for row in rows)
+        return self._patient_history("hla_antibody_panels", "tested_at, panel_id",
+                                     patient_ref, AntibodyPanel)
 
     def latest_antibody_panel(self, patient_ref: str) -> AntibodyPanel | None:
         history = self.antibody_history(patient_ref)
@@ -151,10 +164,14 @@ class HlaPlateletStore(Repository):
         return checked
 
     def cci_episodes(self, patient_ref: str) -> tuple[CciEpisode, ...]:
-        rows = self._query(
-            "SELECT * FROM hla_cci_episodes WHERE patient_ref = ?"
-            " ORDER BY transfused_at, episode_id", (patient_ref.strip(),))
-        return tuple(from_row(CciEpisode, row) for row in rows)
+        return self._patient_history("hla_cci_episodes", "transfused_at, episode_id",
+                                     patient_ref, CciEpisode)
+
+    def _patient_history(self, table: str, order: str, patient_ref: str,
+                         record_type: type[RecordT]) -> tuple[RecordT, ...]:
+        rows = self._query(f"SELECT * FROM {table} WHERE patient_ref = ? ORDER BY {order}",
+                           (patient_ref.strip(),))
+        return tuple(from_row(record_type, row) for row in rows)
 
     def patient_summary(self, patient_ref: str) -> PatientHlaSummary:
         ref = patient_ref.strip()
