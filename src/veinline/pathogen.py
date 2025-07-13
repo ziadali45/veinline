@@ -28,7 +28,7 @@ from fractions import Fraction
 from veinline.blood import ComponentType
 from veinline.components import ComponentStatus, ComponentUnit
 from veinline.failures import block, reject
-from veinline.lab_qc import parse_qc_decimal
+from veinline.lab_qc import parse_exact_fraction  # noqa: F401 - re-exported
 from veinline.timeutil import require_aware
 from veinline.validation import ParseableEnum, parse_enum, require_identifier, require_text
 
@@ -123,11 +123,6 @@ def require_protocol(method: PrtMethod, component_type: ComponentType) -> PrtPro
         block(f"{method.value} has no protocol for {component_type.value}",
               "method_not_applicable")
     return protocol
-
-
-def parse_exact_fraction(text: str, field: str) -> Fraction:
-    """Operator decimal text as an exact fraction, never a float."""
-    return Fraction(parse_qc_decimal(text, field))
 
 
 def capped_expiry(unit: ComponentUnit, method: PrtMethod, treated_at: datetime) -> datetime:

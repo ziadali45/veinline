@@ -93,6 +93,7 @@ written to the audit trail), and `--version`.
 | `counselling` | Donor notification, attempts, counselling, partner tasks, overdue |
 | `pathogen`  | Pathogen reduction treatment, quality checks, release state |
 | `accreditation` | Standards catalogue, clause evidence, assessment, readiness |
+| `hla`       | HLA-A/B typing, antibody PRA, CCI refractoriness, donor match |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -176,6 +177,9 @@ guides live in `docs/`:
 - `docs/accreditation.md` — standards catalogue and clause groups,
   evidence currency, assessment cycles with exact compliance
   scores, severity deadlines, overdue actions, readiness.
+- `docs/hla-platelets.md` — HLA-matched platelet support: A/B
+  typing, antibody specificities and exact PRA, CCI refractoriness,
+  A/BU/BX/C/D donor grading, antigen-negative ranking.
 
 ## Configuration
 
@@ -217,7 +221,8 @@ Exit codes are stable and safe to script against:
   duty still incomplete or overdue, a pathogen-reduction check
   or unit summary that is ineligible or failed its quality limits,
   or an accreditation standard that is not ready, a compliance
-  score carrying a major finding, or a corrective action overdue.
+  score carrying a major finding, a corrective action overdue, a
+  platelet-refractory patient, or no selectable HLA-matched donor.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database, or a failed
   health check. The error line
