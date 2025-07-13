@@ -21,13 +21,12 @@ from typing import TextIO
 from veinline import pathogen
 from veinline.blood import ComponentType
 from veinline.cli import common as cli
+from veinline.lab_qc import parse_exact_fraction
 from veinline.pathogen_store import PathogenStore, PathogenSummary, UnitPathogenDetail
 from veinline.records import render_values
 from veinline.store import Store
 
-
-def _fraction(value: Fraction | None) -> dict[str, object] | None:
-    return cli.fraction_payload(value, decimal=True)
+_fraction = cli.decimal_fraction_payload
 
 
 def _efficacy_payload(method: pathogen.PrtMethod) -> dict[str, object]:
@@ -139,14 +138,14 @@ def register(sub: cli.SubParsers) -> None:
 
 
 def _optional_fraction(text: str | None, field: str) -> Fraction | None:
-    return pathogen.parse_exact_fraction(text, field) if text is not None else None
+    return parse_exact_fraction(text, field) if text is not None else None
 
 
 def _treat(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     detail = PathogenStore(store).treat(
         args.id, args.unit_id, pathogen.PrtMethod.parse(args.method),
         volume_ml=args.volume_ml,
-        illumination_minutes=pathogen.parse_exact_fraction(args.illumination_minutes,
+        illumination_minutes=parse_exact_fraction(args.illumination_minutes,
                                                            "illumination_minutes"),
         treated_at=cli.at_moment(args), notes=args.notes, actor=args.actor)
     # Recording the treatment succeeded even though release still

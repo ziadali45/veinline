@@ -104,6 +104,8 @@ _KEY_COLUMNS = {
     "accreditation_standards": "standard_id", "accreditation_clauses": "clause_id",
     "accreditation_evidence": "evidence_id", "accreditation_assessments": "assessment_id",
     "accreditation_findings": "finding_id", "accreditation_actions": "action_id",
+    "hla_patient_typings": "patient_ref", "hla_donor_typings": "donor_id",
+    "hla_antibody_panels": "panel_id", "hla_cci_episodes": "episode_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and

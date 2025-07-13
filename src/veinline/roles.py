@@ -113,6 +113,8 @@ READ_VERBS = frozenset({
     # assessment-start/close, assess and action verbs mutate. ``actions``,
     # ``assessments``, ``overdue`` and ``summary`` above cover three more.
     "standards", "clauses", "evidence", "findings", "score", "readiness",
+    # HLA reads: ``match`` above already covers the ranked donor list;
+    # type/antibody/cci mutate.
 })
 
 # Read verbs whose spelling is a mutation in another area: ``qc``
