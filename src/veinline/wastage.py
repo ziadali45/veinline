@@ -469,7 +469,8 @@ def _risk_cell(key: tuple[ComponentType, BloodGroup], fefo: list[ExpiringUnit],
                daily: Fraction, at: datetime, horizon_days: int) -> ExpiryRiskCell:
     checked_daily(daily)
     already = sum(1 for unit in fefo if unit.expires_at <= at)
-    shortfalls = [Fraction(position) - daily * _days_until(at, unit.expires_at)
+    # Demand before a past expiry is zero, never negative.
+    shortfalls = [Fraction(position) - daily * max(Fraction(0), _days_until(at, unit.expires_at))
                   for position, unit in enumerate(fefo, start=1)]
     expected_waste = max([Fraction(0), *shortfalls])
     at_risk = sum(1 for shortfall in shortfalls if shortfall > 0)
