@@ -92,6 +92,7 @@ written to the audit trail), and `--version`.
 | `health`    | Read-only health check (integrity/schema/recency), metrics  |
 | `counselling` | Donor notification, attempts, counselling, partner tasks, overdue |
 | `pathogen`  | Pathogen reduction treatment, quality checks, release state |
+| `wastage`   | Root-caused wastage events, target bands, Pareto, expiry risk |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -172,6 +173,9 @@ guides live in `docs/`:
 - `docs/pathogen.md` — pathogen reduction treatment (amotosalen,
   riboflavin, methylene blue), exact dose and efficacy, quality
   checks, and release eligibility.
+- `docs/wastage.md` — root-caused wastage recording, exact rates by
+  component/group/site/month, target-band breaches, root-cause
+  Pareto, cost in minor units, and FEFO expiry-risk forecasting.
 
 ## Configuration
 
@@ -210,8 +214,11 @@ Exit codes are stable and safe to script against:
   cumulative transfusion ratios outside the compliant band, an
   EQA result or performance summary that is questionable or
   unsatisfactory, a degraded health check, a donor notification
-  duty still incomplete or overdue, or a pathogen-reduction check
-  or unit summary that is ineligible or failed its quality limits.
+  duty still incomplete or overdue, a pathogen-reduction check
+  or unit summary that is ineligible or failed its quality limits,
+  a wastage summary with a component over its target ceiling, or
+  an expiry-risk forecast flagging expiring stock demand cannot
+  absorb.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database, or a failed
   health check. The error line
