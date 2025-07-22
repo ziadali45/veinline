@@ -2,6 +2,8 @@
 
 from datetime import timedelta
 
+import pytest
+
 from conftest import ACTOR, refused
 from veinline.blood import ComponentType
 from veinline.component_records import fetch_unit
@@ -12,11 +14,16 @@ from veinline.wastage_store import WastageStore
 from wastage_helpers import NOW, make_location, seed_wastage_unit
 
 
-def test_record_broken_unit_discards_it_with_defaults(store: Store) -> None:
+@pytest.fixture(autouse=True)
+def fridge(store: Store) -> None:
+    """Every recording test starts with FRIDGE-1 on the register."""
     make_location(store)
+
+
+def test_record_broken_unit_discards_it_with_defaults(store: Store) -> None:
     seed_wastage_unit(store, "U-1")
-    event = WastageStore(store).record("W-1", "U-1", WastageReason.BROKEN,
-                                       wasted_at=NOW, actor=ACTOR)
+    event = WastageStore(store).record(
+        "W-1", "U-1", WastageReason.BROKEN, wasted_at=NOW, actor=ACTOR)
     assert event.location_id == "FRIDGE-1"  # site copied from the shelf
     assert event.unit_cost_minor == 15_000  # red-cell default cost
     assert event.component_type is ComponentType.RED_CELLS
@@ -31,7 +38,6 @@ def test_record_broken_unit_discards_it_with_defaults(store: Store) -> None:
 
 
 def test_record_expiry_moves_unit_to_expired(store: Store) -> None:
-    make_location(store)
     seed_wastage_unit(store, "U-OLD", expires_in_days=-1)
     event = WastageStore(store).record("W-1", "U-OLD", WastageReason.EXPIRED,
                                        wasted_at=NOW, unit_cost_minor=12_345,
@@ -41,7 +47,6 @@ def test_record_expiry_moves_unit_to_expired(store: Store) -> None:
 
 
 def test_expiry_reason_before_expiry_refused_and_rolled_back(store: Store) -> None:
-    make_location(store)
     seed_wastage_unit(store, "U-1", expires_in_days=5)
     refused("unit_not_expired_yet", lambda: WastageStore(store).record(
         "W-1", "U-1", WastageReason.EXPIRED, wasted_at=NOW, actor=ACTOR))
@@ -50,7 +55,6 @@ def test_expiry_reason_before_expiry_refused_and_rolled_back(store: Store) -> No
 
 
 def test_backfill_event_for_already_discarded_unit(store: Store) -> None:
-    make_location(store)
     seed_wastage_unit(store, "U-1", status="discarded")
     event = WastageStore(store).record(
         "W-1", "U-1", WastageReason.TEMPERATURE_EXCURSION,
@@ -60,7 +64,6 @@ def test_backfill_event_for_already_discarded_unit(store: Store) -> None:
 
 
 def test_issued_and_pooled_units_are_not_wastable(store: Store) -> None:
-    make_location(store)
     seed_wastage_unit(store, "U-OUT", status="issued", location_id=None)
     seed_wastage_unit(store, "U-POOL", status="pooled")
     for unit_id in ("U-OUT", "U-POOL"):
@@ -69,7 +72,6 @@ def test_issued_and_pooled_units_are_not_wastable(store: Store) -> None:
 
 
 def test_duplicate_event_and_unit_refused(store: Store) -> None:
-    make_location(store)
     seed_wastage_unit(store, "U-1")
     seed_wastage_unit(store, "U-2")
     wastage = WastageStore(store)
@@ -81,7 +83,6 @@ def test_duplicate_event_and_unit_refused(store: Store) -> None:
 
 
 def test_record_refusals_unknown_unit_site_and_blank_actor(store: Store) -> None:
-    make_location(store)
     seed_wastage_unit(store, "U-1")
     wastage = WastageStore(store)
     refused("unit_not_found", lambda: wastage.record(
@@ -98,14 +99,12 @@ def test_record_refusals_unknown_unit_site_and_blank_actor(store: Store) -> None
 
 
 def test_expired_unit_reason_must_be_expired(store: Store) -> None:
-    make_location(store)
     seed_wastage_unit(store, "U-OLD", status="expired", expires_in_days=-2)
     refused("wastage_reason_mismatch", lambda: WastageStore(store).record(
         "W-1", "U-OLD", WastageReason.BROKEN, wasted_at=NOW, actor=ACTOR))
 
 
 def test_list_events_filters_by_reason_and_component(store: Store) -> None:
-    make_location(store)
     seed_wastage_unit(store, "U-1")
     seed_wastage_unit(store, "U-2", component_type="platelets", blood_group="A+")
     wastage = WastageStore(store)

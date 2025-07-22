@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 
-from conftest import ACTOR, seed_donation, seed_unit
+from conftest import ACTOR, NOW, seed_donation, seed_unit
+from order_helpers import make_hospital
 from veinline.location_store import LocationStore
 from veinline.locations import LocationKind, StorageLocation
 from veinline.store import Store
 from veinline.timeutil import format_datetime
-
-NOW = datetime(2026, 12, 24, 9, 30, tzinfo=timezone.utc)
 
 
 def make_location(store: Store, location_id: str = "FRIDGE-1") -> str:
@@ -51,7 +50,7 @@ def seed_issued_unit(store: Store, unit_id: str, *, issued_at: datetime,
             (f"MOV-{unit_id}", unit_id, placed_at,
              format_datetime(issued_at - timedelta(days=1)), ACTOR))
     if not store.exists("SELECT 1 FROM hospitals WHERE hospital_id = 'H-1'"):
-        store.execute("INSERT INTO hospitals (hospital_id, name) VALUES ('H-1', 'General')")
+        make_hospital(store)
     order, line, allocation, issue = (f"ORD-{unit_id}", f"LINE-{unit_id}",
                                       f"AL-{unit_id}", f"ISS-{unit_id}")
     placed = format_datetime(issued_at - timedelta(hours=2))

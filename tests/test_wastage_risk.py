@@ -1,13 +1,13 @@
 """Expiry-risk forecast: FEFO prefixes against exact daily demand."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from fractions import Fraction
 
+from conftest import NOW as AT
 from conftest import refused
 from veinline.blood import BloodGroup, ComponentType
-from veinline.wastage import ExpiringUnit, ExpiryRiskBand, expiry_risk
+from veinline.wastage import ExpiringUnit, ExpiryRiskBand, ExpiryRiskCell, expiry_risk
 
-AT = datetime(2026, 12, 24, 9, 30, tzinfo=timezone.utc)
 PLATELETS_ONEG = (ComponentType.PLATELETS, BloodGroup.O_NEG)
 
 
@@ -94,3 +94,9 @@ def test_no_expiring_units_no_cells_and_bad_inputs_refused() -> None:
             lambda: expiry_risk([unit("U-1", days=1)],
                                 daily_demand={PLATELETS_ONEG: Fraction(-1)},
                                 at=AT, horizon_days=7))
+
+
+def test_empty_cell_waste_share_is_none_not_zero() -> None:
+    cell = ExpiryRiskCell(ComponentType.PLASMA, BloodGroup.AB_POS, 0, 0, Fraction(1),
+                          Fraction(7), Fraction(0), 0, None, ())
+    assert cell.waste_share is None and cell.band is ExpiryRiskBand.NONE
