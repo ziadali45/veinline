@@ -1692,4 +1692,34 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
                    "patient_ref, transfused_at, episode_id"),
         ),
     ),
+    (
+        37,
+        _migration(
+            # Blood wastage events: one root-caused loss per unit.
+            # Component, group, volume, and site are copied from the
+            # unit at recording time so the event still describes
+            # the loss after the unit row moves on; cost is integer
+            # minor units, never REAL.
+            _table(
+                "wastage_events",
+                _pk("event_id"),
+                _UNIT_REF,
+                _texts("component_type blood_group"),
+                _optional_ref("location_id", "storage_locations", "location_id"),
+                _texts("reason wasted_at recorded_by"),
+                _VOLUME_ML,
+                "unit_cost_minor INTEGER NOT NULL CHECK (unit_cost_minor >= 0)",
+                _NOTES,
+                "UNIQUE (unit_id)",
+            ),
+            _index("wastage_events_wasted_idx", "wastage_events",
+                   "wasted_at, event_id"),
+            _index("wastage_events_cell_idx", "wastage_events",
+                   "component_type, blood_group, wasted_at"),
+            _index("wastage_events_reason_idx", "wastage_events",
+                   "reason, wasted_at"),
+            _index("wastage_events_site_idx", "wastage_events",
+                   "location_id, wasted_at"),
+        ),
+    ),
 )

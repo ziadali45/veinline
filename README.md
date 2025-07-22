@@ -94,6 +94,7 @@ written to the audit trail), and `--version`.
 | `pathogen`  | Pathogen reduction treatment, quality checks, release state |
 | `accreditation` | Standards catalogue, clause evidence, assessment, readiness |
 | `hla`       | HLA-A/B typing, antibody PRA, CCI refractoriness, donor match |
+| `wastage`   | Root-caused wastage events, target bands, Pareto, expiry risk |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -180,6 +181,9 @@ guides live in `docs/`:
 - `docs/hla-platelets.md` — HLA-matched platelet support: A/B
   typing, antibody specificities and exact PRA, CCI refractoriness,
   A/BU/BX/C/D donor grading, antigen-negative ranking.
+- `docs/wastage.md` — root-caused wastage recording, exact rates by
+  component/group/site/month, target-band breaches, root-cause
+  Pareto, cost in minor units, and FEFO expiry-risk forecasting.
 
 ## Configuration
 
@@ -222,7 +226,10 @@ Exit codes are stable and safe to script against:
   or unit summary that is ineligible or failed its quality limits,
   or an accreditation standard that is not ready, a compliance
   score carrying a major finding, a corrective action overdue, a
-  platelet-refractory patient, or no selectable HLA-matched donor.
+  platelet-refractory patient, no selectable HLA-matched donor, a
+  wastage summary with a component over its target ceiling, or an
+  expiry-risk forecast flagging expiring stock demand cannot
+  absorb.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database, or a failed
   health check. The error line

@@ -106,6 +106,7 @@ _KEY_COLUMNS = {
     "accreditation_findings": "finding_id", "accreditation_actions": "action_id",
     "hla_patient_typings": "patient_ref", "hla_donor_typings": "donor_id",
     "hla_antibody_panels": "panel_id", "hla_cci_episodes": "episode_id",
+    "wastage_events": "event_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and
