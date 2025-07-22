@@ -13,6 +13,7 @@ exiting 1 when any cell is flagged. Unusable input exits 2.
 from __future__ import annotations
 
 import argparse
+from datetime import date
 from fractions import Fraction
 from typing import TextIO
 
@@ -67,11 +68,9 @@ def register(sub: cli.SubParsers) -> None:
     record.add_argument("--unit-cost-minor", type=int, default=None,
                         help="replacement cost in minor units; defaults by component")
     cli.add_mutation_arguments(record)
-    summary = commands.add_parser(
-        "summary", help="rates by component/group/site/month; exit 1 on breach")
-    _period_arguments(summary)
-    pareto_cmd = commands.add_parser("pareto", help="root-cause Pareto, exact shares")
-    _period_arguments(pareto_cmd)
+    for name, help_text in (("summary", "rates by component/group/site/month; exit 1 on breach"),
+                            ("pareto", "root-cause Pareto, exact shares")):
+        _period_arguments(commands.add_parser(name, help=help_text))
     risk = commands.add_parser(
         "expiry-risk", help="expiring stock vs forecast demand; exit 1 if flagged")
     cli.add_at_argument(risk)
@@ -103,9 +102,16 @@ def _record(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     return 0
 
 
+def _period_payload(date_from: date, date_to: date,
+                    total_cost_minor: int) -> dict[str, object]:
+    return {"from": date_from.isoformat(), "to": date_to.isoformat(),
+            "total_cost_minor": total_cost_minor,
+            "total_cost": format_money(total_cost_minor)}
+
+
 def _summary_payload(summary: WastageSummary) -> dict[str, object]:
     return {
-        "from": summary.date_from.isoformat(), "to": summary.date_to.isoformat(),
+        **_period_payload(summary.date_from, summary.date_to, summary.total_cost_minor),
         "overall": _cell_payload(summary.overall),
         "by_component": [
             {**_cell_payload(row.cell), "band": row.assessment.band.value,
@@ -117,18 +123,22 @@ def _summary_payload(summary: WastageSummary) -> dict[str, object]:
         "by_site": [_cell_payload(cell) for cell in summary.by_site],
         "by_period": [_cell_payload(cell) for cell in summary.by_period],
         "avoidable_share": _fraction(summary.avoidable_share),
-        "total_cost_minor": summary.total_cost_minor,
-        "total_cost": format_money(summary.total_cost_minor),
         "breaches": [row.cell.key for row in summary.breaches],
         "warnings": [row.cell.key for row in summary.warnings],
     }
 
 
-def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+def _scoped(args: argparse.Namespace) -> tuple[date, date, ComponentType | None,
+                                                BloodGroup | None]:
     component_type, blood_group = _filters(args)
+    return (parse_date(args.date_from, "from"), parse_date(args.date_to, "to"),
+            component_type, blood_group)
+
+
+def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    date_from, date_to, component_type, blood_group = _scoped(args)
     summary = WastageStore(store).summary(
-        parse_date(args.date_from, "from"), parse_date(args.date_to, "to"),
-        component_type=component_type, blood_group=blood_group)
+        date_from, date_to, component_type=component_type, blood_group=blood_group)
     lines = [_cell_line(summary.overall)]
     lines += [f"{_cell_line(row.cell)}\tband {row.assessment.band.value}"
               f"\tmax {row.assessment.max_rate}" for row in summary.by_component]
@@ -145,28 +155,25 @@ def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 def _pareto_payload(result: WastagePareto) -> dict[str, object]:
     vital = {row.reason for row in result.vital}
     return {
-        "from": result.date_from.isoformat(), "to": result.date_to.isoformat(),
+        **_period_payload(result.date_from, result.date_to, result.total_cost_minor),
         "pareto": [render_values(row, share=_fraction(row.share),
                                  cumulative_share=_fraction(row.cumulative_share),
                                  cost_share=_fraction(row.cost_share),
-                                 category=row.category.value, avoidable=row.avoidable,
+                                 category=row.reason.category.value, avoidable=row.reason.avoidable,
                                  vital_few=row.reason in vital, cost=format_money(row.cost_minor))
                    for row in result.rows],
         "vital_few": [row.reason.value for row in result.vital],
         "total_units": result.total_units,
-        "total_cost_minor": result.total_cost_minor,
-        "total_cost": format_money(result.total_cost_minor),
         "avoidable_share": _fraction(result.avoidable_share),
     }
 
 
 def _pareto(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    component_type, blood_group = _filters(args)
+    date_from, date_to, component_type, blood_group = _scoped(args)
     result = WastageStore(store).pareto(
-        parse_date(args.date_from, "from"), parse_date(args.date_to, "to"),
-        component_type=component_type, blood_group=blood_group)
+        date_from, date_to, component_type=component_type, blood_group=blood_group)
     vital = {row.reason for row in result.vital}
-    lines = [f"{row.reason.value}\t{row.category.value}\tunits {row.units}"
+    lines = [f"{row.reason.value}\t{row.reason.category.value}\tunits {row.units}"
              f"\tshare {row.share}\tcumulative {row.cumulative_share}"
              f"\tcost {format_money(row.cost_minor)}"
              f"{' vital' if row.reason in vital else ''}" for row in result.rows]
