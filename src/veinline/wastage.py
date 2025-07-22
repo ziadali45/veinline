@@ -239,18 +239,15 @@ class WastageTarget:
 # Service-policy ceilings. Platelets live seven days against
 # unpredictable demand, so theirs is loosest; frozen components
 # keep a year and should almost never waste, so theirs are tightest.
-DEFAULT_TARGETS: dict[ComponentType, WastageTarget] = {
-    ComponentType.WHOLE_BLOOD: WastageTarget(
-        ComponentType.WHOLE_BLOOD, Fraction(3, 100), Fraction(1, 20)),
-    ComponentType.RED_CELLS: WastageTarget(
-        ComponentType.RED_CELLS, Fraction(3, 100), Fraction(1, 20)),
-    ComponentType.PLASMA: WastageTarget(
-        ComponentType.PLASMA, Fraction(1, 100), Fraction(1, 50)),
-    ComponentType.PLATELETS: WastageTarget(
-        ComponentType.PLATELETS, Fraction(2, 25), Fraction(3, 25)),
-    ComponentType.CRYOPRECIPITATE: WastageTarget(
-        ComponentType.CRYOPRECIPITATE, Fraction(1, 100), Fraction(1, 50)),
+_TARGET_RATES: dict[ComponentType, tuple[Fraction, Fraction]] = {
+    ComponentType.WHOLE_BLOOD: (Fraction(3, 100), Fraction(1, 20)),
+    ComponentType.RED_CELLS: (Fraction(3, 100), Fraction(1, 20)),
+    ComponentType.PLASMA: (Fraction(1, 100), Fraction(1, 50)),
+    ComponentType.PLATELETS: (Fraction(2, 25), Fraction(3, 25)),
+    ComponentType.CRYOPRECIPITATE: (Fraction(1, 100), Fraction(1, 50)),
 }
+DEFAULT_TARGETS = {component: WastageTarget(component, warning, maximum)
+                   for component, (warning, maximum) in _TARGET_RATES.items()}
 
 
 def target_for(component_type: ComponentType) -> WastageTarget:
@@ -261,12 +258,22 @@ def target_for(component_type: ComponentType) -> WastageTarget:
 class TargetAssessment:
     """One rate judged against one target, excess stated exactly."""
 
-    component_type: ComponentType
+    target: WastageTarget
     rate: Fraction | None
     band: TargetBand
-    warning_rate: Fraction
-    max_rate: Fraction
     excess: Fraction | None  # rate - max_rate when breaching, else None
+
+    @property
+    def component_type(self) -> ComponentType:
+        return self.target.component_type
+
+    @property
+    def warning_rate(self) -> Fraction:
+        return self.target.warning_rate
+
+    @property
+    def max_rate(self) -> Fraction:
+        return self.target.max_rate
 
     @property
     def breached(self) -> bool:
@@ -285,8 +292,7 @@ def assess_target(rate: Fraction | None, target: WastageTarget) -> TargetAssessm
         band, excess = TargetBand.WARNING, None
     else:
         band, excess = TargetBand.WITHIN, None
-    return TargetAssessment(target.component_type, rate, band,
-                            target.warning_rate, target.max_rate, excess)
+    return TargetAssessment(target, rate, band, excess)
 
 
 @dataclass(frozen=True)
@@ -299,14 +305,6 @@ class ParetoRow:
     cumulative_share: Fraction
     cost_minor: int
     cost_share: Fraction | None  # None when total cost is zero
-
-    @property
-    def category(self) -> ReasonCategory:
-        return self.reason.category
-
-    @property
-    def avoidable(self) -> bool:
-        return self.reason.avoidable
 
 
 def pareto(counts: dict[WastageReason, tuple[int, int]]) -> tuple[ParetoRow, ...]:

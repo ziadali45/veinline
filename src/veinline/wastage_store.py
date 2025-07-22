@@ -217,13 +217,14 @@ class WastageStore(ComponentRepository):
             for component in components
             for cell in [_cell_for("component", component.value, wasted, issued,
                                    "component_type")])
+        by_group, by_site, by_period = (
+            _dimension_cells(name, wasted, issued, column) for name, column in
+            (("group", "blood_group"), ("site", "site"), ("period", "period")))
         reason_counts = _reason_counts(wasted)
         overall = _cell_for("overall", "all", wasted, issued, None)
         return WastageSummary(
             date_from, date_to, overall, by_component,
-            _dimension_cells("group", wasted, issued, "blood_group"),
-            _dimension_cells("site", wasted, issued, "site"),
-            _dimension_cells("period", wasted, issued, "period"),
+            by_group, by_site, by_period,
             avoidable_share(reason_counts), overall.cost_minor)
 
     def pareto(self, date_from: date, date_to: date, *,
@@ -252,16 +253,13 @@ class WastageStore(ComponentRepository):
         and expire on the same clock as available ones.
         """
         deadline = format_datetime(at + timedelta(days=horizon_days))
-        conditions = chosen([
-            ("component_type = ?", component_type.value if component_type else None),
-            ("blood_group = ?", blood_group.value if blood_group else None)])
-        where = "".join(f" AND {condition}" for condition, _ in conditions)
+        where, bound = _cell_where("", component_type, blood_group)
         rows = self._query(
             "SELECT unit_id, component_type, blood_group, expires_at, location_id"
             " FROM component_units WHERE status IN"
             " ('quarantined', 'available', 'reserved', 'return_quarantine')"
             f" AND expires_at <= ?{where} ORDER BY expires_at, unit_id",
-            (deadline, *(value for _, value in conditions)))
+            (deadline, *bound))
         units = [from_row(ExpiringUnit, row) for row in rows]
         reports = ReportingStore(self._store)
         demand: dict[tuple[ComponentType, BloodGroup], Fraction] = {}
@@ -276,10 +274,7 @@ class WastageStore(ComponentRepository):
     def _wasted_rows(self, start: str, end: str,
                      component_type: ComponentType | None,
                      blood_group: BloodGroup | None) -> list[sqlite3.Row]:
-        conditions = chosen([
-            ("component_type = ?", component_type.value if component_type else None),
-            ("blood_group = ?", blood_group.value if blood_group else None)])
-        where = "".join(f" AND {condition}" for condition, _ in conditions)
+        where, bound = _cell_where("", component_type, blood_group)
         return self._query(
             "SELECT component_type, blood_group,"
             f" COALESCE(location_id, '{UNPLACED_SITE}') AS site,"
@@ -287,15 +282,12 @@ class WastageStore(ComponentRepository):
             " SUM(unit_cost_minor) AS cost_minor FROM wastage_events"
             f" WHERE substr(wasted_at, 1, 10) BETWEEN ? AND ?{where}"
             " GROUP BY component_type, blood_group, site, period, reason",
-            (start, end, *(value for _, value in conditions)))
+            (start, end, *bound))
 
     def _issued_rows(self, start: str, end: str,
                      component_type: ComponentType | None,
                      blood_group: BloodGroup | None) -> list[sqlite3.Row]:
-        conditions = chosen([
-            ("u.component_type = ?", component_type.value if component_type else None),
-            ("u.blood_group = ?", blood_group.value if blood_group else None)])
-        where = "".join(f" AND {condition}" for condition, _ in conditions)
+        where, bound = _cell_where("u.", component_type, blood_group)
         # Site is the last placement before issue; issue itself
         # clears the unit's shelf location.
         last_site = ("(SELECT m.to_location_id FROM component_movements m"
@@ -309,7 +301,7 @@ class WastageStore(ComponentRepository):
             " JOIN component_units u ON u.unit_id = iu.unit_id"
             f" WHERE substr(i.issued_at, 1, 10) BETWEEN ? AND ?{where}"
             " GROUP BY u.component_type, u.blood_group, site, period",
-            (start, end, *(value for _, value in conditions)))
+            (start, end, *bound))
 
 
 def _reason_counts(wasted: list[sqlite3.Row]) -> dict[WastageReason, tuple[int, int]]:
@@ -338,3 +330,14 @@ def _dimension_cells(dimension: str, wasted: list[sqlite3.Row],
                      issued: list[sqlite3.Row], column: str) -> tuple[RateCell, ...]:
     keys = sorted({str(r[column]) for r in wasted} | {str(r[column]) for r in issued})
     return tuple(_cell_for(dimension, key, wasted, issued, column) for key in keys)
+
+
+
+def _cell_where(prefix: str, component_type: ComponentType | None,
+                blood_group: BloodGroup | None) -> tuple[str, tuple[object, ...]]:
+    """Optional component/group filters as a WHERE suffix and bounds."""
+    conditions = chosen([
+        (f"{prefix}component_type = ?", component_type.value if component_type else None),
+        (f"{prefix}blood_group = ?", blood_group.value if blood_group else None)])
+    where = "".join(f" AND {condition}" for condition, _ in conditions)
+    return where, tuple(value for _, value in conditions)

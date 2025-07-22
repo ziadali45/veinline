@@ -1,8 +1,8 @@
 """Wastage domain: taxonomy, exact rates, target bands, Pareto."""
 
-from datetime import datetime, timezone
 from fractions import Fraction
 
+from conftest import NOW as AT
 from conftest import refused
 from veinline.blood import BloodGroup, ComponentType
 from veinline.wastage import (
@@ -23,8 +23,6 @@ from veinline.wastage import (
     vital_few,
     wastage_share,
 )
-
-AT = datetime(2026, 12, 24, 9, 30, tzinfo=timezone.utc)
 
 
 def make_event(**overrides: object) -> WastageEvent:
@@ -102,6 +100,7 @@ def test_target_bands_at_exact_edges() -> None:
     assert assess_target(Fraction(3, 100), target).band is TargetBand.WITHIN
     assert assess_target(Fraction(1, 25), target).band is TargetBand.WARNING
     assert assess_target(Fraction(1, 20), target).band is TargetBand.WARNING
+    assert assess_target(Fraction(0), target).component_type is ComponentType.RED_CELLS
     breach = assess_target(Fraction(3, 50), target)
     assert breach.band is TargetBand.BREACH and breach.breached
     assert breach.excess == Fraction(1, 100)
@@ -133,7 +132,7 @@ def test_pareto_exact_shares_cumulative_and_cost() -> None:
     assert [row.cumulative_share for row in rows] == [
         Fraction(1, 2), Fraction(3, 4), Fraction(9, 10), Fraction(1)]
     assert rows[0].cost_share == Fraction(1, 2)
-    assert rows[0].avoidable and not rows[2].avoidable
+    assert rows[0].reason.avoidable and not rows[2].reason.avoidable
     assert sum(row.share for row in rows) == 1
 
 
