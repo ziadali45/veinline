@@ -62,6 +62,7 @@ from veinline.cli import (
     testing_cli,
     therapeutic_cli,
     transfer_cli,
+    wastage_cli,
 )
 from veinline.cli.common import Area, PureArea, emit
 from veinline.errors import StorageError, VeinlineError
@@ -92,6 +93,7 @@ AREAS: tuple[Area, ...] = (
     pathogen_cli.AREA,
     accreditation_cli.AREA,
     hla_cli.AREA,
+    wastage_cli.AREA,
 )
 
 
