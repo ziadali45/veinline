@@ -92,6 +92,9 @@ written to the audit trail), and `--version`.
 | `health`    | Read-only health check (integrity/schema/recency), metrics  |
 | `counselling` | Donor notification, attempts, counselling, partner tasks, overdue |
 | `pathogen`  | Pathogen reduction treatment, quality checks, release state |
+| `accreditation` | Standards catalogue, clause evidence, assessment, readiness |
+| `hla`       | HLA-A/B typing, antibody PRA, CCI refractoriness, donor match |
+| `wastage`   | Root-caused wastage events, target bands, Pareto, expiry risk |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -172,6 +175,15 @@ guides live in `docs/`:
 - `docs/pathogen.md` — pathogen reduction treatment (amotosalen,
   riboflavin, methylene blue), exact dose and efficacy, quality
   checks, and release eligibility.
+- `docs/accreditation.md` — standards catalogue and clause groups,
+  evidence currency, assessment cycles with exact compliance
+  scores, severity deadlines, overdue actions, readiness.
+- `docs/hla-platelets.md` — HLA-matched platelet support: A/B
+  typing, antibody specificities and exact PRA, CCI refractoriness,
+  A/BU/BX/C/D donor grading, antigen-negative ranking.
+- `docs/wastage.md` — root-caused wastage recording, exact rates by
+  component/group/site/month, target-band breaches, root-cause
+  Pareto, cost in minor units, and FEFO expiry-risk forecasting.
 
 ## Configuration
 
@@ -210,8 +222,14 @@ Exit codes are stable and safe to script against:
   cumulative transfusion ratios outside the compliant band, an
   EQA result or performance summary that is questionable or
   unsatisfactory, a degraded health check, a donor notification
-  duty still incomplete or overdue, or a pathogen-reduction check
-  or unit summary that is ineligible or failed its quality limits.
+  duty still incomplete or overdue, a pathogen-reduction check
+  or unit summary that is ineligible or failed its quality limits,
+  or an accreditation standard that is not ready, a compliance
+  score carrying a major finding, a corrective action overdue, a
+  platelet-refractory patient, no selectable HLA-matched donor, a
+  wastage summary with a component over its target ceiling, or an
+  expiry-risk forecast flagging expiring stock demand cannot
+  absorb.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database, or a failed
   health check. The error line

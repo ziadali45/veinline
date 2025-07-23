@@ -79,7 +79,7 @@ class HlaTyping:
         return " ".join(f"{_HLA_PREFIX[locus]} {'/'.join(pair)}" for locus, pair in self.loci())
 
 
-def _checked_allele(locus: str, allele: str) -> str:
+def checked_hla_allele(locus: str, allele: str) -> str:
     """Canonical ``PREFIX*suffix`` for one allele, refusing off-panel ones."""
     cleaned = allele.strip().upper()
     prefix, star, suffix = cleaned.partition("*")
@@ -104,7 +104,7 @@ def validate_hla(typing: HlaTyping) -> HlaTyping:
     """
     pairs = []
     for locus, pair in typing.loci():
-        checked = sorted(_checked_allele(locus, allele) for allele in pair)
+        checked = sorted(checked_hla_allele(locus, allele) for allele in pair)
         pairs.append((checked[0], checked[1]))
     return HlaTyping(a=pairs[0], b=pairs[1], dr=pairs[2])
 

@@ -19,6 +19,7 @@ from typing import TextIO
 
 from veinline import __version__
 from veinline.cli import (
+    accreditation_cli,
     apheresis_cli,
     audit_cli,
     backup_cli,
@@ -38,6 +39,7 @@ from veinline.cli import (
     genotype_cli,
     haemovigilance_cli,
     health_cli,
+    hla_cli,
     hospital_cli,
     inventory_cli,
     logistics_cli,
@@ -60,6 +62,7 @@ from veinline.cli import (
     testing_cli,
     therapeutic_cli,
     transfer_cli,
+    wastage_cli,
 )
 from veinline.cli.common import Area, PureArea, emit
 from veinline.errors import StorageError, VeinlineError
@@ -88,6 +91,9 @@ AREAS: tuple[Area, ...] = (
     health_cli.AREA,
     counselling_cli.AREA,
     pathogen_cli.AREA,
+    accreditation_cli.AREA,
+    hla_cli.AREA,
+    wastage_cli.AREA,
 )
 
 
