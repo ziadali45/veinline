@@ -1582,4 +1582,144 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
                    "treatment_id, checked_at, check_id"),
         ),
     ),
+    (
+        35,
+        _migration(
+            # Accreditation: a standard's clauses are unique by ref
+            # within it, evidence hangs off clauses with an expiry,
+            # one finding judges one clause per assessment cycle, and
+            # corrective actions carry their severity deadline.
+            _table(
+                "accreditation_standards",
+                _pk("standard_id"),
+                _texts("title body version effective_on review_due_on"),
+            ),
+            _table(
+                "accreditation_clauses",
+                _pk("clause_id"),
+                _ref("standard_id", "accreditation_standards", "standard_id"),
+                _texts("clause_ref clause_group title requirement_level requirement"),
+                "UNIQUE (standard_id, clause_ref)",
+            ),
+            _index("accreditation_clauses_standard_idx", "accreditation_clauses",
+                   "standard_id, clause_group, clause_ref"),
+            _table(
+                "accreditation_evidence",
+                _pk("evidence_id"),
+                _ref("clause_id", "accreditation_clauses", "clause_id"),
+                _texts("kind title reference collected_on collected_by"),
+                _optional_text("expires_on"),
+                _NOTES,
+            ),
+            _index("accreditation_evidence_clause_idx", "accreditation_evidence",
+                   "clause_id, collected_on, evidence_id"),
+            _table(
+                "accreditation_assessments",
+                _pk("assessment_id"),
+                _ref("standard_id", "accreditation_standards", "standard_id"),
+                _texts("assessor scheduled_on"),
+                _text_default("status", "planned"),
+                *_blank_texts("conclusion"),
+                _optional_text("closed_at"),
+            ),
+            _index("accreditation_assessments_standard_idx", "accreditation_assessments",
+                   "standard_id, scheduled_on, assessment_id"),
+            _table(
+                "accreditation_findings",
+                _pk("finding_id"),
+                _ref("assessment_id", "accreditation_assessments", "assessment_id"),
+                _ref("clause_id", "accreditation_clauses", "clause_id"),
+                _texts("outcome raised_on"),
+                *_blank_texts("description"),
+                _optional_ref("evidence_id", "accreditation_evidence", "evidence_id"),
+                "UNIQUE (assessment_id, clause_id)",
+            ),
+            _index("accreditation_findings_assessment_idx", "accreditation_findings",
+                   "assessment_id, clause_id"),
+            _table(
+                "accreditation_actions",
+                _pk("action_id"),
+                _ref("finding_id", "accreditation_findings", "finding_id"),
+                _texts("description owner due_date"),
+                _text_default("status", "planned"),
+            ),
+            _index("accreditation_actions_finding_idx", "accreditation_actions",
+                   "finding_id, due_date, action_id"),
+            _index("accreditation_actions_status_idx", "accreditation_actions",
+                   "status, due_date, action_id"),
+        ),
+    ),
+    (
+        36,
+        _migration(
+            # HLA-matched platelet support: A/B typing for patients and
+            # donors, antibody panels (specificities JSON, PRA derived
+            # from counts), and CCI episodes (counts/BSA/dose exact
+            # fraction text, never REAL).
+            _table(
+                "hla_patient_typings",
+                _pk("patient_ref"),
+                _texts("hla_a_one hla_a_two hla_b_one hla_b_two typed_at"),
+                _NOTES,
+            ),
+            _table(
+                "hla_donor_typings",
+                _ref("donor_id", "donors", "donor_id"),
+                _texts("hla_a_one hla_a_two hla_b_one hla_b_two typed_at"),
+                _NOTES,
+                _composite_pk("donor_id"),
+            ),
+            _table(
+                "hla_antibody_panels",
+                _pk("panel_id"),
+                _texts("patient_ref tested_at"),
+                _text_default("specificities", "[]"),
+                "panel_reactive INTEGER NOT NULL CHECK (panel_reactive >= 0)",
+                "panel_total INTEGER NOT NULL CHECK (panel_total > 0)",
+                _NOTES,
+                "CHECK (panel_reactive <= panel_total)",
+            ),
+            _index("hla_antibody_panels_patient_idx", "hla_antibody_panels",
+                   "patient_ref, tested_at, panel_id"),
+            _table(
+                "hla_cci_episodes",
+                _pk("episode_id"),
+                _texts("patient_ref transfused_at timing"),
+                _texts("pre_count post_count bsa_m2 dose_e11"),
+                _NOTES,
+            ),
+            _index("hla_cci_episodes_patient_idx", "hla_cci_episodes",
+                   "patient_ref, transfused_at, episode_id"),
+        ),
+    ),
+    (
+        37,
+        _migration(
+            # Blood wastage events: one root-caused loss per unit.
+            # Component, group, volume, and site are copied from the
+            # unit at recording time so the event still describes
+            # the loss after the unit row moves on; cost is integer
+            # minor units, never REAL.
+            _table(
+                "wastage_events",
+                _pk("event_id"),
+                _UNIT_REF,
+                _texts("component_type blood_group"),
+                _optional_ref("location_id", "storage_locations", "location_id"),
+                _texts("reason wasted_at recorded_by"),
+                _VOLUME_ML,
+                "unit_cost_minor INTEGER NOT NULL CHECK (unit_cost_minor >= 0)",
+                _NOTES,
+                "UNIQUE (unit_id)",
+            ),
+            _index("wastage_events_wasted_idx", "wastage_events",
+                   "wasted_at, event_id"),
+            _index("wastage_events_cell_idx", "wastage_events",
+                   "component_type, blood_group, wasted_at"),
+            _index("wastage_events_reason_idx", "wastage_events",
+                   "reason, wasted_at"),
+            _index("wastage_events_site_idx", "wastage_events",
+                   "location_id, wasted_at"),
+        ),
+    ),
 )

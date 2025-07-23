@@ -110,6 +110,11 @@ def fraction_payload(value: Fraction | None, *, decimal: bool = False) -> dict[s
     return payload
 
 
+def decimal_fraction_payload(value: Fraction | None) -> dict[str, object] | None:
+    """Exact fraction payload with its rounded decimal alongside."""
+    return fraction_payload(value, decimal=True)
+
+
 def iso_or_none(value: date | datetime | None) -> str | None:
     return value.isoformat() if value is not None else None
 
