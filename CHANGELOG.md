@@ -5,6 +5,26 @@ Keep a Changelog and versions follow Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.11.0] - 2024-12-25
+
+### Added
+
+- Accreditation compliance (migration v35): standards, clauses,
+  evidence currency, assessment findings, exact compliance scores,
+  readiness blockers.
+- HLA-matched platelet support (migration v36): A/B typing, anti-HLA
+  PRA, CCI refractoriness, Duquesne match grading and ranking.
+- Blood wastage management (migration v37): reason taxonomy, exact
+  wastage rates and target bands, Pareto root cause, expiry-risk
+  forecast, wastage cost.
+
+### Added
+
+- Accreditation and standards compliance (migration v35): standards
+  catalogue with clause groups and requirement levels, evidence
+  currency, assessment cycles with exact group compliance scores,
+  severity-fixed corrective deadlines, overdue detection, readiness.
+
 ## [0.10.0] - 2024-12-24
 
 ### Added
