@@ -6,10 +6,14 @@ import pytest
 
 from conftest import refused
 from veinline.reactions import (
+    AlternativeCause,
+    ImputabilityLevel,
     SeverityGrade,
     TransfusionReactionType,
+    VitalDelta,
     VitalSigns,
     analyse_vitals,
+    assess_imputability,
     grade_reaction,
     normalise_evidence,
     reporting_deadlines,
@@ -104,3 +108,51 @@ def test_reporting_deadlines_by_grade_exact() -> None:
         assert not deadlines.notify_overdue(deadlines.notify_by)
         assert deadlines.notify_overdue(deadlines.notify_by + timedelta(seconds=1))
         assert deadlines.report_overdue(deadlines.report_by + timedelta(seconds=1))
+
+
+T = TransfusionReactionType
+A = AlternativeCause
+CALM_DELTA = analyse_vitals(PRE, PRE)
+FEVER_DELTA = analyse_vitals(PRE, VitalSigns(385, 120, 80, 90, 16, 98))
+DROP_DELTA = analyse_vitals(PRE, VitalSigns(370, 85, 60, 90, 16, 98))
+
+
+Case = tuple[T, int, tuple[str, ...], A, VitalDelta, ImputabilityLevel, tuple[str, ...]]
+
+
+@pytest.mark.parametrize("case", [
+    (T.HAEMOLYTIC_ACUTE, 60, ("repeat_group_mismatch",), A.NONE, CALM_DELTA,
+     ImputabilityLevel.DEFINITE, ("repeat_group_mismatch",)),
+    (T.HAEMOLYTIC_ACUTE, 60, ("clerical_error",), A.POSSIBLE, CALM_DELTA,
+     ImputabilityLevel.PROBABLE, ("clerical_error", "possible_alternative_cause")),
+    (T.SEPTIC, 120, ("culture_same_organism",), A.NONE, CALM_DELTA,
+     ImputabilityLevel.DEFINITE, ("culture_same_organism",)),
+    (T.HAEMOLYTIC_DELAYED, 20000, ("dat_positive", "antibody_identified"), A.NONE,
+     CALM_DELTA, ImputabilityLevel.PROBABLE, ("dat_positive", "antibody_identified")),
+    (T.TRALI, 360, ("donor_antibody_positive",), A.POSSIBLE, CALM_DELTA,
+     ImputabilityLevel.POSSIBLE, ("donor_antibody_positive", "possible_alternative_cause")),
+    (T.TACO, 721, ("bnp_elevated",), A.NONE, CALM_DELTA,
+     ImputabilityLevel.UNLIKELY, ("outside_onset_window",)),
+    (T.TACO, 800, ("bnp_normal",), A.NONE, CALM_DELTA,
+     ImputabilityLevel.EXCLUDED, ("outside_onset_window", "bnp_normal")),
+    (T.ALLERGIC, -5, ("tryptase_elevated",), A.NONE, CALM_DELTA,
+     ImputabilityLevel.EXCLUDED, ("onset_before_transfusion",)),
+    (T.HAEMOLYTIC_ACUTE, 60, ("dat_negative",), A.DEFINITE, CALM_DELTA,
+     ImputabilityLevel.EXCLUDED, ("definite_alternative_cause", "dat_negative")),
+    (T.HAEMOLYTIC_ACUTE, 60, ("dat_positive",), A.DEFINITE, CALM_DELTA,
+     ImputabilityLevel.UNLIKELY, ("definite_alternative_cause",)),
+    (T.SEPTIC, 60, ("culture_negative",), A.NONE, CALM_DELTA,
+     ImputabilityLevel.UNLIKELY, ("culture_negative",)),
+    (T.FEBRILE, 60, ("culture_negative", "dat_negative"), A.NONE, FEVER_DELTA,
+     ImputabilityLevel.PROBABLE, ("exclusion_workup_negative",)),
+    (T.HYPOTENSIVE, 30, (), A.NONE, DROP_DELTA,
+     ImputabilityLevel.PROBABLE, ("hypotension_pattern",)),
+    (T.ALLERGIC, 30, (), A.NONE, CALM_DELTA,
+     ImputabilityLevel.POSSIBLE, ("timing_compatible_only",)),
+])
+def test_assess_imputability_exact(case: Case) -> None:
+    kind, minutes, evidence, alternative, delta, level, reasons = case
+    result = assess_imputability(kind, onset_minutes=minutes, evidence=evidence,
+                                 alternative=alternative, delta=delta)
+    assert result.level is level and result.reasons == reasons
+    assert result.timing_compatible is (0 <= minutes <= result.window_minutes)
