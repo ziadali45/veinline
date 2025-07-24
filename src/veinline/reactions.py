@@ -293,3 +293,111 @@ def reporting_deadlines(grade: SeverityGrade, onset_at: datetime) -> ReportingDe
     notify_hours, report_hours = REPORTING_DEADLINE_HOURS[grade]
     return ReportingDeadlines(onset_at + timedelta(hours=notify_hours),
                               onset_at + timedelta(hours=report_hours))
+
+
+class AlternativeCause(ParseableEnum):
+    NONE = "none"
+    POSSIBLE = "possible"
+    DEFINITE = "definite"
+
+
+class ImputabilityLevel(ParseableEnum):
+    DEFINITE = "definite"
+    PROBABLE = "probable"
+    POSSIBLE = "possible"
+    UNLIKELY = "unlikely"
+    EXCLUDED = "excluded"
+
+
+# Latest onset, minutes after transfusion start, still compatible with
+# the type: allergic/febrile/hypotensive 4h, TRALI 6h, TACO 12h, acute
+# haemolytic and septic 24h, delayed haemolytic 28 days.
+ONSET_WINDOW_MINUTES: dict[TransfusionReactionType, int] = {
+    TransfusionReactionType.FEBRILE: 240, TransfusionReactionType.ALLERGIC: 240,
+    TransfusionReactionType.ANAPHYLAXIS: 240, TransfusionReactionType.TRALI: 360,
+    TransfusionReactionType.TACO: 720, TransfusionReactionType.HAEMOLYTIC_ACUTE: 1440,
+    TransfusionReactionType.HAEMOLYTIC_DELAYED: 40320,
+    TransfusionReactionType.HYPOTENSIVE: 240, TransfusionReactionType.SEPTIC: 1440,
+}
+
+# Evidence that alone proves the unit caused it, and evidence that
+# strongly supports it, per type. Febrile/hypotensive have no proving
+# test: they reach probable only by exclusion / vital pattern below.
+_DEFINITIVE_EVIDENCE: dict[TransfusionReactionType, tuple[str, ...]] = {
+    TransfusionReactionType.HAEMOLYTIC_ACUTE: ("repeat_group_mismatch", "clerical_error"),
+    TransfusionReactionType.HAEMOLYTIC_DELAYED: ("repeat_group_mismatch", "clerical_error"),
+    TransfusionReactionType.SEPTIC: ("culture_same_organism",),
+}
+_STRONG_EVIDENCE: dict[TransfusionReactionType, tuple[str, ...]] = {
+    TransfusionReactionType.ALLERGIC: ("tryptase_elevated",),
+    TransfusionReactionType.ANAPHYLAXIS: ("tryptase_elevated",),
+    TransfusionReactionType.TRALI: ("donor_antibody_positive", "bilateral_infiltrates"),
+    TransfusionReactionType.TACO: ("bnp_elevated", "diuretic_response"),
+    TransfusionReactionType.HAEMOLYTIC_ACUTE: ("dat_positive", "antibody_identified",
+                                                "haemolysis_markers"),
+    TransfusionReactionType.HAEMOLYTIC_DELAYED: ("dat_positive", "antibody_identified",
+                                                  "haemolysis_markers"),
+    TransfusionReactionType.SEPTIC: ("culture_unit_positive", "culture_patient_positive"),
+}
+_NEGATIVE_EVIDENCE: dict[TransfusionReactionType, tuple[str, ...]] = {
+    TransfusionReactionType.FEBRILE: ("culture_negative", "dat_negative"),
+    TransfusionReactionType.HAEMOLYTIC_ACUTE: ("dat_negative", "repeat_group_match"),
+    TransfusionReactionType.HAEMOLYTIC_DELAYED: ("dat_negative", "repeat_group_match"),
+    TransfusionReactionType.SEPTIC: ("culture_negative",),
+    TransfusionReactionType.TACO: ("bnp_normal",),
+}
+
+
+@dataclass(frozen=True)
+class ImputabilityAssessment:
+    level: ImputabilityLevel
+    reasons: tuple[str, ...]
+    timing_compatible: bool
+    window_minutes: int
+
+
+def _cited(codes: tuple[str, ...], evidence: tuple[str, ...]) -> tuple[str, ...]:
+    return tuple(code for code in codes if code in evidence)
+
+
+def assess_imputability(kind: TransfusionReactionType, *, onset_minutes: int,
+                        evidence: tuple[str, ...], alternative: AlternativeCause,
+                        delta: VitalDelta) -> ImputabilityAssessment:
+    """Exact imputability: timing, proving/strong/negative evidence, rival cause."""
+    cited = normalise_evidence(evidence)
+    window = ONSET_WINDOW_MINUTES[kind]
+    compatible = 0 <= onset_minutes <= window
+    definitive = _cited(_DEFINITIVE_EVIDENCE.get(kind, ()), cited)
+    strong = list(_cited(_STRONG_EVIDENCE.get(kind, ()), cited))
+    negative = _cited(_NEGATIVE_EVIDENCE.get(kind, ()), cited)
+    if kind is TransfusionReactionType.FEBRILE and "fever" in delta.flags \
+            and {"culture_negative", "dat_negative"} <= set(cited):
+        strong.append("exclusion_workup_negative")
+    if kind is TransfusionReactionType.HYPOTENSIVE and "hypotension" in delta.flags:
+        strong.append("hypotension_pattern")
+    level: ImputabilityLevel
+    reasons: tuple[str, ...]
+    if onset_minutes < 0:
+        level, reasons = ImputabilityLevel.EXCLUDED, ("onset_before_transfusion",)
+    elif not compatible:
+        level = ImputabilityLevel.EXCLUDED if negative or \
+            alternative is AlternativeCause.DEFINITE else ImputabilityLevel.UNLIKELY
+        reasons = ("outside_onset_window", *negative)
+    elif alternative is AlternativeCause.DEFINITE:
+        level = ImputabilityLevel.EXCLUDED if negative else ImputabilityLevel.UNLIKELY
+        reasons = ("definite_alternative_cause", *negative)
+    elif definitive and alternative is AlternativeCause.POSSIBLE:
+        level = ImputabilityLevel.PROBABLE
+        reasons = (*definitive, "possible_alternative_cause")
+    elif definitive:
+        level, reasons = ImputabilityLevel.DEFINITE, definitive
+    elif strong and alternative is AlternativeCause.POSSIBLE:
+        level = ImputabilityLevel.POSSIBLE
+        reasons = (*strong, "possible_alternative_cause")
+    elif strong:
+        level, reasons = ImputabilityLevel.PROBABLE, tuple(strong)
+    elif negative:
+        level, reasons = ImputabilityLevel.UNLIKELY, negative
+    else:
+        level, reasons = ImputabilityLevel.POSSIBLE, ("timing_compatible_only",)
+    return ImputabilityAssessment(level, reasons, compatible, window)
