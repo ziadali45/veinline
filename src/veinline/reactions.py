@@ -228,3 +228,68 @@ def analyse_vitals(pre: VitalSigns, post: VitalSigns) -> VitalDelta:
     )
     flags = tuple(name for name, hit in checks if hit)
     return replace(delta, flags=flags)
+
+
+@dataclass(frozen=True)
+class GradeAssessment:
+    grade: SeverityGrade
+    reasons: tuple[str, ...]
+
+
+# Grade 3 triggers: life-threatening physiology or the interventions
+# that answer it. Grade 2: the transfusion was stopped and treated, the
+# stay lengthened, or vitals crossed a moderate flag. Anything else
+# with symptoms recorded is grade 1; death is grade 4 by definition.
+_GRADE_3_EVIDENCE = ("airway_compromise", "intubation", "vasopressor",
+                     "icu_admission", "organ_failure")
+_GRADE_2_EVIDENCE = ("hospitalisation_prolonged", "dyspnoea")
+_GRADE_2_FLAGS = ("high_fever", "hypotension", "hypoxia")
+
+
+def grade_reaction(evidence: tuple[str, ...], delta: VitalDelta) -> GradeAssessment:
+    """Grade severity from evidence and vital flags, reasons stated."""
+    cited = normalise_evidence(evidence)
+    if "death" in cited:
+        return GradeAssessment(SeverityGrade.GRADE_4, ("death",))
+    severe = [code for code in _GRADE_3_EVIDENCE if code in cited]
+    if "severe_hypoxia" in delta.flags:
+        severe.append("severe_hypoxia")
+    if severe:
+        return GradeAssessment(SeverityGrade.GRADE_3, tuple(severe))
+    moderate = [code for code in _GRADE_2_EVIDENCE if code in cited]
+    if "transfusion_stopped" in cited and "treatment_given" in cited:
+        moderate.append("stopped_and_treated")
+    moderate.extend(flag for flag in _GRADE_2_FLAGS if flag in delta.flags)
+    if moderate:
+        return GradeAssessment(SeverityGrade.GRADE_2, tuple(moderate))
+    return GradeAssessment(SeverityGrade.GRADE_1, ("symptoms_only",))
+
+
+# Reporting deadlines in hours from onset: (notify, full report). A
+# fatal reaction is notified within the hour; a mild one still enters
+# the haemovigilance return inside a month. Policy stated once here.
+REPORTING_DEADLINE_HOURS: dict[SeverityGrade, tuple[int, int]] = {
+    SeverityGrade.GRADE_1: (168, 720),
+    SeverityGrade.GRADE_2: (72, 336),
+    SeverityGrade.GRADE_3: (24, 168),
+    SeverityGrade.GRADE_4: (1, 24),
+}
+
+
+@dataclass(frozen=True)
+class ReportingDeadlines:
+    notify_by: datetime
+    report_by: datetime
+
+    def notify_overdue(self, now: datetime) -> bool:
+        return now > self.notify_by
+
+    def report_overdue(self, now: datetime) -> bool:
+        return now > self.report_by
+
+
+def reporting_deadlines(grade: SeverityGrade, onset_at: datetime) -> ReportingDeadlines:
+    require_aware(onset_at, message="onset_at must carry a timezone")
+    notify_hours, report_hours = REPORTING_DEADLINE_HOURS[grade]
+    return ReportingDeadlines(onset_at + timedelta(hours=notify_hours),
+                              onset_at + timedelta(hours=report_hours))
