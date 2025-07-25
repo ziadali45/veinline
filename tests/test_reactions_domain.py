@@ -1,6 +1,7 @@
 """Transfusion reaction workup domain: vitals, grading, imputability."""
 
 from datetime import datetime, timedelta, timezone
+from fractions import Fraction
 
 import pytest
 
@@ -14,9 +15,12 @@ from veinline.reactions import (
     VitalSigns,
     analyse_vitals,
     assess_imputability,
+    assess_workup,
+    discriminate_trali_taco,
     grade_reaction,
     normalise_evidence,
     reporting_deadlines,
+    required_workup,
 )
 
 PRE = VitalSigns(370, 120, 80, 72, 16, 98)
@@ -156,3 +160,55 @@ def test_assess_imputability_exact(case: Case) -> None:
                                  alternative=alternative, delta=delta)
     assert result.level is level and result.reasons == reasons
     assert result.timing_compatible is (0 <= minutes <= result.window_minutes)
+
+
+def test_required_workup_core_plus_type_panel() -> None:
+    core = ("clerical_check", "unit_inspection", "repeat_group", "dat")
+    assert required_workup(T.SEPTIC) == (
+        *core, "blood_culture_patient", "blood_culture_unit", "gram_stain_unit")
+    assert required_workup(T.HAEMOLYTIC_ACUTE)[-3:] == (
+        "renal_function", "coagulation_screen", "urine_haemoglobin")
+    for kind in T:
+        assert required_workup(kind)[:4] == core
+        assert len(set(required_workup(kind))) == len(required_workup(kind))
+
+
+def test_assess_workup_exact_fraction_and_missing() -> None:
+    result = assess_workup(T.ALLERGIC, ("dat", "tryptase", "bnp"))  # bnp is extra
+    assert result.completed == ("dat", "tryptase")
+    assert result.missing == ("clerical_check", "unit_inspection", "repeat_group")
+    assert result.completion == Fraction(2, 5) and not result.complete
+    full = assess_workup(T.ALLERGIC, required_workup(T.ALLERGIC))
+    assert full.complete and full.completion == Fraction(1, 1)
+    refused("unknown_workup_test", lambda: assess_workup(T.ALLERGIC, ("mri",)))
+
+
+@pytest.mark.parametrize(("minutes", "evidence", "post", "points", "verdict"), [
+    (120, ("bilateral_infiltrates", "donor_antibody_positive", "bnp_normal"),
+     VitalSigns(385, 85, 60, 110, 28, 88), (8, 0), "trali"),
+    (600, ("fluid_overload", "bnp_elevated", "diuretic_response", "raised_jvp"),
+     VitalSigns(370, 160, 95, 90, 24, 92), (1, 9), "taco"),
+    (120, ("bilateral_infiltrates", "fluid_overload", "bnp_elevated"),
+     PRE, (3, 4), "indeterminate"),
+    (120, ("bilateral_infiltrates", "donor_antibody_positive", "fluid_overload",
+           "bnp_elevated"), PRE, (5, 4), "both_possible"),
+    (600, ("bilateral_infiltrates", "donor_antibody_positive", "fluid_overload",
+           "bnp_elevated"), PRE, (4, 5), "both_possible"),
+])
+def test_discriminate_trali_taco_exact(minutes: int, evidence: tuple[str, ...],
+                                       post: VitalSigns, points: tuple[int, int],
+                                       verdict: str) -> None:
+    result = discriminate_trali_taco(onset_minutes=minutes, evidence=evidence,
+                                     delta=analyse_vitals(PRE, post))
+    assert (result.trali_points, result.taco_points) == points
+    assert result.verdict == verdict
+
+
+def test_discriminate_both_possible_when_both_strong() -> None:
+    result = discriminate_trali_taco(
+        onset_minutes=120, delta=CALM_DELTA,
+        evidence=("bilateral_infiltrates", "donor_antibody_positive",
+                  "fluid_overload", "bnp_elevated", "diuretic_response"))
+    assert (result.trali_points, result.taco_points) == (5, 6)
+    assert result.verdict == "both_possible"
+    assert "onset_within_6h" in result.trali_reasons
