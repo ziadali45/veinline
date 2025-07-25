@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from enum import Enum
+from fractions import Fraction
 
 from veinline.failures import reject
 from veinline.timeutil import require_aware
@@ -401,3 +402,119 @@ def assess_imputability(kind: TransfusionReactionType, *, onset_minutes: int,
     else:
         level, reasons = ImputabilityLevel.POSSIBLE, ("timing_compatible_only",)
     return ImputabilityAssessment(level, reasons, compatible, window)
+
+
+# Lab workup checklist per type. Every reaction gets the core four
+# (clerical check, bag inspection, repeat group, DAT) because a
+# clerical ABO error must be excluded whatever the presentation; the
+# rest is the type-specific panel.
+_CORE_WORKUP = ("clerical_check", "unit_inspection", "repeat_group", "dat")
+_TYPE_WORKUP: dict[TransfusionReactionType, tuple[str, ...]] = {
+    TransfusionReactionType.FEBRILE: ("blood_culture_patient", "blood_culture_unit"),
+    TransfusionReactionType.ALLERGIC: ("tryptase",),
+    TransfusionReactionType.ANAPHYLAXIS: ("tryptase", "ige_level"),
+    TransfusionReactionType.TRALI: ("chest_imaging", "bnp", "fluid_balance_review",
+                                    "donor_antibody_screen", "hla_hna_antibody"),
+    TransfusionReactionType.TACO: ("chest_imaging", "bnp", "fluid_balance_review",
+                                   "renal_function"),
+    TransfusionReactionType.HAEMOLYTIC_ACUTE: ("antibody_screen", "repeat_crossmatch",
+                                                "eluate", "ldh", "bilirubin",
+                                                "haptoglobin", "renal_function",
+                                                "coagulation_screen", "urine_haemoglobin"),
+    TransfusionReactionType.HAEMOLYTIC_DELAYED: ("antibody_screen", "eluate", "ldh",
+                                                  "bilirubin", "haptoglobin"),
+    TransfusionReactionType.HYPOTENSIVE: ("renal_function",),
+    TransfusionReactionType.SEPTIC: ("blood_culture_patient", "blood_culture_unit",
+                                     "gram_stain_unit"),
+}
+WORKUP_TESTS = frozenset(_CORE_WORKUP).union(*_TYPE_WORKUP.values())
+
+
+def required_workup(kind: TransfusionReactionType) -> tuple[str, ...]:
+    return _CORE_WORKUP + _TYPE_WORKUP[kind]
+
+
+def normalise_tests(codes: tuple[str, ...]) -> tuple[str, ...]:
+    seen: list[str] = []
+    for code in codes:
+        cleaned = code.strip().lower().replace("-", "_")
+        if cleaned not in WORKUP_TESTS:
+            reject(f"unknown workup test {code!r}", "unknown_workup_test")
+        if cleaned not in seen:
+            seen.append(cleaned)
+    return tuple(seen)
+
+
+@dataclass(frozen=True)
+class WorkupAssessment:
+    required: tuple[str, ...]
+    completed: tuple[str, ...]
+    missing: tuple[str, ...]
+    completion: Fraction
+
+    @property
+    def complete(self) -> bool:
+        return not self.missing
+
+
+def assess_workup(kind: TransfusionReactionType,
+                  completed: tuple[str, ...]) -> WorkupAssessment:
+    """Checklist completeness; extra tests done do not mask missing ones."""
+    required = required_workup(kind)
+    done = normalise_tests(completed)
+    done_required = tuple(test for test in required if test in done)
+    missing = tuple(test for test in required if test not in done)
+    return WorkupAssessment(required, done_required, missing,
+                            Fraction(len(done_required), len(required)))
+
+
+@dataclass(frozen=True)
+class LungDiscrimination:
+    """TRALI vs TACO: exact points per side and the verdict they give."""
+
+    trali_points: int
+    taco_points: int
+    trali_reasons: tuple[str, ...]
+    taco_reasons: tuple[str, ...]
+    verdict: str  # trali, taco, both_possible, or indeterminate
+
+
+def discriminate_trali_taco(*, onset_minutes: int, evidence: tuple[str, ...],
+                            delta: VitalDelta) -> LungDiscrimination:
+    """Score TRALI against TACO; a margin of 2 decides, else unresolved.
+
+    Infiltrates/donor antibody (TRALI) and fluid overload/raised BNP/
+    diuretic response (TACO) score 2; supporting signs score 1. Onset
+    inside 6h favours TRALI, 6-12h favours TACO. Both sides at 4+
+    without a margin is ``both_possible`` (they can coexist), never a
+    coin flip.
+    """
+    cited = normalise_evidence(evidence)
+    trali = [("bilateral_infiltrates", 2), ("donor_antibody_positive", 2),
+             ("bnp_normal", 1)]
+    taco = [("fluid_overload", 2), ("bnp_elevated", 2), ("diuretic_response", 2),
+            ("raised_jvp", 1), ("cardiomegaly", 1)]
+    trali_hits = [(code, pts) for code, pts in trali if code in cited]
+    taco_hits = [(code, pts) for code, pts in taco if code in cited]
+    trali_hits += [(flag, 1) for flag in ("hypoxia", "hypotension", "fever")
+                   if flag in delta.flags]
+    if "hypertension" in delta.flags:
+        taco_hits.append(("hypertension", 1))
+    if 0 <= onset_minutes <= ONSET_WINDOW_MINUTES[TransfusionReactionType.TRALI]:
+        trali_hits.append(("onset_within_6h", 1))
+    elif onset_minutes <= ONSET_WINDOW_MINUTES[TransfusionReactionType.TACO]:
+        taco_hits.append(("onset_6_to_12h", 1))
+    trali_points = sum(pts for _, pts in trali_hits)
+    taco_points = sum(pts for _, pts in taco_hits)
+    margin = 2
+    if trali_points - taco_points >= margin:
+        verdict = "trali"
+    elif taco_points - trali_points >= margin:
+        verdict = "taco"
+    elif trali_points >= margin * margin and taco_points >= margin * margin:
+        verdict = "both_possible"
+    else:
+        verdict = "indeterminate"
+    return LungDiscrimination(trali_points, taco_points,
+                              tuple(code for code, _ in trali_hits),
+                              tuple(code for code, _ in taco_hits), verdict)
