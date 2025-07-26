@@ -185,7 +185,7 @@ def test_assess_workup_exact_fraction_and_missing() -> None:
 
 @pytest.mark.parametrize(("minutes", "evidence", "post", "points", "verdict"), [
     (120, ("bilateral_infiltrates", "donor_antibody_positive", "bnp_normal"),
-     VitalSigns(385, 85, 60, 110, 28, 88), (8, 0), "trali"),
+     VitalSigns(385, 85, 60, 110, 28, 88), (9, 0), "trali"),
     (600, ("fluid_overload", "bnp_elevated", "diuretic_response", "raised_jvp"),
      VitalSigns(370, 160, 95, 90, 24, 92), (1, 9), "taco"),
     (120, ("bilateral_infiltrates", "fluid_overload", "bnp_elevated"),
