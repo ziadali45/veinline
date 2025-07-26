@@ -10,6 +10,7 @@ from veinline.reactions import (
     AlternativeCause,
     ImputabilityLevel,
     SeverityGrade,
+    TransfusionReaction,
     TransfusionReactionType,
     VitalDelta,
     VitalSigns,
@@ -21,6 +22,7 @@ from veinline.reactions import (
     normalise_evidence,
     reporting_deadlines,
     required_workup,
+    validate_transfusion_reaction,
 )
 
 PRE = VitalSigns(370, 120, 80, 72, 16, 98)
@@ -212,3 +214,38 @@ def test_discriminate_both_possible_when_both_strong() -> None:
     assert (result.trali_points, result.taco_points) == (5, 6)
     assert result.verdict == "both_possible"
     assert "onset_within_6h" in result.trali_reasons
+
+
+
+NOW = datetime(2026, 12, 24, 12, 0, tzinfo=timezone.utc)
+
+
+def make_reaction(**overrides: object) -> TransfusionReaction:
+    fields: dict[str, object] = {
+        "reaction_id": "RX-1", "patient_ref": "PAT-1", "unit_id": "U-1",
+        "reaction_type": T.FEBRILE, "onset_at": NOW - timedelta(hours=2),
+        "reported_at": NOW - timedelta(hours=1), "onset_minutes": 60,
+        "grade": SeverityGrade.GRADE_1, "imputability": ImputabilityLevel.POSSIBLE,
+        "alternative_cause": A.NONE, "symptoms": "rigors",
+        "evidence": ("transfusion_stopped",), "recorded_by": "nurse-1"}
+    fields.update(overrides)
+    return TransfusionReaction(**fields)  # type: ignore[arg-type]
+
+
+def test_validate_transfusion_reaction_normalises() -> None:
+    checked = validate_transfusion_reaction(
+        make_reaction(symptoms="  rigors ", evidence=("DAT-positive",)), now=NOW)
+    assert checked.symptoms == "rigors" and checked.evidence == ("dat_positive",)
+
+
+@pytest.mark.parametrize(("overrides", "code"), [
+    ({"reported_at": NOW - timedelta(hours=3)}, "reported_before_onset"),
+    ({"reported_at": NOW + timedelta(hours=1)}, "future_reported_at"),
+    ({"onset_minutes": -1}, "negative_onset_minutes"),
+    ({"symptoms": " "}, "blank_symptoms"),
+    ({"patient_ref": "PAT 1"}, "invalid_patient_ref"),
+])
+def test_validate_transfusion_reaction_refusals(overrides: dict[str, object],
+                                                code: str) -> None:
+    refused(code, lambda: validate_transfusion_reaction(
+        make_reaction(**overrides), now=NOW))
