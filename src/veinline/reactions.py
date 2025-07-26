@@ -518,3 +518,63 @@ def discriminate_trali_taco(*, onset_minutes: int, evidence: tuple[str, ...],
     return LungDiscrimination(trali_points, taco_points,
                               tuple(code for code, _ in trali_hits),
                               tuple(code for code, _ in taco_hits), verdict)
+
+
+@dataclass(frozen=True)
+class TransfusionReaction:
+    """One recipient reaction workup, mirroring ``transfusion_reactions``.
+
+    Grade and imputability are derived by the store from evidence and
+    vitals at report time and stored, so later evidence edits (there
+    are none: workup items only append) cannot rewrite the verdict.
+    """
+
+    reaction_id: str
+    patient_ref: str
+    unit_id: str
+    reaction_type: TransfusionReactionType
+    onset_at: datetime
+    reported_at: datetime
+    onset_minutes: int
+    grade: SeverityGrade
+    imputability: ImputabilityLevel
+    alternative_cause: AlternativeCause
+    symptoms: str
+    evidence: tuple[str, ...] = ()
+    transfusion_id: str | None = None
+    notes: str = ""
+    recorded_by: str = ""
+
+
+@dataclass(frozen=True)
+class WorkupItem:
+    """One completed checklist test, mirroring ``reaction_workup_items``."""
+
+    reaction_id: str
+    test_code: str
+    completed_at: datetime
+    result: str = ""
+
+
+def validate_transfusion_reaction(reaction: TransfusionReaction, *,
+                                  now: datetime) -> TransfusionReaction:
+    """Return a normalised reaction, refusing inconsistent records."""
+    require_identifier(reaction.reaction_id, "reaction_id")
+    require_identifier(reaction.patient_ref, "patient_ref")
+    require_identifier(reaction.unit_id, "unit_id")
+    require_optional_identifier(reaction.transfusion_id, "transfusion_id")
+    symptoms = require_text(reaction.symptoms, "symptoms")
+    require_aware(reaction.onset_at, message="onset_at must carry a timezone")
+    require_aware(reaction.reported_at, message="reported_at must carry a timezone")
+    if reaction.reported_at < reaction.onset_at:
+        reject("reported_at cannot be before onset_at", "reported_before_onset")
+    if reaction.reported_at > now:
+        reject(f"reported_at {reaction.reported_at.isoformat()} is in the future",
+               "future_reported_at")
+    if reaction.onset_minutes < 0:
+        reject("onset_minutes cannot be negative", "negative_onset_minutes")
+    return replace(reaction, reaction_id=reaction.reaction_id.strip(),
+                   patient_ref=reaction.patient_ref.strip(),
+                   unit_id=reaction.unit_id.strip(), symptoms=symptoms,
+                   evidence=normalise_evidence(reaction.evidence),
+                   notes=reaction.notes.strip(), recorded_by=reaction.recorded_by.strip())
