@@ -1,6 +1,7 @@
 """Reaction workup store: derived verdicts, linkage, audit, listing."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
+from fractions import Fraction
 
 from conftest import ACTOR, refused, seed_unit
 from veinline.reactions import (
@@ -118,3 +119,68 @@ def test_list_reactions_filters(store: Store) -> None:
     assert [r.reaction_id for r in febrile] == ["RX-2"]
     assert febrile[0].grade is SeverityGrade.GRADE_1
     assert febrile[0].imputability is ImputabilityLevel.POSSIBLE
+
+
+
+
+def test_complete_test_and_workup_view(store: Store) -> None:
+    reactions = seeded(store)
+    reactions.report(make_report(), actor=ACTOR)
+    view = reactions.workup("RX-1")
+    assert view.grade.grade is SeverityGrade.GRADE_3
+    assert view.imputability.level is ImputabilityLevel.DEFINITE
+    assert view.workup.completion == Fraction(3, 13)
+    assert "antibody_screen" in view.workup.missing
+    assert view.discrimination is None
+    assert view.deadlines.notify_by == ONSET + timedelta(hours=24)
+    assert "fever" in view.delta.flags and "hypotension" in view.delta.flags
+    item = reactions.complete_test(
+        "RX-1", "antibody-screen", result="anti-K",
+        completed_at=ONSET + timedelta(hours=3), actor=ACTOR)
+    assert item.test_code == "antibody_screen" and item.result == "anti-K"
+    assert reactions.workup("RX-1").workup.completion == Fraction(4, 13)
+    refused("duplicate_workup_item", lambda: reactions.complete_test(
+        "RX-1", "dat", completed_at=ONSET + timedelta(hours=4), actor=ACTOR))
+    refused("unknown_workup_test", lambda: reactions.complete_test(
+        "RX-1", "mri", completed_at=ONSET + timedelta(hours=4), actor=ACTOR))
+    refused("completed_before_onset", lambda: reactions.complete_test(
+        "RX-1", "eluate", completed_at=ONSET - timedelta(hours=1), actor=ACTOR))
+
+
+def test_workup_discrimination_for_lung_reaction(store: Store) -> None:
+    reactions = seeded(store)
+    reactions.report(make_report(
+        reaction_type=TransfusionReactionType.TRALI, onset_minutes=120,
+        evidence=("bilateral_infiltrates", "donor_antibody_positive", "bnp_normal",
+                  "dyspnoea", "icu_admission"),
+        completed_tests=()), actor=ACTOR)
+    view = reactions.workup("RX-1")
+    assert view.discrimination is not None
+    assert view.discrimination.verdict == "trali"
+    assert view.discrimination.trali_points > view.discrimination.taco_points
+
+
+def test_summary_exact_rates_per_1000(store: Store) -> None:
+    reactions = seeded(store)
+    reactions.report(make_report(), actor=ACTOR)
+    reactions.report(make_report(
+        reaction_id="RX-2", unit_id="U-2", patient_ref="PAT-2",
+        reaction_type=TransfusionReactionType.FEBRILE, evidence=(),
+        completed_tests=("clerical_check", "unit_inspection", "repeat_group",
+                         "dat", "blood_culture_patient", "blood_culture_unit"),
+        post_vitals=VitalSigns(385, 120, 80, 90, 16, 98)), actor=ACTOR)
+    summary = reactions.summary(date(2026, 12, 1), date(2026, 12, 31),
+                                units_transfused=4000)
+    assert summary.total == 2 and summary.units_transfused == 4000
+    assert summary.overall_rate_per_1000 == Fraction(1, 2)
+    by_type = {row.key: row for row in summary.by_type}
+    assert by_type["haemolytic_acute"].rate_per_1000 == Fraction(1, 4)
+    assert by_type["febrile"].count == 1 and by_type["trali"].count == 0
+    assert by_type["trali"].rate_per_1000 == Fraction(0, 1)
+    by_grade = {row.key: row.count for row in summary.by_grade}
+    assert by_grade == {"grade_1": 1, "grade_2": 0, "grade_3": 1, "grade_4": 0}
+    assert summary.severe_count == 1 and summary.incomplete_count == 1
+    empty = reactions.summary(date(2026, 11, 1), date(2026, 11, 30))
+    assert empty.units_transfused == 0 and empty.overall_rate_per_1000 is None
+    refused("negative_units_transfused", lambda: reactions.summary(
+        date(2026, 12, 1), date(2026, 12, 31), units_transfused=-1))
