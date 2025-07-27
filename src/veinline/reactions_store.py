@@ -11,25 +11,39 @@ unit. Workup items only append: a completed test is never un-done.
 
 from __future__ import annotations
 
+import sqlite3
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
+from fractions import Fraction
 
-from veinline.failures import block, missing
+from veinline.failures import block, missing, reject
 from veinline.reactions import (
     AlternativeCause,
+    GradeAssessment,
+    ImputabilityAssessment,
+    LungDiscrimination,
+    ReportingDeadlines,
+    SeverityGrade,
     TransfusionReaction,
     TransfusionReactionType,
+    VitalDelta,
     VitalSigns,
+    WorkupAssessment,
     WorkupItem,
     analyse_vitals,
     assess_imputability,
+    assess_workup,
+    discriminate_trali_taco,
     grade_reaction,
     normalise_tests,
+    reporting_deadlines,
+    required_workup,
     validate_transfusion_reaction,
 )
 from veinline.records import from_row
+from veinline.reporting_store import require_period
 from veinline.repository import Repository
-from veinline.timeutil import utc_now
+from veinline.timeutil import require_aware, utc_now
 
 
 @dataclass(frozen=True)
@@ -139,4 +153,134 @@ class ReactionsStore(Repository):
             "SELECT * FROM reaction_workup_items WHERE reaction_id = ?"
             " ORDER BY completed_at, test_code", (reaction_id.strip(),))
         return tuple(from_row(WorkupItem, row) for row in rows)
+
+    def complete_test(self, reaction_id: str, test_code: str, *, result: str = "",
+                      completed_at: datetime, actor: str) -> WorkupItem:
+        """Append one completed checklist test; duplicates are refused."""
+        (code,) = normalise_tests((test_code,))
+        require_aware(completed_at, message="completed_at must carry a timezone")
+        with self._write(actor, completed_at) as recorder:
+            reaction = self.get_reaction(reaction_id)
+            if completed_at < reaction.onset_at:
+                reject("completed_at cannot be before onset_at", "completed_before_onset")
+            if self._exists("SELECT 1 FROM reaction_workup_items"
+                            " WHERE reaction_id = ? AND test_code = ?",
+                            (reaction.reaction_id, code)):
+                block(f"{code} already completed for {reaction.reaction_id}",
+                      "duplicate_workup_item")
+            item = WorkupItem(reaction.reaction_id, code, completed_at, result.strip())
+            self._insert("reaction_workup_items", item)
+            self._audit_event(recorder, "reaction_workup.test", reaction.reaction_id,
+                              f"{code} {item.result}".strip())
+        return item
+
+    def workup(self, reaction_id: str) -> WorkupView:
+        """Full workup view; TRALI/TACO discrimination for lung types."""
+        reaction = self.get_reaction(reaction_id)
+        pre, post = self.vitals(reaction_id)
+        delta = analyse_vitals(pre, post)
+        items = self.workup_items(reaction_id)
+        lung = reaction.reaction_type in (TransfusionReactionType.TRALI,
+                                          TransfusionReactionType.TACO)
+        return WorkupView(
+            reaction, delta, grade_reaction(reaction.evidence, delta),
+            assess_imputability(reaction.reaction_type,
+                                onset_minutes=reaction.onset_minutes,
+                                evidence=reaction.evidence,
+                                alternative=reaction.alternative_cause, delta=delta),
+            assess_workup(reaction.reaction_type,
+                          tuple(item.test_code for item in items)),
+            discriminate_trali_taco(onset_minutes=reaction.onset_minutes,
+                                    evidence=reaction.evidence, delta=delta)
+            if lung else None,
+            reporting_deadlines(reaction.grade, reaction.onset_at), items)
+
+    def summary(self, date_from: date, date_to: date, *,
+                units_transfused: int | None = None) -> ReactionSummary:
+        """Exact rates per 1000 units by type and grade for a period.
+
+        The denominator is the period's transfusion records unless the
+        caller states units transfused (a hospital return may cover
+        units this service did not record transfusing).
+        """
+        start, end = require_period(date_from, date_to)
+        if units_transfused is not None and units_transfused < 0:
+            reject("units_transfused cannot be negative", "negative_units_transfused")
+        units = units_transfused if units_transfused is not None else self._count(
+            "SELECT COUNT(*) FROM transfusions"
+            " WHERE substr(transfused_at, 1, 10) BETWEEN ? AND ?", (start, end))
+        rows = self._query(
+            "SELECT reaction_id, reaction_type, grade FROM transfusion_reactions"
+            " WHERE substr(onset_at, 1, 10) BETWEEN ? AND ?"
+            " ORDER BY onset_at, reaction_id", (start, end))
+        by_type = self._rates(rows, "reaction_type",
+                              [kind.value for kind in TransfusionReactionType], units)
+        by_grade = self._rates(rows, "grade",
+                               [grade.value for grade in SeverityGrade], units)
+        severe = sum(1 for row in rows
+                     if SeverityGrade.parse(str(row["grade"])).is_severe)
+        return ReactionSummary(date_from, date_to, units, len(rows),
+                               _rate(len(rows), units), by_type, by_grade, severe,
+                               self._incomplete_count(rows))
+
+    @staticmethod
+    def _rates(rows: list[sqlite3.Row], column: str, keys: list[str],
+               units: int) -> tuple[ReactionRate, ...]:
+        counts = dict.fromkeys(keys, 0)
+        for row in rows:
+            counts[str(row[column])] += 1
+        return tuple(ReactionRate(key, counts[key], _rate(counts[key], units))
+                     for key in keys)
+
+    def _incomplete_count(self, rows: list[sqlite3.Row]) -> int:
+        incomplete = 0
+        for row in rows:
+            done = {str(item["test_code"]) for item in self._query(
+                "SELECT test_code FROM reaction_workup_items WHERE reaction_id = ?",
+                (row["reaction_id"],))}
+            required = required_workup(
+                TransfusionReactionType.parse(str(row["reaction_type"])))
+            if any(test not in done for test in required):
+                incomplete += 1
+        return incomplete
+
+
+
+@dataclass(frozen=True)
+class WorkupView:
+    """One reaction's full workup: verdicts, checklist, deadlines."""
+
+    reaction: TransfusionReaction
+    delta: VitalDelta
+    grade: GradeAssessment
+    imputability: ImputabilityAssessment
+    workup: WorkupAssessment
+    discrimination: LungDiscrimination | None
+    deadlines: ReportingDeadlines
+    items: tuple[WorkupItem, ...]
+
+
+@dataclass(frozen=True)
+class ReactionRate:
+    key: str
+    count: int
+    rate_per_1000: Fraction | None
+
+
+@dataclass(frozen=True)
+class ReactionSummary:
+    date_from: date
+    date_to: date
+    units_transfused: int
+    total: int
+    overall_rate_per_1000: Fraction | None
+    by_type: tuple[ReactionRate, ...]
+    by_grade: tuple[ReactionRate, ...]
+    severe_count: int
+    incomplete_count: int
+
+
+def _rate(count: int, units: int) -> Fraction | None:
+    """Exact reactions per 1000 units; no denominator, no rate."""
+    return Fraction(count * 1000, units) if units else None
 
