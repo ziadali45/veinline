@@ -53,6 +53,7 @@ from veinline.cli import (
     qc_cli,
     quality_cli,
     reaction_cli,
+    reactions_cli,
     recipient_cli,
     recruitment_cli,
     reporting_cli,
@@ -94,6 +95,7 @@ AREAS: tuple[Area, ...] = (
     accreditation_cli.AREA,
     hla_cli.AREA,
     wastage_cli.AREA,
+    reactions_cli.AREA,
 )
 
 
