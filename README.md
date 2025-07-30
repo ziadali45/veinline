@@ -95,6 +95,7 @@ written to the audit trail), and `--version`.
 | `accreditation` | Standards catalogue, clause evidence, assessment, readiness |
 | `hla`       | HLA-A/B typing, antibody PRA, CCI refractoriness, donor match |
 | `wastage`   | Root-caused wastage events, target bands, Pareto, expiry risk |
+| `reactions` | Transfusion reaction workups: grading, imputability, rates |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
