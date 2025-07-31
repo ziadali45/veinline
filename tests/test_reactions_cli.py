@@ -16,20 +16,30 @@ REPORT = ("reactions", "report", "--id", "RX-1", "--patient", "PAT-1",
           "--completed-tests", "clerical_check,repeat_group,dat")
 
 
+def workup_of(payload: dict[str, object]) -> dict[str, object]:
+    workup = payload["workup"]
+    assert isinstance(workup, dict)
+    return workup
+
+
+def report_severe(db: Path) -> dict[str, object]:
+    return cli_json(db, 1, "--actor", ACTOR, *REPORT)
+
+
 def seeded(db: Path) -> None:
     with Store(db) as store:
-        seed_unit(store, "U-1", None)
-        seed_unit(store, "U-2", None)
+        for unit_id in ("U-1", "U-2"):
+            seed_unit(store, unit_id, None)
 
 
 def test_report_severe_incomplete_exits_1_with_payload(db: Path) -> None:
     seeded(db)
-    payload = cli_json(db, 1, "--actor", ACTOR, *REPORT)
+    payload = report_severe(db)
     assert payload["grade"] == "grade_3" and payload["severe"] is True
     assert payload["imputability"] == "definite"
     assert payload["grade_reasons"] == ["icu_admission"]
-    workup = payload["workup"]
-    assert isinstance(workup, dict) and workup["complete"] is False
+    workup = workup_of(payload)
+    assert workup["complete"] is False
     assert "antibody_screen" in workup["missing"]  # type: ignore[operator]
     completion = workup["completion"]
     assert isinstance(completion, dict) and completion["fraction"] == "3/13"
@@ -44,7 +54,7 @@ def test_report_severe_incomplete_exits_1_with_payload(db: Path) -> None:
 
 def test_workup_completion_reaches_exit_0(db: Path) -> None:
     seeded(db)
-    cli_json(db, 1, "--actor", ACTOR, *REPORT)
+    report_severe(db)
     missing = ["antibody_screen", "repeat_crossmatch", "eluate", "ldh",
                "bilirubin", "haptoglobin", "renal_function",
                "coagulation_screen", "urine_haemoglobin", "unit_inspection"]
@@ -53,8 +63,7 @@ def test_workup_completion_reaches_exit_0(db: Path) -> None:
         payload = cli_json(db, expect, "--actor", ACTOR, "reactions", "workup",
                            "RX-1", "--complete-test", test_code,
                            "--at", f"2026-12-24T{12 + index:02d}:00")
-    workup = payload["workup"]
-    assert isinstance(workup, dict) and workup["complete"] is True
+    assert workup_of(payload)["complete"] is True
     assert payload["severe"] is True
 
 
@@ -81,7 +90,7 @@ def test_mild_complete_report_and_summary_exit_0(db: Path) -> None:
 
 def test_summary_flags_severe_or_incomplete(db: Path) -> None:
     seeded(db)
-    cli_json(db, 1, "--actor", ACTOR, *REPORT)
+    report_severe(db)
     summary = cli_json(db, 1, "reactions", "summary", "--from", "2026-12-01",
                        "--to", "2026-12-31", "--units-transfused", "1000")
     assert summary["severe_count"] == 1 and summary["incomplete_count"] == 1
