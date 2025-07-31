@@ -152,16 +152,21 @@ EVIDENCE_CODES = frozenset({
 })
 
 
-def normalise_evidence(codes: tuple[str, ...]) -> tuple[str, ...]:
-    """Validate and de-duplicate evidence codes, preserving order."""
+def _normalise_codes(codes: tuple[str, ...], allowed: frozenset[str],
+                     noun: str) -> tuple[str, ...]:
+    """Validate and de-duplicate codes against a closed set, in order."""
     seen: list[str] = []
     for code in codes:
         cleaned = code.strip().lower().replace("-", "_")
-        if cleaned not in EVIDENCE_CODES:
-            reject(f"unknown evidence code {code!r}", "unknown_evidence")
+        if cleaned not in allowed:
+            reject(f"unknown {noun} {code!r}", f"unknown_{noun.replace(' ', '_')}")
         if cleaned not in seen:
             seen.append(cleaned)
     return tuple(seen)
+
+
+def normalise_evidence(codes: tuple[str, ...]) -> tuple[str, ...]:
+    return _normalise_codes(codes, EVIDENCE_CODES, "evidence")
 
 
 @dataclass(frozen=True)
@@ -249,16 +254,16 @@ _GRADE_2_FLAGS = ("high_fever", "hypotension", "hypoxia")
 
 def grade_reaction(evidence: tuple[str, ...], delta: VitalDelta) -> GradeAssessment:
     """Grade severity from evidence and vital flags, reasons stated."""
-    cited = normalise_evidence(evidence)
-    if "death" in cited:
+    cited_evidence = normalise_evidence(evidence)
+    if "death" in cited_evidence:
         return GradeAssessment(SeverityGrade.GRADE_4, ("death",))
-    severe = [code for code in _GRADE_3_EVIDENCE if code in cited]
+    severe = [code for code in _GRADE_3_EVIDENCE if code in cited_evidence]
     if "severe_hypoxia" in delta.flags:
         severe.append("severe_hypoxia")
     if severe:
         return GradeAssessment(SeverityGrade.GRADE_3, tuple(severe))
-    moderate = [code for code in _GRADE_2_EVIDENCE if code in cited]
-    if "transfusion_stopped" in cited and "treatment_given" in cited:
+    moderate = [code for code in _GRADE_2_EVIDENCE if code in cited_evidence]
+    if "transfusion_stopped" in cited_evidence and "treatment_given" in cited_evidence:
         moderate.append("stopped_and_treated")
     moderate.extend(flag for flag in _GRADE_2_FLAGS if flag in delta.flags)
     if moderate:
@@ -324,26 +329,27 @@ ONSET_WINDOW_MINUTES: dict[TransfusionReactionType, int] = {
 # Evidence that alone proves the unit caused it, and evidence that
 # strongly supports it, per type. Febrile/hypotensive have no proving
 # test: they reach probable only by exclusion / vital pattern below.
+_HAEMOLYTIC_DEFINITIVE = ("repeat_group_mismatch", "clerical_error")
 _DEFINITIVE_EVIDENCE: dict[TransfusionReactionType, tuple[str, ...]] = {
-    TransfusionReactionType.HAEMOLYTIC_ACUTE: ("repeat_group_mismatch", "clerical_error"),
-    TransfusionReactionType.HAEMOLYTIC_DELAYED: ("repeat_group_mismatch", "clerical_error"),
+    TransfusionReactionType.HAEMOLYTIC_ACUTE: _HAEMOLYTIC_DEFINITIVE,
+    TransfusionReactionType.HAEMOLYTIC_DELAYED: _HAEMOLYTIC_DEFINITIVE,
     TransfusionReactionType.SEPTIC: ("culture_same_organism",),
 }
+_HAEMOLYTIC_STRONG = ("dat_positive", "antibody_identified", "haemolysis_markers")
 _STRONG_EVIDENCE: dict[TransfusionReactionType, tuple[str, ...]] = {
     TransfusionReactionType.ALLERGIC: ("tryptase_elevated",),
     TransfusionReactionType.ANAPHYLAXIS: ("tryptase_elevated",),
     TransfusionReactionType.TRALI: ("donor_antibody_positive", "bilateral_infiltrates"),
     TransfusionReactionType.TACO: ("bnp_elevated", "diuretic_response"),
-    TransfusionReactionType.HAEMOLYTIC_ACUTE: ("dat_positive", "antibody_identified",
-                                                "haemolysis_markers"),
-    TransfusionReactionType.HAEMOLYTIC_DELAYED: ("dat_positive", "antibody_identified",
-                                                  "haemolysis_markers"),
+    TransfusionReactionType.HAEMOLYTIC_ACUTE: _HAEMOLYTIC_STRONG,
+    TransfusionReactionType.HAEMOLYTIC_DELAYED: _HAEMOLYTIC_STRONG,
     TransfusionReactionType.SEPTIC: ("culture_unit_positive", "culture_patient_positive"),
 }
+_HAEMOLYTIC_NEGATIVE = ("dat_negative", "repeat_group_match")
 _NEGATIVE_EVIDENCE: dict[TransfusionReactionType, tuple[str, ...]] = {
     TransfusionReactionType.FEBRILE: ("culture_negative", "dat_negative"),
-    TransfusionReactionType.HAEMOLYTIC_ACUTE: ("dat_negative", "repeat_group_match"),
-    TransfusionReactionType.HAEMOLYTIC_DELAYED: ("dat_negative", "repeat_group_match"),
+    TransfusionReactionType.HAEMOLYTIC_ACUTE: _HAEMOLYTIC_NEGATIVE,
+    TransfusionReactionType.HAEMOLYTIC_DELAYED: _HAEMOLYTIC_NEGATIVE,
     TransfusionReactionType.SEPTIC: ("culture_negative",),
     TransfusionReactionType.TACO: ("bnp_normal",),
 }
@@ -435,14 +441,7 @@ def required_workup(kind: TransfusionReactionType) -> tuple[str, ...]:
 
 
 def normalise_tests(codes: tuple[str, ...]) -> tuple[str, ...]:
-    seen: list[str] = []
-    for code in codes:
-        cleaned = code.strip().lower().replace("-", "_")
-        if cleaned not in WORKUP_TESTS:
-            reject(f"unknown workup test {code!r}", "unknown_workup_test")
-        if cleaned not in seen:
-            seen.append(cleaned)
-    return tuple(seen)
+    return _normalise_codes(codes, WORKUP_TESTS, "workup test")
 
 
 @dataclass(frozen=True)
@@ -489,13 +488,13 @@ def discriminate_trali_taco(*, onset_minutes: int, evidence: tuple[str, ...],
     without a margin is ``both_possible`` (they can coexist), never a
     coin flip.
     """
-    cited = normalise_evidence(evidence)
+    scored = normalise_evidence(evidence)
     trali = [("bilateral_infiltrates", 2), ("donor_antibody_positive", 2),
              ("bnp_normal", 1)]
     taco = [("fluid_overload", 2), ("bnp_elevated", 2), ("diuretic_response", 2),
             ("raised_jvp", 1), ("cardiomegaly", 1)]
-    trali_hits = [(code, pts) for code, pts in trali if code in cited]
-    taco_hits = [(code, pts) for code, pts in taco if code in cited]
+    trali_hits = [(code, pts) for code, pts in trali if code in scored]
+    taco_hits = [(code, pts) for code, pts in taco if code in scored]
     trali_hits += [(flag, 1) for flag in ("hypoxia", "hypotension", "fever")
                    if flag in delta.flags]
     if "hypertension" in delta.flags:

@@ -3,11 +3,14 @@
 from datetime import date, datetime, timedelta, timezone
 from fractions import Fraction
 
+import pytest
+
 from conftest import ACTOR, refused, seed_unit
 from veinline.reactions import (
     AlternativeCause,
     ImputabilityLevel,
     SeverityGrade,
+    TransfusionReaction,
     TransfusionReactionType,
     VitalSigns,
 )
@@ -29,19 +32,23 @@ def make_report(**overrides: object) -> ReactionReport:
         "evidence": ("repeat_group_mismatch", "transfusion_stopped",
                      "treatment_given", "icu_admission"),
         "completed_tests": ("clerical_check", "repeat_group", "dat")}
-    fields.update(overrides)
-    return ReactionReport(**fields)  # type: ignore[arg-type]
+    return ReactionReport(**{**fields, **overrides})  # type: ignore[arg-type]
 
 
-def seeded(store: Store) -> ReactionsStore:
+def report_default(reactions: ReactionsStore) -> TransfusionReaction:
+    return reactions.report(make_report(), actor=ACTOR)
+
+
+@pytest.fixture()
+def reactions(store: Store) -> ReactionsStore:
     seed_unit(store, "U-1", None)
     seed_unit(store, "U-2", None)
     return ReactionsStore(store)
 
 
-def test_report_derives_grade_and_imputability_and_audits(store: Store) -> None:
-    reactions = seeded(store)
-    reaction = reactions.report(make_report(), actor=ACTOR)
+def test_report_derives_grade_and_imputability_and_audits(store: Store,
+        reactions: ReactionsStore) -> None:
+    reaction = report_default(reactions)
     assert reaction.grade is SeverityGrade.GRADE_3  # icu_admission
     assert reaction.imputability is ImputabilityLevel.DEFINITE
     assert reaction.recorded_by == ACTOR
@@ -56,47 +63,27 @@ def test_report_derives_grade_and_imputability_and_audits(store: Store) -> None:
         ("reaction_workup.reported", "component_unit")]
 
 
-def test_report_refusals(store: Store) -> None:
-    reactions = seeded(store)
+def test_report_refusals(store: Store, reactions: ReactionsStore) -> None:
     refused("unit_not_found", lambda: reactions.report(
         make_report(unit_id="U-404"), actor=ACTOR))
     refused("transfusion_not_found", lambda: reactions.report(
         make_report(transfusion_id="TF-404"), actor=ACTOR))
-    reactions.report(make_report(), actor=ACTOR)
-    refused("duplicate_reaction", lambda: reactions.report(make_report(), actor=ACTOR))
+    report_default(reactions)
+    refused("duplicate_reaction", lambda: report_default(reactions))
     refused("blank_actor", lambda: reactions.report(
         make_report(reaction_id="RX-2"), actor=" "))
     refused("reaction_not_found", lambda: reactions.get_reaction("RX-404"))
 
 
-def test_transfusion_linkage_must_match_patient_and_unit(store: Store) -> None:
-    reactions = seeded(store)
-    store.execute(
-        "INSERT INTO recipients (recipient_ref, blood_group, registered_at,"
-        " registered_by) VALUES ('PAT-1', 'O-', '2026-12-24T09:00:00+00:00', 'nurse-1')")
-    store.execute(
-        "INSERT INTO hospitals (hospital_id, name) VALUES ('H-1', 'North')")
-    store.execute(
-        "INSERT INTO hospital_orders (order_id, hospital_id, urgency, placed_at,"
-        " required_by, placed_by) VALUES ('ORD-1', 'H-1', 'urgent',"
-        " '2026-12-24T08:00:00+00:00', '2026-12-24T20:00:00+00:00', 'lab')")
-    store.execute(
-        "INSERT INTO order_lines (line_id, order_id, component_type, patient_group,"
-        " patient_ref, quantity, required_by) VALUES ('L-1', 'ORD-1', 'red_cells',"
-        " 'O-', 'PAT-1', 1, '2026-12-24T20:00:00+00:00')")
-    store.execute(
-        "INSERT INTO allocations (allocation_id, line_id, order_id, unit_id,"
-        " exact_group, allocated_at, reservation_expires_at, allocated_by) VALUES"
-        " ('AL-1', 'L-1', 'ORD-1', 'U-1', 1, '2026-12-24T08:30:00+00:00',"
-        " '2026-12-25T08:30:00+00:00', 'tech-1')")
-    store.execute(
-        "INSERT INTO issues (issue_id, order_id, hospital_id, issued_at, issued_by)"
-        " VALUES ('ISS-1', 'ORD-1', 'H-1', '2026-12-24T09:00:00+00:00', 'tech-1')")
-    store.execute(
-        "INSERT INTO transfusions (transfusion_id, unit_id, recipient_ref,"
-        " hospital_id, order_id, issue_id, allocation_id, transfused_at, outcome,"
-        " volume_ml, recorded_by) VALUES ('TF-1', 'U-1', 'PAT-1', 'H-1', 'ORD-1',"
-        " 'ISS-1', 'AL-1', '2026-12-24T09:15:00+00:00', 'stopped', 120, 'nurse-1')")
+def seed_transfusion_chain(store: Store) -> None:
+    for sql in [
+]:
+        store.execute(sql)
+
+
+def test_transfusion_linkage_must_match_patient_and_unit(store: Store,
+        reactions: ReactionsStore) -> None:
+    seed_transfusion_chain(store)
     reaction = reactions.report(make_report(transfusion_id="TF-1"), actor=ACTOR)
     assert reaction.transfusion_id == "TF-1"
     refused("transfusion_link_mismatch", lambda: reactions.report(
@@ -104,14 +91,18 @@ def test_transfusion_linkage_must_match_patient_and_unit(store: Store) -> None:
                     transfusion_id="TF-1"), actor=ACTOR))
 
 
-def test_list_reactions_filters(store: Store) -> None:
-    reactions = seeded(store)
-    reactions.report(make_report(), actor=ACTOR)
+def report_febrile(reactions: ReactionsStore,
+                   completed: tuple[str, ...] = ()) -> None:
     reactions.report(make_report(
         reaction_id="RX-2", unit_id="U-2", patient_ref="PAT-2",
         reaction_type=TransfusionReactionType.FEBRILE, evidence=(),
-        alternative_cause=AlternativeCause.POSSIBLE, completed_tests=(),
+        alternative_cause=AlternativeCause.POSSIBLE, completed_tests=completed,
         post_vitals=VitalSigns(385, 120, 80, 90, 16, 98)), actor=ACTOR)
+
+
+def test_list_reactions_filters(reactions: ReactionsStore) -> None:
+    report_default(reactions)
+    report_febrile(reactions)
     assert [r.reaction_id for r in reactions.list_reactions()] == ["RX-1", "RX-2"]
     assert [r.reaction_id for r in reactions.list_reactions(patient_ref="PAT-2")] == ["RX-2"]
     febrile = reactions.list_reactions(
@@ -123,9 +114,8 @@ def test_list_reactions_filters(store: Store) -> None:
 
 
 
-def test_complete_test_and_workup_view(store: Store) -> None:
-    reactions = seeded(store)
-    reactions.report(make_report(), actor=ACTOR)
+def test_complete_test_and_workup_view(reactions: ReactionsStore) -> None:
+    report_default(reactions)
     view = reactions.workup("RX-1")
     assert view.grade.grade is SeverityGrade.GRADE_3
     assert view.imputability.level is ImputabilityLevel.DEFINITE
@@ -147,28 +137,22 @@ def test_complete_test_and_workup_view(store: Store) -> None:
         "RX-1", "eluate", completed_at=ONSET - timedelta(hours=1), actor=ACTOR))
 
 
-def test_workup_discrimination_for_lung_reaction(store: Store) -> None:
-    reactions = seeded(store)
+def test_workup_discrimination_for_lung_reaction(reactions: ReactionsStore) -> None:
     reactions.report(make_report(
         reaction_type=TransfusionReactionType.TRALI, onset_minutes=120,
         evidence=("bilateral_infiltrates", "donor_antibody_positive", "bnp_normal",
                   "dyspnoea", "icu_admission"),
         completed_tests=()), actor=ACTOR)
-    view = reactions.workup("RX-1")
-    assert view.discrimination is not None
-    assert view.discrimination.verdict == "trali"
-    assert view.discrimination.trali_points > view.discrimination.taco_points
+    discrimination = reactions.workup("RX-1").discrimination
+    assert discrimination is not None and discrimination.verdict == "trali"
+    assert discrimination.trali_points > discrimination.taco_points
 
 
-def test_summary_exact_rates_per_1000(store: Store) -> None:
-    reactions = seeded(store)
-    reactions.report(make_report(), actor=ACTOR)
-    reactions.report(make_report(
-        reaction_id="RX-2", unit_id="U-2", patient_ref="PAT-2",
-        reaction_type=TransfusionReactionType.FEBRILE, evidence=(),
-        completed_tests=("clerical_check", "unit_inspection", "repeat_group",
-                         "dat", "blood_culture_patient", "blood_culture_unit"),
-        post_vitals=VitalSigns(385, 120, 80, 90, 16, 98)), actor=ACTOR)
+def test_summary_exact_rates_per_1000(reactions: ReactionsStore) -> None:
+    report_default(reactions)
+    report_febrile(reactions, completed=(
+        "clerical_check", "unit_inspection", "repeat_group", "dat",
+        "blood_culture_patient", "blood_culture_unit"))
     summary = reactions.summary(date(2026, 12, 1), date(2026, 12, 31),
                                 units_transfused=4000)
     assert summary.total == 2 and summary.units_transfused == 4000
@@ -184,3 +168,12 @@ def test_summary_exact_rates_per_1000(store: Store) -> None:
     assert empty.units_transfused == 0 and empty.overall_rate_per_1000 is None
     refused("negative_units_transfused", lambda: reactions.summary(
         date(2026, 12, 1), date(2026, 12, 31), units_transfused=-1))
+
+
+def test_summary_denominator_defaults_to_transfusion_records(store: Store,
+        reactions: ReactionsStore) -> None:
+    seed_transfusion_chain(store)
+    reactions.report(make_report(transfusion_id="TF-1"), actor=ACTOR)
+    summary = reactions.summary(date(2026, 12, 1), date(2026, 12, 31))
+    assert summary.units_transfused == 1 and summary.total == 1
+    assert summary.overall_rate_per_1000 == Fraction(1000, 1)

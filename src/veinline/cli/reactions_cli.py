@@ -14,22 +14,12 @@ either. Unusable input exits 2.
 from __future__ import annotations
 
 import argparse
-from fractions import Fraction
 from typing import TextIO
 
 from veinline.cli import common as cli
 from veinline.failures import reject
-from veinline.reactions import (
-    AlternativeCause,
-    TransfusionReactionType,
-    VitalSigns,
-)
-from veinline.reactions_store import (
-    ReactionRate,
-    ReactionReport,
-    ReactionsStore,
-    WorkupView,
-)
+from veinline.reactions import AlternativeCause, TransfusionReactionType, VitalSigns
+from veinline.reactions_store import ReactionRate, ReactionReport, ReactionsStore, WorkupView
 from veinline.records import render_values
 from veinline.roles import require_permission
 from veinline.store import Store
@@ -39,11 +29,10 @@ VITALS_HELP = "temp_tenths,systolic,diastolic,pulse,resp_rate,spo2"
 
 
 def _vitals(text: str, field: str) -> VitalSigns:
-    parts = text.split(",")
     try:
-        values = [int(part) for part in parts]
+        values = [int(part) for part in text.split(",")]
     except ValueError:
-        reject(f"{field} must be {VITALS_HELP}", "bad_vitals")
+        values = []
     if len(values) != len(VITALS_HELP.split(",")):
         reject(f"{field} must be {VITALS_HELP}", "bad_vitals")
     return VitalSigns(*values)
@@ -51,10 +40,6 @@ def _vitals(text: str, field: str) -> VitalSigns:
 
 def _codes(text: str | None) -> tuple[str, ...]:
     return tuple(part for part in (text or "").split(",") if part.strip())
-
-
-def _fraction(value: Fraction | None) -> dict[str, object] | None:
-    return cli.fraction_payload(value, decimal=True)
 
 
 def _view_payload(view: WorkupView) -> dict[str, object]:
@@ -71,7 +56,7 @@ def _view_payload(view: WorkupView) -> dict[str, object]:
                    "completed": list(view.workup.completed),
                    "missing": list(view.workup.missing),
                    "complete": view.workup.complete,
-                   "completion": _fraction(view.workup.completion)},
+                   "completion": cli.decimal_fraction_payload(view.workup.completion)},
         "discrimination": render_values(view.discrimination)
         if view.discrimination is not None else None,
         "deadlines": {"notify_by": view.deadlines.notify_by.isoformat(),
@@ -102,9 +87,8 @@ def register(sub: cli.SubParsers) -> None:
     report.add_argument("--unit", required=True, help="component unit identifier")
     report.add_argument("--transfusion", default=None,
                         help="transfusion record linking patient to unit")
-    report.add_argument("--type", required=True,
-                        help="febrile, allergic, anaphylaxis, trali, taco,"
-                             " haemolytic_acute, haemolytic_delayed, hypotensive, septic")
+    report.add_argument("--type", required=True, help="febrile, allergic, anaphylaxis,"
+                        " trali, taco, haemolytic_acute, haemolytic_delayed, hypotensive, septic")
     cli.add_datetime_argument(report, "--onset-at", required=True)
     cli.add_datetime_argument(report, "--reported-at", required=True)
     report.add_argument("--onset-minutes", type=int, required=True,
@@ -166,11 +150,12 @@ def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         units_transfused=args.units_transfused)
     def rows(entries: tuple[ReactionRate, ...]) -> list[dict[str, object]]:
         return [{"key": row.key, "count": row.count,
-                 "rate_per_1000": _fraction(row.rate_per_1000)} for row in entries]
+                 "rate_per_1000": cli.decimal_fraction_payload(row.rate_per_1000)}
+                for row in entries]
     payload: dict[str, object] = {
         "from": summary.date_from.isoformat(), "to": summary.date_to.isoformat(),
         "units_transfused": summary.units_transfused, "total": summary.total,
-        "overall_rate_per_1000": _fraction(summary.overall_rate_per_1000),
+        "overall_rate_per_1000": cli.decimal_fraction_payload(summary.overall_rate_per_1000),
         "by_type": rows(summary.by_type), "by_grade": rows(summary.by_grade),
         "severe_count": summary.severe_count,
         "incomplete_count": summary.incomplete_count}

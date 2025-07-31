@@ -5,66 +5,49 @@ from fractions import Fraction
 
 import pytest
 
-from conftest import refused
-from veinline.reactions import (
-    AlternativeCause,
-    ImputabilityLevel,
-    SeverityGrade,
-    TransfusionReaction,
-    TransfusionReactionType,
-    VitalDelta,
-    VitalSigns,
-    analyse_vitals,
-    assess_imputability,
-    assess_workup,
-    discriminate_trali_taco,
-    grade_reaction,
-    normalise_evidence,
-    reporting_deadlines,
-    required_workup,
-    validate_transfusion_reaction,
-)
+from conftest import NOW, refused
+from veinline import reactions as rx
 
-PRE = VitalSigns(370, 120, 80, 72, 16, 98)
+PRE = rx.VitalSigns(370, 120, 80, 72, 16, 98)
 
 
 def test_reaction_types_cover_the_workup_catalogue() -> None:
-    assert [kind.value for kind in TransfusionReactionType] == [
+    assert [kind.value for kind in rx.TransfusionReactionType] == [
         "febrile", "allergic", "anaphylaxis", "trali", "taco",
         "haemolytic_acute", "haemolytic_delayed", "hypotensive", "septic"]
-    assert TransfusionReactionType.parse("haemolytic-acute") is (
-        TransfusionReactionType.HAEMOLYTIC_ACUTE)
+    assert rx.TransfusionReactionType.parse("haemolytic-acute") is (
+        rx.TransfusionReactionType.HAEMOLYTIC_ACUTE)
     refused("unknown_transfusion_reaction_type",
-            lambda: TransfusionReactionType.parse("mystery"))
+            lambda: rx.TransfusionReactionType.parse("mystery"))
 
 
 def test_severity_grade_numbers_and_severe_band() -> None:
-    assert [grade.number for grade in SeverityGrade] == [1, 2, 3, 4]
-    assert [grade.is_severe for grade in SeverityGrade] == [False, False, True, True]
+    assert [grade.number for grade in rx.SeverityGrade] == [1, 2, 3, 4]
+    assert [grade.is_severe for grade in rx.SeverityGrade] == [False, False, True, True]
 
 
 def test_evidence_codes_validated_and_deduplicated() -> None:
-    assert normalise_evidence(("DAT-positive", "dat_positive", " death ")) == (
+    assert rx.normalise_evidence(("DAT-positive", "dat_positive", " death ")) == (
         "dat_positive", "death")
-    refused("unknown_evidence", lambda: normalise_evidence(("vibes",)))
+    refused("unknown_evidence", lambda: rx.normalise_evidence(("vibes",)))
 
 
 @pytest.mark.parametrize(("post", "flags"), [
-    (VitalSigns(372, 118, 79, 74, 16, 98), ()),
-    (VitalSigns(380, 120, 80, 72, 16, 98), ("fever",)),  # exactly +1.0C to 38.0
-    (VitalSigns(379, 120, 80, 72, 16, 98), ()),  # 37.9 is not fever
-    (VitalSigns(390, 120, 80, 72, 16, 98), ("fever", "high_fever")),
-    (VitalSigns(370, 90, 60, 72, 16, 98), ("hypotension",)),  # exactly -30
-    (VitalSigns(370, 89, 60, 72, 16, 98), ("hypotension",)),
-    (VitalSigns(370, 150, 90, 72, 16, 98), ("hypertension",)),  # exactly +30
-    (VitalSigns(370, 120, 80, 92, 16, 98), ("tachycardia",)),  # exactly +20
-    (VitalSigns(370, 120, 80, 72, 24, 98), ("tachypnoea",)),  # exactly +8
-    (VitalSigns(370, 120, 80, 72, 16, 95), ("hypoxia",)),  # exactly -3
-    (VitalSigns(370, 120, 80, 72, 16, 84), ("hypoxia", "severe_hypoxia")),
+    (rx.VitalSigns(372, 118, 79, 74, 16, 98), ()),
+    (rx.VitalSigns(380, 120, 80, 72, 16, 98), ("fever",)),  # exactly +1.0C to 38.0
+    (rx.VitalSigns(379, 120, 80, 72, 16, 98), ()),  # 37.9 is not fever
+    (rx.VitalSigns(390, 120, 80, 72, 16, 98), ("fever", "high_fever")),
+    (rx.VitalSigns(370, 90, 60, 72, 16, 98), ("hypotension",)),  # exactly -30
+    (rx.VitalSigns(370, 89, 60, 72, 16, 98), ("hypotension",)),
+    (rx.VitalSigns(370, 150, 90, 72, 16, 98), ("hypertension",)),  # exactly +30
+    (rx.VitalSigns(370, 120, 80, 92, 16, 98), ("tachycardia",)),  # exactly +20
+    (rx.VitalSigns(370, 120, 80, 72, 24, 98), ("tachypnoea",)),  # exactly +8
+    (rx.VitalSigns(370, 120, 80, 72, 16, 95), ("hypoxia",)),  # exactly -3
+    (rx.VitalSigns(370, 120, 80, 72, 16, 84), ("hypoxia", "severe_hypoxia")),
 ])
-def test_vital_delta_flags_at_exact_thresholds(post: VitalSigns,
+def test_vital_delta_flags_at_exact_thresholds(post: rx.VitalSigns,
                                                flags: tuple[str, ...]) -> None:
-    delta = analyse_vitals(PRE, post)
+    delta = rx.analyse_vitals(PRE, post)
     assert delta.flags == flags
     assert delta.temp_tenths == post.temp_tenths - PRE.temp_tenths
     assert delta.systolic == post.systolic - PRE.systolic
@@ -78,37 +61,37 @@ def test_vital_delta_flags_at_exact_thresholds(post: VitalSigns,
     ((370, 120, 80, 72, 16, 101), "spo2_out_of_range"),
 ])
 def test_vital_signs_refuse_implausible_values(vitals: tuple[int, ...], code: str) -> None:
-    refused(code, lambda: VitalSigns(*vitals))
+    refused(code, lambda: rx.VitalSigns(*vitals))
 
 
 
 @pytest.mark.parametrize(("evidence", "post", "grade", "reasons"), [
-    ((), PRE, SeverityGrade.GRADE_1, ("symptoms_only",)),
-    (("transfusion_stopped",), PRE, SeverityGrade.GRADE_1, ("symptoms_only",)),
-    (("transfusion_stopped", "treatment_given"), PRE, SeverityGrade.GRADE_2,
+    ((), PRE, rx.SeverityGrade.GRADE_1, ("symptoms_only",)),
+    (("transfusion_stopped",), PRE, rx.SeverityGrade.GRADE_1, ("symptoms_only",)),
+    (("transfusion_stopped", "treatment_given"), PRE, rx.SeverityGrade.GRADE_2,
      ("stopped_and_treated",)),
-    (("hospitalisation_prolonged",), PRE, SeverityGrade.GRADE_2,
+    (("hospitalisation_prolonged",), PRE, rx.SeverityGrade.GRADE_2,
      ("hospitalisation_prolonged",)),
-    ((), VitalSigns(390, 120, 80, 72, 16, 98), SeverityGrade.GRADE_2, ("high_fever",)),
-    ((), VitalSigns(370, 85, 60, 72, 16, 98), SeverityGrade.GRADE_2, ("hypotension",)),
-    (("vasopressor", "icu_admission"), PRE, SeverityGrade.GRADE_3,
+    ((), rx.VitalSigns(390, 120, 80, 72, 16, 98), rx.SeverityGrade.GRADE_2, ("high_fever",)),
+    ((), rx.VitalSigns(370, 85, 60, 72, 16, 98), rx.SeverityGrade.GRADE_2, ("hypotension",)),
+    (("vasopressor", "icu_admission"), PRE, rx.SeverityGrade.GRADE_3,
      ("vasopressor", "icu_admission")),
-    (("airway_compromise",), PRE, SeverityGrade.GRADE_3, ("airway_compromise",)),
-    ((), VitalSigns(370, 120, 80, 72, 16, 84), SeverityGrade.GRADE_3, ("severe_hypoxia",)),
-    (("death", "icu_admission"), PRE, SeverityGrade.GRADE_4, ("death",)),
+    (("airway_compromise",), PRE, rx.SeverityGrade.GRADE_3, ("airway_compromise",)),
+    ((), rx.VitalSigns(370, 120, 80, 72, 16, 84), rx.SeverityGrade.GRADE_3, ("severe_hypoxia",)),
+    (("death", "icu_admission"), PRE, rx.SeverityGrade.GRADE_4, ("death",)),
 ])
-def test_grade_reaction_exact(evidence: tuple[str, ...], post: VitalSigns,
-                              grade: SeverityGrade, reasons: tuple[str, ...]) -> None:
-    result = grade_reaction(evidence, analyse_vitals(PRE, post))
+def test_grade_reaction_exact(evidence: tuple[str, ...], post: rx.VitalSigns,
+                              grade: rx.SeverityGrade, reasons: tuple[str, ...]) -> None:
+    result = rx.grade_reaction(evidence, rx.analyse_vitals(PRE, post))
     assert result.grade is grade and result.reasons == reasons
 
 
 def test_reporting_deadlines_by_grade_exact() -> None:
     onset = datetime(2026, 12, 24, 10, 0, tzinfo=timezone.utc)
-    expected = {SeverityGrade.GRADE_1: (168, 720), SeverityGrade.GRADE_2: (72, 336),
-                SeverityGrade.GRADE_3: (24, 168), SeverityGrade.GRADE_4: (1, 24)}
+    expected = {rx.SeverityGrade.GRADE_1: (168, 720), rx.SeverityGrade.GRADE_2: (72, 336),
+                rx.SeverityGrade.GRADE_3: (24, 168), rx.SeverityGrade.GRADE_4: (1, 24)}
     for grade, (notify, report) in expected.items():
-        deadlines = reporting_deadlines(grade, onset)
+        deadlines = rx.reporting_deadlines(grade, onset)
         assert deadlines.notify_by == onset + timedelta(hours=notify)
         assert deadlines.report_by == onset + timedelta(hours=report)
         assert not deadlines.notify_overdue(deadlines.notify_by)
@@ -116,49 +99,49 @@ def test_reporting_deadlines_by_grade_exact() -> None:
         assert deadlines.report_overdue(deadlines.report_by + timedelta(seconds=1))
 
 
-T = TransfusionReactionType
-A = AlternativeCause
-CALM_DELTA = analyse_vitals(PRE, PRE)
-FEVER_DELTA = analyse_vitals(PRE, VitalSigns(385, 120, 80, 90, 16, 98))
-DROP_DELTA = analyse_vitals(PRE, VitalSigns(370, 85, 60, 90, 16, 98))
+T = rx.TransfusionReactionType
+A = rx.AlternativeCause
+CALM_DELTA = rx.analyse_vitals(PRE, PRE)
+FEVER_DELTA = rx.analyse_vitals(PRE, rx.VitalSigns(385, 120, 80, 90, 16, 98))
+DROP_DELTA = rx.analyse_vitals(PRE, rx.VitalSigns(370, 85, 60, 90, 16, 98))
 
 
-Case = tuple[T, int, tuple[str, ...], A, VitalDelta, ImputabilityLevel, tuple[str, ...]]
+Case = tuple[T, int, tuple[str, ...], A, rx.VitalDelta, rx.ImputabilityLevel, tuple[str, ...]]
 
 
 @pytest.mark.parametrize("case", [
     (T.HAEMOLYTIC_ACUTE, 60, ("repeat_group_mismatch",), A.NONE, CALM_DELTA,
-     ImputabilityLevel.DEFINITE, ("repeat_group_mismatch",)),
+     rx.ImputabilityLevel.DEFINITE, ("repeat_group_mismatch",)),
     (T.HAEMOLYTIC_ACUTE, 60, ("clerical_error",), A.POSSIBLE, CALM_DELTA,
-     ImputabilityLevel.PROBABLE, ("clerical_error", "possible_alternative_cause")),
+     rx.ImputabilityLevel.PROBABLE, ("clerical_error", "possible_alternative_cause")),
     (T.SEPTIC, 120, ("culture_same_organism",), A.NONE, CALM_DELTA,
-     ImputabilityLevel.DEFINITE, ("culture_same_organism",)),
+     rx.ImputabilityLevel.DEFINITE, ("culture_same_organism",)),
     (T.HAEMOLYTIC_DELAYED, 20000, ("dat_positive", "antibody_identified"), A.NONE,
-     CALM_DELTA, ImputabilityLevel.PROBABLE, ("dat_positive", "antibody_identified")),
+     CALM_DELTA, rx.ImputabilityLevel.PROBABLE, ("dat_positive", "antibody_identified")),
     (T.TRALI, 360, ("donor_antibody_positive",), A.POSSIBLE, CALM_DELTA,
-     ImputabilityLevel.POSSIBLE, ("donor_antibody_positive", "possible_alternative_cause")),
+     rx.ImputabilityLevel.POSSIBLE, ("donor_antibody_positive", "possible_alternative_cause")),
     (T.TACO, 721, ("bnp_elevated",), A.NONE, CALM_DELTA,
-     ImputabilityLevel.UNLIKELY, ("outside_onset_window",)),
+     rx.ImputabilityLevel.UNLIKELY, ("outside_onset_window",)),
     (T.TACO, 800, ("bnp_normal",), A.NONE, CALM_DELTA,
-     ImputabilityLevel.EXCLUDED, ("outside_onset_window", "bnp_normal")),
+     rx.ImputabilityLevel.EXCLUDED, ("outside_onset_window", "bnp_normal")),
     (T.ALLERGIC, -5, ("tryptase_elevated",), A.NONE, CALM_DELTA,
-     ImputabilityLevel.EXCLUDED, ("onset_before_transfusion",)),
+     rx.ImputabilityLevel.EXCLUDED, ("onset_before_transfusion",)),
     (T.HAEMOLYTIC_ACUTE, 60, ("dat_negative",), A.DEFINITE, CALM_DELTA,
-     ImputabilityLevel.EXCLUDED, ("definite_alternative_cause", "dat_negative")),
+     rx.ImputabilityLevel.EXCLUDED, ("definite_alternative_cause", "dat_negative")),
     (T.HAEMOLYTIC_ACUTE, 60, ("dat_positive",), A.DEFINITE, CALM_DELTA,
-     ImputabilityLevel.UNLIKELY, ("definite_alternative_cause",)),
+     rx.ImputabilityLevel.UNLIKELY, ("definite_alternative_cause",)),
     (T.SEPTIC, 60, ("culture_negative",), A.NONE, CALM_DELTA,
-     ImputabilityLevel.UNLIKELY, ("culture_negative",)),
+     rx.ImputabilityLevel.UNLIKELY, ("culture_negative",)),
     (T.FEBRILE, 60, ("culture_negative", "dat_negative"), A.NONE, FEVER_DELTA,
-     ImputabilityLevel.PROBABLE, ("exclusion_workup_negative",)),
+     rx.ImputabilityLevel.PROBABLE, ("exclusion_workup_negative",)),
     (T.HYPOTENSIVE, 30, (), A.NONE, DROP_DELTA,
-     ImputabilityLevel.PROBABLE, ("hypotension_pattern",)),
+     rx.ImputabilityLevel.PROBABLE, ("hypotension_pattern",)),
     (T.ALLERGIC, 30, (), A.NONE, CALM_DELTA,
-     ImputabilityLevel.POSSIBLE, ("timing_compatible_only",)),
+     rx.ImputabilityLevel.POSSIBLE, ("timing_compatible_only",)),
 ])
 def test_assess_imputability_exact(case: Case) -> None:
     kind, minutes, evidence, alternative, delta, level, reasons = case
-    result = assess_imputability(kind, onset_minutes=minutes, evidence=evidence,
+    result = rx.assess_imputability(kind, onset_minutes=minutes, evidence=evidence,
                                  alternative=alternative, delta=delta)
     assert result.level is level and result.reasons == reasons
     assert result.timing_compatible is (0 <= minutes <= result.window_minutes)
@@ -166,30 +149,30 @@ def test_assess_imputability_exact(case: Case) -> None:
 
 def test_required_workup_core_plus_type_panel() -> None:
     core = ("clerical_check", "unit_inspection", "repeat_group", "dat")
-    assert required_workup(T.SEPTIC) == (
+    assert rx.required_workup(T.SEPTIC) == (
         *core, "blood_culture_patient", "blood_culture_unit", "gram_stain_unit")
-    assert required_workup(T.HAEMOLYTIC_ACUTE)[-3:] == (
+    assert rx.required_workup(T.HAEMOLYTIC_ACUTE)[-3:] == (
         "renal_function", "coagulation_screen", "urine_haemoglobin")
     for kind in T:
-        assert required_workup(kind)[:4] == core
-        assert len(set(required_workup(kind))) == len(required_workup(kind))
+        assert rx.required_workup(kind)[:4] == core
+        assert len(set(rx.required_workup(kind))) == len(rx.required_workup(kind))
 
 
 def test_assess_workup_exact_fraction_and_missing() -> None:
-    result = assess_workup(T.ALLERGIC, ("dat", "tryptase", "bnp"))  # bnp is extra
+    result = rx.assess_workup(T.ALLERGIC, ("dat", "tryptase", "bnp"))  # bnp is extra
     assert result.completed == ("dat", "tryptase")
     assert result.missing == ("clerical_check", "unit_inspection", "repeat_group")
     assert result.completion == Fraction(2, 5) and not result.complete
-    full = assess_workup(T.ALLERGIC, required_workup(T.ALLERGIC))
+    full = rx.assess_workup(T.ALLERGIC, rx.required_workup(T.ALLERGIC))
     assert full.complete and full.completion == Fraction(1, 1)
-    refused("unknown_workup_test", lambda: assess_workup(T.ALLERGIC, ("mri",)))
+    refused("unknown_workup_test", lambda: rx.assess_workup(T.ALLERGIC, ("mri",)))
 
 
 @pytest.mark.parametrize(("minutes", "evidence", "post", "points", "verdict"), [
     (120, ("bilateral_infiltrates", "donor_antibody_positive", "bnp_normal"),
-     VitalSigns(385, 85, 60, 110, 28, 88), (9, 0), "trali"),
+     rx.VitalSigns(385, 85, 60, 110, 28, 88), (9, 0), "trali"),
     (600, ("fluid_overload", "bnp_elevated", "diuretic_response", "raised_jvp"),
-     VitalSigns(370, 160, 95, 90, 24, 92), (1, 9), "taco"),
+     rx.VitalSigns(370, 160, 95, 90, 24, 92), (1, 9), "taco"),
     (120, ("bilateral_infiltrates", "fluid_overload", "bnp_elevated"),
      PRE, (3, 4), "indeterminate"),
     (120, ("bilateral_infiltrates", "donor_antibody_positive", "fluid_overload",
@@ -198,16 +181,16 @@ def test_assess_workup_exact_fraction_and_missing() -> None:
            "bnp_elevated"), PRE, (4, 5), "both_possible"),
 ])
 def test_discriminate_trali_taco_exact(minutes: int, evidence: tuple[str, ...],
-                                       post: VitalSigns, points: tuple[int, int],
+                                       post: rx.VitalSigns, points: tuple[int, int],
                                        verdict: str) -> None:
-    result = discriminate_trali_taco(onset_minutes=minutes, evidence=evidence,
-                                     delta=analyse_vitals(PRE, post))
+    result = rx.discriminate_trali_taco(onset_minutes=minutes, evidence=evidence,
+                                     delta=rx.analyse_vitals(PRE, post))
     assert (result.trali_points, result.taco_points) == points
     assert result.verdict == verdict
 
 
 def test_discriminate_both_possible_when_both_strong() -> None:
-    result = discriminate_trali_taco(
+    result = rx.discriminate_trali_taco(
         onset_minutes=120, delta=CALM_DELTA,
         evidence=("bilateral_infiltrates", "donor_antibody_positive",
                   "fluid_overload", "bnp_elevated", "diuretic_response"))
@@ -217,23 +200,21 @@ def test_discriminate_both_possible_when_both_strong() -> None:
 
 
 
-NOW = datetime(2026, 12, 24, 12, 0, tzinfo=timezone.utc)
 
 
-def make_reaction(**overrides: object) -> TransfusionReaction:
+def make_reaction(**overrides: object) -> rx.TransfusionReaction:
     fields: dict[str, object] = {
-        "reaction_id": "RX-1", "patient_ref": "PAT-1", "unit_id": "U-1",
+        "reaction_id": "RX-7", "patient_ref": "PAT-7", "unit_id": "U-7",
         "reaction_type": T.FEBRILE, "onset_at": NOW - timedelta(hours=2),
         "reported_at": NOW - timedelta(hours=1), "onset_minutes": 60,
-        "grade": SeverityGrade.GRADE_1, "imputability": ImputabilityLevel.POSSIBLE,
+        "grade": rx.SeverityGrade.GRADE_1, "imputability": rx.ImputabilityLevel.POSSIBLE,
         "alternative_cause": A.NONE, "symptoms": "rigors",
         "evidence": ("transfusion_stopped",), "recorded_by": "nurse-1"}
-    fields.update(overrides)
-    return TransfusionReaction(**fields)  # type: ignore[arg-type]
+    return rx.TransfusionReaction(**{**fields, **overrides})  # type: ignore[arg-type]
 
 
 def test_validate_transfusion_reaction_normalises() -> None:
-    checked = validate_transfusion_reaction(
+    checked = rx.validate_transfusion_reaction(
         make_reaction(symptoms="  rigors ", evidence=("DAT-positive",)), now=NOW)
     assert checked.symptoms == "rigors" and checked.evidence == ("dat_positive",)
 
@@ -247,5 +228,5 @@ def test_validate_transfusion_reaction_normalises() -> None:
 ])
 def test_validate_transfusion_reaction_refusals(overrides: dict[str, object],
                                                 code: str) -> None:
-    refused(code, lambda: validate_transfusion_reaction(
+    refused(code, lambda: rx.validate_transfusion_reaction(
         make_reaction(**overrides), now=NOW))
