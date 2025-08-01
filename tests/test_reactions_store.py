@@ -77,7 +77,25 @@ def test_report_refusals(store: Store, reactions: ReactionsStore) -> None:
 
 def seed_transfusion_chain(store: Store) -> None:
     for sql in [
-]:
+        "INSERT INTO recipients (recipient_ref, blood_group, registered_at,"
+        " registered_by) VALUES ('PAT-1', 'O-', '2026-12-24T09:00:00+00:00', 'nurse-1')",
+        "INSERT INTO hospitals (hospital_id, name) VALUES ('H-1', 'North')",
+        "INSERT INTO hospital_orders (order_id, hospital_id, urgency, placed_at,"
+        " required_by, placed_by) VALUES ('ORD-1', 'H-1', 'urgent',"
+        " '2026-12-24T08:00:00+00:00', '2026-12-24T20:00:00+00:00', 'lab')",
+        "INSERT INTO order_lines (line_id, order_id, component_type, patient_group,"
+        " patient_ref, quantity, required_by) VALUES ('L-1', 'ORD-1', 'red_cells',"
+        " 'O-', 'PAT-1', 1, '2026-12-24T20:00:00+00:00')",
+        "INSERT INTO allocations (allocation_id, line_id, order_id, unit_id,"
+        " exact_group, allocated_at, reservation_expires_at, allocated_by) VALUES"
+        " ('AL-1', 'L-1', 'ORD-1', 'U-1', 1, '2026-12-24T08:30:00+00:00',"
+        " '2026-12-25T08:30:00+00:00', 'tech-1')",
+        "INSERT INTO issues (issue_id, order_id, hospital_id, issued_at, issued_by)"
+        " VALUES ('ISS-1', 'ORD-1', 'H-1', '2026-12-24T09:00:00+00:00', 'tech-1')",
+        "INSERT INTO transfusions (transfusion_id, unit_id, recipient_ref,"
+        " hospital_id, order_id, issue_id, allocation_id, transfused_at, outcome,"
+        " volume_ml, recorded_by) VALUES ('TF-1', 'U-1', 'PAT-1', 'H-1', 'ORD-1',"
+        " 'ISS-1', 'AL-1', '2026-12-24T09:15:00+00:00', 'stopped', 120, 'nurse-1')"]:
         store.execute(sql)
 
 

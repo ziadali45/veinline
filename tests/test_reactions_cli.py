@@ -69,7 +69,7 @@ def test_workup_completion_reaches_exit_0(db: Path) -> None:
 
 def test_mild_complete_report_and_summary_exit_0(db: Path) -> None:
     seeded(db)
-    payload = cli_json(
+    mild = cli_json(
         db, 0, "--actor", ACTOR, "reactions", "report", "--id", "RX-9",
         "--patient", "PAT-9", "--unit", "U-2", "--type", "allergic",
         "--onset-at", "2026-12-24T10:00", "--reported-at", "2026-12-24T11:00",
@@ -77,7 +77,7 @@ def test_mild_complete_report_and_summary_exit_0(db: Path) -> None:
         "--pre-vitals", "370,120,80,72,16,98",
         "--post-vitals", "371,121,80,74,16,98",
         "--completed-tests", "clerical_check,unit_inspection,repeat_group,dat,tryptase")
-    assert payload["grade"] == "grade_1" and payload["imputability"] == "possible"
+    assert mild["grade"] == "grade_1" and mild["imputability"] == "possible"
     summary = cli_json(db, 0, "reactions", "summary", "--from", "2026-12-01",
                        "--to", "2026-12-31", "--units-transfused", "2000")
     assert summary["total"] == 1 and summary["severe_count"] == 0
