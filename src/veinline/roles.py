@@ -117,6 +117,9 @@ READ_VERBS = frozenset({
     # type/antibody/cci mutate.
     # Wastage reads: ``summary`` above already covers one; record mutates.
     "pareto", "expiry-risk",
+    # Reaction workup reads; report mutates, and workup
+    # --complete-test checks the operator role in its handler.
+    "workup",
 })
 
 # Read verbs whose spelling is a mutation in another area: ``qc``

@@ -95,6 +95,7 @@ written to the audit trail), and `--version`.
 | `accreditation` | Standards catalogue, clause evidence, assessment, readiness |
 | `hla`       | HLA-A/B typing, antibody PRA, CCI refractoriness, donor match |
 | `wastage`   | Root-caused wastage events, target bands, Pareto, expiry risk |
+| `reactions` | Transfusion reaction workups: grading, imputability, rates |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -184,6 +185,9 @@ guides live in `docs/`:
 - `docs/wastage.md` — root-caused wastage recording, exact rates by
   component/group/site/month, target-band breaches, root-cause
   Pareto, cost in minor units, and FEFO expiry-risk forecasting.
+- `docs/reactions.md` — transfusion reaction workups: severity
+  grading, imputability, lab checklists, TRALI/TACO discrimination,
+  reporting deadlines, and exact rates per 1000 units.
 
 ## Configuration
 
@@ -229,7 +233,8 @@ Exit codes are stable and safe to script against:
   platelet-refractory patient, no selectable HLA-matched donor, a
   wastage summary with a component over its target ceiling, or an
   expiry-risk forecast flagging expiring stock demand cannot
-  absorb.
+  absorb, or a transfusion reaction that is severe or whose
+  workup is incomplete.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database, or a failed
   health check. The error line
