@@ -105,6 +105,10 @@ def test_bad_input_exits_2(db: Path) -> None:
     bad_vitals = cli_json(db, 2, "--actor", ACTOR, *REPORT[:-2],
                           "--pre-vitals", "370,120", "--post-vitals", "390,85,60,110,28,88")
     assert bad_vitals["error"] == "bad_vitals"
+    non_numeric = cli_json(db, 2, "--actor", ACTOR, *REPORT[:-2],
+                           "--pre-vitals", "warm,120,80,72,16,98",
+                           "--post-vitals", "390,85,60,110,28,88")
+    assert non_numeric["error"] == "bad_vitals"
     unknown = cli_json(db, 1, "reactions", "workup", "RX-404")  # not found
     assert unknown["error"] == "reaction_not_found"
     no_actor = cli_json(db, 2, *REPORT)
