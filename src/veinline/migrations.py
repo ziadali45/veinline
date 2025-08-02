@@ -1722,4 +1722,50 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
                    "location_id, wasted_at"),
         ),
     ),
+    (
+        38,
+        _migration(
+            # Transfusion reaction workups: one reaction per report,
+            # linked to the patient reference and the unit (and the
+            # transfusion record when known). Grade/imputability are
+            # the derived verdicts stored at report time; evidence is
+            # JSON codes. Vitals are one row per phase, workup items
+            # one row per completed checklist test.
+            _table(
+                "transfusion_reactions",
+                _pk("reaction_id"),
+                _texts("patient_ref"),
+                _UNIT_REF,
+                _optional_ref("transfusion_id", "transfusions", "transfusion_id"),
+                _texts("reaction_type onset_at reported_at"),
+                "onset_minutes INTEGER NOT NULL CHECK (onset_minutes >= 0)",
+                _texts("grade imputability alternative_cause symptoms"),
+                _text_default("evidence", "[]"),
+                _NOTES,
+                _text_default("recorded_by", ""),
+            ),
+            _index("transfusion_reactions_patient_idx", "transfusion_reactions",
+                   "patient_ref, onset_at"),
+            _index("transfusion_reactions_unit_idx", "transfusion_reactions",
+                   "unit_id, onset_at"),
+            _index("transfusion_reactions_type_idx", "transfusion_reactions",
+                   "reaction_type, onset_at"),
+            _table(
+                "reaction_vitals",
+                _ref("reaction_id", "transfusion_reactions", "reaction_id"),
+                _text("phase"),
+                _ints("temp_tenths systolic diastolic pulse resp_rate spo2"),
+                _composite_pk("reaction_id", "phase"),
+            ),
+            _table(
+                "reaction_workup_items",
+                _ref("reaction_id", "transfusion_reactions", "reaction_id"),
+                _texts("test_code completed_at"),
+                _text_default("result", ""),
+                _composite_pk("reaction_id", "test_code"),
+            ),
+            _index("reaction_workup_items_reaction_idx", "reaction_workup_items",
+                   "reaction_id, completed_at"),
+        ),
+    ),
 )

@@ -107,6 +107,10 @@ _KEY_COLUMNS = {
     "hla_patient_typings": "patient_ref", "hla_donor_typings": "donor_id",
     "hla_antibody_panels": "panel_id", "hla_cci_episodes": "episode_id",
     "wastage_events": "event_id",
+    "transfusion_reactions": "reaction_id",
+    # Vitals/workup rows are keyed by (reaction, phase/test); the
+    # reaction column is the allowlist key for paging.
+    "reaction_vitals": "reaction_id", "reaction_workup_items": "reaction_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and
