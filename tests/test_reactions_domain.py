@@ -230,3 +230,10 @@ def test_validate_transfusion_reaction_refusals(overrides: dict[str, object],
                                                 code: str) -> None:
     refused(code, lambda: rx.validate_transfusion_reaction(
         make_reaction(**overrides), now=NOW))
+
+
+def test_discriminate_onset_beyond_taco_window_scores_no_timing() -> None:
+    result = rx.discriminate_trali_taco(onset_minutes=900, evidence=(),
+                                         delta=CALM_DELTA)
+    assert (result.trali_points, result.taco_points, result.verdict) == (
+        0, 0, "indeterminate")
