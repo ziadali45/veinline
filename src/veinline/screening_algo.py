@@ -12,6 +12,7 @@ all-clear panel releases, anything pending/invalid/missing holds.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from fractions import Fraction
 
 from veinline.failures import reject
 from veinline.validation import ParseableEnum
@@ -19,6 +20,7 @@ from veinline.validation import ParseableEnum
 REPEAT_COUNT = 2  # duplicate repeats after an initially reactive result
 SUBPOOL_SIZE = 6  # largest minipool split in one deconvolution stage
 DAYS_PER_YEAR = 365  # donor-year the window-risk formula annualises over
+INCIDENCE_BASE = 100_000  # donor-years incidence is quoted per
 
 
 class Marker(ParseableEnum):
@@ -197,3 +199,134 @@ def _confirm(marker: Marker, outcome: ConfirmatoryOutcome | None) -> MarkerAsses
     state, next_step = states[outcome]
     return MarkerAssessment(marker, state, Disposition.DISCARD, next_step,
                             repeat_reactive=True)
+
+
+class ReleaseDecision(ParseableEnum):
+    RELEASE = "release"
+    HOLD = "hold"
+    DISCARD = "discard"
+
+
+@dataclass(frozen=True)
+class PanelAssessment:
+    """Whole-panel judgement: per-marker states plus the decision."""
+
+    assessments: tuple[MarkerAssessment, ...]
+    missing: tuple[Marker, ...]
+    decision: ReleaseDecision
+
+    def markers(self, disposition: Disposition) -> tuple[Marker, ...]:
+        return tuple(a.marker for a in self.assessments
+                     if a.disposition is disposition)
+
+    @property
+    def reasons(self) -> tuple[str, ...]:
+        """Why not a plain release, marker by marker, panel order."""
+        held = tuple(f"{a.marker.value}:{a.state.value}" for a in self.assessments
+                     if a.disposition is not Disposition.CLEAR)
+        return held + tuple(f"{m.value}:missing" for m in self.missing)
+
+    @property
+    def next_steps(self) -> tuple[str, ...]:
+        steps = tuple(f"{a.marker.value}:{a.next_step}" for a in self.assessments
+                      if a.next_step != "none")
+        return steps + tuple(f"{m.value}:test_marker" for m in self.missing)
+
+
+def evaluate_panel(results: tuple[MarkerResult, ...]) -> PanelAssessment:
+    """Release only when every panel marker is clear.
+
+    Discard outranks hold: a repeat-reactive marker discards the
+    donation even while another marker is still pending, because no
+    later result can un-discard it. Missing markers hold, never pass
+    silently -- an untested marker is not a non-reactive one.
+    """
+    seen = [result.marker for result in results]
+    if len(set(seen)) != len(seen):
+        reject("panel carries a marker twice", "duplicate_screening_marker")
+    by_marker = {result.marker: result for result in results}
+    assessments = tuple(assess_marker(by_marker[m]) for m in PANEL if m in by_marker)
+    missing = tuple(m for m in PANEL if m not in by_marker)
+    dispositions = {a.disposition for a in assessments}
+    if Disposition.DISCARD in dispositions:
+        decision = ReleaseDecision.DISCARD
+    elif missing or Disposition.HELD in dispositions:
+        decision = ReleaseDecision.HOLD
+    else:
+        decision = ReleaseDecision.RELEASE
+    return PanelAssessment(assessments, missing, decision)
+
+
+def confirmatory_pathway(assessment: MarkerAssessment) -> tuple[str, ...]:
+    """Ordered donor-side steps from a repeat-reactive marker's state.
+
+    The donation is already discarded; these steps settle the donor:
+    discriminatory/confirmatory testing, then deferral and lookback
+    on a confirmed positive, reinstatement review on a confirmed
+    negative, a follow-up sample while indeterminate.
+    """
+    pathway = assessment.marker.spec.confirmatory
+    routes: dict[MarkerState, tuple[str, ...]] = {
+        MarkerState.AWAITING_CONFIRMATORY: (pathway, "donor_notification"),
+        MarkerState.CONFIRMED_POSITIVE: ("donor_deferral", "lookback_review",
+                                         "partner_notification_review"),
+        MarkerState.CONFIRMED_NEGATIVE: ("donor_reinstatement_review",),
+        MarkerState.CONFIRMATORY_INDETERMINATE: ("follow_up_sample", pathway),
+        MarkerState.CONFIRMATORY_INVALID: (f"repeat_{pathway}",),
+    }
+    if assessment.state not in routes:
+        reject(f"{assessment.marker.value} is {assessment.state.value},"
+               " not on a confirmatory pathway", "no_confirmatory_pathway")
+    return routes[assessment.state]
+
+
+def _incidence(value: int | Fraction, agent: str) -> Fraction:
+    """Incidence per 100,000 donor-years, exact and non-negative."""
+    rate = Fraction(value)
+    if rate < 0 or rate > INCIDENCE_BASE:
+        reject(f"{agent} incidence {value} outside 0..100000 per 100k donor-years",
+               "incidence_out_of_range")
+    return rate
+
+
+def residual_risk(marker: Marker, incidence_per_100k: int | Fraction) -> Fraction:
+    """Window-period residual risk for one marker, exact.
+
+    Incidence-window model: risk per donation is incidence (per
+    donor-year) times the window as a fraction of a year. Incidence
+    arrives per 100,000 donor-years, hence the denominator.
+    """
+    rate = _incidence(incidence_per_100k, marker.spec.agent)
+    return rate * marker.spec.window_days / (DAYS_PER_YEAR * INCIDENCE_BASE)
+
+
+def agent_window(agent: str) -> int:
+    """Shortest window covering an agent: the panel's effective one.
+
+    Markers for one agent overlap (HBsAg, anti-HBc, HBV NAT), so the
+    panel risk uses the earliest-detecting marker per agent rather
+    than summing markers and double-counting the same infection.
+    """
+    windows = [m.spec.window_days for m in PANEL if m.spec.agent == agent]
+    if not windows:
+        reject(f"unknown agent {agent!r}; expected one of {', '.join(AGENTS)}",
+               "unknown_agent")
+    return min(windows)
+
+
+def agent_residual_risks(
+        incidences: dict[str, int | Fraction]) -> dict[str, Fraction]:
+    """Per-agent residual risk; every agent's incidence is required."""
+    unknown = sorted(set(incidences) - set(AGENTS))
+    if unknown:
+        reject(f"unknown agent {unknown[0]!r}", "unknown_agent")
+    absent = [agent for agent in AGENTS if agent not in incidences]
+    if absent:
+        reject(f"incidence missing for {', '.join(absent)}", "missing_incidence")
+    return {agent: _incidence(incidences[agent], agent) * agent_window(agent)
+            / (DAYS_PER_YEAR * INCIDENCE_BASE) for agent in AGENTS}
+
+
+def panel_residual_risk(incidences: dict[str, int | Fraction]) -> Fraction:
+    """Combined window-period risk across agents, exact sum."""
+    return sum(agent_residual_risks(incidences).values(), Fraction(0))
