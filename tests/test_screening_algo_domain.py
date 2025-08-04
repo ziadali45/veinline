@@ -116,3 +116,63 @@ def test_window_period_risk_exact_fractions() -> None:
     refused("missing_incidence", lambda: sa.panel_residual_risk({"hbv": 1}))
     refused("unknown_agent", lambda: sa.agent_window("cmv"))
     refused("incidence_out_of_range", lambda: sa.residual_risk(Marker.HBSAG, -1))
+
+
+MEMBERS = tuple(f"DON-{index}" for index in range(1, 17))
+
+
+def test_deconvolution_plan_splits_sixteen_into_subpools() -> None:
+    steps = sa.deconvolution_steps(Marker.NAT_HIV, MEMBERS)
+    assert [(step.kind, len(step.members)) for step in steps] == [
+        ("pool", 16), ("subpool_1", 6), ("subpool_2", 6), ("subpool_3", 4),
+        ("individual_discriminatory_nat", 16)]
+    small = sa.deconvolution_steps(Marker.NAT_HCV, MEMBERS[:4])
+    assert [step.kind for step in small] == ["pool", "individual_discriminatory_nat"]
+    refused("pool_marker_not_nat",
+            lambda: sa.deconvolution_steps(Marker.HBSAG, MEMBERS[:4]))
+    refused("pool_size_out_of_range",
+            lambda: sa.deconvolution_steps(Marker.NAT_HIV, (*MEMBERS, "DON-17")))
+    refused("duplicate_pool_member",
+            lambda: sa.resolve_pool(Marker.NAT_HIV, ("DON-1", "DON-1"), NR))
+
+
+def test_pool_resolution_dispositions() -> None:
+    cleared = sa.resolve_pool(Marker.NAT_HBV, MEMBERS[:3], NR)
+    assert cleared.decision is sa.ReleaseDecision.RELEASE
+    assert cleared.donations(sa.Disposition.CLEAR) == MEMBERS[:3]
+    invalid = sa.resolve_pool(Marker.NAT_HBV, MEMBERS[:3], INV)
+    assert invalid.decision is sa.ReleaseDecision.HOLD
+    assert {m.next_step for m in invalid.members} == {"repeat_pool"}
+    reactive = sa.resolve_pool(Marker.NAT_HBV, MEMBERS[:4], R,
+                               {"DON-1": NR, "DON-2": R, "DON-3": INV})
+    assert reactive.decision is sa.ReleaseDecision.DISCARD
+    assert reactive.donations(sa.Disposition.DISCARD) == ("DON-2",)
+    assert reactive.donations(sa.Disposition.HELD) == ("DON-3", "DON-4")
+    refused("unknown_pool_member", lambda: sa.resolve_pool(
+        Marker.NAT_HBV, MEMBERS[:3], R, {"DON-9": NR}))
+    refused("pool_retest_without_reactive_pool", lambda: sa.resolve_pool(
+        Marker.NAT_HBV, MEMBERS[:3], NR, {"DON-1": NR}))
+
+
+def test_yield_analysis_exact() -> None:
+    counts = sa.YieldCounts(tested=1000, initially_reactive=40, repeat_reactive=25,
+                            confirmed_positive=10, confirmed_negative=12)
+    analysis = sa.analyse_yield(counts)
+    assert analysis.initial_rate == Fraction(1, 25)
+    assert analysis.repeat_reactive_rate == Fraction(1, 40)
+    assert analysis.confirmed_yield == Fraction(1, 100)
+    assert analysis.positive_predictive_value == Fraction(5, 11)
+    assert analysis.false_positive_share == Fraction(6, 11)
+    empty = sa.analyse_yield(sa.YieldCounts(0, 0, 0, 0, 0))
+    assert empty.confirmed_yield is None
+    assert empty.positive_predictive_value is None
+    refused("invalid_yield_counts",
+            lambda: sa.analyse_yield(sa.YieldCounts(10, 5, 6, 0, 0)))
+
+
+def test_counts_from_results() -> None:
+    results = (MarkerResult(Marker.HBSAG, NR), MarkerResult(Marker.HBSAG, R, (NR, NR)),
+                MarkerResult(Marker.HBSAG, R, (R, NR), sa.ConfirmatoryOutcome.POSITIVE),
+                MarkerResult(Marker.HBSAG, R, (R, R), sa.ConfirmatoryOutcome.NEGATIVE),
+                MarkerResult(Marker.HBSAG, R, (R, NR)))
+    assert sa.counts_from_results(results) == sa.YieldCounts(5, 4, 3, 1, 1)
