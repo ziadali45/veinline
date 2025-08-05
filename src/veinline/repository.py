@@ -107,6 +107,10 @@ _KEY_COLUMNS = {
     "hla_patient_typings": "patient_ref", "hla_donor_typings": "donor_id",
     "hla_antibody_panels": "panel_id", "hla_cci_episodes": "episode_id",
     "wastage_events": "event_id",
+    "screening_algo_evaluations": "evaluation_id",
+    "screening_algo_marker_results": "evaluation_id",
+    "screening_algo_pools": "pool_id",
+    "screening_algo_pool_members": "pool_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and
