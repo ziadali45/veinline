@@ -11,6 +11,7 @@ all-clear panel releases, anything pending/invalid/missing holds.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from fractions import Fraction
 
@@ -316,7 +317,7 @@ def agent_window(agent: str) -> int:
 
 
 def agent_residual_risks(
-        incidences: dict[str, int | Fraction]) -> dict[str, Fraction]:
+        incidences: Mapping[str, int | Fraction]) -> dict[str, Fraction]:
     """Per-agent residual risk; every agent's incidence is required."""
     unknown = sorted(set(incidences) - set(AGENTS))
     if unknown:
@@ -328,7 +329,7 @@ def agent_residual_risks(
             / (DAYS_PER_YEAR * INCIDENCE_BASE) for agent in AGENTS}
 
 
-def panel_residual_risk(incidences: dict[str, int | Fraction]) -> Fraction:
+def panel_residual_risk(incidences: Mapping[str, int | Fraction]) -> Fraction:
     """Combined window-period risk across agents, exact sum."""
     return sum(agent_residual_risks(incidences).values(), Fraction(0))
 
