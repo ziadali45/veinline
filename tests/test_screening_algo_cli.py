@@ -74,3 +74,22 @@ def test_pool_reactive_partial_and_clear(db: Path) -> None:
                     "--id", "POOL-2", "--marker", "nat_hcv",
                     "--members", "DON-1,DON-2", "--result", "nonreactive")
     assert "decision release" in text
+
+
+def test_summary_flagged_and_empty(db: Path) -> None:
+    empty = cli_json(db, 0, "screening-algo", "summary")
+    assert empty["evaluations"] == 0 and empty["flagged"] is False
+    _seed(db, "DON-1")
+    cli_json(db, 1, "--actor", ACTOR, "screening-algo", "evaluate", "DON-1",
+             "--id", "EV-1",
+             "--result", "hbsag:reactive:reactive,reactive:positive", *CLEAR[2:])
+    payload = cli_json(db, 1, "screening-algo", "summary")
+    assert payload["flagged"] is True
+    assert payload["decisions"] == {"discard": 1}
+    markers = payload["markers"]
+    assert isinstance(markers, list)
+    confirmed_yield = markers[0]["confirmed_yield"]
+    assert isinstance(confirmed_yield, dict)
+    assert confirmed_yield["fraction"] == "1"
+    text = cli_text(db, 1, "screening-algo", "summary")
+    assert "hbsag\ttested 1" in text
