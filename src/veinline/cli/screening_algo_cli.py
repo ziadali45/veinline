@@ -52,6 +52,8 @@ def register(sub: cli.SubParsers) -> None:
     pool.add_argument("--individual", default=None,
                       help="DONATION:outcome pairs from individual discriminatory NAT")
     cli.add_mutation_arguments(pool)
+    commands.add_parser("summary",
+                        help="exact yield per marker; exit 1 if reactive/held")
 
 
 def _parse_result(spec: str) -> MarkerResult:
@@ -59,11 +61,12 @@ def _parse_result(spec: str) -> MarkerResult:
     if len(parts) not in (2, 3, 4):
         reject(f"result {spec!r} is not MARKER:INITIAL[:REPEATS[:CONFIRMATORY]]",
                "bad_result_spec")
-    repeats = tuple(Outcome.parse(part) for part in parts[2].split(",")
-                    if part) if len(parts) > 2 else ()
-    confirmatory = (algo.ConfirmatoryOutcome.parse(parts[3])
-                    if len(parts) > 3 and parts[3] else None)
-    return MarkerResult(Marker.parse(parts[0]), Outcome.parse(parts[1]),
+    marker, initial, *rest = parts
+    repeats = (tuple(Outcome.parse(part) for part in rest[0].split(",") if part)
+               if rest else ())
+    confirmatory = (algo.ConfirmatoryOutcome.parse(rest[1])
+                    if len(rest) > 1 and rest[1] else None)
+    return MarkerResult(Marker.parse(marker), Outcome.parse(initial),
                         repeats, confirmatory)
 
 
@@ -160,5 +163,43 @@ def _pool(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     return 0 if resolution.decision is algo.ReleaseDecision.RELEASE else 1
 
 
+def _yield_payload(analysis: algo.YieldAnalysis) -> dict[str, object]:
+    return {"counts": render_values(analysis.counts),
+            "initial_rate": _fraction(analysis.initial_rate),
+            "repeat_reactive_rate": _fraction(analysis.repeat_reactive_rate),
+            "confirmed_yield": _fraction(analysis.confirmed_yield),
+            "positive_predictive_value": _fraction(
+                analysis.positive_predictive_value),
+            "false_positive_share": _fraction(analysis.false_positive_share)}
+
+
+def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    summary = ScreeningAlgoStore(store).summary()
+    flagged = (any(summary.decisions.get(decision, 0)
+                   for decision in ("hold", "discard"))
+               or any(summary.pool_members.get(name, 0)
+                      for name in ("held", "discard")))
+    payload: dict[str, object] = {
+        "evaluations": summary.evaluations, "decisions": summary.decisions,
+        "markers": [{"marker": row.marker.value, "label": row.marker.spec.label,
+                     **_yield_payload(row.analysis)} for row in summary.markers],
+        "overall": _yield_payload(summary.overall),
+        "pools": summary.pools, "pool_outcomes": summary.pool_outcomes,
+        "pool_members": summary.pool_members, "flagged": bool(flagged)}
+    lines = [f"evaluations {summary.evaluations} decisions {summary.decisions}"]
+    for row in summary.markers:
+        counts, analysis = row.analysis.counts, row.analysis
+        lines.append(
+            f"{row.marker.value}\ttested {counts.tested}"
+            f"\trepeat_reactive {counts.repeat_reactive}"
+            f"\tconfirmed {counts.confirmed_positive}"
+            f"\tyield {analysis.confirmed_yield}"
+            f"\tppv {analysis.positive_predictive_value}")
+    lines.append(f"pools {summary.pools} outcomes {summary.pool_outcomes}"
+                 f" members {summary.pool_members}")
+    cli.emit(args, payload, "\n".join(lines), out)
+    return 1 if flagged else 0
+
+
 AREA = cli.DbArea("screening-algo", register, cli.area_run(
-    {"evaluate": _evaluate, "pool": _pool}, "screening_algo_command"))
+    {"evaluate": _evaluate, "pool": _pool, "summary": _summary}, "screening_algo_command"))
