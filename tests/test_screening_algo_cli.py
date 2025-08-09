@@ -93,3 +93,15 @@ def test_summary_flagged_and_empty(db: Path) -> None:
     assert confirmed_yield["fraction"] == "1"
     text = cli_text(db, 1, "screening-algo", "summary")
     assert "hbsag\ttested 1" in text
+
+
+def test_bad_incidence_and_individual_specs(db: Path) -> None:
+    _seed(db, "DON-1", "DON-2")
+    payload = cli_json(db, 2, "--actor", ACTOR, "screening-algo", "evaluate",
+                       "DON-1", "--id", "EV-1", *CLEAR, "--incidence", "hbv")
+    assert payload["error"] == "bad_incidence_spec"
+    payload = cli_json(db, 2, "--actor", ACTOR, "screening-algo", "pool",
+                       "--id", "POOL-1", "--marker", "nat_hiv",
+                       "--members", "DON-1,DON-2", "--result", "reactive",
+                       "--individual", "DON-1")
+    assert payload["error"] == "bad_individual_spec"

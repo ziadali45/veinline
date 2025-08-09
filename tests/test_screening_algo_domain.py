@@ -176,3 +176,15 @@ def test_counts_from_results() -> None:
                 MarkerResult(Marker.HBSAG, R, (R, R), sa.ConfirmatoryOutcome.NEGATIVE),
                 MarkerResult(Marker.HBSAG, R, (R, NR)))
     assert sa.counts_from_results(results) == sa.YieldCounts(5, 4, 3, 1, 1)
+
+
+def test_more_impossible_sequences_and_unknown_agent() -> None:
+    for result in (MarkerResult(Marker.HBSAG, R, (NR, NR, NR)),
+                   MarkerResult(Marker.HBSAG, R, (INV, NR)),
+                   MarkerResult(Marker.HBSAG, R, (NR,),
+                                sa.ConfirmatoryOutcome.POSITIVE),
+                   MarkerResult(Marker.HBSAG, R, (NR, NR),
+                                sa.ConfirmatoryOutcome.NEGATIVE)):
+        refused("invalid_screening_sequence", lambda r=result: sa.assess_marker(r))
+    refused("unknown_agent", lambda: sa.agent_residual_risks(
+        {"hbv": 1, "hcv": 1, "hiv": 1, "syphilis": 1, "cmv": 1}))
