@@ -1768,4 +1768,55 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
                    "reaction_id, completed_at"),
         ),
     ),
+    (
+        39,
+        _migration(
+            # Donor infectious screening algorithm: recorded panel
+            # evaluations per donation (marker outcomes as recorded,
+            # repeats comma-joined, state/disposition derived at
+            # write time) and NAT minipools with member donations and
+            # their individual resolution outcomes.
+            _table(
+                "screening_algo_evaluations",
+                _pk("evaluation_id"),
+                _DONATION_REF,
+                _texts("evaluated_at decision"),
+                _ACTOR,
+                _NOTES,
+            ),
+            _index("screening_algo_evaluations_donation_idx",
+                   "screening_algo_evaluations", "donation_id, evaluated_at"),
+            _table(
+                "screening_algo_marker_results",
+                _ref("evaluation_id", "screening_algo_evaluations", "evaluation_id"),
+                _texts("marker initial state disposition"),
+                _text_default("repeats", ""),
+                _optional_text("confirmatory"),
+                _composite_pk("evaluation_id", "marker"),
+            ),
+            _index("screening_algo_marker_results_marker_idx",
+                   "screening_algo_marker_results", "marker, state"),
+            _table(
+                "screening_algo_pools",
+                _pk("pool_id"),
+                _texts("marker outcome recorded_at"),
+                _ACTOR,
+                _NOTES,
+            ),
+            _index("screening_algo_pools_marker_idx", "screening_algo_pools",
+                   "marker, recorded_at"),
+            _table(
+                "screening_algo_pool_members",
+                _ref("pool_id", "screening_algo_pools", "pool_id"),
+                _DONATION_REF,
+                "position INTEGER NOT NULL CHECK (position >= 1)",
+                _optional_text("individual_outcome"),
+                _text("disposition"),
+                _composite_pk("pool_id", "donation_id"),
+                "UNIQUE (pool_id, position)",
+            ),
+            _index("screening_algo_pool_members_donation_idx",
+                   "screening_algo_pool_members", "donation_id, disposition"),
+        ),
+    ),
 )
