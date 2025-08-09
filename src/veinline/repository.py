@@ -111,6 +111,10 @@ _KEY_COLUMNS = {
     # Vitals/workup rows are keyed by (reaction, phase/test); the
     # reaction column is the allowlist key for paging.
     "reaction_vitals": "reaction_id", "reaction_workup_items": "reaction_id",
+    "screening_algo_evaluations": "evaluation_id",
+    "screening_algo_marker_results": "evaluation_id",
+    "screening_algo_pools": "pool_id",
+    "screening_algo_pool_members": "pool_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and
