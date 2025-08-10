@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import date, datetime
 
-from veinline.failures import block, reject
+from veinline.failures import block, block_if, reject
 from veinline.quality import (
     CapaAction,
     CapaStatus,
@@ -89,8 +89,7 @@ class QualityStore(Repository):
             if root_cause.strip():
                 current = replace(current, root_cause=root_cause.strip())
             refusal = closure_refusal(current, self.capa_actions_for(nonconformance_id))
-            if refusal is not None:
-                block(f"{nonconformance_id} cannot close yet", refusal)
+            block_if(refusal, f"{nonconformance_id} cannot close yet")
             closed = validate_nonconformance(replace(
                 current.transition_to(NonconformanceStatus.CLOSED), closed_at=at))
             self._update("nonconformances", nonconformance_id, {

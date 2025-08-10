@@ -23,5 +23,16 @@ def block(message: str, code: str) -> NoReturn:
     raise ConflictError(message, code=code)
 
 
+def block_if(refusal: str | None, message: str) -> None:
+    """Block with a domain refusal code when one was returned.
+
+    Domain ``*_refusal`` helpers answer ``None`` for allowed and a
+    stable code for refused; stores spell the guard once through
+    here instead of repeating the ``is not None`` check per area.
+    """
+    if refusal is not None:
+        block(message, refusal)
+
+
 def missing(message: str, code: str) -> NoReturn:
     raise NotFoundError(message, code=code)
