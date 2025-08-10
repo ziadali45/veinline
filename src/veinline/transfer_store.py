@@ -23,7 +23,7 @@ from datetime import datetime
 from veinline import transfers as tr
 from veinline.blood import BloodGroup, ComponentType
 from veinline.components import ComponentStatus
-from veinline.failures import block, reject
+from veinline.failures import block, block_if, reject
 from veinline.inventory_rows import UNIT_COLUMNS, Movement
 from veinline.location_store import LocationStore
 from veinline.locations import LocationKind, LocationStatus, StorageLocation, band_within_spec
@@ -165,8 +165,7 @@ class TransferStore(Repository):
 
     def _require_holdable(self, location: StorageLocation, component: ComponentType) -> None:
         refusal = placement_refusal(ComponentStatus.AVAILABLE, component, location)
-        if refusal is not None:
-            block(f"{location.location_id} cannot hold {component.value} stock", refusal)
+        block_if(refusal, f"{location.location_id} cannot hold {component.value} stock")
 
     def _check_endpoints(self, request: tr.TransferRequest) -> None:
         """Both sites active; the destination must be able to hold stock."""
@@ -195,8 +194,7 @@ class TransferStore(Repository):
         self, request: tr.TransferRequest, target: tr.TransferStatus
     ) -> None:
         refusal = tr.transfer_transition_refusal(request.status, target)
-        if refusal is not None:
-            block(f"{request.transfer_id}: {request.status.value} -> {target.value}", refusal)
+        block_if(refusal, f"{request.transfer_id}: {request.status.value} -> {target.value}")
 
     def _guarded_unit(
         self, unit_id: str, expected: ComponentStatus, changes: dict[str, object]

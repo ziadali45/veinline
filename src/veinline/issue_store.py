@@ -17,7 +17,7 @@ from veinline.allocation_store import AllocationStore
 from veinline.component_records import fetch_unit
 from veinline.components import ComponentStatus
 from veinline.crossmatch_store import CrossmatchStore
-from veinline.failures import block
+from veinline.failures import block, block_if
 from veinline.order_store import OrderDetail, OrderStore
 from veinline.repository import Repository
 from veinline.store import Store
@@ -80,8 +80,7 @@ class IssueStore(Repository):
             block(f"unit {unit.unit_id} is {unit.status.value}, not reserved", "unit_not_reserved")
         line = self._orders.get_line(allocation.line_id)
         refusal = self._crossmatches.issue_refusal(allocation, line, unit, at=issued_at)
-        if refusal is not None:
-            block(f"unit {unit.unit_id} cannot be issued: {refusal}", refusal)
+        block_if(refusal, f"unit {unit.unit_id} cannot be issued: {refusal}")
 
     def issue_order(
         self, order_id: str, *, actor: str, at: datetime | None = None,
