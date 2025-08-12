@@ -29,7 +29,6 @@ from veinline.location_store import LocationStore
 from veinline.locations import LocationKind, LocationStatus, StorageLocation, band_within_spec
 from veinline.placement import StockUnit, placement_refusal
 from veinline.placement_store import PlacementStore
-from veinline.records import from_row
 from veinline.repository import Repository
 from veinline.store import Store
 from veinline.timeutil import format_datetime, utc_now
@@ -72,11 +71,10 @@ class TransferStore(Repository):
     def transfer_units(self, transfer_id: str) -> tuple[tr.TransferUnit, ...]:
         """Picked units in FEFO pick order, with their outcomes."""
         self.get_transfer(transfer_id)
-        unit_rows = self._query(
+        return self._query_records(tr.TransferUnit,
             "SELECT tu.transfer_id, tu.unit_id, tu.outcome, tu.picked_at, tu.received_at,"
             " tu.notes FROM transfer_units tu JOIN component_units u ON u.unit_id = tu.unit_id"
             " WHERE tu.transfer_id = ? ORDER BY u.expires_at, tu.unit_id", (transfer_id,))
-        return tuple(from_row(tr.TransferUnit, unit_row) for unit_row in unit_rows)
 
     def set_site_target(
         self, location_id: str, component_type: ComponentType, blood_group: BloodGroup,
@@ -293,13 +291,12 @@ class TransferStore(Repository):
         with self._write_transfer(actor, transfer_id, picked_at) as (picker, request):
             self._require_transition(request, tr.TransferStatus.PICKED)
             self._check_endpoints(request)
-            candidate_rows = self._query(
+            candidates = self._query_records(StockUnit,
                 f"SELECT {UNIT_COLUMNS} FROM component_units WHERE location_id = ?"
                 " AND status = 'available' AND component_type = ? AND blood_group = ?"
                 " ORDER BY expires_at, unit_id",
                 (request.from_location_id, request.component_type.value,
                  request.blood_group.value))
-            candidates = tuple(from_row(StockUnit, row) for row in candidate_rows)
             chosen = tr.select_transfer_units(candidates, quantity=request.quantity,
                                            arrival_at=arrival_at,
                                            min_shelf_hours=min_shelf_hours)

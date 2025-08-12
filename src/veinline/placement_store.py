@@ -21,7 +21,7 @@ from veinline.inventory_rows import (
 from veinline.location_store import LocationStore
 from veinline.locations import LocationStatus
 from veinline.placement import StockUnit, require_placement
-from veinline.records import from_row
+from veinline.records import from_rows
 from veinline.repository import Repository, page
 from veinline.store import Store
 from veinline.timeutil import format_datetime
@@ -92,11 +92,10 @@ class PlacementStore(Repository):
 
     def unit_location_history(self, unit_id: str) -> tuple[Movement, ...]:
         self.get_unit(unit_id)
-        movement_rows = self._query(
+        return self._query_records(Movement,
             "SELECT movement_id, unit_id, from_location_id, to_location_id, moved_at,"
             " actor, reason FROM component_movements WHERE unit_id = ?"
             " ORDER BY moved_at, movement_id", (unit_id,))
-        return tuple(from_row(Movement, movement_row) for movement_row in movement_rows)
 
     def units_in_location(
         self, location_id: str, *, limit: int = 100, offset: int = 0
@@ -108,4 +107,4 @@ class PlacementStore(Repository):
                           [("location_id = ?", location_id),
                            (f"status IN ({STORED_PLACEHOLDERS})", STORED_STATUSES)],
                           "expires_at, unit_id", (limit, offset), columns=UNIT_COLUMNS)
-        return tuple(from_row(StockUnit, shelf_row) for shelf_row in shelf_rows)
+        return from_rows(StockUnit, shelf_rows)
