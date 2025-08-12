@@ -20,8 +20,7 @@ def _donor_line(donor: Donor) -> str:
 
 
 def register(sub: cli.SubParsers) -> None:
-    donor = sub.add_parser("donor", help="donor registration and assessment")
-    donor_sub = donor.add_subparsers(dest="donor_command", required=True)
+    donor_sub = cli.command_group(sub, "donor", "donor registration and assessment")
     donor_add = donor_sub.add_parser("add", help="register a donor")
     donor_add.add_argument("--id", required=True, help="unique donor identifier")
     donor_add.add_argument("--name", required=True, help="donor full name")

@@ -83,8 +83,8 @@ def _point_line(point: QcChartPoint) -> str:
 
 
 def register(sub: SubParsers) -> None:
-    qc = sub.add_parser("qc", help="laboratory QC lots, Westgard runs, chart summary")
-    commands = qc.add_subparsers(dest="qc_command", required=True)
+    commands = common.command_group(
+        sub, "qc", "laboratory QC lots, Westgard runs, chart summary")
     lot_add = commands.add_parser("lot-add", help="book QC material in by lot")
     lot_add.add_argument("--id", required=True, help="unique QC lot identifier")
     lot_add.add_argument("--test", required=True, help="panel test code the material watches")

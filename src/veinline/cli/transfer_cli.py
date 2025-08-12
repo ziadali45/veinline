@@ -130,8 +130,8 @@ def _register_movement(commands: cli.SubParsers) -> None:
 
 
 def register(sub: cli.SubParsers) -> None:
-    transfer = sub.add_parser("transfer", help="inter-site stock transfers and site targets")
-    commands = transfer.add_subparsers(dest="transfer_command", required=True)
+    commands = cli.command_group(
+        sub, "transfer", "inter-site stock transfers and site targets")
     _register_planning(commands)
     _register_movement(commands)
 

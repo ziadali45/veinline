@@ -55,8 +55,8 @@ def _multiple_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def register(sub: cli.SubParsers) -> None:
-    therapeutic = sub.add_parser("therapeutic", help="therapeutic apheresis patients and courses")
-    commands = therapeutic.add_subparsers(dest="therapeutic_command", required=True)
+    commands = cli.command_group(
+        sub, "therapeutic", "therapeutic apheresis patients and courses")
     add = commands.add_parser("patient-add", help="register a therapeutic patient")
     cli.add_patient_ref_argument(add)
     add.add_argument("--diagnosis", required=True,

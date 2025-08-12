@@ -108,8 +108,7 @@ def _temperature(args: argparse.Namespace) -> Decimal | None:
 
 
 def register(sub: cli.SubParsers) -> None:
-    parser = sub.add_parser("custody", help="laboratory sample chain of custody")
-    commands = parser.add_subparsers(dest="custody_command", required=True)
+    commands = cli.command_group(sub, "custody", "laboratory sample chain of custody")
     add = commands.add_parser("register", help="register a laboratory sample")
     add.add_argument("--id", required=True, help="unique sample identifier")
     add.add_argument("--type", required=True,

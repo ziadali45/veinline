@@ -53,8 +53,8 @@ def _requirement_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def register(sub: cli.SubParsers) -> None:
-    neonatal = sub.add_parser("neonatal", help="neonatal/paediatric aliquot services")
-    commands = neonatal.add_subparsers(dest="neonatal_command", required=True)
+    commands = cli.command_group(
+        sub, "neonatal", "neonatal/paediatric aliquot services")
     _register_patients(commands)
     _register_sets(commands)
 

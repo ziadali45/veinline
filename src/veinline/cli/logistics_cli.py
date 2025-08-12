@@ -72,8 +72,8 @@ def _parse_stops(plan_id: str, texts: list[str]) -> tuple[lg.RouteStop, ...]:
 
 
 def register(sub: cli.SubParsers) -> None:
-    logistics = sub.add_parser("logistics", help="mobile session vehicles, crew and plans")
-    commands = logistics.add_subparsers(dest="logistics_command", required=True)
+    commands = cli.command_group(
+        sub, "logistics", "mobile session vehicles, crew and plans")
     vehicle_add = commands.add_parser("vehicle-add", help="register a fleet vehicle")
     vehicle_add.add_argument("--id", required=True, help="unique vehicle identifier")
     vehicle_add.add_argument("--boxes", type=int, required=True, help="transport boxes carried")

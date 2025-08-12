@@ -53,8 +53,8 @@ def _compliance_lines(result: ac.CycleCompliance) -> list[str]:
 
 
 def register(sub: common.SubParsers) -> None:
-    audit = sub.add_parser("audit", help="clinical audit topics, cycles and re-audit")
-    commands = audit.add_subparsers(dest="audit_command", required=True)
+    commands = common.command_group(
+        sub, "audit", "clinical audit topics, cycles and re-audit")
     topic_add = commands.add_parser("topic-add", help="define an audit topic and its criteria")
     topic_add.add_argument("--id", required=True)
     topic_add.add_argument("--kind", required=True, help="consent, wastage, other, ...")
