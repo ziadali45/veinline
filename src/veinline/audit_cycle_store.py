@@ -92,10 +92,10 @@ class AuditCycleStore(Repository):
                           ac.AuditCase, limit=1000)
 
     def findings_for(self, cycle_id: str) -> tuple[ac.AuditFinding, ...]:
-        rows = self._query(
+        return self._query_records(
+            ac.AuditFinding,
             "SELECT f.* FROM audit_findings f JOIN audit_cases c ON c.case_id = f.case_id"
             " WHERE c.cycle_id = ? ORDER BY f.case_id, f.criterion", (cycle_id,))
-        return tuple(from_row(ac.AuditFinding, row) for row in rows)
 
     def add_case(self, case: ac.AuditCase, findings: tuple[ac.AuditFinding, ...],
                  *, actor: str) -> ac.AuditCase:

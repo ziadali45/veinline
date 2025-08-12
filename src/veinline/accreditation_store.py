@@ -17,7 +17,6 @@ from datetime import date, datetime
 from veinline import accreditation as ac
 from veinline.failures import block
 from veinline.quality import CapaStatus
-from veinline.records import from_row
 from veinline.repository import Repository
 from veinline.timeutil import format_datetime
 
@@ -108,11 +107,10 @@ class AccreditationStore(Repository):
 
     def evidence_for_standard(self, standard_id: str) -> tuple[ac.Evidence, ...]:
         self.get_standard(standard_id)
-        rows = self._query("SELECT e.* FROM accreditation_evidence e"
+        return self._query_records(ac.Evidence, "SELECT e.* FROM accreditation_evidence e"
             " JOIN accreditation_clauses c ON c.clause_id = e.clause_id"
             " WHERE c.standard_id = ? ORDER BY e.clause_id, e.collected_on, e.evidence_id",
             (standard_id.strip(),))
-        return tuple(from_row(ac.Evidence, row) for row in rows)
 
     def list_evidence(self, *, clause_id: str | None = None, limit: int = 100,
                       offset: int = 0) -> tuple[ac.Evidence, ...]:
@@ -260,7 +258,7 @@ class AccreditationStore(Repository):
 
     def _action_rows(self, sql: str, params: tuple[object, ...],
                      ) -> tuple[ac.CorrectiveAction, ...]:
-        return tuple(from_row(ac.CorrectiveAction, row) for row in self._query(sql, params))
+        return self._query_records(ac.CorrectiveAction, sql, params)
 
     def close_assessment(self, assessment_id: str, *, actor: str, at: datetime,
                          conclusion: str) -> ac.Assessment:
