@@ -64,8 +64,7 @@ def _emit_assessment(args: argparse.Namespace, item: co.NotificationAssessment,
 
 
 def register(sub: cli.SubParsers) -> None:
-    counselling = sub.add_parser("counselling", help="donor notification and counselling")
-    commands = counselling.add_subparsers(dest="counselling_command", required=True)
+    commands = cli.command_group(sub, "counselling", "donor notification and counselling")
     notify = commands.add_parser("notify", help="open a donor notification duty")
     notify.add_argument("--id", required=True, help="unique notification identifier")
     notify.add_argument("--donor", required=True, help="registered donor identifier")

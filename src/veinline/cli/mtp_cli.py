@@ -91,8 +91,7 @@ def _activation_payload(activation: mtp.Activation) -> dict[str, object]:
 
 
 def register(sub: cli.SubParsers) -> None:
-    parser = sub.add_parser("mtp", help="massive transfusion protocol")
-    commands = parser.add_subparsers(dest="mtp_command", required=True)
+    commands = cli.command_group(sub, "mtp", "massive transfusion protocol")
     assess = commands.add_parser("assess", help="judge activation criteria and labs")
     assess.add_argument("--patient", required=True, help="opaque patient reference")
     _add_vitals(assess)

@@ -70,8 +70,8 @@ def _add_antigen_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def register(sub: cli.SubParsers) -> None:
-    phenotype = sub.add_parser("phenotype", help="donor phenotyping and rare donors")
-    phenotype_sub = phenotype.add_subparsers(dest="phenotype_command", required=True)
+    phenotype_sub = cli.command_group(
+        sub, "phenotype", "donor phenotyping and rare donors")
     record = phenotype_sub.add_parser("record", help="record a donor phenotype panel")
     add_snapshot_record_arguments(record)
     record.add_argument("--negative", action="append", default=[],

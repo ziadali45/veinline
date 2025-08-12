@@ -98,8 +98,8 @@ def _paged_listing(commands: cli.SubParsers, verb: str,
 
 
 def register(sub: cli.SubParsers) -> None:
-    parser = sub.add_parser("eqa", help="external quality assessment / proficiency testing")
-    commands = parser.add_subparsers(dest="eqa_command", required=True)
+    commands = cli.command_group(
+        sub, "eqa", "external quality assessment / proficiency testing")
     scheme_add = commands.add_parser("scheme-add", help="enrol in an EQA scheme")
     scheme_add.add_argument("--id", required=True, help="unique scheme identifier")
     scheme_add.add_argument("--name", required=True)

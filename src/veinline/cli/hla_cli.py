@@ -80,8 +80,7 @@ def _match_line(match: hla.DonorMatch) -> str:
 
 
 def register(sub: cli.SubParsers) -> None:
-    parser = sub.add_parser("hla", help="HLA-matched platelet support")
-    commands = parser.add_subparsers(dest="hla_command", required=True)
+    commands = cli.command_group(sub, "hla", "HLA-matched platelet support")
     typing = commands.add_parser("type", help="record patient or donor HLA-A/B typing")
     typing.add_argument("--patient", default=None, help="patient reference to type")
     typing.add_argument("--donor", default=None, help="registered donor to type")
