@@ -76,6 +76,17 @@ def area_run(
     return run
 
 
+def command_group(sub: SubParsers, name: str, help_text: str) -> SubParsers:
+    """Register one command area and return its subcommand parsers.
+
+    Every area spells this the same way: a parser named for the area
+    whose required subcommands land in ``<name>_command``, which is
+    the attribute ``area_run`` dispatches on.
+    """
+    area = sub.add_parser(name, help=help_text)
+    return area.add_subparsers(dest=f"{name}_command", required=True)
+
+
 def emit(args: argparse.Namespace, payload: dict[str, object], text: str, out: TextIO) -> None:
     """Write one result as JSON (``--json``) or human text."""
     if args.json:

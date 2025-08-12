@@ -43,8 +43,7 @@ def _listing(commands: argparse._SubParsersAction[argparse.ArgumentParser],
 
 
 def register_recipient(sub: cli.SubParsers) -> None:
-    recipient = sub.add_parser("recipient", help="opaque recipient references")
-    commands = recipient.add_subparsers(dest="recipient_command", required=True)
+    commands = cli.command_group(sub, "recipient", "opaque recipient references")
     add = commands.add_parser("add", help="register a recipient reference")
     cli.add_patient_ref_argument(add)
     add.add_argument("--blood-group", required=True, help="for example A+ or O-")
@@ -63,8 +62,8 @@ def register_recipient(sub: cli.SubParsers) -> None:
 
 
 def register_transfusion(sub: cli.SubParsers) -> None:
-    transfusion = sub.add_parser("transfusion", help="transfusion records for issued units")
-    commands = transfusion.add_subparsers(dest="transfusion_command", required=True)
+    commands = cli.command_group(
+        sub, "transfusion", "transfusion records for issued units")
     record = commands.add_parser("record", help="record a transfusion of an issued unit")
     record.add_argument("--unit", required=True, help="issued component unit identifier")
     record.add_argument("--recipient", required=True, help="registered recipient reference")
@@ -81,8 +80,7 @@ def register_transfusion(sub: cli.SubParsers) -> None:
 
 
 def register_trace(sub: cli.SubParsers) -> None:
-    trace = sub.add_parser("trace", help="vein-to-vein traceability")
-    commands = trace.add_subparsers(dest="trace_command", required=True)
+    commands = cli.command_group(sub, "trace", "vein-to-vein traceability")
     unit = commands.add_parser("unit", help="trace one unit back to its donor and forward")
     unit.add_argument("unit_id")
     donor = commands.add_parser("donor", help="trace a donor forward to recipients (lookback)")

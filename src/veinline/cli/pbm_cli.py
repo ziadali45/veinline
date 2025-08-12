@@ -75,8 +75,7 @@ def _summary_line(summary: PatientPbmSummary) -> str:
 
 
 def register(sub: cli.SubParsers) -> None:
-    area = sub.add_parser("pbm", help="patient blood management")
-    commands = area.add_subparsers(dest="pbm_command", required=True)
+    commands = cli.command_group(sub, "pbm", "patient blood management")
     screen = commands.add_parser("screen", help="record a pre-operative anaemia screening")
     screen.add_argument("--id", required=True, help="unique screening identifier")
     screen.add_argument("--patient", required=True, help="opaque hospital patient reference")

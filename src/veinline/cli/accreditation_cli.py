@@ -21,9 +21,8 @@ from veinline.timeutil import parse_date, parse_date_or_none
 
 
 def register(sub: common.SubParsers) -> None:
-    area = sub.add_parser("accreditation",
-                          help="standards catalogue, evidence, assessment, readiness")
-    commands = area.add_subparsers(dest="accreditation_command", required=True)
+    commands = common.command_group(
+        sub, "accreditation", "standards catalogue, evidence, assessment, readiness")
     standard_add = commands.add_parser("standard-add", help="catalogue one standard")
     standard_add.add_argument("--id", required=True)
     standard_add.add_argument("--title", required=True)

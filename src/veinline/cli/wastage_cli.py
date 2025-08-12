@@ -54,8 +54,8 @@ def _period_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def register(sub: cli.SubParsers) -> None:
-    parser = sub.add_parser("wastage", help="blood wastage recording and analytics")
-    commands = parser.add_subparsers(dest="wastage_command", required=True)
+    commands = cli.command_group(
+        sub, "wastage", "blood wastage recording and analytics")
     record = commands.add_parser("record", help="record one unit's loss with its reason")
     record.add_argument("unit_id")
     record.add_argument("--id", required=True, help="unique wastage event identifier")

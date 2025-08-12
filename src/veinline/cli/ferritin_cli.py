@@ -74,8 +74,7 @@ def _summary_line(summary: DonorIronSummary) -> str:
 
 
 def register(sub: cli.SubParsers) -> None:
-    ferritin = sub.add_parser("ferritin", help="donor ferritin and iron management")
-    commands = ferritin.add_subparsers(dest="ferritin_command", required=True)
+    commands = cli.command_group(sub, "ferritin", "donor ferritin and iron management")
     record = commands.add_parser("record", help="record an assayed ferritin result")
     record.add_argument("--id", required=True, help="unique result identifier")
     record.add_argument("--donor", required=True, help="registered donor identifier")

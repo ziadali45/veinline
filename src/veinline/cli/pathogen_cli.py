@@ -110,8 +110,7 @@ def _summary_line(summary: PathogenSummary) -> str:
 
 
 def register(sub: cli.SubParsers) -> None:
-    parser = sub.add_parser("pathogen", help="pathogen reduction treatment (PRT)")
-    commands = parser.add_subparsers(dest="pathogen_command", required=True)
+    commands = cli.command_group(sub, "pathogen", "pathogen reduction treatment (PRT)")
     treat = commands.add_parser("treat", help="record a PRT treatment for one unit")
     treat.add_argument("unit_id")
     treat.add_argument("--id", required=True, help="unique treatment identifier")
