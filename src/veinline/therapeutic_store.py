@@ -16,7 +16,6 @@ from veinline import therapeutic as th
 from veinline.apheresis import MachineStatus
 from veinline.apheresis_store import ApheresisStore
 from veinline.failures import block
-from veinline.records import from_row
 from veinline.repository import Repository
 from veinline.timeutil import utc_now
 from veinline.validation import validate_page
@@ -207,11 +206,10 @@ class TherapeuticStore(Repository):
                               "occurred_at, event_id", th.AdverseEvent, limit=limit, offset=offset)
         self.get_course(course_id)
         validate_page(limit, offset)
-        rows = self._query(
-            f"SELECT e.* FROM {_ADVERSE_FROM}"
+        return self._query_records(
+            th.AdverseEvent, f"SELECT e.* FROM {_ADVERSE_FROM}"
             " WHERE s.course_id = ? ORDER BY e.occurred_at, e.event_id LIMIT ? OFFSET ?",
             (course_id, limit, offset))
-        return tuple(from_row(th.AdverseEvent, row) for row in rows)
 
     def progress(self, course_id: str) -> th.CourseProgress:
         course = self.get_course(course_id.strip())
