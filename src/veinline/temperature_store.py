@@ -19,7 +19,6 @@ from datetime import datetime
 from veinline.failures import block
 from veinline.location_store import LocationStore
 from veinline.locations import LocationStatus
-from veinline.records import from_row
 from veinline.repository import Repository
 from veinline.store import Store
 from veinline.temperature import Excursion, TemperatureReading, find_excursions, validate_celsius
@@ -66,14 +65,13 @@ class TemperatureStore(Repository):
         # series would silently split or hide excursions.
         since_text = format_datetime(since) if since else None
         until_text = format_datetime(until) if until else None
-        reading_rows = self._query(
+        return self._query_records(TemperatureReading,
             "SELECT reading_id, location_id, recorded_at, celsius, actor, notes"
             " FROM temperature_readings WHERE location_id = ?"
             " AND (? IS NULL OR recorded_at >= ?) AND (? IS NULL OR recorded_at <= ?)"
             " ORDER BY recorded_at, reading_id LIMIT ? OFFSET ?",
             (location_id, since_text, since_text, until_text, until_text,
              -1 if limit is None else limit, offset))
-        return tuple(from_row(TemperatureReading, reading_row) for reading_row in reading_rows)
 
     def excursions(
         self, location_id: str, *, since: datetime | None = None, until: datetime | None = None
