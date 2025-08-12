@@ -19,7 +19,7 @@ from typing import Protocol, TypeVar
 
 from veinline.errors import NotFoundError, StorageError
 from veinline.failures import block
-from veinline.records import from_row, render_values
+from veinline.records import from_row, from_rows, render_values
 from veinline.store import Store, require_actor
 from veinline.timeutil import require_aware
 from veinline.validation import validate_page
@@ -247,8 +247,7 @@ def page_records(
     record_type: type[RecordT],
 ) -> tuple[RecordT, ...]:
     """Paged select built straight into records; see ``page``."""
-    rows = page(store, table, filters, order, page_range)
-    return tuple(from_row(record_type, row) for row in rows)
+    return from_rows(record_type, page(store, table, filters, order, page_range))
 
 
 def chosen(candidates: list[tuple[str, object]]) -> list[tuple[str, object]]:
@@ -360,6 +359,11 @@ class Repository:
 
     def _query(self, sql: str, params: tuple[object, ...] = ()) -> list[sqlite3.Row]:
         return self._store.query(sql, params)
+
+    def _query_records(self, record_type: type[RecordT], sql: str,
+                       params: tuple[object, ...] = ()) -> tuple[RecordT, ...]:
+        """Query rows built straight into records; see ``from_rows``."""
+        return from_rows(record_type, self._query(sql, params))
 
     def _query_one(self, sql: str, params: tuple[object, ...] = ()) -> sqlite3.Row | None:
         return self._store.query_one(sql, params)

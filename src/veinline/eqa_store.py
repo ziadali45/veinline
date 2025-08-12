@@ -40,7 +40,6 @@ from veinline.eqa import (
 )
 from veinline.failures import block, missing, reject
 from veinline.lab_qc import decimal_text
-from veinline.records import from_row
 from veinline.repository import Repository
 
 # Statuses in which participant results may still be recorded: the
@@ -281,8 +280,8 @@ class EqaStore(Repository):
                                           "participant_id": participant_id}
             return self._page("eqa_results", filters, "reported_at, result_id",
                               ParticipantResult, limit=limit, offset=offset)
-        rows = self._query(
-            "SELECT eqa_results.* FROM eqa_results"
+        return self._query_records(
+            ParticipantResult, "SELECT eqa_results.* FROM eqa_results"
             " JOIN eqa_samples ON eqa_samples.sample_id = eqa_results.sample_id"
             " WHERE eqa_samples.analyte = ?"
             " AND (? IS NULL OR eqa_results.distribution_id = ?)"
@@ -290,7 +289,6 @@ class EqaStore(Repository):
             " ORDER BY eqa_results.reported_at, eqa_results.result_id LIMIT ? OFFSET ?",
             (analyte, distribution_id, distribution_id, participant_id, participant_id,
              limit, offset))
-        return tuple(from_row(ParticipantResult, row) for row in rows)
 
     def scored_results(self, *, participant_id: str | None = None,
                        analyte: str | None = None,

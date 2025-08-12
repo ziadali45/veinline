@@ -379,11 +379,10 @@ class BillingStore(Repository):
         params: tuple[object, ...] = (on.isoformat(),)
         if hospital_id:
             params = (*params, hospital_id)
-        rows = self._query("SELECT * FROM invoices WHERE (status = 'overdue'"
+        return self._query_records(Invoice, "SELECT * FROM invoices WHERE (status = 'overdue'"
                            f" OR (status = 'issued' AND due_date < ?)){scope}"
                            " ORDER BY due_date, invoice_id LIMIT ? OFFSET ?",
                            (*params, *validate_page(limit, offset)))
-        return tuple(from_row(Invoice, row) for row in rows)
 
     def statement(
         self, hospital_id: str, *, as_of: date | None = None, limit: int = 1000
