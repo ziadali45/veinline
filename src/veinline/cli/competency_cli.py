@@ -107,29 +107,26 @@ def _define(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         AssessmentMethod.parse(args.method), args.validity_months)
     defined = CompetencyStore(store).define_competency(definition, actor=args.actor)
     log.info("competency.defined", competency_id=defined.competency_id, actor=args.actor)
-    emit_record(args, "competency", defined,
+    return emit_record(args, "competency", defined,
                 f"{defined.competency_id}\t{defined.area.value}\t{defined.method.value}"
                 f"\tvalid {defined.validity_months} months\t{defined.title}", out)
-    return 0
 
 
 def _staff_add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     member = StaffMember(args.id, args.operator, args.name, args.job_title)
     added = CompetencyStore(store).add_staff(member, actor=args.actor)
-    emit_record(args, "staff_member", added,
+    return emit_record(args, "staff_member", added,
                 f"{added.staff_id}\t{added.operator_name}\t{added.full_name}"
                 + (f"\t{added.job_title}" if added.job_title else ""), out)
-    return 0
 
 
 def _train(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     record = TrainingRecord(args.id, args.staff, args.competency,
                             parse_date(args.on, "on"), args.trainer, args.notes)
     trained = CompetencyStore(store).record_training(record, actor=args.actor)
-    emit_record(args, "training_record", trained,
+    return emit_record(args, "training_record", trained,
                 f"{trained.training_id}\t{trained.staff_id}\t{trained.competency_id}"
                 f"\t{trained.trained_on.isoformat()}\t{trained.trainer}", out)
-    return 0
 
 
 def _record_assessment(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -145,8 +142,7 @@ def _record_assessment(args: argparse.Namespace, store: Store, out: TextIO) -> i
     text = (f"{recorded.assessment_id}\t{recorded.staff_id}\t{recorded.competency_id}"
             f"\t{recorded.outcome.value}\t{recorded.assessed_on.isoformat()}"
             + (f"\trenewal due {due.isoformat()}" if due else ""))
-    emit(args, payload, text, out)
-    return 0
+    return emit(args, payload, text, out)
 
 
 def _matrix(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -163,8 +159,8 @@ def _matrix(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         lines.append(f"{row.operator_name}\t{row.current_count}/{row.total_count} current"
                      + (f"\t{cells}" if cells else ""))
     summary = ", ".join(f"{name} {count}" for name, count in matrix.counts.items())
-    emit(args, payload, "\n".join([*lines, summary]) if lines else "no staff registered", out)
-    return 0
+    return emit(args, payload,
+                "\n".join([*lines, summary]) if lines else "no staff registered", out)
 
 
 def _renewal_chase(args: argparse.Namespace, store: Store, out: TextIO) -> int:
