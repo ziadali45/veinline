@@ -128,21 +128,19 @@ def _type(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         record = hla_store.record_donor_typing(
             hla.DonorHlaTyping(*alleles, donor_id=args.donor), actor=args.actor)
         subject = args.donor
-    cli.emit(args, {"typing": _typing_payload(record)},
+    return cli.emit(args, {"typing": _typing_payload(record)},
              f"{subject}\t{typing.describe()}\tantigens {','.join(typing.antigens)}", out)
-    return 0
 
 
 def _antibody(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     panel = HlaPlateletStore(store).record_antibody_panel(hla.AntibodyPanel(
         args.id, args.patient_ref, hla.parse_specificities(args.specificities),
         args.reactive, args.panel_total, cli.at_moment(args), args.notes), actor=args.actor)
-    cli.emit(args, {"panel": _panel_payload(panel)},
+    return cli.emit(args, {"panel": _panel_payload(panel)},
              f"{panel.patient_ref}\tPRA {panel.pra_percent}%"
              f" ({panel.panel_reactive}/{panel.panel_total})"
              f"\t{panel.sensitisation.value}"
              f"\tspecificities {','.join(panel.specificities) or 'none'}", out)
-    return 0
 
 
 def _cci(args: argparse.Namespace, store: Store, out: TextIO) -> int:

@@ -39,8 +39,7 @@ def register(sub: SubParsers) -> None:
 
 
 def _emit_operator(args: argparse.Namespace, operator: Operator, out: TextIO) -> int:
-    emit_record(args, "operator", operator, _line(operator), out)
-    return 0
+    return emit_record(args, "operator", operator, _line(operator), out)
 
 
 def _add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -51,8 +50,7 @@ def _add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 
 def _list(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     operators = OperatorStore(store).list_operators(limit=args.limit, offset=args.offset)
-    emit_records(args, "operators", operators, _line, "no operators registered", out=out)
-    return 0
+    return emit_records(args, "operators", operators, _line, "no operators registered", out=out)
 
 
 def _deactivate(args: argparse.Namespace, store: Store, out: TextIO) -> int:

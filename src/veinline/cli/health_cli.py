@@ -93,8 +93,7 @@ def run(args: argparse.Namespace, out: TextIO) -> int:
         emit(args, _check_payload(report), _check_text(report), out)
         return report.status.exit_code
     snapshot = store.metrics(now=at_moment(args))
-    emit(args, _metrics_payload(snapshot), _metrics_text(snapshot), out)
-    return 0
+    return emit(args, _metrics_payload(snapshot), _metrics_text(snapshot), out)
 
 
 AREA = PureArea("health", register, run)

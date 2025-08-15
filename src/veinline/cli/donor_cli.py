@@ -52,17 +52,15 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         store.add_donor(donor, actor=args.actor)
         cli.log.info("donor.registered", donor_id=donor.donor_id, actor=args.actor)
         registered = f"registered donor {donor.donor_id} ({donor.blood_group.value})"
-        cli.emit_record(args, "donor", donor, registered, out)
-        return 0
+        return cli.emit_record(args, "donor", donor, registered, out)
     if args.donor_command == "list":
         group = cli.parse_or_none(BloodGroup, args.blood_group)
         donors = store.list_donors(blood_group=group, **cli.page_kwargs(args))
-        cli.emit_records(args, "donors", donors, _donor_line, "no donors registered", out=out)
-        return 0
+        return cli.emit_records(args, "donors", donors, _donor_line,
+                                "no donors registered", out=out)
     if args.donor_command == "show":
         donor = store.get_donor(args.donor_id)
-        cli.emit_record(args, "donor", donor, _donor_line(donor), out)
-        return 0
+        return cli.emit_record(args, "donor", donor, _donor_line(donor), out)
     # assess
     donor = store.get_donor(args.donor_id)
     on = parse_date(args.on, "on") if args.on else date.today()

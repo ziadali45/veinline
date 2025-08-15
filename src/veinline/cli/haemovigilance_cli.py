@@ -53,8 +53,8 @@ def _event_line(event: AdverseEvent) -> str:
             f"\t{event.imputability.value}\t{event.status.value}")
 
 
-def _emit_event(args: argparse.Namespace, event: AdverseEvent, out: TextIO) -> None:
-    emit(args, {"event": event_payload(event)}, _event_line(event), out)
+def _emit_event(args: argparse.Namespace, event: AdverseEvent, out: TextIO) -> int:
+    return emit(args, {"event": event_payload(event)}, _event_line(event), out)
 
 
 def _recall_payload(report: RecallReport) -> dict[str, object]:
@@ -140,17 +140,15 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
             args.description)
         recorded = vigilance.report_event(event, actor=args.actor)
         log.info("vigilance.reported", event_id=recorded.event_id, actor=args.actor)
-        _emit_event(args, recorded, out)
-        return 0
+        return _emit_event(args, recorded, out)
     if args.vigilance_command == "list":
         listed = vigilance.list_events(
             status=_optional(InvestigationStatus, args.status), hospital_id=args.hospital,
             unit_id=args.unit, reaction_type=_optional(AdverseReactionType, args.type),
             imputability=_optional(Imputability, args.imputability),
             limit=args.limit, offset=args.offset)
-        emit_listing(args, "events", [event_payload(item) for item in listed],
+        return emit_listing(args, "events", [event_payload(item) for item in listed],
                      [_event_line(item) for item in listed], "no adverse events found", out=out)
-        return 0
     if args.vigilance_command == "show":
         event = vigilance.get_event(args.event_id)
         stored = vigilance.find_recall(args.event_id)
@@ -160,19 +158,16 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         text = _event_line(event)
         if stored:
             text += f"\nrecall {stored[0].recall_id}: {len(stored[1])} units quarantined"
-        emit(args, {"event": payload}, text, out)
-        return 0
+        return emit(args, {"event": payload}, text, out)
     if args.vigilance_command == "investigate":
-        _emit_event(args, vigilance.investigate_event(
+        return _emit_event(args, vigilance.investigate_event(
             args.event_id, actor=args.actor, notes=args.notes), out)
-        return 0
     if args.vigilance_command == "conclude":
         final_event = vigilance.conclude_event(
             args.event_id, findings=args.findings, actor=args.actor,
             imputability=_optional(Imputability, args.imputability),
             outcome=_optional(EventOutcome, args.outcome), at=at_moment(args))
-        _emit_event(args, final_event, out)
-        return 0
+        return _emit_event(args, final_event, out)
     # recall: finding siblings in stock (or already issued elsewhere)
     # is a partial/negative answer, exit 1 with the full payload.
     report = vigilance.recall_siblings(
