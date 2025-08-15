@@ -164,15 +164,13 @@ def _scheme_add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
                            eqa.EqaDiscipline.parse(args.discipline),
                            args.distributions_per_year, enrolled, notes=args.notes)
     stored = EqaStore(store).add_scheme(scheme, actor=args.actor)
-    cli.emit_record(args, "scheme", stored, _scheme_line(stored), out)
-    return 0
+    return cli.emit_record(args, "scheme", stored, _scheme_line(stored), out)
 
 
 def _schemes(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     discipline = cli.parse_or_none(eqa.EqaDiscipline, args.discipline)
     schemes = EqaStore(store).list_schemes(discipline=discipline, **cli.page_kwargs(args))
-    cli.emit_records(args, "schemes", schemes, _scheme_line, "no EQA schemes found", out=out)
-    return 0
+    return cli.emit_records(args, "schemes", schemes, _scheme_line, "no EQA schemes found", out=out)
 
 
 def _distribution_add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -180,9 +178,8 @@ def _distribution_add(args: argparse.Namespace, store: Store, out: TextIO) -> in
         args.id, args.scheme, args.reference, parse_date(args.issued_on, "issued-on"),
         parse_date(args.closes_on, "closes-on"), notes=args.notes)
     stored = EqaStore(store).add_distribution(distribution, actor=args.actor)
-    cli.emit(args, {"distribution": _distribution_payload(stored)},
+    return cli.emit(args, {"distribution": _distribution_payload(stored)},
              _distribution_line(stored, stored.issued_on), out)
-    return 0
 
 
 def _distributions(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -190,11 +187,10 @@ def _distributions(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     distributions = EqaStore(store).list_distributions(
         scheme_id=args.scheme, status=cli.parse_or_none(eqa.DistributionStatus, args.status),
         **cli.page_kwargs(args))
-    cli.emit_listing(args, "distributions",
+    return cli.emit_listing(args, "distributions",
                      [_distribution_payload(entry, on) for entry in distributions],
                      [_distribution_line(entry, on) for entry in distributions],
                      "no distributions found", out=out)
-    return 0
 
 
 def _emit_summary(args: argparse.Namespace, summary: DistributionSummary,
@@ -232,16 +228,14 @@ def _sample_add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     sample = eqa.EqaSample(args.id, args.distribution, args.analyte, args.unit,
                            notes=args.notes)
     stored = EqaStore(store).add_sample(sample, actor=args.actor)
-    cli.emit(args, {"sample": _sample_payload(stored)}, _sample_line(stored), out)
-    return 0
+    return cli.emit(args, {"sample": _sample_payload(stored)}, _sample_line(stored), out)
 
 
 def _samples(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     samples = EqaStore(store).list_samples(args.distribution_id, **cli.page_kwargs(args))
-    cli.emit_scoped_listing(args, "samples", [_sample_payload(s) for s in samples],
+    return cli.emit_scoped_listing(args, "samples", [_sample_payload(s) for s in samples],
                             [_sample_line(s) for s in samples], "no samples found",
                             out=out, distribution_id=args.distribution_id)
-    return 0
 
 
 def _sample_assign(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -397,20 +391,18 @@ def _action_link(args: argparse.Namespace, store: Store, out: TextIO) -> int:
                                     capa_id=args.capa, notes=args.notes)
     stored = EqaStore(store).link_corrective_action(link, actor=args.actor)
     target = stored.nonconformance_id or stored.capa_id
-    cli.emit_record(args, "link", stored,
+    return cli.emit_record(args, "link", stored,
                     f"{stored.link_id}\t{stored.result_id}\t-> {target}\t{stored.reason}",
                     out)
-    return 0
 
 
 def _actions(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     links = EqaStore(store).list_links(result_id=args.result, **cli.page_kwargs(args))
-    cli.emit_records(
+    return cli.emit_records(
         args, "actions", links,
         lambda link: (f"{link.link_id}\t{link.result_id}"
                       f"\t-> {link.nonconformance_id or link.capa_id}\t{link.reason}"),
         "no corrective-action links found", out=out)
-    return 0
 
 AREA = cli.DbArea("eqa", register, cli.area_run(
     {"scheme-add": _scheme_add, "schemes": _schemes,

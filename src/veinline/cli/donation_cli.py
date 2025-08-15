@@ -52,8 +52,8 @@ def _donation_line(donation: Donation) -> str:
     )
 
 
-def _emit_donation(args: argparse.Namespace, donation: Donation, out: TextIO) -> None:
-    emit(args, {"donation": donation_payload(donation)}, _donation_line(donation), out)
+def _emit_donation(args: argparse.Namespace, donation: Donation, out: TextIO) -> int:
+    return emit(args, {"donation": donation_payload(donation)}, _donation_line(donation), out)
 
 
 def register(sub: SubParsers) -> None:
@@ -106,8 +106,7 @@ def _run_collect(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         notes=args.notes,
     )
     log.info("donation.collected", donation_id=collected.donation_id, actor=args.actor)
-    _emit_donation(args, collected, out)
-    return 0
+    return _emit_donation(args, collected, out)
 
 
 def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
