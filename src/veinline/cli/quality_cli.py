@@ -17,6 +17,7 @@ from veinline.cli.common import (
     add_at_argument,
     add_datetime_argument,
     add_page_arguments,
+    area_run,
     at_moment,
     command_group,
     emit,
@@ -283,8 +284,4 @@ _HANDLERS = {"raise": _raise, "list": _list, "show": _show,
              "documents": _documents, "overdue": _overdue, "summary": _summary}
 
 
-def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    return _HANDLERS[args.quality_command](args, store, out)
-
-
-AREA = DbArea("quality", register, run)
+AREA = DbArea("quality", register, area_run(_HANDLERS, "quality_command"))

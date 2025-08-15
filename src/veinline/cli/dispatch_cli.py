@@ -16,6 +16,7 @@ from veinline.cli.common import (
     add_at_argument,
     add_notes_argument,
     add_page_arguments,
+    area_run,
     at_moment,
     command_group,
     emit,
@@ -282,8 +283,4 @@ _HANDLERS = {
 }
 
 
-def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    return _HANDLERS[args.dispatch_command](args, store, out)
-
-
-AREA = DbArea("dispatch", register, run)
+AREA = DbArea("dispatch", register, area_run(_HANDLERS, "dispatch_command"))
