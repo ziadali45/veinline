@@ -126,8 +126,8 @@ def _lot_add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
                 notes=args.notes)
     added = LabQcStore(store).add_lot(lot, actor=args.actor, at=at)
     common.log.info("qc.lot_added", lot_id=added.lot_id, actor=args.actor)
-    common.emit(args, {"lot": _lot_payload(added, at.date())}, _lot_line(added, at.date()), out)
-    return 0
+    return common.emit(args, {"lot": _lot_payload(added, at.date())},
+                       _lot_line(added, at.date()), out)
 
 
 def _lots(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -136,9 +136,8 @@ def _lots(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         test_code=TestCode.parse(args.test) if args.test else None,
         level=QcLevel.parse(args.level) if args.level else None,
         limit=args.limit, offset=args.offset)
-    common.emit_listing(args, "lots", [_lot_payload(lot, on) for lot in lots],
+    return common.emit_listing(args, "lots", [_lot_payload(lot, on) for lot in lots],
                  [_lot_line(lot, on) for lot in lots], "no QC lots found", out=out)
-    return 0
 
 
 def _run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -159,9 +158,8 @@ def _runs(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     validate_page(args.limit, args.offset)
     points = LabQcStore(store).chart(args.lot_id).points
     shown = points[args.offset:args.offset + args.limit]
-    common.emit_listing(args, "runs", [_point_payload(point) for point in shown],
+    return common.emit_listing(args, "runs", [_point_payload(point) for point in shown],
                  [_point_line(point) for point in shown], "no QC runs recorded", out=out)
-    return 0
 
 
 def _level_payload(level: QcLevelStatus) -> dict[str, object]:
