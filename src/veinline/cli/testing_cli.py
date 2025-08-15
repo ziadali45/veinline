@@ -13,6 +13,7 @@ from veinline.cli.common import (
     add_datetime_argument,
     add_notes_argument,
     add_page_arguments,
+    command_group,
     emit,
     log,
     moment_or_now,
@@ -61,8 +62,7 @@ def _panel_payload(panel: PanelStatus) -> dict[str, object]:
 
 
 def register(sub: SubParsers) -> None:
-    test = sub.add_parser("test", help="laboratory testing, release, and lookback")
-    test_sub = test.add_subparsers(dest="test_command", required=True)
+    test_sub = command_group(sub, "test", "laboratory testing, release, and lookback")
     test_record = test_sub.add_parser("record", help="record one test result")
     test_record.add_argument("donation_id")
     test_record.add_argument("--code", required=True, help="test code, for example hiv_nat")
@@ -80,8 +80,8 @@ def register(sub: SubParsers) -> None:
     test_release = test_sub.add_parser("release", help="release a donation whose panel is complete")
     test_release.add_argument("donation_id")
     add_at_argument(test_release)
-    lookback = test_sub.add_parser("lookback", help="lookback cases from confirmed positives")
-    lookback_sub = lookback.add_subparsers(dest="lookback_command", required=True)
+    lookback_sub = command_group(
+        test_sub, "lookback", "lookback cases from confirmed positives")
     lookback_list_help = "list lookback cases, released priors first"
     lookback_listing = lookback_sub.add_parser("list", help=lookback_list_help)
     lookback_status_help = "open, cleared, confirmed, or closed"

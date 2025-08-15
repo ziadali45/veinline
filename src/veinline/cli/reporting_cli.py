@@ -16,7 +16,7 @@ from fractions import Fraction
 from typing import TYPE_CHECKING, TextIO
 
 from veinline.blood import BloodGroup, ComponentType
-from veinline.cli.common import DbArea, SubParsers, emit, moment_or_now
+from veinline.cli.common import DbArea, SubParsers, command_group, emit, moment_or_now
 from veinline.cli.common import fraction_payload as _fraction
 from veinline.failures import reject
 from veinline.forecasting import ForecastMethod
@@ -52,9 +52,8 @@ def _forecast_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def register(sub: SubParsers) -> None:
-    commands = sub.add_parser(
-        "report", help="operational reports and demand forecasting (read-only)"
-    ).add_subparsers(dest="report_command", required=True)
+    commands = command_group(
+        sub, "report", "operational reports and demand forecasting (read-only)")
     collections = commands.add_parser("collections", help="collections by period/site/type")
     _period_arguments(collections)
     collections.add_argument("--by", default="day", help="period granularity: day, week, month")

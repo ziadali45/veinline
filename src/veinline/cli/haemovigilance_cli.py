@@ -12,6 +12,7 @@ from veinline.cli.common import (
     add_datetime_argument,
     add_page_arguments,
     at_moment,
+    command_group,
     emit,
     emit_listing,
     log,
@@ -88,8 +89,7 @@ def _recall_text(report: RecallReport) -> str:
 
 
 def register(sub: SubParsers) -> None:
-    vigilance = sub.add_parser("vigilance", help="adverse transfusion reactions and recall")
-    vigilance_sub = vigilance.add_subparsers(dest="vigilance_command", required=True)
+    vigilance_sub = command_group(sub, "vigilance", "adverse transfusion reactions and recall")
     report = vigilance_sub.add_parser("report", help="report a reaction against an issued unit")
     report.add_argument("--id", required=True, help="unique adverse event identifier")
     report.add_argument("--unit", required=True, help="issued unit identifier")

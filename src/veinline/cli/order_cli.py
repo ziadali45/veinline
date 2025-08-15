@@ -26,6 +26,7 @@ from veinline.cli.common import (
     add_notes_argument,
     add_page_arguments,
     at_moment,
+    command_group,
     emit,
     emit_record,
     emit_records,
@@ -108,8 +109,7 @@ def _allocation_line(allocation: Allocation) -> str:
 
 
 def register(sub: SubParsers) -> None:
-    order = sub.add_parser("order", help="hospital orders, allocation, crossmatch")
-    commands = order.add_subparsers(dest="order_command", required=True)
+    commands = command_group(sub, "order", "hospital orders, allocation, crossmatch")
     place = commands.add_parser("place", help="place a hospital order")
     place.add_argument("--id", required=True, help="unique order identifier")
     place.add_argument("--hospital", required=True, help="hospital identifier")

@@ -11,6 +11,7 @@ from veinline.cli.common import (
     add_datetime_argument,
     add_notes_argument,
     add_page_arguments,
+    command_group,
     emit,
     emit_record,
     emit_records,
@@ -45,8 +46,7 @@ def _session_line(session: CollectionSession) -> str:
 
 
 def register(sub: SubParsers) -> None:
-    session = sub.add_parser("session", help="collection session planning")
-    session_sub = session.add_subparsers(dest="session_command", required=True)
+    session_sub = command_group(sub, "session", "collection session planning")
     session_add = session_sub.add_parser("add", help="plan a collection session")
     session_add.add_argument("--id", required=True, help="unique session identifier")
     session_add.add_argument("--site", required=True, help="site name")

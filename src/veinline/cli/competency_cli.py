@@ -18,6 +18,7 @@ from veinline.cli.common import (
     SubParsers,
     add_notes_argument,
     area_run,
+    command_group,
     emit,
     emit_record,
     log,
@@ -63,8 +64,7 @@ def _add_report_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def register(sub: SubParsers) -> None:
-    competency = sub.add_parser("competency", help="staff training and competency")
-    commands = competency.add_subparsers(dest="competency_command", required=True)
+    commands = command_group(sub, "competency", "staff training and competency")
     define = commands.add_parser("define", help="define an assessable competency")
     define.add_argument("--id", required=True, help="unique competency identifier")
     define.add_argument("--title", required=True, help="what the holder can do")

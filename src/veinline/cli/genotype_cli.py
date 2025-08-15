@@ -10,6 +10,7 @@ from veinline.cli.common import (
     SubParsers,
     add_page_arguments,
     add_snapshot_record_arguments,
+    command_group,
     emit,
     emit_scoped_listing,
     log,
@@ -95,8 +96,7 @@ def _entry_payload(entry: GenotypedDonor) -> dict[str, object]:
 
 
 def register(sub: SubParsers) -> None:
-    genotype = sub.add_parser("genotype", help="molecular blood group genotyping")
-    genotype_sub = genotype.add_subparsers(dest="genotype_command", required=True)
+    genotype_sub = command_group(sub, "genotype", "molecular blood group genotyping")
     record = genotype_sub.add_parser("record", help="record a donor genotype panel")
     add_snapshot_record_arguments(record)
     record.add_argument("--call", action="append", default=[], metavar="GENE=A/B",
