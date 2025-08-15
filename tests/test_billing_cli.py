@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 
 from billing_helpers import issue_and_return, issue_emergency_units
-from conftest import ACTOR, cli_json, cli_text
+from conftest import ACTOR, assert_blank_actor, cli_json, cli_text
 from veinline.store import Store
 
 
@@ -103,9 +103,8 @@ def test_billing_refusal_exit_codes(invoiced_db: Path) -> None:
     unknown = cli_json(invoiced_db, 2, "--actor", ACTOR, "billing", "price-list-add",
                        "--id", "PL-3", "--effective-from", "2027-01-01", "--price", "serum:100")
     assert unknown["error"] == "unknown_component_type"
-    no_actor = cli_json(invoiced_db, 2, "billing", "invoice-generate", "--hospital", "H-1",
+    assert_blank_actor(invoiced_db, "billing", "invoice-generate", "--hospital", "H-1",
                         "--period-start", "2027-01-01", "--period-end", "2027-01-31")
-    assert no_actor["error"] == "blank_actor"
     bad_date = cli_json(invoiced_db, 2, "billing", "overdue", "--on", "05-02-2027")
     assert bad_date["error"] == "bad_date"
     missing = cli_json(invoiced_db, 1, "billing", "statement", "H-404")
