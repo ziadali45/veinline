@@ -186,8 +186,7 @@ def _advise(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     text = (f"{stored.advice_id}\t{stored.donor_id}\t{stored.preparation.value}"
             f"\t{stored.elemental_iron_mg}mg x{stored.doses_per_week}/week"
             f"\t{stored.duration_days}d")
-    cli.emit_record(args, "advice", stored, text, out)
-    return 0
+    return cli.emit_record(args, "advice", stored, text, out)
 
 
 AREA = cli.DbArea("ferritin", register, cli.area_run(

@@ -165,23 +165,20 @@ def _patient_add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
                               args.actor, args.notes)
     created = NeonatalStore(store).register_patient(patient, actor=args.actor)
     cli.log.info("neonatal.patient_registered", patient_ref=created.patient_ref, actor=args.actor)
-    cli.emit_record(args, "patient", created, _patient_line(created), out)
-    return 0
+    return cli.emit_record(args, "patient", created, _patient_line(created), out)
 
 
 def _patient_weight(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     patient = NeonatalStore(store).update_weight(
         args.patient, neo.parse_weight_kg(args.weight_kg), actor=args.actor,
         at=cli.at_moment(args))
-    cli.emit_record(args, "patient", patient, _patient_line(patient), out)
-    return 0
+    return cli.emit_record(args, "patient", patient, _patient_line(patient), out)
 
 
 def _patients(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     group = cli.parse_or_none(BloodGroup, args.blood_group)
     found = NeonatalStore(store).list_patients(blood_group=group, **cli.page_kwargs(args))
-    cli.emit_records(args, "patients", found, _patient_line, "no patients found", out=out)
-    return 0
+    return cli.emit_records(args, "patients", found, _patient_line, "no patients found", out=out)
 
 
 def _weight_grams(args: argparse.Namespace, store: Store) -> int:
@@ -218,8 +215,7 @@ def _volume(args: argparse.Namespace, store: Store, out: TextIO) -> int:
                    "exact_ml": cli.fraction_payload(dose.exact_ml, decimal=True),
                    "dose_ml": dose.dose_ml}
         text = f"{component.value} dose {dose.dose_ml}ml for {grams}g ({dose.exact_ml}ml exact)"
-    cli.emit(args, payload, text, out)
-    return 0
+    return cli.emit(args, payload, text, out)
 
 
 def _plan_command(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -242,8 +238,7 @@ def _reserve(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     lines = [_plan_text(outcome.plan_result),
              *(_aliquot_line(aliquot) for aliquot in outcome.aliquots)]
     cli.log.info("neonatal.reserved", set_id=outcome.aliquot_set.set_id, actor=args.actor)
-    cli.emit(args, payload, "\n".join(lines), out)
-    return 0
+    return cli.emit(args, payload, "\n".join(lines), out)
 
 
 def _exposure(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -252,8 +247,7 @@ def _exposure(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     text = (f"{report.patient_ref}\t{report.distinct_donors} donor(s) exposed ({donors})"
             f"\t{report.transfused_aliquots} transfused ({report.transfused_ml}ml)"
             f"\t{report.reserved_aliquots} reserved")
-    cli.emit_record(args, "exposure", report, text, out)
-    return 0
+    return cli.emit_record(args, "exposure", report, text, out)
 
 
 def _cmv_record(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -262,8 +256,7 @@ def _cmv_record(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     result = NeonatalStore(store).record_cmv(args.unit, cmv_negative=args.result == "negative",
                                              actor=args.actor, at=cli.at_moment(args))
     text = f"{result.unit_id}\tcmv_{args.result}"
-    cli.emit_record(args, "cmv", result, text, out)
-    return 0
+    return cli.emit_record(args, "cmv", result, text, out)
 
 
 def _aliquot_issue(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -274,8 +267,7 @@ def _aliquot_issue(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 
 
 def _emit_aliquot(args: argparse.Namespace, aliquot: Aliquot, out: TextIO) -> int:
-    cli.emit_record(args, "aliquot", aliquot, _aliquot_line(aliquot), out)
-    return 0
+    return cli.emit_record(args, "aliquot", aliquot, _aliquot_line(aliquot), out)
 
 
 def _aliquot_transfuse(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -287,19 +279,17 @@ def _aliquot_transfuse(args: argparse.Namespace, store: Store, out: TextIO) -> i
 
 def _sets(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     found = NeonatalStore(store).list_sets(patient_ref=args.patient, **cli.page_kwargs(args))
-    cli.emit_records(args, "sets", found,
+    return cli.emit_records(args, "sets", found,
                      lambda s: f"{s.set_id}\t{s.patient_ref}\t{s.aliquot_count} x {s.dose_ml}ml"
                                f"\tfrom {s.parent_unit_id}\t{s.status}",
                      "no aliquot sets found", out=out)
-    return 0
 
 
 def _aliquots(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     status = cli.parse_or_none(neo.AliquotStatus, args.status)
     found = NeonatalStore(store).list_aliquots(patient_ref=args.patient, set_id=args.set_id,
                                                status=status, **cli.page_kwargs(args))
-    cli.emit_records(args, "aliquots", found, _aliquot_line, "no aliquots found", out=out)
-    return 0
+    return cli.emit_records(args, "aliquots", found, _aliquot_line, "no aliquots found", out=out)
 
 
 _HANDLERS = {"patient-add": _patient_add, "patient-weight": _patient_weight,

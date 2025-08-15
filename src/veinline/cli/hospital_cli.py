@@ -26,8 +26,7 @@ def _line(hospital: Hospital) -> str:
 
 
 def _emit_hospital(args: argparse.Namespace, hospital: Hospital, out: TextIO) -> int:
-    emit_record(args, "hospital", hospital, _line(hospital), out)
-    return 0
+    return emit_record(args, "hospital", hospital, _line(hospital), out)
 
 
 def register(sub: SubParsers) -> None:
@@ -59,8 +58,7 @@ def _list(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     hospitals = HospitalStore(store).list_hospitals(
         status=status, limit=args.limit, offset=args.offset
     )
-    emit_records(args, "hospitals", hospitals, _line, "no hospitals found", out=out)
-    return 0
+    return emit_records(args, "hospitals", hospitals, _line, "no hospitals found", out=out)
 
 
 def _show(args: argparse.Namespace, store: Store, out: TextIO) -> int:

@@ -56,8 +56,7 @@ def _detail_payload(detail: PlanDetail) -> dict[str, object]:
 
 
 def _emit_detail(args: argparse.Namespace, detail: PlanDetail, out: TextIO) -> int:
-    cli.emit(args, {"plan": _detail_payload(detail)}, _plan_line(detail), out)
-    return 0
+    return cli.emit(args, {"plan": _detail_payload(detail)}, _plan_line(detail), out)
 
 
 def _parse_stops(plan_id: str, texts: list[str]) -> tuple[lg.RouteStop, ...]:
@@ -134,12 +133,10 @@ def _run_vehicle(args: argparse.Namespace, logistics: LogisticsStore, command: s
                           lg.VehicleStatus.parse(args.status), notes=args.notes)
         added = logistics.add_vehicle(vehicle, actor=args.actor)
         cli.log.info("logistics.vehicle_added", vehicle_id=added.vehicle_id, actor=args.actor)
-        cli.emit_record(args, "vehicle", added, _vehicle_line(added), out)
-        return 0
+        return cli.emit_record(args, "vehicle", added, _vehicle_line(added), out)
     listed = logistics.list_vehicles(cli.parse_or_none(lg.VehicleStatus, args.status),
         **cli.page_kwargs(args))
-    cli.emit_records(args, "vehicles", listed, _vehicle_line, "no vehicles found", out=out)
-    return 0
+    return cli.emit_records(args, "vehicles", listed, _vehicle_line, "no vehicles found", out=out)
 
 
 def _run_plan(args: argparse.Namespace, logistics: LogisticsStore, command: str, out: TextIO,
@@ -158,9 +155,8 @@ def _run_plan(args: argparse.Namespace, logistics: LogisticsStore, command: str,
             vehicle_id=args.vehicle, session_id=args.session, **cli.page_kwargs(args))
         payloads = [_detail_payload(detail) for detail in details]
         lines = [_plan_line(detail) for detail in details]
-        cli.emit(args, {"plans": payloads, "count": len(payloads)},
+        return cli.emit(args, {"plans": payloads, "count": len(payloads)},
              "\n".join(lines) or "no plans found", out)
-        return 0
     return _run_plan_action(args, logistics, command, out)
 
 
