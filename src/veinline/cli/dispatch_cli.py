@@ -54,13 +54,11 @@ def _return_line(record: UnitReturn) -> str:
 
 
 def _emit_shipment(args: argparse.Namespace, shipment: Shipment, out: TextIO) -> int:
-    emit_record(args, "shipment", shipment, _shipment_line(shipment), out)
-    return 0
+    return emit_record(args, "shipment", shipment, _shipment_line(shipment), out)
 
 
 def _emit_return(args: argparse.Namespace, record: UnitReturn, out: TextIO) -> int:
-    emit_record(args, "return", record, _return_line(record), out)
-    return 0
+    return emit_record(args, "return", record, _return_line(record), out)
 
 
 def register(sub: SubParsers) -> None:
@@ -149,16 +147,14 @@ def _issue(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     payload: dict[str, object] = {"issue": render_values(outcome.issue),
                                   "order_status": outcome.order.order.status.value,
                                   "units": [item.unit_id for item in outcome.allocations]}
-    emit(args, payload, _issue_line(outcome.issue), out)
-    return 0
+    return emit(args, payload, _issue_line(outcome.issue), out)
 
 
 def _issues(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     found = IssueStore(store).list_issues(
         order_id=args.order, hospital_id=args.hospital, limit=args.limit, offset=args.offset
     )
-    emit_records(args, "issues", found, _issue_line, "no issues found", out=out)
-    return 0
+    return emit_records(args, "issues", found, _issue_line, "no issues found", out=out)
 
 
 def _pack(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -191,8 +187,7 @@ def _temperature(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         "shipment_id": args.shipment_id, "celsius": observation.celsius,
         "observed_at": observation.observed_at.isoformat(),
     }
-    emit(args, payload, f"{args.shipment_id}\t{observation.celsius} C", out)
-    return 0
+    return emit(args, payload, f"{args.shipment_id}\t{observation.celsius} C", out)
 
 
 def _deliver(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -228,8 +223,7 @@ def _show(args: argparse.Namespace, store: Store, out: TextIO) -> int:
                                   "custody": [render_values(event) for event in custody]}
     lines = [_shipment_line(shipment)]
     lines += [f"{event.kind.value}\t{event.actor}\t{event.handed_to}" for event in custody]
-    emit(args, payload, "\n".join(lines), out)
-    return 0
+    return emit(args, payload, "\n".join(lines), out)
 
 
 def _shipments(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -237,8 +231,7 @@ def _shipments(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     found = TransportStore(store).list_shipments(
         hospital_id=args.hospital, status=status, limit=args.limit, offset=args.offset
     )
-    emit_records(args, "shipments", found, _shipment_line, "no shipments found", out=out)
-    return 0
+    return emit_records(args, "shipments", found, _shipment_line, "no shipments found", out=out)
 
 
 def _return_record(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -270,8 +263,7 @@ def _returns(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     found = ReturnStore(store).list_returns(
         hospital_id=args.hospital, status=args.status, limit=args.limit, offset=args.offset
     )
-    emit_records(args, "returns", found, _return_line, "no returns found", out=out)
-    return 0
+    return emit_records(args, "returns", found, _return_line, "no returns found", out=out)
 
 
 _HANDLERS = {

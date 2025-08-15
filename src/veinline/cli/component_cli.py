@@ -105,13 +105,11 @@ def register(sub: SubParsers) -> None:
 def _emit_units(
     args: argparse.Namespace, units: tuple[ComponentUnit, ...], verb: str, out: TextIO
 ) -> int:
-    emit_records(args, "units", units, _unit_line, f"no units {verb}", out=out)
-    return 0
+    return emit_records(args, "units", units, _unit_line, f"no units {verb}", out=out)
 
 
 def _emit_unit(args: argparse.Namespace, unit: ComponentUnit, text: str, out: TextIO) -> int:
-    emit_record(args, "unit", unit, text, out)
-    return 0
+    return emit_record(args, "unit", unit, text, out)
 
 
 def _run_preparation(
@@ -184,8 +182,7 @@ def _run_queries(command: str, args: argparse.Namespace, store: Store, out: Text
         for label, group in (("ancestors", trace.ancestors), ("descendants", trace.descendants)):
             lines.append(f"{label}: " + (", ".join(u.unit_id for u in group) or "none"))
         lines.append("source donations: " + (", ".join(trace.source_donation_ids) or "none"))
-        emit(args, payload, text="\n".join(lines), out=out)
-        return 0
+        return emit(args, payload, text="\n".join(lines), out=out)
     summary = yield_summary(store)
     rows = [
         {"component_type": r.component_type.value, "status": r.status.value,
@@ -205,8 +202,7 @@ def _run_queries(command: str, args: argparse.Namespace, store: Store, out: Text
     ]
     lines += [f"discarded {reason.value}\t{count}" for reason, count in summary.discards_by_reason]
     lines.append(f"total\t{summary.total_units}\t{summary.total_volume_ml}ml")
-    emit(args, payload, text="\n".join(lines), out=out)
-    return 0
+    return emit(args, payload, text="\n".join(lines), out=out)
 
 
 def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:

@@ -65,15 +65,13 @@ def _transfer_line(transfer: custody.CustodyTransfer) -> str:
 
 def _emit_sample(args: argparse.Namespace, sample: custody.LabSample,
                  out: TextIO) -> int:
-    cli.emit(args, {"sample": _sample_payload(sample)}, _sample_line(sample), out)
-    return 0
+    return cli.emit(args, {"sample": _sample_payload(sample)}, _sample_line(sample), out)
 
 
 def _emit_transfer(args: argparse.Namespace, transfer: custody.CustodyTransfer,
                    out: TextIO) -> int:
-    cli.emit(args, {"transfer": _transfer_payload(transfer)},
+    return cli.emit(args, {"transfer": _transfer_payload(transfer)},
              _transfer_line(transfer), out)
-    return 0
 
 
 def _decision_payload(outcome: AcceptanceOutcome) -> dict[str, object]:
@@ -253,11 +251,10 @@ def _rejected(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 def _retention_due(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     samples = CustodyStore(store).retention_due(cli.at_moment(args),
                                                 **cli.page_kwargs(args))
-    cli.emit_listing(args, "retention_due",
+    return cli.emit_listing(args, "retention_due",
                      [_sample_payload(entry) for entry in samples],
                      [_sample_line(entry) for entry in samples],
                      "no samples past retention", out=out)
-    return 0
 
 
 def _dispose(args: argparse.Namespace, store: Store, out: TextIO) -> int:

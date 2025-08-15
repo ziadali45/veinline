@@ -144,31 +144,27 @@ def _standard_add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
                            parse_date(args.review_due, "review-due"))
     added = AccreditationStore(store).add_standard(standard, actor=args.actor)
     common.log.info("accreditation.standard_added", standard_id=added.standard_id, actor=args.actor)
-    common.emit_record(args, "standard", added, _standard_line(added), out)
-    return 0
+    return common.emit_record(args, "standard", added, _standard_line(added), out)
 
 
 def _standards(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     listed = AccreditationStore(store).list_standards(**common.page_kwargs(args))
-    common.emit_records(args, "standards", listed, _standard_line,
+    return common.emit_records(args, "standards", listed, _standard_line,
                         "no standards catalogued", out=out)
-    return 0
 
 
 def _clause_add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     clause = ac.Clause(args.id, args.standard, args.ref, args.group, args.title,
                        ac.RequirementLevel.parse(args.level), args.requirement)
     added = AccreditationStore(store).add_clause(clause, actor=args.actor)
-    common.emit_record(args, "clause", added, _clause_line(added), out)
-    return 0
+    return common.emit_record(args, "clause", added, _clause_line(added), out)
 
 
 def _clauses(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     listed = AccreditationStore(store).clauses_for(args.standard_id,
                                                    clause_group=args.group)
-    common.emit_records(args, "clauses", listed, _clause_line,
+    return common.emit_records(args, "clauses", listed, _clause_line,
                         "no clauses catalogued", out=out)
-    return 0
 
 
 def _evidence_add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -178,16 +174,14 @@ def _evidence_add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         args.collected_by or args.actor,
         expires_on=parse_date_or_none(args.expires_on, "expires-on"), notes=args.notes)
     added = AccreditationStore(store).add_evidence(evidence, actor=args.actor)
-    common.emit_record(args, "evidence", added, _evidence_line(added), out)
-    return 0
+    return common.emit_record(args, "evidence", added, _evidence_line(added), out)
 
 
 def _evidence(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     listed = AccreditationStore(store).list_evidence(clause_id=args.clause,
                                                      **common.page_kwargs(args))
-    common.emit_records(args, "evidence", listed, _evidence_line,
+    return common.emit_records(args, "evidence", listed, _evidence_line,
                         "no evidence recorded", out=out)
-    return 0
 
 
 def _assessment_line(cycle: ac.Assessment) -> str:
@@ -234,24 +228,21 @@ def _assessment_add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     cycle = ac.Assessment(args.id, args.standard, args.assessor or args.actor,
                           parse_date(args.scheduled_on, "scheduled-on"))
     added = AccreditationStore(store).add_assessment(cycle, actor=args.actor)
-    common.emit_record(args, "assessment", added, _assessment_line(added), out)
-    return 0
+    return common.emit_record(args, "assessment", added, _assessment_line(added), out)
 
 
 def _assessments(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     listed = AccreditationStore(store).list_assessments(
         standard_id=args.standard,
         status=common.parse_or_none(ac.AssessmentStatus, args.status), **common.page_kwargs(args))
-    common.emit_records(args, "assessments", listed, _assessment_line,
+    return common.emit_records(args, "assessments", listed, _assessment_line,
                         "no assessment cycles planned", out=out)
-    return 0
 
 
 def _assessment_start(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     started = AccreditationStore(store).start_assessment(
         args.assessment_id, actor=args.actor, at=common.at_moment(args))
-    common.emit_record(args, "assessment", started, _assessment_line(started), out)
-    return 0
+    return common.emit_record(args, "assessment", started, _assessment_line(started), out)
 
 
 def _assess(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -262,15 +253,13 @@ def _assess(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     added = AccreditationStore(store).record_finding(finding, actor=args.actor)
     payload: dict[str, object] = {"finding": render_values(added),
                                   "due_on": common.iso_or_none(added.due_on)}
-    common.emit(args, payload, _finding_line(added), out)
-    return 0
+    return common.emit(args, payload, _finding_line(added), out)
 
 
 def _findings(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     listed = AccreditationStore(store).findings_for(args.assessment_id)
-    common.emit_records(args, "findings", listed, _finding_line,
+    return common.emit_records(args, "findings", listed, _finding_line,
                         "no findings recorded", out=out)
-    return 0
 
 
 def _score(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -282,24 +271,21 @@ def _score(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 def _action_add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     added = AccreditationStore(store).add_action(
         args.id, args.finding, args.description, args.owner, actor=args.actor)
-    common.emit_record(args, "action", added, _action_line(added), out)
-    return 0
+    return common.emit_record(args, "action", added, _action_line(added), out)
 
 
 def _actions(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     listed = AccreditationStore(store).list_actions(finding_id=args.finding,
                                                     **common.page_kwargs(args))
-    common.emit_records(args, "actions", listed, _action_line,
+    return common.emit_records(args, "actions", listed, _action_line,
                         "no corrective actions recorded", out=out)
-    return 0
 
 
 def _action_progress(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     moved = AccreditationStore(store).progress_action(
         args.action_id, CapaStatus.parse(args.status), actor=args.actor,
         at=common.at_moment(args))
-    common.emit_record(args, "action", moved, _action_line(moved), out)
-    return 0
+    return common.emit_record(args, "action", moved, _action_line(moved), out)
 
 
 def _overdue(args: argparse.Namespace, store: Store, out: TextIO) -> int:

@@ -122,8 +122,7 @@ def _receive(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     received = ConsumableStore(store).receive_lot(
         lot, actor=args.actor, par_level=args.par_level, reason=args.reason)
     log.info("consumables.received", lot_id=received.lot_id, actor=args.actor)
-    emit_record(args, "lot", received, _lot_line(received, received.received_at.date()), out)
-    return 0
+    return emit_record(args, "lot", received, _lot_line(received, received.received_at.date()), out)
 
 
 def _lots(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -134,9 +133,8 @@ def _lots(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         limit=args.limit, offset=args.offset)
     entries = [render_values(lot, effective_status=lot.effective_status(on).value)
                for lot in lots]
-    emit_listing(args, "lots", entries, [_lot_line(lot, on) for lot in lots],
+    return emit_listing(args, "lots", entries, [_lot_line(lot, on) for lot in lots],
                  "no reagent lots found", out=out)
-    return 0
 
 
 def _issue(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -144,10 +142,9 @@ def _issue(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         ConsumableItemType.parse(args.item_type), args.quantity, args.session,
         actor=args.actor, at=at_moment(args), reason=args.reason)
     log.info("consumables.issued", session_id=args.session, actor=args.actor)
-    emit_listing(args, "movements", [render_values(movement) for movement in movements],
+    return emit_listing(args, "movements", [render_values(movement) for movement in movements],
                  [_movement_line(movement) for movement in movements],
                  "nothing issued", out=out)
-    return 0
 
 
 def _waste_or_adjust(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -161,8 +158,7 @@ def _waste_or_adjust(args: argparse.Namespace, store: Store, out: TextIO) -> int
     lot = consumables.get_lot(args.lot_id)
     payload: dict[str, object] = {"movement": render_values(movement),
                                   "lot": render_values(lot)}
-    emit(args, payload, _movement_line(movement), out)
-    return 0
+    return emit(args, payload, _movement_line(movement), out)
 
 
 def _low_stock_line(line: LowStockLine) -> str:
@@ -235,8 +231,7 @@ def _add_equipment(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         status=EquipmentStatus.parse(args.status))
     added = EquipmentStore(store).add_equipment(item, actor=args.actor)
     log.info("equipment.added", equipment_id=added.equipment_id, actor=args.actor)
-    emit_record(args, "equipment", added, _equipment_line(added), out)
-    return 0
+    return emit_record(args, "equipment", added, _equipment_line(added), out)
 
 
 def _list_equipment(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -244,9 +239,8 @@ def _list_equipment(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         kind=EquipmentKind.parse(args.kind) if args.kind else None,
         status=EquipmentStatus.parse(args.status) if args.status else None,
         limit=args.limit, offset=args.offset)
-    emit_listing(args, "equipment", [render_values(item) for item in items],
+    return emit_listing(args, "equipment", [render_values(item) for item in items],
                  [_equipment_line(item) for item in items], "no equipment found", out=out)
-    return 0
 
 
 def _record_check(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -264,8 +258,7 @@ def _record_check(args: argparse.Namespace, store: Store, out: TextIO) -> int:
                                   "equipment": render_values(item)}
     text = (f"{check.check_id}\t{item.equipment_id}\t{kind.value}\t{check.outcome.value}"
             f"\tstatus {item.status.value}\tnext due {check.next_due.isoformat()}")
-    emit(args, payload, text, out)
-    return 0
+    return emit(args, payload, text, out)
 
 
 def _overdue_line(entry: OverdueEquipment) -> str:
