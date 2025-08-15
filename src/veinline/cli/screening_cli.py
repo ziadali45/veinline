@@ -20,6 +20,7 @@ from veinline.cli.common import (
     add_notes_argument,
     add_page_arguments,
     area_run,
+    command_group,
     emit,
     emit_listing,
     iso_or_none,
@@ -76,9 +77,7 @@ def _add_answer_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def register(sub: SubParsers) -> None:
-    commands = sub.add_parser(
-        "screening", help="donor screening questionnaire and deferral rules"
-    ).add_subparsers(dest="screening_command", required=True)
+    commands = command_group(sub, "screening", "donor screening questionnaire and deferral rules")
     commands.add_parser("questions", help="list the screening questionnaire")
     commands.add_parser("rules", help="list the versioned deferral rule catalogue")
     evaluate = commands.add_parser("evaluate", help="judge answers without recording")

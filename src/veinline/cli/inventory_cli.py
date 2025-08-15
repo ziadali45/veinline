@@ -22,6 +22,7 @@ from veinline.cli.common import (
     add_notes_argument,
     add_page_arguments,
     at_moment,
+    command_group,
     emit,
     emit_record,
     emit_records,
@@ -44,9 +45,7 @@ if TYPE_CHECKING:
 
 
 def register(sub: SubParsers) -> None:
-    commands = sub.add_parser(
-        "inventory", help="storage locations, stock, and temperature"
-    ).add_subparsers(dest="inventory_command", required=True)
+    commands = command_group(sub, "inventory", "storage locations, stock, and temperature")
     _register_locations(commands)
     _register_movements(commands)
     stock_commands.register_stock_commands(commands)

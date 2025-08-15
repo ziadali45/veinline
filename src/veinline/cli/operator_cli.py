@@ -14,6 +14,7 @@ from veinline.cli.common import (
     SubParsers,
     add_page_arguments,
     area_run,
+    command_group,
     emit_record,
     emit_records,
 )
@@ -27,8 +28,7 @@ def _line(operator: Operator) -> str:
 
 
 def register(sub: SubParsers) -> None:
-    operator = sub.add_parser("operator", help="operator registry and roles")
-    commands = operator.add_subparsers(dest="operator_command", required=True)
+    commands = command_group(sub, "operator", "operator registry and roles")
     add = commands.add_parser("add", help="register an operator (first must be admin)")
     add.add_argument("--actor-name", required=True, help="audit actor name being registered")
     add.add_argument("--role", required=True, help="admin, operator, or viewer")

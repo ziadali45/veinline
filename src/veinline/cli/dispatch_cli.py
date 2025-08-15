@@ -17,6 +17,7 @@ from veinline.cli.common import (
     add_notes_argument,
     add_page_arguments,
     at_moment,
+    command_group,
     emit,
     emit_record,
     emit_records,
@@ -62,8 +63,7 @@ def _emit_return(args: argparse.Namespace, record: UnitReturn, out: TextIO) -> i
 
 
 def register(sub: SubParsers) -> None:
-    dispatch = sub.add_parser("dispatch", help="issue, transport, and returns")
-    commands = dispatch.add_subparsers(dest="dispatch_command", required=True)
+    commands = command_group(sub, "dispatch", "issue, transport, and returns")
     issue = commands.add_parser("issue", help="issue reserved units for an order")
     issue.add_argument("order_id")
     issue.add_argument("--id", default=None, help="issue note identifier")

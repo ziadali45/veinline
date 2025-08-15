@@ -29,6 +29,7 @@ from veinline.cli.common import (
     SubParsers,
     add_notes_argument,
     add_page_arguments,
+    command_group,
     emit,
     emit_listing,
     emit_record,
@@ -155,8 +156,7 @@ def _register_invoices(commands: SubParsers) -> None:
 
 
 def register(sub: SubParsers) -> None:
-    billing = sub.add_parser("billing", help="price lists, contracts, invoices, statements")
-    commands = billing.add_subparsers(dest="billing_command", required=True)
+    commands = command_group(sub, "billing", "price lists, contracts, invoices, statements")
     _register_catalogue(commands)
     _register_invoices(commands)
 

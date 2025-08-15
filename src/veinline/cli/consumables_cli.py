@@ -20,6 +20,7 @@ from veinline.cli.common import (
     add_page_arguments,
     area_run,
     at_moment,
+    command_group,
     emit,
     emit_listing,
     emit_record,
@@ -107,8 +108,8 @@ def _register_consumables(commands: SubParsers) -> None:
 
 
 def register_consumables(sub: SubParsers) -> None:
-    consumables = sub.add_parser("consumables", help="reagent lots, FEFO issue, par levels")
-    _register_consumables(consumables.add_subparsers(dest="consumables_command", required=True))
+    _register_consumables(command_group(
+        sub, "consumables", "reagent lots, FEFO issue, par levels"))
 
 
 def _receive(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -221,8 +222,8 @@ def _register_equipment(commands: SubParsers) -> None:
 
 
 def register_equipment(sub: SubParsers) -> None:
-    equipment = sub.add_parser("equipment", help="asset register, calibration, maintenance")
-    _register_equipment(equipment.add_subparsers(dest="equipment_command", required=True))
+    _register_equipment(command_group(
+        sub, "equipment", "asset register, calibration, maintenance"))
 
 
 def _add_equipment(args: argparse.Namespace, store: Store, out: TextIO) -> int:
