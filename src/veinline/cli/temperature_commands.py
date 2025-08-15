@@ -57,8 +57,7 @@ def temperature_record(args: argparse.Namespace, stores: Stores, out: TextIO) ->
     )
     recorded_at = reading.recorded_at.isoformat()
     recorded_text = f"recorded {reading.celsius} C at {reading.location_id} ({recorded_at})"
-    emit_record(args, "reading", reading, recorded_text, out)
-    return 0
+    return emit_record(args, "reading", reading, recorded_text, out)
 
 
 def temperature_list(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
@@ -67,10 +66,10 @@ def temperature_list(args: argparse.Namespace, stores: Stores, out: TextIO) -> i
         args.location_id, since=since, until=until, limit=args.limit
     )
     reading_lines = [f"{r.recorded_at.isoformat()}\t{r.celsius} C\t{r.actor}" for r in readings]
-    emit_scoped_listing(args, "readings", [render_values(r) for r in readings], reading_lines,
+    return emit_scoped_listing(args, "readings",
+                               [render_values(r) for r in readings], reading_lines,
                         f"no readings for {args.location_id}", out=out,
                         location_id=args.location_id)
-    return 0
 
 
 def excursions(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
@@ -88,10 +87,9 @@ def flag_excursion(args: argparse.Namespace, stores: Stores, out: TextIO) -> int
         args.location_id, actor=args.actor, at=at_moment(args),
         since=parse_datetime_or_none(args.since, "since"),
     )
-    emit_scoped_listing(args, "held_unit_ids", list(held),
+    return emit_scoped_listing(args, "held_unit_ids", list(held),
                         [f"held {unit_id}" for unit_id in held], "no units held", out=out,
                         location_id=args.location_id)
-    return 0
 
 
 HANDLERS: dict[str, Handler] = {

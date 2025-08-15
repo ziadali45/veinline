@@ -105,12 +105,10 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
             actor=args.actor, correction_reason=args.correction_reason)
         cli.log.info("phenotype.recorded", donor_id=recorded_phenotype.donor_id, actor=args.actor)
         payload, line = _phenotype_view(recorded_phenotype)
-        cli.emit(args, {"phenotype": payload}, f"recorded phenotype {line}", out)
-        return 0
+        return cli.emit(args, {"phenotype": payload}, f"recorded phenotype {line}", out)
     if args.phenotype_command == "show":
         payload, line = _phenotype_view(phenotype_store.get_phenotype(args.donor_id))
-        cli.emit(args, {"phenotype": payload}, line, out)
-        return 0
+        return cli.emit(args, {"phenotype": payload}, line, out)
     if args.phenotype_command == "coverage":
         return _run_coverage(args, phenotype_store, out)
     requested_group = cli.parse_or_none(BloodGroup, args.blood_group)
@@ -119,10 +117,9 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         entries = phenotype_store.rare_donors(
             required_antigens=tuple(args.antigen), blood_group=requested_group,
             active_only=args.active_only, on=on, **cli.page_kwargs(args))
-        cli.emit_listing(args, "rare_donors", [_entry_payload(entry) for entry in entries],
+        return cli.emit_listing(args, "rare_donors", [_entry_payload(entry) for entry in entries],
                      [_entry_line(entry) for entry in entries], "no rare donors registered",
                      out=out)
-        return 0
     # match: no recruitable donor is a negative answer (exit 1) with
     # the same payload, so callers can script the shortage.
     entries = phenotype_store.match_donors(
@@ -152,8 +149,7 @@ def _run_coverage(args: argparse.Namespace, phenotype_store: PhenotypeStore,
     lines = [header] + [f"{item.antigen}\ttyped {item.typed_donors}"
                         f"\tnegative {item.negative_donors}\t{item.percent_typed}%"
                         for item in coverage.by_antigen]
-    cli.emit(args, payload, "\n".join(lines), out)
-    return 0
+    return cli.emit(args, payload, "\n".join(lines), out)
 
 
 AREA = cli.DbArea("phenotype", register, run)

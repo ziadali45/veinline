@@ -137,8 +137,7 @@ def _run_unit_add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         cryo_tank=args.cryo_tank, cryo_position=args.cryo_position, notes=args.notes),
         actor=args.actor)
     log.info("stemcell.unit_added", unit_id=unit.unit_id, actor=args.actor)
-    emit(args, {"unit": _unit_payload(unit)}, f"banked {_unit_line(unit)}", out)
-    return 0
+    return emit(args, {"unit": _unit_payload(unit)}, f"banked {_unit_line(unit)}", out)
 
 
 def _run_units(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -149,8 +148,7 @@ def _run_units(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         cryo_tank=args.cryo_tank, **page_kwargs(args))
     entries = [_unit_payload(unit) for unit in units]
     lines = [_unit_line(unit) for unit in units]
-    emit_listing(args, "units", entries, lines, "no cord units", out=out)
-    return 0
+    return emit_listing(args, "units", entries, lines, "no cord units", out=out)
 
 
 
@@ -200,25 +198,22 @@ def _run_reserve(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         parse_hla_typing(args.hla_a, args.hla_b, args.hla_dr), args.weight_kg,
         actor=args.actor, at=at_moment(args), min_matched=args.min_match)
     log.info("stemcell.unit_reserved", unit_id=match.unit.unit_id, actor=args.actor)
-    emit(args, {"match": _match_payload(match)},
+    return emit(args, {"match": _match_payload(match)},
          f"reserved {_match_line(match)} for {args.recipient}", out)
-    return 0
 
 
 def _run_release(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     unit = StemcellStore(store).release(args.unit_id, actor=args.actor,
                                         at=at_moment(args), reason=args.notes)
-    emit(args, {"unit": _unit_payload(unit)}, f"released {_unit_line(unit)}", out)
-    return 0
+    return emit(args, {"unit": _unit_payload(unit)}, f"released {_unit_line(unit)}", out)
 
 
 def _run_discard(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     unit = StemcellStore(store).discard(args.unit_id, DiscardReason.parse(args.reason),
                                         actor=args.actor, at=at_moment(args),
                                         notes=args.notes)
-    emit(args, {"unit": _unit_payload(unit)},
+    return emit(args, {"unit": _unit_payload(unit)},
          f"discarded {_unit_line(unit)}\t{args.reason}", out)
-    return 0
 
 
 AREA = DbArea("stemcell", register,
