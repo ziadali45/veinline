@@ -25,6 +25,7 @@ from veinline.cli.common import (
     add_page_arguments,
     area_run,
     at_moment,
+    command_group,
     emit,
     emit_record,
     emit_records,
@@ -78,9 +79,7 @@ def _preference_line(preference: ContactPreference) -> str:
 
 
 def register(sub: SubParsers) -> None:
-    commands = sub.add_parser(
-        "recruitment", help="donor recruitment campaigns and invitations"
-    ).add_subparsers(dest="recruitment_command", required=True)
+    commands = command_group(sub, "recruitment", "donor recruitment campaigns and invitations")
     def command(name: str, help_text: str, *positionals: str) -> argparse.ArgumentParser:
         parser = commands.add_parser(name, help=help_text)
         for positional in positionals:

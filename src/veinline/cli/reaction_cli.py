@@ -10,6 +10,7 @@ from veinline.cli.common import (
     SubParsers,
     add_datetime_argument,
     add_page_arguments,
+    command_group,
     emit,
     emit_listing,
     log,
@@ -42,8 +43,7 @@ def _emit_reaction(args: argparse.Namespace, reaction: DonorReaction, out: TextI
 
 
 def register(sub: SubParsers) -> None:
-    reaction = sub.add_parser("reaction", help="adverse donor reactions")
-    reaction_sub = reaction.add_subparsers(dest="reaction_command", required=True)
+    reaction_sub = command_group(sub, "reaction", "adverse donor reactions")
     reaction_add = reaction_sub.add_parser("add", help="record a donor reaction")
     reaction_add.add_argument("--id", required=True, help="unique reaction identifier")
     reaction_add.add_argument("--donor", required=True, help="donor identifier")

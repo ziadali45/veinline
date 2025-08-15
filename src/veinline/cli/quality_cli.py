@@ -18,6 +18,7 @@ from veinline.cli.common import (
     add_datetime_argument,
     add_page_arguments,
     at_moment,
+    command_group,
     emit,
     emit_record,
     emit_records,
@@ -136,8 +137,7 @@ def _register_actions_and_documents(commands: SubParsers) -> None:
 
 
 def register(sub: SubParsers) -> None:
-    quality = sub.add_parser("quality", help="nonconformances, CAPA, controlled documents")
-    commands = quality.add_subparsers(dest="quality_command", required=True)
+    commands = command_group(sub, "quality", "nonconformances, CAPA, controlled documents")
     _register_reports(commands)
     _register_actions_and_documents(commands)
 

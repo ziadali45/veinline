@@ -20,6 +20,7 @@ from veinline.cli.common import (
     SubParsers,
     add_at_argument,
     at_moment,
+    command_group,
     emit,
     fraction_payload,
     iso_or_none,
@@ -30,8 +31,7 @@ from veinline.records import render_values
 
 
 def register(sub: SubParsers) -> None:
-    health = sub.add_parser("health", help="operational health and metrics")
-    commands = health.add_subparsers(dest="health_command", required=True)
+    commands = command_group(sub, "health", "operational health and metrics")
     check = commands.add_parser("check", help="integrity, schema, and recency verdict")
     metrics = commands.add_parser("metrics", help="exact operational counts snapshot")
     for parser in (check, metrics):

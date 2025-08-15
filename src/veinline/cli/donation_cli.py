@@ -17,6 +17,7 @@ from veinline.cli.common import (
     add_datetime_argument,
     add_notes_argument,
     add_page_arguments,
+    command_group,
     emit,
     emit_listing,
     iso_or_none,
@@ -56,8 +57,7 @@ def _emit_donation(args: argparse.Namespace, donation: Donation, out: TextIO) ->
 
 
 def register(sub: SubParsers) -> None:
-    donation = sub.add_parser("donation", help="donations, assessment, and deferral")
-    donation_sub = donation.add_subparsers(dest="donation_command", required=True)
+    donation_sub = command_group(sub, "donation", "donations, assessment, and deferral")
     collect = donation_sub.add_parser("collect", help="collect a donation from a donor")
     collect.add_argument("--id", required=True, help="unique donation identifier (bag label id)")
     collect.add_argument("--donor", required=True, help="donor identifier")

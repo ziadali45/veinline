@@ -23,6 +23,7 @@ from veinline.cli.common import (
     add_page_arguments,
     area_run,
     at_moment,
+    command_group,
     emit,
     emit_listing,
     fraction_payload,
@@ -77,8 +78,7 @@ def _add_recipient_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def register(sub: SubParsers) -> None:
-    stemcell = sub.add_parser("stemcell", help="cord blood / stem cell registry")
-    stemcell_sub = stemcell.add_subparsers(dest="stemcell_command", required=True)
+    stemcell_sub = command_group(sub, "stemcell", "cord blood / stem cell registry")
     add = stemcell_sub.add_parser("unit-add", help="bank one collected cord unit")
     add.add_argument("--id", required=True, dest="unit_id")
     add.add_argument("--collected-at", default=None, help="ISO datetime; default now")

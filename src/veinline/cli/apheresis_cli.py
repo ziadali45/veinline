@@ -20,6 +20,7 @@ from veinline.cli.common import (
     add_notes_argument,
     add_page_arguments,
     at_moment,
+    command_group,
     emit,
     emit_record,
     emit_records,
@@ -50,8 +51,7 @@ def _appointment_payload(appointment: Appointment) -> dict[str, object]:
 
 
 def register(sub: SubParsers) -> None:
-    apheresis = sub.add_parser("apheresis", help="apheresis appointment scheduling")
-    commands = apheresis.add_subparsers(dest="apheresis_command", required=True)
+    commands = command_group(sub, "apheresis", "apheresis appointment scheduling")
     machine_add = commands.add_parser("machine-add", help="register an apheresis machine")
     machine_add.add_argument("--id", required=True, help="unique machine identifier")
     machine_add.add_argument("--site", required=True, help="site the machine sits at")

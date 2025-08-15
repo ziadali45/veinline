@@ -10,6 +10,7 @@ from veinline.cli.common import (
     SubParsers,
     add_notes_argument,
     add_page_arguments,
+    command_group,
     emit_record,
     emit_records,
     log,
@@ -29,8 +30,7 @@ def _emit_hospital(args: argparse.Namespace, hospital: Hospital, out: TextIO) ->
 
 
 def register(sub: SubParsers) -> None:
-    hospital = sub.add_parser("hospital", help="hospital customers")
-    commands = hospital.add_subparsers(dest="hospital_command", required=True)
+    commands = command_group(sub, "hospital", "hospital customers")
     add = commands.add_parser("add", help="register a hospital")
     add.add_argument("--id", required=True, help="unique hospital identifier")
     add.add_argument("--name", required=True, help="hospital name")
