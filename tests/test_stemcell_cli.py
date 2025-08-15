@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from conftest import ACTOR, cli_json, cli_text
+from conftest import ACTOR, assert_blank_actor, cli_json, cli_text
 from veinline.roles import is_mutation
 
 ADD = ("stemcell", "unit-add", "--collection-site", "City Maternity",
@@ -48,10 +48,9 @@ def test_unit_add_refusals_exit_2(db: Path) -> None:
                           "--hla-a", "99:99,03:01")
     # argparse keeps the last repeated flag, so this is the bad typing.
     assert bad_allele["error"] == "unknown_hla_allele"
-    no_actor = cli_json(db, 2, *ADD, "--id", "CB-2", "--tnc", "1200000000",
+    assert_blank_actor(db, *ADD, "--id", "CB-2", "--tnc", "1200000000",
                         "--cd34", "6000000", "--cryo-tank", "TANK-1",
                         "--cryo-position", "POS-CB-2")
-    assert no_actor["error"] == "blank_actor"
     bad_group = cli_json(db, 2, "stemcell", "units", "--blood-group", "X+")
     assert bad_group["error"] == "unknown_blood_group"
 

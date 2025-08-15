@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from conftest import ACTOR, cli_json, cli_text
+from conftest import ACTOR, assert_blank_actor, cli_json, cli_text
 from veinline.roles import is_mutation
 
 CRITICAL = ("--patient", "PAT-1", "--mechanism", "penetrating", "--sbp", "80",
@@ -49,8 +49,7 @@ def test_activate_and_override(db: Path) -> None:
                         "--override-reason", "expanding haematoma")
     body = override["activation"]
     assert isinstance(body, dict) and body["override_reason"] == "expanding haematoma"
-    no_actor = cli_json(db, 2, "mtp", "activate", "--id", "MTP-3", *CRITICAL)
-    assert no_actor["error"] == "blank_actor"
+    assert_blank_actor(db, "mtp", "activate", "--id", "MTP-3", *CRITICAL)
 
 
 def test_read_verbs_registered() -> None:
