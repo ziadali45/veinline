@@ -10,6 +10,7 @@ from veinline.cli.common import (
     SubParsers,
     add_notes_argument,
     add_page_arguments,
+    area_run,
     command_group,
     emit_record,
     emit_records,
@@ -76,8 +77,4 @@ def _status(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 _HANDLERS = {"add": _add, "list": _list, "show": _show, "status": _status}
 
 
-def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    return _HANDLERS[args.hospital_command](args, store, out)
-
-
-AREA = DbArea("hospital", register, run)
+AREA = DbArea("hospital", register, area_run(_HANDLERS, "hospital_command"))

@@ -29,6 +29,7 @@ from veinline.cli.common import (
     SubParsers,
     add_notes_argument,
     add_page_arguments,
+    area_run,
     command_group,
     emit,
     emit_listing,
@@ -280,8 +281,4 @@ _HANDLERS = {
     "invoices": _invoices, "statement": _statement, "overdue": _overdue}
 
 
-def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    return _HANDLERS[args.billing_command](args, store, out)
-
-
-AREA = DbArea("billing", register, run)
+AREA = DbArea("billing", register, area_run(_HANDLERS, "billing_command"))
