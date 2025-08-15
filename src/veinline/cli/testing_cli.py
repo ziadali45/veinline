@@ -123,8 +123,7 @@ def _record(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         f"{args.donation_id} {item.test_code.value}: {item.status.value} "
         f"(donation {outcome.donation_status})"
     )
-    emit(args, payload, text=text, out=out)
-    return 0
+    return emit(args, payload, text=text, out=out)
 
 
 def _panel(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -168,8 +167,7 @@ def _release(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     }
     units_text = ", ".join(outcome.units_released) or "none"
     text = f"released {outcome.donation_id}; units available: {units_text}"
-    emit(args, payload, text=text, out=out)
-    return 0
+    return emit(args, payload, text=text, out=out)
 
 
 def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:

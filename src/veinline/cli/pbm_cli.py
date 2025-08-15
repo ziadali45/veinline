@@ -208,8 +208,7 @@ def _plan(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     text = (f"{stored.plan_id}\t{stored.screening_id}\tiron {stored.iron_action.value}"
             f" {stored.iron_dose_mg}mg\tTXA {stored.txa_decision.value}"
             f" {stored.txa_dose_mg}mg\tsalvage planned {stored.salvage_planned}")
-    cli.emit(args, payload, text, out)
-    return 0
+    return cli.emit(args, payload, text, out)
 
 
 def _salvage(args: argparse.Namespace, store: Store, out: TextIO) -> int:

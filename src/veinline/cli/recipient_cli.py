@@ -95,16 +95,15 @@ def _add_recipient(args: argparse.Namespace, store: Store, out: TextIO) -> int:
                           known_antibodies=tuple(args.antibody), notes=args.notes)
     created = RecipientStore(store).register_recipient(recipient, actor=args.actor)
     cli.log.info("recipient.registered", recipient_ref=created.recipient_ref, actor=args.actor)
-    cli.emit_record(args, "recipient", created, _recipient_line(created), out)
-    return 0
+    return cli.emit_record(args, "recipient", created, _recipient_line(created), out)
 
 
 def _list_recipients(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     group = cli.parse_or_none(BloodGroup, args.blood_group)
     found = RecipientStore(store).list_recipients(blood_group=group,
         antibody_history=args.antibody_history, **cli.page_kwargs(args))
-    cli.emit_records(args, "recipients", found, _recipient_line, "no recipients found", out=out)
-    return 0
+    return cli.emit_records(args, "recipients", found, _recipient_line,
+                            "no recipients found", out=out)
 
 
 def _show_recipient(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -115,8 +114,7 @@ def _show_recipient(args: argparse.Namespace, store: Store, out: TextIO) -> int:
                "transfusions": [render_values(item) for item in history],
                "count": len(history)}
     lines = [_recipient_line(recipient), *(_transfusion_line(item) for item in history)]
-    cli.emit(args, payload, "\n".join(lines), out)
-    return 0
+    return cli.emit(args, payload, "\n".join(lines), out)
 
 
 def _record_transfusion(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -135,9 +133,8 @@ def _list_transfusions(args: argparse.Namespace, store: Store, out: TextIO) -> i
     outcome = cli.parse_or_none(TransfusionOutcome, args.outcome)
     found = RecipientStore(store).list_transfusions(recipient_ref=args.recipient,
         hospital_id=args.hospital, outcome=outcome, **cli.page_kwargs(args))
-    cli.emit_records(args, "transfusions", found, _transfusion_line,
+    return cli.emit_records(args, "transfusions", found, _transfusion_line,
                  "no transfusion records found", out=out)
-    return 0
 
 
 def _unit_trace_line(trace: UnitChain) -> str:
@@ -153,8 +150,7 @@ def _unit_trace_line(trace: UnitChain) -> str:
 
 def _trace_unit(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     trace = RecipientStore(store).unit_trace(args.unit_id)
-    cli.emit_record(args, "trace", trace, _unit_trace_line(trace), out)
-    return 0
+    return cli.emit_record(args, "trace", trace, _unit_trace_line(trace), out)
 
 
 def _donor_trace_line(trace: DonorTrace) -> str:
@@ -168,8 +164,7 @@ def _donor_trace_line(trace: DonorTrace) -> str:
 
 def _trace_donor(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     trace = RecipientStore(store).donor_trace(args.donor_id, limit=args.limit)
-    cli.emit_record(args, "trace", trace, _donor_trace_line(trace), out)
-    return 0
+    return cli.emit_record(args, "trace", trace, _donor_trace_line(trace), out)
 
 
 _RECIPIENT_HANDLERS = {"add": _add_recipient, "list": _list_recipients, "show": _show_recipient}

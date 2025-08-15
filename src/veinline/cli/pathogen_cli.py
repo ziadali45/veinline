@@ -177,8 +177,7 @@ def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     summary = pathogen_store.summary(
         method=cli.parse_or_none(pathogen.PrtMethod, args.method),
         component_type=cli.parse_or_none(ComponentType, args.component_type), at=at)
-    cli.emit(args, {"summary": _summary_payload(summary)}, _summary_line(summary), out)
-    return 0
+    return cli.emit(args, {"summary": _summary_payload(summary)}, _summary_line(summary), out)
 
 
 AREA = cli.DbArea("pathogen", register, cli.area_run(

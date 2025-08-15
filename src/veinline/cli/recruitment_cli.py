@@ -147,8 +147,7 @@ def _record(key: str, line: Callable[[RecordT], str],
 
     def handler(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         record = produce(args, store)
-        emit_record(args, key, record, line(record), out)
-        return 0
+        return emit_record(args, key, record, line(record), out)
 
     return handler
 
@@ -158,8 +157,7 @@ def _listing(key: str, line: Callable[[RecordT], str], empty: str,
     """Handler emitting the records ``produce`` returns, exit 0."""
 
     def handler(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-        emit_records(args, key, produce(args, store), line, empty, out=out)
-        return 0
+        return emit_records(args, key, produce(args, store), line, empty, out=out)
 
     return handler
 
@@ -213,8 +211,7 @@ def _invite(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     invitation = recruitment.invite(
         args.campaign_id, args.donor_id, actor=args.actor, channel=_channel(args.channel),
         at=at_moment(args), on=on, notes=args.notes)
-    emit_record(args, "invitation", invitation, _invitation_line(invitation), out)
-    return 0
+    return emit_record(args, "invitation", invitation, _invitation_line(invitation), out)
 
 
 def _invitations(args: argparse.Namespace, store: Store) -> tuple[Invitation, ...]:

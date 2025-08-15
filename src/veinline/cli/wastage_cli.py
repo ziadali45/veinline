@@ -98,8 +98,7 @@ def _record(args: argparse.Namespace, store: Store, out: TextIO) -> int:
             f"\t{event.blood_group.value}\t{event.reason.value}"
             f"\t{event.location_id or '(unplaced)'}"
             f"\tcost {format_money(event.unit_cost_minor)}")
-    cli.emit(args, {"wastage_event": payload}, text, out)
-    return 0
+    return cli.emit(args, {"wastage_event": payload}, text, out)
 
 
 def _period_payload(date_from: date, date_to: date,
@@ -177,9 +176,8 @@ def _pareto(args: argparse.Namespace, store: Store, out: TextIO) -> int:
              f"\tshare {row.share}\tcumulative {row.cumulative_share}"
              f"\tcost {format_money(row.cost_minor)}"
              f"{' vital' if row.reason in vital else ''}" for row in result.rows]
-    cli.emit(args, _pareto_payload(result),
+    return cli.emit(args, _pareto_payload(result),
              "\n".join(lines) or "no wastage in period", out)
-    return 0
 
 
 def _expiry_risk(args: argparse.Namespace, store: Store, out: TextIO) -> int:
