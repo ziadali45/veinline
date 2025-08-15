@@ -124,15 +124,14 @@ def _topic_add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
                        args.target_percent, tuple(args.criterion))
     added = AuditCycleStore(store).add_topic(topic, actor=args.actor)
     common.log.info("audit.topic_added", topic_id=added.topic_id, actor=args.actor)
-    common.emit_record(args, "audit_topic", added, _topic_line(added), out)
-    return 0
+    return common.emit_record(args, "audit_topic", added, _topic_line(added), out)
 
 
 def _topics(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     listed = AuditCycleStore(store).list_topics(
         kind=common.parse_or_none(ac.AuditTopicKind, args.kind), **common.page_kwargs(args))
-    common.emit_records(args, "audit_topics", listed, _topic_line, "no audit topics found", out=out)
-    return 0
+    return common.emit_records(args, "audit_topics", listed, _topic_line,
+                               "no audit topics found", out=out)
 
 
 def _cycle_add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -142,16 +141,15 @@ def _cycle_add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         ac.SampleSource.parse(args.sample_source), args.target_sample_size, args.lead,
         hospital_id=args.hospital, previous_cycle_id=args.previous)
     added = AuditCycleStore(store).add_cycle(cycle, actor=args.actor)
-    common.emit_record(args, "audit_cycle", added, _cycle_line(added), out)
-    return 0
+    return common.emit_record(args, "audit_cycle", added, _cycle_line(added), out)
 
 
 def _cycles(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     listed = AuditCycleStore(store).list_cycles(
         topic_id=args.topic, status=common.parse_or_none(ac.CycleStatus, args.status),
         **common.page_kwargs(args))
-    common.emit_records(args, "audit_cycles", listed, _cycle_line, "no audit cycles found", out=out)
-    return 0
+    return common.emit_records(args, "audit_cycles", listed, _cycle_line,
+                               "no audit cycles found", out=out)
 
 
 def _parse_finding(case_id: str, text: str) -> ac.AuditFinding:
@@ -169,8 +167,7 @@ def _case_add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     added = AuditCycleStore(store).add_case(case, findings, actor=args.actor)
     payload: dict[str, object] = {"audit_case": render_values(added),
                "findings": [render_values(item) for item in findings]}
-    common.emit(args, payload, f"{added.case_id}\t{added.cycle_id}\t{added.case_ref}", out)
-    return 0
+    return common.emit(args, payload, f"{added.case_id}\t{added.cycle_id}\t{added.case_ref}", out)
 
 
 def _sample(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -180,8 +177,8 @@ def _sample(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         "candidates": [render_values(item) for item in candidates]}
     lines = [f"{item.source_record_id}\t{item.case_ref}\t{item.occurred_on}"
              for item in candidates]
-    common.emit(args, payload, "\n".join(lines) or "no unsampled records in the cycle period", out)
-    return 0
+    return common.emit(args, payload,
+                       "\n".join(lines) or "no unsampled records in the cycle period", out)
 
 
 def _analyse(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -197,10 +194,9 @@ def _action_add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
                            parse_date(args.due, "due"), criterion=args.criterion,
                            capa_id=args.capa, nonconformance_id=args.nonconformance)
     added = AuditCycleStore(store).add_action_plan(plan, actor=args.actor)
-    common.emit_record(args, "audit_action_plan", added,
+    return common.emit_record(args, "audit_action_plan", added,
                 f"{added.action_id}\t{added.cycle_id}\tdue {added.due_date}\t{added.owner}"
                 f"\t{added.description}", out)
-    return 0
 
 
 def _compare(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -226,8 +222,7 @@ def _compare(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 def _close(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     closed = AuditCycleStore(store).close_cycle(
         args.cycle_id, actor=args.actor, at=common.at_moment(args), conclusion=args.conclusion)
-    common.emit_record(args, "audit_cycle", closed, _cycle_line(closed), out)
-    return 0
+    return common.emit_record(args, "audit_cycle", closed, _cycle_line(closed), out)
 
 
 _HANDLERS = {"topic-add": _topic_add, "topics": _topics, "cycle-add": _cycle_add,

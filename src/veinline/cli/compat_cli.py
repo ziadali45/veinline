@@ -36,8 +36,7 @@ def run(args: argparse.Namespace, out: TextIO) -> int:
     groups_payload: dict[str, object] = {"recipient": recipient.value,
                                          "component": component.value,
                                          "donor_groups": [group.value for group in groups]}
-    emit(args, groups_payload, ", ".join(group.value for group in groups), out)
-    return 0
+    return emit(args, groups_payload, ", ".join(group.value for group in groups), out)
 
 
 AREA = PureArea("compat", register, run)

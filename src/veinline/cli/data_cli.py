@@ -38,8 +38,7 @@ def _counts_text(counts: dict[str, int]) -> str:
 
 def _emit_report(args: argparse.Namespace, key: str, report: object, text: str,
                  out: TextIO) -> int:
-    emit(args, {key: render_values(report)}, text, out)
-    return 0
+    return emit(args, {key: render_values(report)}, text, out)
 
 
 def _export(args: argparse.Namespace, store: Store, out: TextIO) -> int:
