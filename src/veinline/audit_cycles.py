@@ -110,9 +110,8 @@ def validate_topic(topic: AuditTopic) -> AuditTopic:
         reject(f"an audit topic carries at most {MAX_CRITERIA} criteria", "too_many_criteria")
     if len(set(criteria)) != len(criteria):
         reject("audit criteria must not repeat", "duplicate_criterion")
-    return replace(topic, topic_id=validation.require_identifier(topic.topic_id, "topic_id"),
-                   title=validation.require_text(topic.title, "title"),
-                   standard=validation.require_text(topic.standard, "standard"), criteria=criteria)
+    return validation.cleaned_record(topic, topic_id=validation.require_identifier,
+            title=validation.require_text, standard=validation.require_text, criteria=criteria)
 
 
 @dataclass(frozen=True)
@@ -159,16 +158,12 @@ def validate_cycle(cycle: AuditCycle) -> AuditCycle:
             reject("a closed cycle records its conclusion", "conclusion_required")
     elif cycle.closed_at is not None:
         reject("only a closed cycle carries closed_at", "closed_at_on_open_cycle")
-    return replace(cycle, cycle_id=validation.require_identifier(cycle.cycle_id, "cycle_id"),
-                   topic_id=validation.require_identifier(cycle.topic_id, "topic_id"),
-                   sample_criteria=validation.require_text(cycle.sample_criteria,
-                                                           "sample_criteria"),
-                   lead_auditor=validation.require_text(cycle.lead_auditor, "lead_auditor"),
-                   hospital_id=validation.require_optional_identifier(
-                       cycle.hospital_id, "hospital_id"),
-                   previous_cycle_id=validation.require_optional_identifier(
-                       cycle.previous_cycle_id, "previous_cycle_id"),
-                   conclusion=cycle.conclusion.strip())
+    return validation.cleaned_record(cycle, cycle_id=validation.require_identifier,
+            topic_id=validation.require_identifier, sample_criteria=validation.require_text,
+            lead_auditor=validation.require_text,
+            hospital_id=validation.require_optional_identifier,
+            previous_cycle_id=validation.require_optional_identifier,
+            conclusion=cycle.conclusion.strip())
 
 
 @dataclass(frozen=True)
@@ -202,17 +197,15 @@ def validate_case(case: AuditCase, findings: tuple[AuditFinding, ...],
     if sorted(judged) != sorted(topic.criteria):
         reject(f"findings must judge each criterion of {topic.topic_id} exactly once: "
                + ", ".join(topic.criteria), "audit_findings_incomplete")
-    checked_case = replace(
-        case, case_id=validation.require_identifier(case.case_id, "case_id"),
-        cycle_id=validation.require_identifier(case.cycle_id, "cycle_id"),
-        case_ref=validation.require_identifier(case.case_ref, "case_ref"),
-        assessed_by=validation.require_text(case.assessed_by, "assessed_by"),
-        source_record_id=validation.require_optional_identifier(
-             case.source_record_id, "source_record_id"),
-        notes=case.notes.strip())
-    checked = tuple(replace(finding, case_id=checked_case.case_id,
-                            criterion=validation.require_identifier(finding.criterion, "criterion"),
-                            evidence=finding.evidence.strip()) for finding in findings)
+    checked_case = validation.cleaned_record(
+        case, case_id=validation.require_identifier,
+        cycle_id=validation.require_identifier, case_ref=validation.require_identifier,
+        assessed_by=validation.require_text,
+        source_record_id=validation.require_optional_identifier)
+    checked = tuple(validation.cleaned_record(finding, case_id=checked_case.case_id,
+                                           criterion=validation.require_identifier,
+                                           evidence=finding.evidence.strip())
+                    for finding in findings)
     return checked_case, checked
 
 
@@ -357,11 +350,8 @@ def validate_action_plan(plan: AuditActionPlan, topic: AuditTopic) -> AuditActio
     if plan.criterion is not None and plan.criterion.strip() not in topic.criteria:
         reject(f"criterion {plan.criterion!r} is not judged by {topic.topic_id}",
                "unknown_audit_criterion")
-    return replace(plan, action_id=validation.require_identifier(plan.action_id, "action_id"),
-                   cycle_id=validation.require_identifier(plan.cycle_id, "cycle_id"),
-                   description=validation.require_text(plan.description, "description"),
-                   owner=validation.require_text(plan.owner, "owner"),
-                   criterion=validation.require_optional_identifier(plan.criterion, "criterion"),
-                   capa_id=validation.require_optional_identifier(plan.capa_id, "capa_id"),
-                   nonconformance_id=validation.require_optional_identifier(
-                       plan.nonconformance_id, "nonconformance_id"))
+    return validation.cleaned_record(plan, action_id=validation.require_identifier,
+            cycle_id=validation.require_identifier, description=validation.require_text,
+            owner=validation.require_text, criterion=validation.require_optional_identifier,
+            capa_id=validation.require_optional_identifier,
+            nonconformance_id=validation.require_optional_identifier)

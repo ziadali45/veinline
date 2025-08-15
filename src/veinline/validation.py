@@ -9,10 +9,11 @@ example what counts as a blank identifier) has exactly one home.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from dataclasses import replace
 from decimal import Decimal, InvalidOperation
 from enum import Enum
-from typing import TypeVar
+from typing import TypeVar, cast
 
 from veinline.errors import ValidationError
 from veinline.failures import block, reject
@@ -50,6 +51,34 @@ def require_identifier(value: str, field: str) -> str:
 def require_optional_identifier(value: str | None, field: str) -> str | None:
     """Validate an identifier that may legitimately be absent."""
     return None if value is None else require_identifier(value, field)
+
+
+RecordT = TypeVar("RecordT")
+
+_FIELD_CLEANERS = (require_identifier, require_text, require_optional_identifier)
+
+
+def cleaned_record(record: RecordT, **fields: object) -> RecordT:
+    """Return ``record`` with its text fields normalised, in caller order.
+
+    Each keyword names a field: a ``require_*`` cleaner is applied to
+    the field's current value under its own name (the error-field
+    convention every validator follows), and any other value replaces
+    the field as ``dataclasses.replace`` would. A ``notes`` field is
+    stripped unless the caller replaces it explicitly. Keywords keep
+    the caller's order, so which refusal fires first is unchanged.
+    """
+    changes: dict[str, object] = {}
+    for field, cleaner in fields.items():
+        if cleaner in _FIELD_CLEANERS:
+            apply = cast(Callable[[object, str], object], cleaner)
+            changes[field] = apply(getattr(record, field), field)
+        else:
+            changes[field] = cleaner
+    notes = getattr(record, "notes", None)
+    if isinstance(notes, str) and "notes" not in fields:
+        changes["notes"] = notes.strip()
+    return replace(record, **changes)  # type: ignore[type-var]
 
 
 def parse_enum(enum_type: type[EnumT], text: str, *, field: str) -> EnumT:
