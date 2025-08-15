@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from conftest import ACTOR, cli_json, cli_text, run_cli
+from conftest import ACTOR, assert_blank_actor, cli_json, cli_text, run_cli
 from veinline.roles import is_mutation
 
 ON = ("--on", "2026-12-24")
@@ -126,8 +126,7 @@ def test_record_refusals_and_empty_history(db_with_donor: Path) -> None:
     unknown = cli_json(db_with_donor, 1, "--actor", ACTOR, "screening", "record", "D-404",
                        "--id", "SCR-1", *ON)
     assert unknown["error"] == "donor_not_found"
-    no_actor = cli_json(db_with_donor, 2, "screening", "record", "D-1", "--id", "SCR-1", *ON)
-    assert no_actor["error"] == "blank_actor"
+    assert_blank_actor(db_with_donor, "screening", "record", "D-1", "--id", "SCR-1", *ON)
     record(db_with_donor, 0)
     duplicate = record(db_with_donor, 1)
     assert duplicate["error"] == "duplicate_screening"
