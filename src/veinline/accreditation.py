@@ -73,11 +73,9 @@ def validate_standard(standard: Standard) -> Standard:
     """Return a normalised standard, refusing an incoherent issue window."""
     if standard.review_due_on <= standard.effective_on:
         reject("review_due_on must fall after effective_on", "standard_window_inverted")
-    return replace(standard,
-        standard_id=validation.require_identifier(standard.standard_id, "standard_id"),
-        title=validation.require_text(standard.title, "title"),
-        body=validation.require_text(standard.body, "body"),
-        version=validation.require_text(standard.version, "version"))
+    return validation.cleaned_record(standard, standard_id=validation.require_identifier,
+            title=validation.require_text, body=validation.require_text,
+            version=validation.require_text)
 
 
 @dataclass(frozen=True)
@@ -103,13 +101,10 @@ def validate_clause(clause: Clause) -> Clause:
     if not _CLAUSE_REF.match(ref):
         reject(f"clause_ref {clause.clause_ref!r} is not a dotted clause reference",
                "invalid_clause_ref")
-    return replace(clause,
-        clause_id=validation.require_identifier(clause.clause_id, "clause_id"),
-        standard_id=validation.require_identifier(clause.standard_id, "standard_id"),
-        clause_ref=ref,
-        clause_group=validation.require_identifier(clause.clause_group, "clause_group"),
-        title=validation.require_text(clause.title, "title"),
-        requirement=validation.require_text(clause.requirement, "requirement"))
+    return validation.cleaned_record(clause, clause_id=validation.require_identifier,
+            standard_id=validation.require_identifier, clause_ref=ref,
+            clause_group=validation.require_identifier, title=validation.require_text,
+            requirement=validation.require_text)
 
 
 @dataclass(frozen=True)
@@ -145,13 +140,9 @@ def validate_evidence(evidence: Evidence) -> Evidence:
     """Normalise evidence, refusing expiry before it was collected."""
     if evidence.expires_on is not None and evidence.expires_on < evidence.collected_on:
         reject("expires_on must not precede collected_on", "evidence_expiry_inverted")
-    return replace(evidence,
-        evidence_id=validation.require_identifier(evidence.evidence_id, "evidence_id"),
-        clause_id=validation.require_identifier(evidence.clause_id, "clause_id"),
-        title=validation.require_text(evidence.title, "title"),
-        reference=validation.require_text(evidence.reference, "reference"),
-        collected_by=validation.require_text(evidence.collected_by, "collected_by"),
-        notes=evidence.notes.strip())
+    return validation.cleaned_record(evidence, evidence_id=validation.require_identifier,
+            clause_id=validation.require_identifier, title=validation.require_text,
+            reference=validation.require_text, collected_by=validation.require_text)
 
 
 class AssessmentStatus(validation.ParseableEnum):
@@ -206,11 +197,9 @@ def validate_assessment(assessment: Assessment) -> Assessment:
             reject("a closed assessment records its conclusion", "conclusion_required")
     elif assessment.closed_at is not None:
         reject("only a closed assessment carries closed_at", "closed_at_on_open_assessment")
-    return replace(assessment,
-        assessment_id=validation.require_identifier(assessment.assessment_id, "assessment_id"),
-        standard_id=validation.require_identifier(assessment.standard_id, "standard_id"),
-        assessor=validation.require_text(assessment.assessor, "assessor"),
-        conclusion=assessment.conclusion.strip())
+    return validation.cleaned_record(assessment, assessment_id=validation.require_identifier,
+            standard_id=validation.require_identifier, assessor=validation.require_text,
+            conclusion=assessment.conclusion.strip())
 
 
 class FindingOutcome(validation.ParseableEnum):
@@ -279,12 +268,10 @@ def validate_finding(finding: Finding) -> Finding:
     if finding.outcome.needs_action and not finding.description.strip():
         reject("a nonconforming finding describes what was found",
                "finding_description_required")
-    return replace(finding,
-        finding_id=validation.require_identifier(finding.finding_id, "finding_id"),
-        assessment_id=validation.require_identifier(finding.assessment_id, "assessment_id"),
-        clause_id=validation.require_identifier(finding.clause_id, "clause_id"),
-        description=finding.description.strip(),
-        evidence_id=validation.require_optional_identifier(finding.evidence_id, "evidence_id"))
+    return validation.cleaned_record(finding, finding_id=validation.require_identifier,
+            assessment_id=validation.require_identifier, clause_id=validation.require_identifier,
+            description=finding.description.strip(),
+            evidence_id=validation.require_optional_identifier)
 
 
 @dataclass(frozen=True)
@@ -324,11 +311,9 @@ def validate_action(action: CorrectiveAction, finding: Finding) -> CorrectiveAct
     if action.due_date != expected:
         reject(f"action for a {finding.outcome.value} finding raised {finding.raised_on}"
                f" is due {expected}, not {action.due_date}", "action_deadline_mismatch")
-    return replace(action,
-        action_id=validation.require_identifier(action.action_id, "action_id"),
-        finding_id=validation.require_identifier(action.finding_id, "finding_id"),
-        description=validation.require_text(action.description, "description"),
-        owner=validation.require_text(action.owner, "owner"))
+    return validation.cleaned_record(action, action_id=validation.require_identifier,
+            finding_id=validation.require_identifier, description=validation.require_text,
+            owner=validation.require_text)
 
 
 @dataclass(frozen=True)
