@@ -63,18 +63,23 @@ def cleaned_record(record: RecordT, **fields: object) -> RecordT:
 
     Each keyword names a field: a ``require_*`` cleaner is applied to
     the field's current value under its own name (the error-field
-    convention every validator follows), and any other value replaces
-    the field as ``dataclasses.replace`` would. A ``notes`` field is
+    convention every validator follows; ``(cleaner, "actor")`` spells
+    the few fields whose error name differs), and any other value
+    replaces the field as ``dataclasses.replace`` would. A ``notes``
+    field is
     stripped unless the caller replaces it explicitly. Keywords keep
     the caller's order, so which refusal fires first is unchanged.
     """
     changes: dict[str, object] = {}
-    for field, cleaner in fields.items():
+    for field, spec in fields.items():
+        cleaner, error_field = spec, field
+        if isinstance(spec, tuple) and spec and spec[0] in _FIELD_CLEANERS:
+            cleaner, error_field = spec
         if cleaner in _FIELD_CLEANERS:
             apply = cast(Callable[[object, str], object], cleaner)
-            changes[field] = apply(getattr(record, field), field)
+            changes[field] = apply(getattr(record, field), error_field)
         else:
-            changes[field] = cleaner
+            changes[field] = spec
     notes = getattr(record, "notes", None)
     if isinstance(notes, str) and "notes" not in fields:
         changes["notes"] = notes.strip()
