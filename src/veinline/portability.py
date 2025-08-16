@@ -35,7 +35,7 @@ from veinline.hospital_store import HospitalStore
 from veinline.location_store import LocationStore
 from veinline.locations import LocationKind, LocationStatus, StorageLocation, validate_location
 from veinline.orders import Hospital, HospitalStatus, validate_hospital
-from veinline.records import render_values
+from veinline.records import RecordT, render_values
 from veinline.repository import insert_record
 from veinline.store import Store, require_actor
 from veinline.validation import ParseableEnum
@@ -44,7 +44,6 @@ EXPORT_SCHEMA = "veinline-export/1"
 ENTITIES: tuple[str, ...] = ("donor", "hospital", "location")
 _PAGE_SIZE = 1000
 
-RecordT = TypeVar("RecordT")
 
 
 @dataclass(frozen=True)

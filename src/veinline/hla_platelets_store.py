@@ -31,7 +31,7 @@ from veinline.hla_platelets import (
     validate_donor_typing,
     validate_patient_typing,
 )
-from veinline.records import from_row, render_values
+from veinline.records import RecordT, from_row, render_values
 from veinline.repository import Repository
 
 
@@ -64,7 +64,6 @@ class RankedDonors:
     reason_codes: tuple[str, ...]
 
 
-RecordT = TypeVar("RecordT")
 TypingT = TypeVar("TypingT", bound="PatientHlaTyping | DonorHlaTyping")
 
 
