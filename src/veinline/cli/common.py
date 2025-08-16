@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, TextIO, TypeAlias, TypeVar
 
 import structlog
 
-from veinline.records import render_values
+from veinline.records import RecordT, render_values
 from veinline.timeutil import parse_date_or_none, parse_datetime, utc_now
 from veinline.validation import ParseableEnum
 
@@ -270,9 +270,6 @@ def emit_eligibility(
             text += f" (reassess on {result.reassess_on.isoformat()})"
     emit(args, payload, text, out)
     return 0 if result.eligible else 1
-
-
-RecordT = TypeVar("RecordT")
 
 
 def emit_record(

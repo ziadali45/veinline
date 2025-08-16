@@ -19,6 +19,7 @@ from veinline.failures import block, reject
 from veinline.timeutil import require_aware
 from veinline.validation import (
     ParseableEnum,
+    cleaned_record,
     parse_enum,
     require_identifier,
     require_int_range,
@@ -103,10 +104,8 @@ def validate_lot(lot: ReagentLot) -> ReagentLot:
     # awaiting disposal as expired.
     if (quantity == 0) is not (lot.status is LotStatus.EXHAUSTED):
         reject("only an exhausted lot holds zero quantity", "lot_quantity_status_mismatch")
-    return replace(lot,
-        lot_id=require_identifier(lot.lot_id, "lot_id"),
-        lot_number=require_text(lot.lot_number, "lot_number"),
-        quantity=quantity)
+    return cleaned_record(lot, lot_id=require_identifier, lot_number=require_text,
+                          quantity=quantity)
 
 
 class MovementKind(ParseableEnum):
@@ -162,12 +161,9 @@ def validate_movement(movement: StockMovement) -> StockMovement:
     if movement.kind in (MovementKind.WASTE, MovementKind.ADJUST) and not reason:
         reject(f"a {movement.kind.value} movement requires a reason",
                "movement_reason_required")
-    return replace(movement,
-        movement_id=require_identifier(movement.movement_id, "movement_id"),
-        lot_id=require_identifier(movement.lot_id, "lot_id"),
-        reason=reason,
-        session_id=require_optional_identifier(movement.session_id, "session_id"),
-        actor=require_text(movement.actor, "actor"))
+    return cleaned_record(movement, movement_id=require_identifier,
+                          lot_id=require_identifier, reason=reason,
+                          session_id=require_optional_identifier, actor=require_text)
 
 
 def fefo_order(lots: tuple[ReagentLot, ...], on: date) -> tuple[ReagentLot, ...]:
