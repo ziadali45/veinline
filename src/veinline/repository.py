@@ -19,12 +19,10 @@ from typing import Protocol, TypeVar
 
 from veinline.errors import NotFoundError, StorageError
 from veinline.failures import block
-from veinline.records import from_row, from_rows, render_values
+from veinline.records import RecordT, from_row, from_rows, render_values
 from veinline.store import Store, require_actor
 from veinline.timeutil import require_aware
 from veinline.validation import validate_page
-
-RecordT = TypeVar("RecordT")
 
 
 class SnapshotRecord(Protocol):

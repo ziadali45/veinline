@@ -13,7 +13,7 @@ from __future__ import annotations
 import argparse
 from collections.abc import Callable, Sequence
 from fractions import Fraction
-from typing import TYPE_CHECKING, TextIO, TypeVar
+from typing import TYPE_CHECKING, TextIO
 
 from veinline.blood import BloodGroup, ComponentType
 from veinline.cli.common import (
@@ -33,7 +33,7 @@ from veinline.cli.common import (
     log,
 )
 from veinline.failures import reject
-from veinline.records import render_values
+from veinline.records import RecordT, render_values
 from veinline.recruitment import (
     Campaign,
     CampaignProgress,
@@ -138,7 +138,6 @@ def _channel(text: str | None) -> ContactChannel | None:
     return ContactChannel.parse(text) if text else None
 
 
-RecordT = TypeVar("RecordT")
 
 
 def _record(key: str, line: Callable[[RecordT], str],
