@@ -10,6 +10,8 @@ from veinline.cli.common import (
     SubParsers,
     add_notes_argument,
     add_page_arguments,
+    area_run,
+    command_group,
     emit_record,
     emit_records,
     log,
@@ -24,13 +26,11 @@ def _line(hospital: Hospital) -> str:
 
 
 def _emit_hospital(args: argparse.Namespace, hospital: Hospital, out: TextIO) -> int:
-    emit_record(args, "hospital", hospital, _line(hospital), out)
-    return 0
+    return emit_record(args, "hospital", hospital, _line(hospital), out)
 
 
 def register(sub: SubParsers) -> None:
-    hospital = sub.add_parser("hospital", help="hospital customers")
-    commands = hospital.add_subparsers(dest="hospital_command", required=True)
+    commands = command_group(sub, "hospital", "hospital customers")
     add = commands.add_parser("add", help="register a hospital")
     add.add_argument("--id", required=True, help="unique hospital identifier")
     add.add_argument("--name", required=True, help="hospital name")
@@ -58,8 +58,7 @@ def _list(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     hospitals = HospitalStore(store).list_hospitals(
         status=status, limit=args.limit, offset=args.offset
     )
-    emit_records(args, "hospitals", hospitals, _line, "no hospitals found", out=out)
-    return 0
+    return emit_records(args, "hospitals", hospitals, _line, "no hospitals found", out=out)
 
 
 def _show(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -76,8 +75,4 @@ def _status(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 _HANDLERS = {"add": _add, "list": _list, "show": _show, "status": _status}
 
 
-def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    return _HANDLERS[args.hospital_command](args, store, out)
-
-
-AREA = DbArea("hospital", register, run)
+AREA = DbArea("hospital", register, area_run(_HANDLERS, "hospital_command"))

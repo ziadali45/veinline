@@ -20,6 +20,7 @@ from veinline.cli.common import (
     add_notes_argument,
     add_page_arguments,
     area_run,
+    command_group,
     emit,
     emit_listing,
     iso_or_none,
@@ -76,9 +77,7 @@ def _add_answer_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def register(sub: SubParsers) -> None:
-    commands = sub.add_parser(
-        "screening", help="donor screening questionnaire and deferral rules"
-    ).add_subparsers(dest="screening_command", required=True)
+    commands = command_group(sub, "screening", "donor screening questionnaire and deferral rules")
     commands.add_parser("questions", help="list the screening questionnaire")
     commands.add_parser("rules", help="list the versioned deferral rule catalogue")
     evaluate = commands.add_parser("evaluate", help="judge answers without recording")
@@ -174,8 +173,7 @@ def _questions(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     questions = DeferralRuleStore(store).questions()
     entries = [render_values(question) for question in questions]
     lines = [f"{q.question_id}\t{q.prompt}\t({q.answer_hint})" for q in questions]
-    emit_listing(args, "questions", entries, lines, "no questions", out=out)
-    return 0
+    return emit_listing(args, "questions", entries, lines, "no questions", out=out)
 
 
 def _rules(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -186,8 +184,7 @@ def _rules(args: argparse.Namespace, store: Store, out: TextIO) -> int:
              for rule in rules]
     payload: dict[str, object] = {"catalogue_version": version, "rules": entries,
                                   "count": len(entries)}
-    emit(args, payload, "\n".join([f"catalogue {version}", *lines]), out)
-    return 0
+    return emit(args, payload, "\n".join([f"catalogue {version}", *lines]), out)
 
 
 def _evaluate(args: argparse.Namespace, _store: Store, out: TextIO) -> int:
@@ -229,8 +226,7 @@ def _history(args: argparse.Namespace, store: Store, out: TextIO) -> int:
                      f"\tdeferral {recorded.deferral_id or '-'}")
     payload: dict[str, object] = {"donor_id": args.donor_id, "screenings": entries,
                                   "count": len(entries)}
-    emit(args, payload, "\n".join(lines) or "no screenings recorded", out)
-    return 0
+    return emit(args, payload, "\n".join(lines) or "no screenings recorded", out)
 
 
 _HANDLERS: dict[str, Handler] = {

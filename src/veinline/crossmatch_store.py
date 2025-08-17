@@ -30,7 +30,7 @@ from veinline.crossmatch import (
     requires_crossmatch,
     validate_crossmatch,
 )
-from veinline.failures import block
+from veinline.failures import block, block_if
 from veinline.order_store import OrderStore
 from veinline.orders import OrderLine
 from veinline.repository import Repository
@@ -98,8 +98,7 @@ class CrossmatchStore(Repository):
                 antibody_screen_negative=line.antibody_screen_negative,
                 patient_group_confirmed=line.patient_group_confirmed,
                 unit_expires_at=unit.expires_at), at=decided_at)
-            if refusal is not None:
-                block(f"electronic issue refused for {allocation.unit_id}", refusal)
+            block_if(refusal, f"electronic issue refused for {allocation.unit_id}")
             record = validate_crossmatch(CrossmatchRecord(
                 crossmatch_id=self._next_crossmatch_id(allocation_id),
                 allocation_id=allocation_id, unit_id=allocation.unit_id,

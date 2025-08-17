@@ -8,7 +8,7 @@ occupy no shelf space.
 from __future__ import annotations
 
 from veinline.components import ComponentStatus
-from veinline.failures import block
+from veinline.failures import block, block_if
 from veinline.inventory_rows import STORED_PLACEHOLDERS, STORED_STATUSES
 from veinline.locations import (
     LocationKind,
@@ -73,8 +73,7 @@ class LocationStore(Repository):
         with self._write(actor) as changer:
             current = self.get_location(location_id)
             refusal = location_transition_refusal(current.status, target)
-            if refusal is not None:
-                block(f"{location_id}: {current.status.value} -> {target.value}", refusal)
+            block_if(refusal, f"{location_id}: {current.status.value} -> {target.value}")
             if target is LocationStatus.DECOMMISSIONED:
                 inside = self.stored_unit_count(location_id)
                 if inside > 0:

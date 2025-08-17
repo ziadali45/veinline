@@ -22,7 +22,7 @@ from fractions import Fraction
 from veinline.failures import block, reject
 from veinline.lab_qc import require_qc_decimal
 from veinline.timeutil import require_aware
-from veinline.validation import ParseableEnum, require_identifier, require_text
+from veinline.validation import ParseableEnum, cleaned_record, require_identifier, require_text
 
 # A sample tube holds millilitres, not litres; the cap catches a
 # volume keyed in the wrong unit before it reaches acceptance maths.
@@ -300,11 +300,9 @@ def validate_transfer(transfer: CustodyTransfer) -> CustodyTransfer:
                    "received_before_dispatched")
     temperature = (require_temperature_celsius(transfer.temperature_celsius)
                    if transfer.temperature_celsius is not None else None)
-    return replace(transfer,
-                   transfer_id=require_identifier(transfer.transfer_id, "transfer_id"),
-                   sample_id=require_identifier(transfer.sample_id, "sample_id"),
-                   from_holder=from_holder, to_holder=to_holder,
-                   temperature_celsius=temperature, notes=transfer.notes.strip())
+    return cleaned_record(transfer, transfer_id=require_identifier,
+                          sample_id=require_identifier, from_holder=from_holder,
+                          to_holder=to_holder, temperature_celsius=temperature)
 
 
 @dataclass(frozen=True)

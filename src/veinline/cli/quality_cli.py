@@ -17,7 +17,9 @@ from veinline.cli.common import (
     add_at_argument,
     add_datetime_argument,
     add_page_arguments,
+    area_run,
     at_moment,
+    command_group,
     emit,
     emit_record,
     emit_records,
@@ -63,8 +65,7 @@ def _document_line(document: DocumentRecord) -> str:
 
 
 def _emit_nc(args: argparse.Namespace, record: Nonconformance, out: TextIO) -> int:
-    emit_record(args, "nonconformance", record, _nc_line(record), out)
-    return 0
+    return emit_record(args, "nonconformance", record, _nc_line(record), out)
 
 
 def _register_reports(commands: SubParsers) -> None:
@@ -136,8 +137,7 @@ def _register_actions_and_documents(commands: SubParsers) -> None:
 
 
 def register(sub: SubParsers) -> None:
-    quality = sub.add_parser("quality", help="nonconformances, CAPA, controlled documents")
-    commands = quality.add_subparsers(dest="quality_command", required=True)
+    commands = command_group(sub, "quality", "nonconformances, CAPA, controlled documents")
     _register_reports(commands)
     _register_actions_and_documents(commands)
 
@@ -159,8 +159,8 @@ def _list(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         severity=NonconformanceSeverity.parse(args.severity) if args.severity else None,
         status=NonconformanceStatus.parse(args.status) if args.status else None,
         limit=args.limit, offset=args.offset)
-    emit_records(args, "nonconformances", records, _nc_line, "no nonconformances found", out=out)
-    return 0
+    return emit_records(args, "nonconformances", records, _nc_line,
+                        "no nonconformances found", out=out)
 
 
 def _show(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -170,8 +170,7 @@ def _show(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     payload: dict[str, object] = {"nonconformance": render_values(record),
                                   "capa_actions": [render_values(action) for action in actions]}
     text = "\n".join([_nc_line(record), *(_capa_line(action) for action in actions)])
-    emit(args, payload, text, out)
-    return 0
+    return emit(args, payload, text, out)
 
 
 def _investigate(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -191,23 +190,20 @@ def _capa_add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     action = CapaAction(args.id, args.nonconformance, CapaKind.parse(args.kind),
                         args.description, args.owner, parse_date(args.due, "due"))
     added = QualityStore(store).add_capa_action(action, actor=args.actor)
-    emit_record(args, "capa_action", added, _capa_line(added), out)
-    return 0
+    return emit_record(args, "capa_action", added, _capa_line(added), out)
 
 
 def _capa_progress(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     moved = QualityStore(store).progress_capa_action(
         args.capa_id, CapaStatus.parse(args.status), actor=args.actor, at=at_moment(args))
-    emit_record(args, "capa_action", moved, _capa_line(moved), out)
-    return 0
+    return emit_record(args, "capa_action", moved, _capa_line(moved), out)
 
 
 def _capa_verify(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     verified = QualityStore(store).verify_capa_action(
         args.capa_id, actor=args.actor, at=at_moment(args),
         effectiveness_check=args.effectiveness)
-    emit_record(args, "capa_action", verified, _capa_line(verified), out)
-    return 0
+    return emit_record(args, "capa_action", verified, _capa_line(verified), out)
 
 
 def _document_add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -216,8 +212,7 @@ def _document_add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         status=DocumentStatus.parse(args.status),
         effective_date=parse_date_or_none(args.effective, "effective"))
     added = QualityStore(store).register_document(document, actor=args.actor)
-    emit_record(args, "document", added, _document_line(added), out)
-    return 0
+    return emit_record(args, "document", added, _document_line(added), out)
 
 
 def _document_supersede(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -227,16 +222,14 @@ def _document_supersede(args: argparse.Namespace, store: Store, out: TextIO) -> 
         args.id, title, args.version, parse_date(args.review_due, "review-due"),
         effective_date=parse_date(args.effective, "effective"))
     superseding = quality.supersede_document(args.document_id, replacement, actor=args.actor)
-    emit_record(args, "document", superseding, _document_line(superseding), out)
-    return 0
+    return emit_record(args, "document", superseding, _document_line(superseding), out)
 
 
 def _documents(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     listed = QualityStore(store).list_documents(
         status=DocumentStatus.parse(args.status) if args.status else None,
         limit=args.limit, offset=args.offset)
-    emit_records(args, "documents", listed, _document_line, "no documents found", out=out)
-    return 0
+    return emit_records(args, "documents", listed, _document_line, "no documents found", out=out)
 
 
 
@@ -272,8 +265,7 @@ def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         f"unverified CAPA {summary.unverified_capa} (overdue {summary.overdue_capa})",
         f"effective documents {summary.effective_documents}"
         f" (review overdue {summary.overdue_document_reviews})"])
-    emit(args, payload, text, out)
-    return 0
+    return emit(args, payload, text, out)
 
 
 _HANDLERS = {"raise": _raise, "list": _list, "show": _show,
@@ -283,8 +275,4 @@ _HANDLERS = {"raise": _raise, "list": _list, "show": _show,
              "documents": _documents, "overdue": _overdue, "summary": _summary}
 
 
-def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    return _HANDLERS[args.quality_command](args, store, out)
-
-
-AREA = DbArea("quality", register, run)
+AREA = DbArea("quality", register, area_run(_HANDLERS, "quality_command"))

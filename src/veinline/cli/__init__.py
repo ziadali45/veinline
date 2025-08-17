@@ -119,8 +119,7 @@ def build_parser() -> argparse.ArgumentParser:
 def _run_init(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     payload = {"db": args.db, "schema_version": store.schema_version}
     text = f"database ready at {args.db} (schema {store.schema_version})"
-    emit(args, payload, text=text, out=out)
-    return 0
+    return emit(args, payload, text=text, out=out)
 
 
 def main(argv: Sequence[str] | None = None, *, out: TextIO | None = None) -> int:

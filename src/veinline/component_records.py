@@ -6,7 +6,6 @@ here, so a stored row becomes a ``ComponentUnit`` in exactly one way.
 
 from __future__ import annotations
 
-import sqlite3
 from dataclasses import dataclass
 from datetime import datetime
 from typing import NoReturn
@@ -14,7 +13,7 @@ from typing import NoReturn
 from veinline.blood import BloodGroup, ComponentType
 from veinline.components import ComponentStatus, ComponentUnit, DiscardReason, Units
 from veinline.failures import block, missing
-from veinline.records import from_row
+from veinline.records import from_row, from_rows
 from veinline.repository import Repository, chosen, insert_record, page
 from veinline.store import Store
 from veinline.timeutil import format_datetime, require_aware
@@ -26,10 +25,6 @@ UNIT_COLUMNS = (
 )
 
 MAX_UNIT_ID_LENGTH = 64
-
-
-def _units_from_rows(unit_rows: list[sqlite3.Row]) -> Units:
-    return tuple(from_row(ComponentUnit, unit_row) for unit_row in unit_rows)
 
 
 def unit_not_found(unit_id: str) -> NoReturn:
@@ -104,7 +99,7 @@ def list_units(store: Store, *, component_type: ComponentType | None = None,
         ("donation_id = ?", donation_id),
         ("expires_at < ?", format_datetime(expiring_before) if expiring_before else None),
     ]), "expires_at, unit_id", (limit, offset), columns=UNIT_COLUMNS)
-    return _units_from_rows(listed_rows)
+    return from_rows(ComponentUnit, listed_rows)
 
 
 def units_for_donation(store: Store, donation_id: str) -> Units:
@@ -119,7 +114,7 @@ def units_for_donation(store: Store, donation_id: str) -> Units:
     donation_rows = store.query(
         f"SELECT {UNIT_COLUMNS} FROM component_units WHERE donation_id = ?"
         " ORDER BY created_at, unit_id", (donation_id,))
-    return _units_from_rows(donation_rows)
+    return from_rows(ComponentUnit, donation_rows)
 
 
 @dataclass(frozen=True)
@@ -148,7 +143,7 @@ def _lineage(store: Store, unit_id: str, *, ancestors: bool) -> Units:
         f"{cte} SELECT {UNIT_COLUMNS} FROM component_units"
         " WHERE unit_id IN (SELECT unit_id FROM lineage) AND unit_id != ?"
         " ORDER BY created_at, unit_id", (unit_id, unit_id))
-    return _units_from_rows(lineage_rows)
+    return from_rows(ComponentUnit, lineage_rows)
 
 
 def trace_unit(store: Store, unit_id: str) -> UnitTrace:

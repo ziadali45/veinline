@@ -10,6 +10,7 @@ from veinline.cli.common import (
     SubParsers,
     add_datetime_argument,
     add_page_arguments,
+    command_group,
     emit,
     emit_listing,
     log,
@@ -37,13 +38,12 @@ def _reaction_line(reaction: DonorReaction) -> str:
     )
 
 
-def _emit_reaction(args: argparse.Namespace, reaction: DonorReaction, out: TextIO) -> None:
-    emit(args, {"reaction": reaction_payload(reaction)}, _reaction_line(reaction), out)
+def _emit_reaction(args: argparse.Namespace, reaction: DonorReaction, out: TextIO) -> int:
+    return emit(args, {"reaction": reaction_payload(reaction)}, _reaction_line(reaction), out)
 
 
 def register(sub: SubParsers) -> None:
-    reaction = sub.add_parser("reaction", help="adverse donor reactions")
-    reaction_sub = reaction.add_subparsers(dest="reaction_command", required=True)
+    reaction_sub = command_group(sub, "reaction", "adverse donor reactions")
     reaction_add = reaction_sub.add_parser("add", help="record a donor reaction")
     reaction_add.add_argument("--id", required=True, help="unique reaction identifier")
     reaction_add.add_argument("--donor", required=True, help="donor identifier")
@@ -79,21 +79,18 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         )
         recorded = reactions.record_reaction(reaction, actor=args.actor)
         log.info("reaction.recorded", reaction_id=recorded.reaction_id, actor=args.actor)
-        _emit_reaction(args, recorded, out)
-        return 0
+        return _emit_reaction(args, recorded, out)
     if args.reaction_command == "list":
         listed = reactions.list_reactions(args.donor, args.donation, args.limit, args.offset)
         entries = [reaction_payload(item) for item in listed]
         lines = [_reaction_line(item) for item in listed]
-        emit_listing(args, "reactions", entries, lines, "no reactions found", out=out)
-        return 0
+        return emit_listing(args, "reactions", entries, lines, "no reactions found", out=out)
     if args.reaction_command == "resolve":
         resolved = reactions.resolve_reaction(
             args.reaction_id, resolved_at=moment_or_now(args.resolved_at, "resolved-at"),
             actor=args.actor, follow_up_notes=args.follow_up_notes,
         )
-        _emit_reaction(args, resolved, out)
-        return 0
+        return _emit_reaction(args, resolved, out)
     # follow-ups: overdue items make this a negative answer (exit 1).
     now = utc_now()
     pending = reactions.open_follow_ups(limit=args.limit)

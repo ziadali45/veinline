@@ -16,7 +16,7 @@ from fractions import Fraction
 from typing import TYPE_CHECKING, TextIO
 
 from veinline.blood import BloodGroup, ComponentType
-from veinline.cli.common import DbArea, SubParsers, emit, moment_or_now
+from veinline.cli.common import DbArea, SubParsers, command_group, emit, moment_or_now
 from veinline.cli.common import fraction_payload as _fraction
 from veinline.failures import reject
 from veinline.forecasting import ForecastMethod
@@ -52,9 +52,8 @@ def _forecast_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def register(sub: SubParsers) -> None:
-    commands = sub.add_parser(
-        "report", help="operational reports and demand forecasting (read-only)"
-    ).add_subparsers(dest="report_command", required=True)
+    commands = command_group(
+        sub, "report", "operational reports and demand forecasting (read-only)")
     collections = commands.add_parser("collections", help="collections by period/site/type")
     _period_arguments(collections)
     collections.add_argument("--by", default="day", help="period granularity: day, week, month")
@@ -96,8 +95,7 @@ def _collections(args: argparse.Namespace, reports: ReportingStore, out: TextIO)
     lines += [f"balance\t{r.blood_group.value}\tcollected {r.collected_donations}"
               f"\tissued {r.issued_units}\tnet {r.balance.net}"
               f"\tcollected_per_issued {_fraction_text(r.balance.ratio)}" for r in balance]
-    emit(args, payload, "\n".join(lines) or "no collections in period", out)
-    return 0
+    return emit(args, payload, "\n".join(lines) or "no collections in period", out)
 
 
 def _issues(args: argparse.Namespace, reports: ReportingStore, out: TextIO) -> int:
@@ -108,8 +106,7 @@ def _issues(args: argparse.Namespace, reports: ReportingStore, out: TextIO) -> i
                                   "total_units": sum(row.units for row in rows)}
     lines = [f"{r.hospital_id}\t{r.hospital_name}\t{r.component_type.value}\t{r.blood_group.value}"
              f"\tissue_notes {r.issue_notes}\tunits {r.units}" for r in rows]
-    emit(args, payload, "\n".join(lines) or "no issues in period", out)
-    return 0
+    return emit(args, payload, "\n".join(lines) or "no issues in period", out)
 
 
 def _wastage(args: argparse.Namespace, reports: ReportingStore, out: TextIO) -> int:
@@ -125,8 +122,7 @@ def _wastage(args: argparse.Namespace, reports: ReportingStore, out: TextIO) -> 
     lines = [f"{r.component_type.value}\t{r.blood_group.value}\tissued {r.issued}"
              f"\texpired {r.expired}\tdiscarded {r.discarded}"
              f"\twastage_rate {_fraction_text(r.rate)}" for r in rows]
-    emit(args, payload, "\n".join(lines) or "no resolved units in period", out)
-    return 0
+    return emit(args, payload, "\n".join(lines) or "no resolved units in period", out)
 
 
 def _alpha(text: str) -> Fraction:
@@ -215,8 +211,7 @@ def _retention(args: argparse.Namespace, reports: ReportingStore, out: TextIO) -
              f"\trepeat_rate {_fraction_text(report.repeat_rate)}\tlapsed {report.lapsed_count}"]
     lines += [f"lapsed\t{d.donor_id}\tlast {d.last_donation_on.isoformat()}"
               f"\tdonations {d.donations}" for d in report.lapsed]
-    emit(args, payload, "\n".join(lines), out)
-    return 0
+    return emit(args, payload, "\n".join(lines), out)
 
 
 def _turnaround(args: argparse.Namespace, reports: ReportingStore, out: TextIO) -> int:
@@ -233,8 +228,7 @@ def _turnaround(args: argparse.Namespace, reports: ReportingStore, out: TextIO) 
             f"\tmedian_seconds {_fraction_text(report.median_seconds)}"
             f"\tmean_seconds {_fraction_text(report.mean_seconds)}"
             f"\tfastest_seconds {report.fastest_seconds}\tslowest_seconds {report.slowest_seconds}")
-    emit(args, payload, text, out)
-    return 0
+    return emit(args, payload, text, out)
 
 
 _HANDLERS = {"collections": _collections, "issues": _issues, "wastage": _wastage,

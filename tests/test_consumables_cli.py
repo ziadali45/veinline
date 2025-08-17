@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from conftest import cli_json, cli_text
+from conftest import assert_blank_actor, cli_json, cli_text
 
 ACTOR_ARGS = ("--actor", "tech-1")
 
@@ -92,10 +92,9 @@ def test_invalid_input_and_missing_actor_exit_2(db: Path) -> None:
                         "--item-type", "gloves", "--lot-number", "G-1", "--expiry", "2027-06-30",
                         "--quantity", "10", "--storage-band", "ambient")
     assert bad_type["error"] == "unknown_item_type"
-    no_actor = cli_json(db, 2, "consumables", "receive", "--id", "LOT-1", "--item-type", "bag",
+    assert_blank_actor(db, "consumables", "receive", "--id", "LOT-1", "--item-type", "bag",
                         "--lot-number", "BAG-1", "--expiry", "2027-06-30", "--quantity", "10",
                         "--storage-band", "ambient")
-    assert no_actor["error"] == "blank_actor"
     unknown_lot = cli_json(db, 1, *ACTOR_ARGS, "consumables", "waste", "LOT-404",
                            "--quantity", "1", "--reason", "torn")
     assert unknown_lot["error"] == "lot_not_found"

@@ -26,8 +26,7 @@ def lookback_command(args: argparse.Namespace, store: Store, out: TextIO) -> int
         cases = lookbacks.list_cases(
             status=args.status, donor_id=args.donor, limit=args.limit, offset=args.offset
         )
-        emit_records(args, "cases", cases, _case_line, "no lookback cases", out=out)
-        return 0
+        return emit_records(args, "cases", cases, _case_line, "no lookback cases", out=out)
     resolution = lookbacks.resolve_case(
         args.case_id, outcome=args.outcome, actor=args.actor, notes=args.notes,
         resolved_at=parse_datetime_or_none(args.at, "at"),
@@ -35,8 +34,7 @@ def lookback_command(args: argparse.Namespace, store: Store, out: TextIO) -> int
     resolved_payload = render_values(resolution.case)
     resolved_payload["units_discarded"] = list(resolution.units_discarded)
     resolved_text = f"lookback {resolution.case.case_id}: {resolution.case.status}"
-    emit(args, resolved_payload, resolved_text, out)
-    return 0
+    return emit(args, resolved_payload, resolved_text, out)
 
 
 def antibodies_command(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -47,10 +45,9 @@ def antibodies_command(args: argparse.Namespace, store: Store, out: TextIO) -> i
          "notes": a.notes}
         for a in found
     ]
-    emit_scoped_listing(args, "antibodies", entries, antibody_lines,
+    return emit_scoped_listing(args, "antibodies", entries, antibody_lines,
                         f"no identified antibodies for {args.donor_id}", out=out,
                         donor_id=args.donor_id)
-    return 0
 
 
 def summary_command(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -82,5 +79,4 @@ def summary_command(args: argparse.Namespace, store: Store, out: TextIO) -> int:
             for lb in summary.lookbacks
         ],
     }
-    emit(args, summary_payload, "\n".join(summary_lines), out)
-    return 0
+    return emit(args, summary_payload, "\n".join(summary_lines), out)

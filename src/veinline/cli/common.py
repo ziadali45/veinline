@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, TextIO, TypeAlias, TypeVar
 
 import structlog
 
-from veinline.records import render_values
+from veinline.records import RecordT, render_values
 from veinline.timeutil import parse_date_or_none, parse_datetime, utc_now
 from veinline.validation import ParseableEnum
 
@@ -76,12 +76,29 @@ def area_run(
     return run
 
 
-def emit(args: argparse.Namespace, payload: dict[str, object], text: str, out: TextIO) -> None:
-    """Write one result as JSON (``--json``) or human text."""
+def command_group(sub: SubParsers, name: str, help_text: str) -> SubParsers:
+    """Register one command area and return its subcommand parsers.
+
+    Every area spells this the same way: a parser named for the area
+    whose required subcommands land in ``<name>_command``, which is
+    the attribute ``area_run`` dispatches on.
+    """
+    area = sub.add_parser(name, help=help_text)
+    return area.add_subparsers(dest=f"{name}_command", required=True)
+
+
+def emit(args: argparse.Namespace, payload: dict[str, object], text: str, out: TextIO) -> int:
+    """Write one result as JSON (``--json``) or human text; exit code 0.
+
+    Handlers end ``return emit(...)`` (likewise the listing/record
+    variants below, and ``emit_eligibility`` with its 0/1 verdict),
+    so the success exit code is spelled once here.
+    """
     if args.json:
         out.write(json.dumps(payload, indent=2, sort_keys=True) + "\n")
     else:
         out.write(text + "\n")
+    return 0
 
 
 def rounded_decimal_text(value: Decimal) -> str:
@@ -212,17 +229,18 @@ def on_date(args: argparse.Namespace) -> date:
 def emit_listing(
     args: argparse.Namespace, key: str, entries: list[dict[str, object]], lines: list[str],
     empty_text: str, *, out: TextIO,
-) -> None:
-    emit(args, {key: entries, "count": len(entries)}, "\n".join(lines) or empty_text, out)
+) -> int:
+    return emit(args, {key: entries, "count": len(entries)},
+                "\n".join(lines) or empty_text, out)
 
 
 def emit_scoped_listing(
     args: argparse.Namespace, key: str, entries: list[dict[str, object]] | list[str],
     lines: list[str], empty_text: str, *, out: TextIO, **scope: object,
-) -> None:
+) -> int:
     """Emit a listing scoped to one owner, with its count alongside."""
     payload: dict[str, object] = {**scope, key: entries, "count": len(entries)}
-    emit(args, payload, "\n".join(lines) or empty_text, out)
+    return emit(args, payload, "\n".join(lines) or empty_text, out)
 
 
 def emit_eligibility(
@@ -254,20 +272,18 @@ def emit_eligibility(
     return 0 if result.eligible else 1
 
 
-RecordT = TypeVar("RecordT")
-
-
 def emit_record(
     args: argparse.Namespace, key: str, record: object, text: str, out: TextIO
-) -> None:
+) -> int:
     """Emit one record under ``key`` with its human-readable line."""
-    emit(args, {key: render_values(record)}, text, out)
+    return emit(args, {key: render_values(record)}, text, out)
 
 
 def emit_records(
     args: argparse.Namespace, key: str, records: Sequence[RecordT],
     line: Callable[[RecordT], str], empty_text: str, *, out: TextIO,
-) -> None:
+) -> int:
     """Emit a listing of records, one rendered entry and line each."""
     entries = [render_values(record) for record in records]
-    emit_listing(args, key, entries, [line(record) for record in records], empty_text, out=out)
+    return emit_listing(args, key, entries, [line(record) for record in records],
+                        empty_text, out=out)

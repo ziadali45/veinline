@@ -83,8 +83,8 @@ def _assessment_line(item: DonorAssessment) -> str:
 
 def _assessments(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     records = AssessmentStore(store).list_assessments(args.donor_id, args.limit, args.offset)
-    emit_records(args, "assessments", records, _assessment_line, "no assessments recorded", out=out)
-    return 0
+    return emit_records(args, "assessments", records, _assessment_line,
+                        "no assessments recorded", out=out)
 
 
 def _defer(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -96,8 +96,7 @@ def _defer(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     )
     recorded = AssessmentStore(store).record_deferral(deferral, actor=args.actor)
     line = f"{recorded.deferral_id}\t{recorded.donor_id}\t{recorded.kind.value}"
-    emit(args, {"deferral": _deferral_payload(recorded)}, line, out)
-    return 0
+    return emit(args, {"deferral": _deferral_payload(recorded)}, line, out)
 
 
 def _lift(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -105,8 +104,7 @@ def _lift(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         args.deferral_id, on=_on_date(args), actor=args.actor
     )
     line = f"{lifted.deferral_id}\tlifted on {iso_or_none(lifted.lifted_on)}"
-    emit(args, {"deferral": _deferral_payload(lifted)}, line, out)
-    return 0
+    return emit(args, {"deferral": _deferral_payload(lifted)}, line, out)
 
 
 def _deferrals(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -117,8 +115,7 @@ def _deferrals(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         for item in records
     ]
     entries = [_deferral_payload(item) for item in records]
-    emit_listing(args, "deferrals", entries, lines, "no deferrals recorded", out=out)
-    return 0
+    return emit_listing(args, "deferrals", entries, lines, "no deferrals recorded", out=out)
 
 
 ASSESSMENT_COMMANDS: dict[str, Callable[[argparse.Namespace, Store, TextIO], int]] = {

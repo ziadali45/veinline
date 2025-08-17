@@ -57,11 +57,11 @@ class CounsellingStore(Repository):
         return stored
 
     def _same_duty(self, stored: co.DonorNotification) -> tuple[co.DonorNotification, ...]:
-        rows = self._query(
+        return self._query_records(
+            co.DonorNotification,
             "SELECT * FROM donor_notifications WHERE donor_id = ? AND trigger = ?"
             " AND trigger_ref = ? ORDER BY notification_id",
             (stored.donor_id, stored.trigger.value, stored.trigger_ref))
-        return tuple(from_row(co.DonorNotification, row) for row in rows)
 
     def list_notifications(self, *, donor_id: str | None = None,
                            trigger: co.NotificationTrigger | None = None,
@@ -275,9 +275,9 @@ class CounsellingStore(Repository):
         return self.get_partner_task(task_id)
 
     def _all_assessments(self, as_of: date) -> tuple[co.NotificationAssessment, ...]:
-        rows = self._query("SELECT * FROM donor_notifications"
-                           " ORDER BY triggered_on, notification_id")
-        notes = tuple(from_row(co.DonorNotification, row) for row in rows)
+        notes = self._query_records(co.DonorNotification,
+                                    "SELECT * FROM donor_notifications"
+                                    " ORDER BY triggered_on, notification_id")
         return self.assessments(notes, as_of=as_of)
 
     def donor_summary(self, donor_id: str, *,

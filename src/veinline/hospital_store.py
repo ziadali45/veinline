@@ -8,7 +8,7 @@ path shares it.
 
 from __future__ import annotations
 
-from veinline.failures import block
+from veinline.failures import block, block_if
 from veinline.orders import (
     Hospital,
     HospitalStatus,
@@ -46,8 +46,7 @@ class HospitalStore(Repository):
         with self._write(actor) as changer:
             current = self.get_hospital(hospital_id)
             refusal = hospital_transition_refusal(current.status, target)
-            if refusal is not None:
-                block(f"{hospital_id}: {current.status.value} -> {target.value}", refusal)
+            block_if(refusal, f"{hospital_id}: {current.status.value} -> {target.value}")
             self._update("hospitals", hospital_id, {"status": target.value})
             detail = f"{current.status.value}->{target.value}"
             self._audit_event(changer, f"hospital.{target.value}", hospital_id, detail)

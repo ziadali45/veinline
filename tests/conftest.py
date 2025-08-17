@@ -83,6 +83,11 @@ def cli_json(db_path: Path, expect: int, *argv: str) -> dict[str, object]:
     return payload
 
 
+def assert_blank_actor(db_path: Path, *argv: str) -> None:
+    """A mutating command without ``--actor`` is refused, exit 2."""
+    assert cli_json(db_path, 2, *argv)["error"] == "blank_actor"
+
+
 def cli_text(db_path: Path, expect: int, *argv: str) -> str:
     """Run the CLI, assert the exit code, return stdout."""
     code, text = run_cli(db_path, *argv)

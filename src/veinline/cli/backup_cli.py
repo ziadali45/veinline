@@ -18,14 +18,13 @@ from veinline.backup import (
     same_path,
     verify_backup,
 )
-from veinline.cli.common import DbArea, SubParsers, area_run, emit, log
+from veinline.cli.common import DbArea, SubParsers, area_run, command_group, emit, log
 from veinline.records import render_values
 from veinline.store import Store
 
 
 def register(sub: SubParsers) -> None:
-    backup = sub.add_parser("backup", help="database backup, verification, and restore")
-    commands = backup.add_subparsers(dest="backup_command", required=True)
+    commands = command_group(sub, "backup", "database backup, verification, and restore")
     create = commands.add_parser("create", help="create a consistent backup with manifest")
     create.add_argument("path", help="backup file to write")
     create.add_argument("--force", action="store_true", help="replace an existing backup")
