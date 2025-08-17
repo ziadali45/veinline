@@ -35,6 +35,7 @@ from veinline.lab_qc import require_qc_decimal
 from veinline.timeutil import require_aware
 from veinline.validation import (
     ParseableEnum,
+    cleaned_record,
     ensure_transition,
     parse_enum,
     require_identifier,
@@ -78,10 +79,8 @@ def validate_scheme(scheme: EqaScheme) -> EqaScheme:
     if not 1 <= scheme.distributions_per_year <= MAX_DISTRIBUTIONS_PER_YEAR:
         reject("distributions_per_year must be between 1 and "
                f"{MAX_DISTRIBUTIONS_PER_YEAR}", "distributions_per_year_out_of_range")
-    return replace(scheme, scheme_id=require_identifier(scheme.scheme_id, "scheme_id"),
-                   name=require_text(scheme.name, "name"),
-                   provider=require_text(scheme.provider, "provider"),
-                   notes=scheme.notes.strip())
+    return cleaned_record(scheme, scheme_id=require_identifier, name=require_text,
+                          provider=require_text)
 
 
 class DistributionStatus(ParseableEnum):
@@ -140,12 +139,8 @@ class EqaDistribution:
 def validate_distribution(distribution: EqaDistribution) -> EqaDistribution:
     if distribution.closes_on < distribution.issued_on:
         reject("closes_on cannot be before issued_on", "closes_before_issued")
-    return replace(distribution,
-                   distribution_id=require_identifier(distribution.distribution_id,
-                                                      "distribution_id"),
-                   scheme_id=require_identifier(distribution.scheme_id, "scheme_id"),
-                   reference=require_text(distribution.reference, "reference"),
-                   notes=distribution.notes.strip())
+    return cleaned_record(distribution, distribution_id=require_identifier,
+                          scheme_id=require_identifier, reference=require_text)
 
 
 @dataclass(frozen=True)
@@ -179,12 +174,9 @@ def validate_sample(sample: EqaSample) -> EqaSample:
     if sample.assigned_value is not None and sample.assigned_sd is not None:
         assigned = require_qc_decimal(sample.assigned_value, "assigned_value")
         sd = _require_positive_sd(sample.assigned_sd)
-    return replace(sample, sample_id=require_identifier(sample.sample_id, "sample_id"),
-                   distribution_id=require_identifier(sample.distribution_id,
-                                                      "distribution_id"),
-                   analyte=require_identifier(sample.analyte, "analyte"),
-                   unit=require_text(sample.unit, "unit"),
-                   assigned_value=assigned, assigned_sd=sd, notes=sample.notes.strip())
+    return cleaned_record(sample, sample_id=require_identifier,
+                          distribution_id=require_identifier, analyte=require_identifier,
+                          unit=require_text, assigned_value=assigned, assigned_sd=sd)
 
 
 @dataclass(frozen=True)
@@ -338,13 +330,10 @@ class CorrectiveActionLink:
 def validate_link(link: CorrectiveActionLink) -> CorrectiveActionLink:
     if link.nonconformance_id is None and link.capa_id is None:
         reject("link a nonconformance, a CAPA action, or both", "corrective_link_empty")
-    return replace(link, link_id=require_identifier(link.link_id, "link_id"),
-                   result_id=require_identifier(link.result_id, "result_id"),
-                   reason=require_text(link.reason, "reason"),
-                   nonconformance_id=require_optional_identifier(link.nonconformance_id,
-                                                                 "nonconformance_id"),
-                   capa_id=require_optional_identifier(link.capa_id, "capa_id"),
-                   notes=link.notes.strip())
+    return cleaned_record(link, link_id=require_identifier, result_id=require_identifier,
+                          reason=require_text,
+                          nonconformance_id=require_optional_identifier,
+                          capa_id=require_optional_identifier)
 
 
 # Persistent poor performance windows, in scored results for one

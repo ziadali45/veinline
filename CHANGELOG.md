@@ -5,6 +5,23 @@ Keep a Changelog and versions follow Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.12.0] - 2024-12-25
+
+### Added
+
+- Transfusion reaction workup (migration v38): severity grading,
+  imputability, lab checklists, TRALI/TACO discrimination, exact
+  rates per 1000 units.
+- Donor screening algorithm (migration v39): repeat-reactive state
+  machine, confirmatory pathways, window-period risk, minipool
+  deconvolution, yield analysis.
+
+### Changed
+
+- Dedup refactors: shared CLI command groups and emit exit codes,
+  `cleaned_record` validators, repository record queries
+  (+651/-934; duplication 8.92% -> 8.88%).
+
 ## [0.11.0] - 2024-12-25
 
 ### Added

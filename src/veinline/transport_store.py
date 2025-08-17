@@ -16,7 +16,7 @@ from datetime import datetime
 
 from veinline.component_records import fetch_unit
 from veinline.components import ComponentStatus, ComponentUnit
-from veinline.failures import block
+from veinline.failures import block, block_if
 from veinline.issue_store import IssueStore
 from veinline.location_store import LocationStore
 from veinline.locations import LocationKind, LocationStatus, band_within_spec
@@ -149,8 +149,7 @@ class TransportStore(Repository):
         self, shipment: Shipment, target: ShipmentStatus, *, actor: str, at: datetime
     ) -> None:
         refusal = shipment_transition_refusal(shipment.status, target)
-        if refusal is not None:
-            block(f"{shipment.shipment_id}: {shipment.status.value} -> {target.value}", refusal)
+        block_if(refusal, f"{shipment.shipment_id}: {shipment.status.value} -> {target.value}")
         stamps = {
             ShipmentStatus.IN_TRANSIT: ("dispatched_at", format_datetime(at)),
             ShipmentStatus.DELIVERED: ("delivered_at", format_datetime(at)),

@@ -16,7 +16,6 @@ from datetime import date, timedelta
 from veinline import ferritin as fe
 from veinline.donors import Sex
 from veinline.failures import block
-from veinline.records import from_row
 from veinline.repository import Repository
 from veinline.timeutil import utc_now
 from veinline.validation import validate_page
@@ -94,10 +93,9 @@ class FerritinStore(Repository):
                           limit=limit, offset=offset)
 
     def _all_results(self, donor_id: str) -> tuple[fe.FerritinResult, ...]:
-        rows = self._query(
-            "SELECT * FROM ferritin_results WHERE donor_id = ?"
+        return self._query_records(
+            fe.FerritinResult, "SELECT * FROM ferritin_results WHERE donor_id = ?"
             " ORDER BY assayed_on, result_id", (donor_id,))
-        return tuple(from_row(fe.FerritinResult, row) for row in rows)
 
     def _donation_frequency(self, donor_id: str, on: date) -> tuple[int, date | None]:
         """Red-cell donations in the year to ``on``, and the latest date."""

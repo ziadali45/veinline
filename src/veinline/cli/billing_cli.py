@@ -29,6 +29,8 @@ from veinline.cli.common import (
     SubParsers,
     add_notes_argument,
     add_page_arguments,
+    area_run,
+    command_group,
     emit,
     emit_listing,
     emit_record,
@@ -93,8 +95,7 @@ def _emit_invoice(args: argparse.Namespace, detail: InvoiceDetail, out: TextIO) 
     if detail.credit_note:
         text_lines.append(f"credit note {detail.credit_note.credit_note_id}"
                           f"\t{format_money(detail.credit_note.credited_minor)} credited")
-    emit(args, payload, "\n".join(text_lines), out)
-    return 0
+    return emit(args, payload, "\n".join(text_lines), out)
 
 
 def _register_catalogue(commands: SubParsers) -> None:
@@ -155,8 +156,7 @@ def _register_invoices(commands: SubParsers) -> None:
 
 
 def register(sub: SubParsers) -> None:
-    billing = sub.add_parser("billing", help="price lists, contracts, invoices, statements")
-    commands = billing.add_subparsers(dest="billing_command", required=True)
+    commands = command_group(sub, "billing", "price lists, contracts, invoices, statements")
     _register_catalogue(commands)
     _register_invoices(commands)
 
@@ -176,14 +176,13 @@ def _price_list_add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         washed_surcharge_minor=args.washed_surcharge_minor,
         emergency_delivery_fee_minor=args.emergency_delivery_fee_minor)
     created = BillingStore(store).create_price_list(new_tariff, actor=args.actor)
-    emit_record(args, "price_list", created, _price_list_line(created), out)
-    return 0
+    return emit_record(args, "price_list", created, _price_list_line(created), out)
 
 
 def _price_lists(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     listed = BillingStore(store).list_price_lists(limit=args.limit, offset=args.offset)
-    emit_records(args, "price_lists", listed, _price_list_line, "no price lists found", out=out)
-    return 0
+    return emit_records(args, "price_lists", listed, _price_list_line,
+                        "no price lists found", out=out)
 
 
 def _contract_add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -194,17 +193,15 @@ def _contract_add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         ends_on=parse_date_or_none(args.ends_on, "ends-on"),
         status=parse_contract_status(args.status), notes=args.notes)
     created = BillingStore(store).create_contract(contract, actor=args.actor)
-    emit(args, {"contract": _flat(created)}, _contract_line(created), out)
-    return 0
+    return emit(args, {"contract": _flat(created)}, _contract_line(created), out)
 
 
 def _contracts(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     listed = BillingStore(store).list_contracts(
         hospital_id=args.hospital, limit=args.limit, offset=args.offset,
         status=parse_contract_status(args.status) if args.status else None)
-    emit_listing(args, "contracts", [_flat(item) for item in listed],
+    return emit_listing(args, "contracts", [_flat(item) for item in listed],
                  [_contract_line(item) for item in listed], "no contracts found", out=out)
-    return 0
 
 
 def _invoice_generate(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -234,9 +231,8 @@ def _invoices(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     listed = BillingStore(store).list_invoices(
         status=parse_invoice_status(args.status) if args.status else None,
         hospital_id=args.hospital, limit=args.limit, offset=args.offset)
-    emit_listing(args, "invoices", [_flat(item) for item in listed],
+    return emit_listing(args, "invoices", [_flat(item) for item in listed],
                  [_invoice_line(item) for item in listed], "no invoices found", out=out)
-    return 0
 
 
 def _statement(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -254,8 +250,7 @@ def _statement(args: argparse.Namespace, store: Store, out: TextIO) -> int:
              f"\tdraft {format_money(statement.draft_minor)}"
              f"\tcredited {format_money(statement.credits_minor)}"]
     lines += [_invoice_line(invoice) for invoice in statement.invoices]
-    emit(args, payload, "\n".join(lines), out)
-    return 0
+    return emit(args, payload, "\n".join(lines), out)
 
 
 def _overdue(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -280,8 +275,4 @@ _HANDLERS = {
     "invoices": _invoices, "statement": _statement, "overdue": _overdue}
 
 
-def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    return _HANDLERS[args.billing_command](args, store, out)
-
-
-AREA = DbArea("billing", register, run)
+AREA = DbArea("billing", register, area_run(_HANDLERS, "billing_command"))

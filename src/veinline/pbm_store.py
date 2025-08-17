@@ -12,14 +12,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from datetime import date
-from typing import TypeVar
 
 from veinline import pbm
 from veinline.failures import missing
+from veinline.records import RecordT
 from veinline.repository import Repository
 from veinline.timeutil import utc_now
-
-RecordT = TypeVar("RecordT")
 
 
 class PbmStore(Repository):

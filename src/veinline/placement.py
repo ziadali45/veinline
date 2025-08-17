@@ -14,7 +14,7 @@ from datetime import datetime
 
 from veinline.blood import BloodGroup, ComponentType
 from veinline.components import ComponentStatus
-from veinline.failures import block
+from veinline.failures import block_if
 from veinline.locations import LocationKind, StorageLocation, band_within_spec
 
 
@@ -69,14 +69,10 @@ def placement_refusal(
 def require_placement(
     status: ComponentStatus, component: ComponentType, location: StorageLocation, *, unit_id: str
 ) -> None:
-    refusal = placement_refusal(status, component, location)
-    if refusal is not None:
-        placement_msg = (
-            f"unit {unit_id} ({status.value} {component.value}) cannot go in "
-            f"{location.location_id} ({location.kind.value} "
-            f"{location.temp_min_celsius}..{location.temp_max_celsius})"
-        )
-        block(placement_msg, refusal)
+    block_if(placement_refusal(status, component, location),
+             f"unit {unit_id} ({status.value} {component.value}) cannot go in "
+             f"{location.location_id} ({location.kind.value} "
+             f"{location.temp_min_celsius}..{location.temp_max_celsius})")
 
 
 @dataclass(frozen=True)

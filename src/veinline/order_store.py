@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 
-from veinline.failures import block
+from veinline.failures import block, block_if
 from veinline.hospital_store import HospitalStore
 from veinline.orders import (
     HospitalOrder,
@@ -123,8 +123,7 @@ class OrderStore(Repository):
         with self._write(actor, at=cancelled_at) as canceller:
             detail = self.get_order(order_id)
             refusal = order_cancel_refusal(detail.order.status, detail.progress)
-            if refusal is not None:
-                block(f"order {order_id} cannot be cancelled", refusal)
+            block_if(refusal, f"order {order_id} cannot be cancelled")
             held_rows = self._query(
                 "SELECT allocation_id, unit_id FROM allocations"
                 " WHERE order_id = ? AND status = 'reserved'",

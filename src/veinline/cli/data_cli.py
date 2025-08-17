@@ -12,15 +12,14 @@ import argparse
 from pathlib import Path
 from typing import TextIO
 
-from veinline.cli.common import DbArea, SubParsers, area_run, emit, log
+from veinline.cli.common import DbArea, SubParsers, area_run, command_group, emit, log
 from veinline.portability import ENTITIES, export_data, import_data
 from veinline.records import render_values
 from veinline.store import Store
 
 
 def register(sub: SubParsers) -> None:
-    data = sub.add_parser("data", help="export and import donor/hospital/location registries")
-    commands = data.add_subparsers(dest="data_command", required=True)
+    commands = command_group(sub, "data", "export and import donor/hospital/location registries")
     export = commands.add_parser("export", help="export registries as JSON lines")
     export.add_argument("path", help="export file to write")
     export.add_argument("--entity", action="append", default=[],
@@ -39,8 +38,7 @@ def _counts_text(counts: dict[str, int]) -> str:
 
 def _emit_report(args: argparse.Namespace, key: str, report: object, text: str,
                  out: TextIO) -> int:
-    emit(args, {key: render_values(report)}, text, out)
-    return 0
+    return emit(args, {key: render_values(report)}, text, out)
 
 
 def _export(args: argparse.Namespace, store: Store, out: TextIO) -> int:

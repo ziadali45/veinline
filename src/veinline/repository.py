@@ -19,12 +19,10 @@ from typing import Protocol, TypeVar
 
 from veinline.errors import NotFoundError, StorageError
 from veinline.failures import block
-from veinline.records import from_row, render_values
+from veinline.records import RecordT, from_row, from_rows, render_values
 from veinline.store import Store, require_actor
 from veinline.timeutil import require_aware
 from veinline.validation import validate_page
-
-RecordT = TypeVar("RecordT")
 
 
 class SnapshotRecord(Protocol):
@@ -107,6 +105,14 @@ _KEY_COLUMNS = {
     "hla_patient_typings": "patient_ref", "hla_donor_typings": "donor_id",
     "hla_antibody_panels": "panel_id", "hla_cci_episodes": "episode_id",
     "wastage_events": "event_id",
+    "transfusion_reactions": "reaction_id",
+    # Vitals/workup rows are keyed by (reaction, phase/test); the
+    # reaction column is the allowlist key for paging.
+    "reaction_vitals": "reaction_id", "reaction_workup_items": "reaction_id",
+    "screening_algo_evaluations": "evaluation_id",
+    "screening_algo_marker_results": "evaluation_id",
+    "screening_algo_pools": "pool_id",
+    "screening_algo_pool_members": "pool_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and
@@ -247,8 +253,7 @@ def page_records(
     record_type: type[RecordT],
 ) -> tuple[RecordT, ...]:
     """Paged select built straight into records; see ``page``."""
-    rows = page(store, table, filters, order, page_range)
-    return tuple(from_row(record_type, row) for row in rows)
+    return from_rows(record_type, page(store, table, filters, order, page_range))
 
 
 def chosen(candidates: list[tuple[str, object]]) -> list[tuple[str, object]]:
@@ -360,6 +365,11 @@ class Repository:
 
     def _query(self, sql: str, params: tuple[object, ...] = ()) -> list[sqlite3.Row]:
         return self._store.query(sql, params)
+
+    def _query_records(self, record_type: type[RecordT], sql: str,
+                       params: tuple[object, ...] = ()) -> tuple[RecordT, ...]:
+        """Query rows built straight into records; see ``from_rows``."""
+        return from_rows(record_type, self._query(sql, params))
 
     def _query_one(self, sql: str, params: tuple[object, ...] = ()) -> sqlite3.Row | None:
         return self._store.query_one(sql, params)
