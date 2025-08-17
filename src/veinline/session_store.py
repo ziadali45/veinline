@@ -6,7 +6,6 @@ from dataclasses import dataclass
 from datetime import date
 
 from veinline.failures import block
-from veinline.records import from_row
 from veinline.repository import Repository, chosen, page_records, sum_by
 from veinline.sessions import (
     CapacityState,
@@ -42,12 +41,11 @@ class SessionStore(Repository):
                 block("a new session starts planned; open it explicitly",
                       "session_must_start_planned")
             self._require_new("collection_sessions", planned.session_id, "duplicate_session")
-            active_at_site = self._query(
+            active = self._query_records(CollectionSession,
                 "SELECT * FROM collection_sessions WHERE lower(site_name) = lower(?)"
                 " AND status IN ('planned', 'open')",
                 (planned.site_name,),
             )
-            active = tuple(from_row(CollectionSession, row) for row in active_at_site)
             clashes = conflicting_sessions(planned, active)
             if clashes:
                 clash = clashes[0].session_id

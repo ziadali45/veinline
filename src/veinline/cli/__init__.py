@@ -53,9 +53,11 @@ from veinline.cli import (
     qc_cli,
     quality_cli,
     reaction_cli,
+    reactions_cli,
     recipient_cli,
     recruitment_cli,
     reporting_cli,
+    screening_algo_cli,
     screening_cli,
     session_cli,
     stemcell_cli,
@@ -94,6 +96,8 @@ AREAS: tuple[Area, ...] = (
     accreditation_cli.AREA,
     hla_cli.AREA,
     wastage_cli.AREA,
+    reactions_cli.AREA,
+    screening_algo_cli.AREA,
 )
 
 
@@ -115,8 +119,7 @@ def build_parser() -> argparse.ArgumentParser:
 def _run_init(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     payload = {"db": args.db, "schema_version": store.schema_version}
     text = f"database ready at {args.db} (schema {store.schema_version})"
-    emit(args, payload, text=text, out=out)
-    return 0
+    return emit(args, payload, text=text, out=out)
 
 
 def main(argv: Sequence[str] | None = None, *, out: TextIO | None = None) -> int:

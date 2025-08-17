@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import ACTOR, cli_json, cli_text
+from conftest import ACTOR, assert_blank_actor, cli_json, cli_text
 from transfer_helpers import seed_sites, stock
 from veinline.store import Store
 
@@ -93,9 +93,8 @@ def test_request_input_errors_exit_2_and_conflicts_exit_1(db: Path) -> None:
     assert same_site["error"] == "transfer_same_location"
     missing = cli_json(db, 1, "transfer", "show", "TR-404")
     assert missing["error"] == "transfer_not_found"
-    no_actor = cli_json(db, 2, "transfer", "request", "--id", "TR-2", "--from", "NORTH",
+    assert_blank_actor(db, "transfer", "request", "--id", "TR-2", "--from", "NORTH",
                         "--to", "SOUTH", *CELL, "--quantity", "1", "--at", AT)
-    assert no_actor["error"] == "blank_actor"
 
 
 def request_cli(db: Path, *, quantity: str = "2") -> None:

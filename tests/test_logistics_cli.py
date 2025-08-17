@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from conftest import ACTOR, cli_json, cli_text, run_cli
+from conftest import ACTOR, assert_blank_actor, cli_json, cli_text, run_cli
 
 SESSION = ("session", "add", "--id", "S-1", "--site", "North Hall", "--date", "2026-12-20",
            "--starts-at", "2026-12-20T09:00", "--ends-at", "2026-12-20T17:00",
@@ -52,9 +52,8 @@ def test_vehicle_add_and_list(db: Path) -> None:
                           "--boxes", "2", "--seats", "4", "--temp-min", "2", "--temp-max", "6",
                           "--status", "flying")
     assert bad_status["error"] == "unknown_vehicle_status"
-    no_actor = cli_json(db, 2, "logistics", "vehicle-add", "--id", "VAN-2", "--boxes", "2",
+    assert_blank_actor(db, "logistics", "vehicle-add", "--id", "VAN-2", "--boxes", "2",
                         "--seats", "4", "--temp-min", "2", "--temp-max", "6")
-    assert no_actor["error"] == "blank_actor"
 
 
 def test_plan_add_payload_and_plans_list(db: Path) -> None:

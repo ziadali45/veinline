@@ -11,7 +11,6 @@ from __future__ import annotations
 from veinline.allocation import UnitAntigenResult, validate_antigen_result
 from veinline.component_records import fetch_unit
 from veinline.failures import block
-from veinline.records import from_row
 from veinline.repository import Repository
 from veinline.timeutil import format_datetime
 
@@ -50,9 +49,8 @@ class AntigenStore(Repository):
 
     def antigen_results(self, unit_id: str) -> tuple[UnitAntigenResult, ...]:
         fetch_unit(self._store, unit_id)
-        typing_rows = self._query(
+        return self._query_records(UnitAntigenResult,
             "SELECT unit_id, antigen, negative, tested_at, tested_by"
             " FROM unit_antigen_results WHERE unit_id = ? ORDER BY antigen",
             (unit_id,),
         )
-        return tuple(from_row(UnitAntigenResult, typing_row) for typing_row in typing_rows)

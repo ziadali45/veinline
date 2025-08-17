@@ -75,8 +75,7 @@ def _summary_line(summary: PatientPbmSummary) -> str:
 
 
 def register(sub: cli.SubParsers) -> None:
-    area = sub.add_parser("pbm", help="patient blood management")
-    commands = area.add_subparsers(dest="pbm_command", required=True)
+    commands = cli.command_group(sub, "pbm", "patient blood management")
     screen = commands.add_parser("screen", help="record a pre-operative anaemia screening")
     screen.add_argument("--id", required=True, help="unique screening identifier")
     screen.add_argument("--patient", required=True, help="opaque hospital patient reference")
@@ -209,8 +208,7 @@ def _plan(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     text = (f"{stored.plan_id}\t{stored.screening_id}\tiron {stored.iron_action.value}"
             f" {stored.iron_dose_mg}mg\tTXA {stored.txa_decision.value}"
             f" {stored.txa_dose_mg}mg\tsalvage planned {stored.salvage_planned}")
-    cli.emit(args, payload, text, out)
-    return 0
+    return cli.emit(args, payload, text, out)
 
 
 def _salvage(args: argparse.Namespace, store: Store, out: TextIO) -> int:

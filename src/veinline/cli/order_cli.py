@@ -25,7 +25,9 @@ from veinline.cli.common import (
     add_datetime_argument,
     add_notes_argument,
     add_page_arguments,
+    area_run,
     at_moment,
+    command_group,
     emit,
     emit_record,
     emit_records,
@@ -108,8 +110,7 @@ def _allocation_line(allocation: Allocation) -> str:
 
 
 def register(sub: SubParsers) -> None:
-    order = sub.add_parser("order", help="hospital orders, allocation, crossmatch")
-    commands = order.add_subparsers(dest="order_command", required=True)
+    commands = command_group(sub, "order", "hospital orders, allocation, crossmatch")
     place = commands.add_parser("place", help="place a hospital order")
     place.add_argument("--id", required=True, help="unique order identifier")
     place.add_argument("--hospital", required=True, help="hospital identifier")
@@ -181,8 +182,7 @@ def _place(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     )
     detail = OrderStore(store).place_order(order, lines, actor=args.actor)
     log.info("order.placed", order_id=args.id, hospital_id=args.hospital, actor=args.actor)
-    emit(args, _order_payload(detail), _order_line(detail), out)
-    return 0
+    return emit(args, _order_payload(detail), _order_line(detail), out)
 
 
 def _list(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -191,8 +191,7 @@ def _list(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         urgency=Urgency.parse(args.urgency) if args.urgency else None,
         limit=args.limit, offset=args.offset,
     )
-    emit_records(args, "orders", orders, _order_summary_line, "no orders found", out=out)
-    return 0
+    return emit_records(args, "orders", orders, _order_summary_line, "no orders found", out=out)
 
 
 def _show(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -205,16 +204,14 @@ def _show(args: argparse.Namespace, store: Store, out: TextIO) -> int:
             f"\t{line.patient_ref}\t{progress.issued}/{line.quantity} issued"
             f"\t{progress.allocated} reserved"
         )
-    emit(args, _order_payload(detail), "\n".join(lines), out)
-    return 0
+    return emit(args, _order_payload(detail), "\n".join(lines), out)
 
 
 def _cancel(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     detail = OrderStore(store).cancel_order(
         args.order_id, actor=args.actor, reason=args.reason, at=at_moment(args)
     )
-    emit(args, _order_payload(detail), _order_line(detail), out)
-    return 0
+    return emit(args, _order_payload(detail), _order_line(detail), out)
 
 
 def _allocate(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -238,16 +235,15 @@ def _allocations(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     found = AllocationStore(store).list_allocations(
         order_id=args.order, status=status, limit=args.limit, offset=args.offset
     )
-    emit_records(args, "allocations", found, _allocation_line, "no allocations found", out=out)
-    return 0
+    return emit_records(args, "allocations", found, _allocation_line,
+                        "no allocations found", out=out)
 
 
 def _release(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     released = AllocationStore(store).release_allocation(
         args.allocation_id, actor=args.actor, reason=args.reason, at=at_moment(args)
     )
-    emit_record(args, "allocation", released, _allocation_line(released), out)
-    return 0
+    return emit_record(args, "allocation", released, _allocation_line(released), out)
 
 
 def _expire(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -272,8 +268,7 @@ def _electronic(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         args.allocation_id, actor=args.actor, at=at_moment(args)
     )
     text = f"{record.crossmatch_id}\t{record.unit_id}\telectronic issue approved"
-    emit_record(args, "crossmatch", record, text, out)
-    return 0
+    return emit_record(args, "crossmatch", record, text, out)
 
 
 def _antigen(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -286,17 +281,15 @@ def _antigen(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     )
     result = AntigenStore(store).record_antigen_result(antigen_result, actor=args.actor)
     line = f"{result.unit_id}\t{result.antigen}\t{args.result}"
-    emit_record(args, "antigen_result", result, line, out)
-    return 0
+    return emit_record(args, "antigen_result", result, line, out)
 
 
 def _antigens(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     results = AntigenStore(store).antigen_results(args.unit_id)
     antigen_lines = [f"{i.antigen}\t{'negative' if i.negative else 'positive'}" for i in results]
-    emit_scoped_listing(args, "antigen_results", [render_values(item) for item in results],
+    return emit_scoped_listing(args, "antigen_results", [render_values(item) for item in results],
                         antigen_lines, f"no antigen results for {args.unit_id}",
                         out=out, unit_id=args.unit_id)
-    return 0
 
 
 _HANDLERS = {
@@ -307,8 +300,4 @@ _HANDLERS = {
 }
 
 
-def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    return _HANDLERS[args.order_command](args, store, out)
-
-
-AREA = DbArea("order", register, run)
+AREA = DbArea("order", register, area_run(_HANDLERS, "order_command"))

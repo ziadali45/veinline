@@ -10,6 +10,7 @@ from veinline.cli.common import (
     SubParsers,
     add_page_arguments,
     add_snapshot_record_arguments,
+    command_group,
     emit,
     emit_scoped_listing,
     log,
@@ -95,8 +96,7 @@ def _entry_payload(entry: GenotypedDonor) -> dict[str, object]:
 
 
 def register(sub: SubParsers) -> None:
-    genotype = sub.add_parser("genotype", help="molecular blood group genotyping")
-    genotype_sub = genotype.add_subparsers(dest="genotype_command", required=True)
+    genotype_sub = command_group(sub, "genotype", "molecular blood group genotyping")
     record = genotype_sub.add_parser("record", help="record a donor genotype panel")
     add_snapshot_record_arguments(record)
     record.add_argument("--call", action="append", default=[], metavar="GENE=A/B",
@@ -133,10 +133,9 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
             actor=args.actor, correction_reason=args.correction_reason)
         log.info("genotype.recorded", donor_id=recorded.donor_id, actor=args.actor)
         predicted = predict_phenotype(recorded)
-        emit(args, {"genotype": _panel_payload(recorded),
+        return emit(args, {"genotype": _panel_payload(recorded),
                     "predicted": _predicted_payload(predicted, recorded)},
              f"recorded genotype {_panel_line(recorded)}\n{_predicted_line(predicted)}", out)
-        return 0
     if args.genotype_command in ("show", "predict"):
         panel = genotypes.get_panel(args.donor_id)
         if args.genotype_command == "show":
@@ -154,9 +153,8 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     lines = [f"{entry.donor_id}\t{entry.blood_group.value}\t"
              f"{'active' if entry.active else 'inactive'}\t{_predicted_line(entry.predicted)}"
              for entry in entries]
-    emit_scoped_listing(args, "donors", [_entry_payload(entry) for entry in entries], lines,
+    return emit_scoped_listing(args, "donors", [_entry_payload(entry) for entry in entries], lines,
                         f"no donors with variant {args.variant}", out=out, variant=args.variant)
-    return 0
 
 
 def _run_discrepancies(args: argparse.Namespace, genotypes: GenotypingStore,

@@ -16,7 +16,6 @@ from veinline.blood import BloodGroup, ComponentType, compatible_donor_groups
 from veinline.components import ComponentStatus
 from veinline.inventory_rows import UNIT_COLUMNS
 from veinline.placement import StockUnit
-from veinline.records import from_row
 from veinline.repository import Repository
 from veinline.timeutil import format_datetime
 from veinline.validation import require_int_range, validate_page
@@ -84,9 +83,8 @@ class StockStore(Repository):
                             in compatible_donor_groups(recipient_group, component_type)]
             fefo_sql += " AND blood_group IN (SELECT value FROM json_each(?))"
             fefo_params += (json.dumps(donor_groups),)
-        fefo_rows = self._query(fefo_sql + " ORDER BY expires_at, unit_id LIMIT ?",
-                                (*fefo_params, limit))
-        return tuple(from_row(StockUnit, fefo_row) for fefo_row in fefo_rows)
+        return self._query_records(StockUnit, fefo_sql + " ORDER BY expires_at, unit_id LIMIT ?",
+                                   (*fefo_params, limit))
 
     def expiring_within(
         self, *, hours: int, now: datetime, limit: int = 100
@@ -94,12 +92,11 @@ class StockStore(Repository):
         """Available/quarantined units expiring in ``(now, now+hours]``."""
         window = require_int_range(hours, "hours", minimum=1, maximum=MAX_EXPIRY_WINDOW_HOURS)
         validate_page(limit, 0)
-        expiring_rows = self._query(
+        return self._query_records(StockUnit,
             f"SELECT {UNIT_COLUMNS} FROM component_units"
             " WHERE status IN ('available', 'quarantined')"
             " AND expires_at > ? AND expires_at <= ? ORDER BY expires_at, unit_id LIMIT ?",
             (format_datetime(now), format_datetime(now + timedelta(hours=window)), limit))
-        return tuple(from_row(StockUnit, expiring_row) for expiring_row in expiring_rows)
 
     def expired_sweep(self, *, actor: str, now: datetime) -> tuple[str, ...]:
         """Expire every quarantined/available unit past its expiry.

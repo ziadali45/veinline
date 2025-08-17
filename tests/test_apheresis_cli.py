@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from conftest import ACTOR, cli_json, cli_text, register_donor, run_cli
+from conftest import ACTOR, assert_blank_actor, cli_json, cli_text, register_donor, run_cli
 
 MACHINE = ("apheresis", "machine-add", "--id", "APH-1", "--site", "North Hall",
            "--procedures", "platelet,plasma")
@@ -46,8 +46,7 @@ def test_machine_command_refusals(db: Path) -> None:
     unknown = cli_json(db, 2, "--actor", ACTOR, "apheresis", "machine-add", "--id", "APH-2",
                        "--site", "North Hall", "--procedures", "whole_blood")
     assert unknown["error"] == "unknown_procedure"
-    no_actor = cli_json(db, 2, *MACHINE)
-    assert no_actor["error"] == "blank_actor"
+    assert_blank_actor(db, *MACHINE)
     missing = cli_json(db, 1, "--actor", ACTOR, "apheresis", "machine-status", "APH-404",
                        "--status", "retired")
     assert missing["error"] == "machine_not_found"

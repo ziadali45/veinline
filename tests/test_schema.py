@@ -64,7 +64,11 @@ def columns_of(store: Store, table: str) -> set[str]:
           "accreditation_findings", "accreditation_actions"}),
     (36, {"hla_patient_typings", "hla_donor_typings",
           "hla_antibody_panels", "hla_cci_episodes"}),
-    (37, {"wastage_events"})])
+    (37, {"wastage_events"}),
+    (38, {"transfusion_reactions", "reaction_vitals",
+          "reaction_workup_items"}),
+    (39, {"screening_algo_evaluations", "screening_algo_marker_results",
+          "screening_algo_pools", "screening_algo_pool_members"})])
 def test_schema_tables_exist(store: Store, version: int, tables: set[str]) -> None:
     assert store.schema_version >= version
     assert tables <= table_names(store)

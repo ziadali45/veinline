@@ -202,10 +202,10 @@ class HaemovigilanceStore(Repository):
         if recall_row is None:
             return None
         recall = from_row(Recall, recall_row)
-        unit_rows = self._query(
-            "SELECT * FROM recall_units WHERE recall_id = ? ORDER BY unit_id",
+        units = self._query_records(
+            RecalledUnit, "SELECT * FROM recall_units WHERE recall_id = ? ORDER BY unit_id",
             (recall.recall_id,))
-        return recall, tuple(from_row(RecalledUnit, row) for row in unit_rows)
+        return recall, units
 
     def _sibling_rows(self, event: AdverseEvent) -> list[tuple[str, str]]:
         """(unit_id, status) for every other unit of the donation(s).
