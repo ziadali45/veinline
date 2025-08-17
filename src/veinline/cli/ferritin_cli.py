@@ -74,8 +74,7 @@ def _summary_line(summary: DonorIronSummary) -> str:
 
 
 def register(sub: cli.SubParsers) -> None:
-    ferritin = sub.add_parser("ferritin", help="donor ferritin and iron management")
-    commands = ferritin.add_subparsers(dest="ferritin_command", required=True)
+    commands = cli.command_group(sub, "ferritin", "donor ferritin and iron management")
     record = commands.add_parser("record", help="record an assayed ferritin result")
     record.add_argument("--id", required=True, help="unique result identifier")
     record.add_argument("--donor", required=True, help="registered donor identifier")
@@ -187,8 +186,7 @@ def _advise(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     text = (f"{stored.advice_id}\t{stored.donor_id}\t{stored.preparation.value}"
             f"\t{stored.elemental_iron_mg}mg x{stored.doses_per_week}/week"
             f"\t{stored.duration_days}d")
-    cli.emit_record(args, "advice", stored, text, out)
-    return 0
+    return cli.emit_record(args, "advice", stored, text, out)
 
 
 AREA = cli.DbArea("ferritin", register, cli.area_run(

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import ACTOR, cli_json, cli_text
+from conftest import ACTOR, assert_blank_actor, cli_json, cli_text
 from testing_cli_helpers import lab_json, make_cli_db, record_argv, seed_cli
 
 
@@ -38,8 +38,7 @@ def test_record_errors_exit_codes(cli_db: Path, argv: tuple[str, ...], expected:
 
 
 def test_missing_actor_and_unknown_donation(cli_db: Path) -> None:
-    no_actor = cli_json(cli_db, 2, "test", *record_argv("hiv_nat", "initial", "negative"))
-    assert no_actor["error"] == "blank_actor"
+    assert_blank_actor(cli_db, "test", *record_argv("hiv_nat", "initial", "negative"))
     assert cli_json(cli_db, 1, "test", "panel", "DON-X")["error"] == "donation_not_found"
 
 

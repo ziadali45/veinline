@@ -49,7 +49,7 @@ from fractions import Fraction
 from veinline.failures import reject
 from veinline.testing import TestCode
 from veinline.timeutil import require_aware
-from veinline.validation import ParseableEnum, require_identifier, require_text
+from veinline.validation import ParseableEnum, cleaned_record, require_identifier, require_text
 
 # A QC signal is an instrument reading (S/CO ratio, g/L, ...). The
 # magnitude cap refuses keying accidents (a stray exponent) while
@@ -153,10 +153,8 @@ def validate_qc_lot(lot: QcLot) -> QcLot:
     sd = require_qc_decimal(lot.target_sd, "target_sd")
     if sd <= 0:
         reject("target_sd must be positive; a zero SD scores nothing", "target_sd_not_positive")
-    return replace(lot, lot_id=require_identifier(lot.lot_id, "lot_id"),
-                   lot_number=require_text(lot.lot_number, "lot_number"),
-                   target_mean=mean, target_sd=sd,
-                   unit=require_text(lot.unit, "unit"), notes=lot.notes.strip())
+    return cleaned_record(lot, lot_id=require_identifier, lot_number=require_text,
+                          target_mean=mean, target_sd=sd, unit=require_text)
 
 
 @dataclass(frozen=True)

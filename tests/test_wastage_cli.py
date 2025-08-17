@@ -3,7 +3,7 @@
 from datetime import datetime, timezone
 from pathlib import Path
 
-from conftest import ACTOR, cli_json, cli_text
+from conftest import ACTOR, assert_blank_actor, cli_json, cli_text
 from veinline.store import Store
 from wastage_helpers import make_location, seed_issued_unit, seed_wastage_unit
 
@@ -92,9 +92,8 @@ def test_unusable_input_exits_2(db: Path) -> None:
     bad_reason = cli_json(db, 2, "--actor", ACTOR, "wastage", "record", "U-BRK",
                           "--id", "W-1", "--reason", "lost")
     assert bad_reason["error"] == "unknown_reason"
-    no_actor = cli_json(db, 2, "wastage", "record", "U-BRK", "--id", "W-1",
+    assert_blank_actor(db, "wastage", "record", "U-BRK", "--id", "W-1",
                         "--reason", "broken")
-    assert no_actor["error"] == "blank_actor"
     bad_period = cli_json(db, 2, "wastage", "summary", "--from", "2026-12-31",
                           "--to", "2026-12-01")
     assert bad_period["error"] == "bad_report_range"

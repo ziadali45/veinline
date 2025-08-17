@@ -91,8 +91,7 @@ def _activation_payload(activation: mtp.Activation) -> dict[str, object]:
 
 
 def register(sub: cli.SubParsers) -> None:
-    parser = sub.add_parser("mtp", help="massive transfusion protocol")
-    commands = parser.add_subparsers(dest="mtp_command", required=True)
+    commands = cli.command_group(sub, "mtp", "massive transfusion protocol")
     assess = commands.add_parser("assess", help="judge activation criteria and labs")
     assess.add_argument("--patient", required=True, help="opaque patient reference")
     _add_vitals(assess)
@@ -162,8 +161,7 @@ def _activate(args: argparse.Namespace, store: Store, out: TextIO) -> int:
                                   "first_pack": _pack_plan_payload(mtp.plan_pack(1))}
     text = (f"{activation.activation_id}\t{activation.patient_ref}\tactive"
             f"\tABC {activation.abc_score}/4\tshock index {activation.shock_index}")
-    cli.emit(args, payload, text, out)
-    return 0
+    return cli.emit(args, payload, text, out)
 
 
 def _pack_plan_payload(plan: mtp.PackPlan) -> dict[str, object]:
@@ -248,8 +246,7 @@ def _deactivate(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         "unmet": list(verdict.unmet), "labs": _labs_payload(panel)}
     text = (f"{activation.activation_id}\t{activation.patient_ref}\tdeactivated"
             f"\t{activation.deactivation_reason}")
-    cli.emit(args, payload, text, out)
-    return 0
+    return cli.emit(args, payload, text, out)
 
 
 def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:

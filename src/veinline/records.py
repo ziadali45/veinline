@@ -66,6 +66,11 @@ def _render(value: object, storage: bool) -> object:
     return rendered
 
 
+def from_rows(record_type: type[RecordT], rows: list[sqlite3.Row]) -> tuple[RecordT, ...]:
+    """Build records from stored rows; the plural of ``from_row``."""
+    return tuple(from_row(record_type, row) for row in rows)
+
+
 def from_row(record_type: type[RecordT], row: sqlite3.Row, **overrides: object) -> RecordT:
     """Build a dataclass record from a stored row, field by field.
 

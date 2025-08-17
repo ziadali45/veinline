@@ -54,8 +54,8 @@ def _period_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def register(sub: cli.SubParsers) -> None:
-    parser = sub.add_parser("wastage", help="blood wastage recording and analytics")
-    commands = parser.add_subparsers(dest="wastage_command", required=True)
+    commands = cli.command_group(
+        sub, "wastage", "blood wastage recording and analytics")
     record = commands.add_parser("record", help="record one unit's loss with its reason")
     record.add_argument("unit_id")
     record.add_argument("--id", required=True, help="unique wastage event identifier")
@@ -98,8 +98,7 @@ def _record(args: argparse.Namespace, store: Store, out: TextIO) -> int:
             f"\t{event.blood_group.value}\t{event.reason.value}"
             f"\t{event.location_id or '(unplaced)'}"
             f"\tcost {format_money(event.unit_cost_minor)}")
-    cli.emit(args, {"wastage_event": payload}, text, out)
-    return 0
+    return cli.emit(args, {"wastage_event": payload}, text, out)
 
 
 def _period_payload(date_from: date, date_to: date,
@@ -177,9 +176,8 @@ def _pareto(args: argparse.Namespace, store: Store, out: TextIO) -> int:
              f"\tshare {row.share}\tcumulative {row.cumulative_share}"
              f"\tcost {format_money(row.cost_minor)}"
              f"{' vital' if row.reason in vital else ''}" for row in result.rows]
-    cli.emit(args, _pareto_payload(result),
+    return cli.emit(args, _pareto_payload(result),
              "\n".join(lines) or "no wastage in period", out)
-    return 0
 
 
 def _expiry_risk(args: argparse.Namespace, store: Store, out: TextIO) -> int:

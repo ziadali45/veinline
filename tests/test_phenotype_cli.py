@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from conftest import ACTOR, cli_json, cli_text, register_donor
+from conftest import ACTOR, assert_blank_actor, cli_json, cli_text, register_donor
 
 
 def record(db: Path, expect: int = 0, *extra: str) -> dict[str, object]:
@@ -55,8 +55,7 @@ def test_record_and_show_error_codes(db_with_donor: Path) -> None:
         "antigen_result_conflict"
     assert record(db_with_donor, 2, "--negative", "K", "--method", "pcr")["error"] == \
         "unknown_phenotype_method"
-    no_actor = cli_json(db_with_donor, 2, "phenotype", "record", "D-1", "--negative", "K")
-    assert no_actor["error"] == "blank_actor"
+    assert_blank_actor(db_with_donor, "phenotype", "record", "D-1", "--negative", "K")
 
 
 def test_correction_via_cli_needs_reason(db_with_donor: Path) -> None:

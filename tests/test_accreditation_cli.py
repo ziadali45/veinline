@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import ACTOR, cli_json, cli_text
+from conftest import ACTOR, assert_blank_actor, cli_json, cli_text
 
 CLAUSES = (("CL-1", "4.1", "governance", "mandatory"),
            ("CL-2", "4.2", "governance", "mandatory"),
@@ -138,9 +138,8 @@ def test_unusable_input_exits_two(seeded_db: Path) -> None:
                          "--group", "other", "--title", "X", "--level", "optional",
                          "--requirement", "Y")
     assert bad_level["error"] == "unknown_requirement_level"
-    no_actor = cli_json(seeded_db, 2, "accreditation", "standard-add", "--id", "STD-2",
+    assert_blank_actor(seeded_db, "accreditation", "standard-add", "--id", "STD-2",
                         "--title", "X", "--body", "Y", "--version", "1",
                         "--effective", "2026-01-01", "--review-due", "2027-01-01")
-    assert no_actor["error"] == "blank_actor"
     text = cli_text(seeded_db, 1, "accreditation", "summary", "--on", "2029-06-01")
     assert "0/1 standards ready" in text  # review window passed, evidence expired

@@ -66,8 +66,7 @@ def stock_summary(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
         "total_quarantined": sum(cell.quarantined for cell in cells),
         "total_expired_awaiting_sweep": sum(cell.expired_awaiting_sweep for cell in cells),
     }
-    emit(args, grid, "\n".join(cell_lines) or "no stock held", out)
-    return 0
+    return emit(args, grid, "\n".join(cell_lines) or "no stock held", out)
 
 
 def fefo(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
@@ -86,17 +85,15 @@ def expiring(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
     units = stores.stock.expiring_within(
         hours=args.hours, now=moment_or_now(args.now, "now"), limit=args.limit
     )
-    emit_stock_units(args, units, f"nothing expires within {args.hours} hour(s)",
+    return emit_stock_units(args, units, f"nothing expires within {args.hours} hour(s)",
                      out=out, hours=args.hours)
-    return 0
 
 
 def sweep(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
     swept = stores.stock.expired_sweep(actor=args.actor, now=moment_or_now(args.now, "now"))
     swept_lines = [f"expired {unit_id}" for unit_id in swept]
     swept_payload: dict[str, object] = {"swept_unit_ids": list(swept), "count": len(swept)}
-    emit(args, swept_payload, "\n".join(swept_lines) or "nothing to expire", out)
-    return 0
+    return emit(args, swept_payload, "\n".join(swept_lines) or "nothing to expire", out)
 
 
 def target_set(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
@@ -105,14 +102,12 @@ def target_set(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
         args.target_units, actor=args.actor,
     )
     target_text = f"target {target.component_type.value} {target.blood_group.value}"
-    emit_record(args, "target", target, f"{target_text} = {target.target_units}", out)
-    return 0
+    return emit_record(args, "target", target, f"{target_text} = {target.target_units}", out)
 
 
 def targets(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
     listed = stores.targets.list_targets()
-    emit_records(args, "targets", listed, _target_line, "no stock targets set", out=out)
-    return 0
+    return emit_records(args, "targets", listed, _target_line, "no stock targets set", out=out)
 
 
 def shortages(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:

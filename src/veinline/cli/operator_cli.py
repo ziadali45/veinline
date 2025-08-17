@@ -14,6 +14,7 @@ from veinline.cli.common import (
     SubParsers,
     add_page_arguments,
     area_run,
+    command_group,
     emit_record,
     emit_records,
 )
@@ -27,8 +28,7 @@ def _line(operator: Operator) -> str:
 
 
 def register(sub: SubParsers) -> None:
-    operator = sub.add_parser("operator", help="operator registry and roles")
-    commands = operator.add_subparsers(dest="operator_command", required=True)
+    commands = command_group(sub, "operator", "operator registry and roles")
     add = commands.add_parser("add", help="register an operator (first must be admin)")
     add.add_argument("--actor-name", required=True, help="audit actor name being registered")
     add.add_argument("--role", required=True, help="admin, operator, or viewer")
@@ -39,8 +39,7 @@ def register(sub: SubParsers) -> None:
 
 
 def _emit_operator(args: argparse.Namespace, operator: Operator, out: TextIO) -> int:
-    emit_record(args, "operator", operator, _line(operator), out)
-    return 0
+    return emit_record(args, "operator", operator, _line(operator), out)
 
 
 def _add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -51,8 +50,7 @@ def _add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 
 def _list(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     operators = OperatorStore(store).list_operators(limit=args.limit, offset=args.offset)
-    emit_records(args, "operators", operators, _line, "no operators registered", out=out)
-    return 0
+    return emit_records(args, "operators", operators, _line, "no operators registered", out=out)
 
 
 def _deactivate(args: argparse.Namespace, store: Store, out: TextIO) -> int:

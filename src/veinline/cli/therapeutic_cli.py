@@ -55,8 +55,8 @@ def _multiple_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def register(sub: cli.SubParsers) -> None:
-    therapeutic = sub.add_parser("therapeutic", help="therapeutic apheresis patients and courses")
-    commands = therapeutic.add_subparsers(dest="therapeutic_command", required=True)
+    commands = cli.command_group(
+        sub, "therapeutic", "therapeutic apheresis patients and courses")
     add = commands.add_parser("patient-add", help="register a therapeutic patient")
     cli.add_patient_ref_argument(add)
     add.add_argument("--diagnosis", required=True,
@@ -151,15 +151,13 @@ def _patient_add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     created = TherapeuticStore(store).register_patient(patient, actor=args.actor)
     cli.log.info("therapeutic.patient_registered", patient_ref=created.patient_ref,
                  actor=args.actor)
-    cli.emit_record(args, "patient", created, _patient_line(created), out)
-    return 0
+    return cli.emit_record(args, "patient", created, _patient_line(created), out)
 
 
 def _patients(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     diagnosis = cli.parse_or_none(th.DiagnosisCategory, args.diagnosis)
     found = TherapeuticStore(store).list_patients(diagnosis=diagnosis, **cli.page_kwargs(args))
-    cli.emit_records(args, "patients", found, _patient_line, "no patients found", out=out)
-    return 0
+    return cli.emit_records(args, "patients", found, _patient_line, "no patients found", out=out)
 
 
 def _course_payload(plan: CoursePlan, progress: th.CourseProgress) -> dict[str, object]:
@@ -182,9 +180,8 @@ def _course_add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     plan = TherapeuticStore(store).add_course(course, actor=args.actor, at=cli.at_moment(args))
     progress = TherapeuticStore(store).progress(course.course_id)
     cli.log.info("therapeutic.course_opened", course_id=course.course_id, actor=args.actor)
-    cli.emit(args, {"course": _course_payload(plan, progress)},
+    return cli.emit(args, {"course": _course_payload(plan, progress)},
              _course_line(plan, progress), out)
-    return 0
 
 
 def _courses(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -196,11 +193,10 @@ def _courses(args: argparse.Namespace, store: Store, out: TextIO) -> int:
                                      **cli.page_kwargs(args))
     plans = [(therapeutic.course_plan(course.course_id),
               therapeutic.progress(course.course_id)) for course in found]
-    cli.emit_listing(args, "courses", [_course_payload(plan, progress)
+    return cli.emit_listing(args, "courses", [_course_payload(plan, progress)
                                        for plan, progress in plans],
                      [_course_line(plan, progress) for plan, progress in plans],
                      "no courses found", out=out)
-    return 0
 
 
 def _volume_patient(args: argparse.Namespace, store: Store) -> th.TherapeuticPatient:
@@ -237,8 +233,7 @@ def _volume(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     text = (f"{procedure.value}\ttarget {plan.target_ml}ml ({procedure.volume_basis})"
             f"\tplasma volume {patient.plasma_volume_ml}ml"
             f"\t{need.units} x {need.kind.value}")
-    cli.emit(args, payload, text, out)
-    return 0
+    return cli.emit(args, payload, text, out)
 
 
 def _session_line(session: th.TherapeuticSession) -> str:
@@ -267,16 +262,14 @@ def _session_record(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     payload = {"session": render_values(recorded),
                "remaining_sessions": progress.remaining_sessions,
                "next_due_on": cli.iso_or_none(progress.next_due_on)}
-    cli.emit(args, payload, _session_line(recorded), out)
-    return 0
+    return cli.emit(args, payload, _session_line(recorded), out)
 
 
 def _sessions(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     found = TherapeuticStore(store).list_sessions(course_id=args.course,
                                                   patient_ref=args.patient,
                                                   limit=args.limit, offset=args.offset)
-    cli.emit_records(args, "sessions", found, _session_line, "no sessions found", out=out)
-    return 0
+    return cli.emit_records(args, "sessions", found, _session_line, "no sessions found", out=out)
 
 
 def _adverse_record(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -286,8 +279,7 @@ def _adverse_record(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     recorded = TherapeuticStore(store).record_adverse_event(event, actor=args.actor)
     text = (f"{recorded.event_id}\t{recorded.session_id}\t{recorded.kind.value}"
             f"\t{recorded.severity.value}\t{recorded.action_taken}")
-    cli.emit_record(args, "adverse_event", recorded, text, out)
-    return 0
+    return cli.emit_record(args, "adverse_event", recorded, text, out)
 
 
 _HANDLERS = {"patient-add": _patient_add, "patients": _patients, "course-add": _course_add,

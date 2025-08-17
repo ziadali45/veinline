@@ -22,6 +22,7 @@ from veinline.cli.common import (
     add_notes_argument,
     add_page_arguments,
     at_moment,
+    command_group,
     emit,
     emit_record,
     emit_records,
@@ -44,9 +45,7 @@ if TYPE_CHECKING:
 
 
 def register(sub: SubParsers) -> None:
-    commands = sub.add_parser(
-        "inventory", help="storage locations, stock, and temperature"
-    ).add_subparsers(dest="inventory_command", required=True)
+    commands = command_group(sub, "inventory", "storage locations, stock, and temperature")
     _register_locations(commands)
     _register_movements(commands)
     stock_commands.register_stock_commands(commands)
@@ -107,8 +106,7 @@ def _location_add(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
     )
     location = stores.locations.create_location(new_location, actor=args.actor)
     log.info("inventory.location_added", location_id=location.location_id, actor=args.actor)
-    emit_record(args, "location", location, location_line(location), out)
-    return 0
+    return emit_record(args, "location", location, location_line(location), out)
 
 
 def _location_list(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
@@ -117,8 +115,8 @@ def _location_list(args: argparse.Namespace, stores: Stores, out: TextIO) -> int
         status=LocationStatus.parse(args.status) if args.status else None,
         limit=args.limit, offset=args.offset,
     )
-    emit_records(args, "locations", locations, location_line, "no locations registered", out=out)
-    return 0
+    return emit_records(args, "locations", locations, location_line,
+                        "no locations registered", out=out)
 
 
 def _location_show(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
@@ -126,16 +124,14 @@ def _location_show(args: argparse.Namespace, stores: Stores, out: TextIO) -> int
     occupancy = {s.value: n for s, n in stores.locations.occupancy(args.location_id).items()}
     occupancy_lines = [location_line(location)] + [f"{name}\t{n}" for name, n in occupancy.items()]
     shown: dict[str, object] = {"location": render_values(location), "occupancy": occupancy}
-    emit(args, shown, "\n".join(occupancy_lines), out)
-    return 0
+    return emit(args, shown, "\n".join(occupancy_lines), out)
 
 
 def _location_status(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
     location = stores.locations.transition_location(
         args.location_id, LocationStatus.parse(args.status), actor=args.actor
     )
-    emit_record(args, "location", location, location_line(location), out)
-    return 0
+    return emit_record(args, "location", location, location_line(location), out)
 
 
 def _relocate(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
@@ -148,25 +144,22 @@ def _relocate(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
         args.unit_id, args.location_id, actor=args.actor, at=at_moment(args), reason=args.reason
     )
     log.info("inventory.moved", unit_id=args.unit_id, to=args.location_id, actor=args.actor)
-    emit_record(args, "movement", movement, movement_line(movement), out)
-    return 0
+    return emit_record(args, "movement", movement, movement_line(movement), out)
 
 
 def _history(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
     movements = stores.placements.unit_location_history(args.unit_id)
-    emit_scoped_listing(args, "movements", [render_values(m) for m in movements],
+    return emit_scoped_listing(args, "movements", [render_values(m) for m in movements],
                         [movement_line(m) for m in movements], f"{args.unit_id} has not moved",
                         out=out, unit_id=args.unit_id)
-    return 0
 
 
 def _units(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
     units = stores.placements.units_in_location(
         args.location_id, limit=args.limit, offset=args.offset
     )
-    emit_stock_units(args, units, f"{args.location_id} holds no units", out=out,
+    return emit_stock_units(args, units, f"{args.location_id} holds no units", out=out,
                      location_id=args.location_id)
-    return 0
 
 
 _HANDLERS: dict[str, Handler] = {
