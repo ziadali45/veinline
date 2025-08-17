@@ -39,7 +39,6 @@ from veinline.custody import (
 )
 from veinline.failures import block, reject
 from veinline.lab_qc import decimal_text
-from veinline.records import from_row
 from veinline.repository import Repository
 from veinline.timeutil import format_datetime
 from veinline.validation import validate_page
@@ -237,12 +236,11 @@ class CustodyStore(Repository):
                       offset: int = 0) -> tuple[LabSample, ...]:
         """Decided samples whose retention deadline has passed."""
         validate_page(limit, offset)
-        rows = self._query(
+        due = self._query_records(LabSample,
             "SELECT * FROM lab_samples WHERE status IN ('accepted', 'rejected')"
             " AND retain_until IS NOT NULL AND retain_until <= ?"
             " ORDER BY retain_until, sample_id LIMIT ? OFFSET ?",
             (format_datetime(as_of), limit, offset))
-        due = tuple(from_row(LabSample, row) for row in rows)
         return tuple(sample for sample in due if disposal_due(sample, as_of))
 
     def timeline(self, sample_id: str, *,

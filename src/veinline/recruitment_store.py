@@ -16,7 +16,7 @@ from datetime import date, datetime, timedelta
 from veinline.donation_store import PLATELET_WINDOW_DAYS, DonationStore, HistoryFacts
 from veinline.donations import DONATION_TYPE_POLICIES, IntervalKind
 from veinline.donors import Donor
-from veinline.failures import block, missing
+from veinline.failures import block, block_if, missing
 from veinline.records import from_row
 from veinline.recruitment import (
     Campaign,
@@ -204,9 +204,8 @@ class RecruitmentStore(Repository):
                 block(f"donor {donor.donor_id} is already invited to "
                       f"{campaign.campaign_id}", "duplicate_invitation")
             refusal = self._refusal(campaign, donor, preference, on or invited_at.date())
-            if refusal is not None:
-                block(f"donor {donor.donor_id} cannot be invited to "
-                      f"{campaign.campaign_id}: {refusal}", refusal)
+            block_if(refusal, f"donor {donor.donor_id} cannot be invited to "
+                     f"{campaign.campaign_id}: {refusal}")
             invitation = validate_invitation(Invitation(
                 campaign.campaign_id, donor.donor_id, chosen, InvitationStatus.INVITED,
                 invited_at, notes=notes))

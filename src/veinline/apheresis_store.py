@@ -32,7 +32,6 @@ from veinline.apheresis import (
 from veinline.donation_store import DonationStore
 from veinline.donors import Donor
 from veinline.failures import block
-from veinline.records import from_row
 from veinline.repository import Repository, chosen, page_records
 from veinline.timeutil import format_datetime, utc_now
 
@@ -110,10 +109,10 @@ class ApheresisStore(Repository):
                          Appointment)
 
     def _holding(self, column: str, value: str) -> tuple[Appointment, ...]:
-        rows = self._query(
+        return self._query_records(
+            Appointment,
             f"SELECT * FROM apheresis_appointments WHERE {column} = ? AND {_HOLDING}"
             " ORDER BY starts_at, appointment_id", (value,))
-        return tuple(from_row(Appointment, row) for row in rows)
 
     def _check_donor_clear(self, donor: Donor, candidate: Appointment,
                            others: tuple[Appointment, ...]) -> None:
@@ -228,12 +227,11 @@ class ApheresisStore(Repository):
         ]
         filters = chosen(scope)
         where = " AND ".join(condition for condition, _ in filters)
-        found = self._query(
+        return self._query_records(Appointment,
             "SELECT a.* FROM apheresis_appointments a"
             " JOIN apheresis_machines m ON m.machine_id = a.machine_id"
             f" WHERE a.{_HOLDING} AND {where} ORDER BY a.starts_at, a.machine_id,"
             " a.appointment_id", tuple(value for _, value in filters))
-        return tuple(from_row(Appointment, entry) for entry in found)
 
     def donor_upcoming(self, donor_id: str, *, now: datetime | None = None,
                        limit: int = 100) -> tuple[Appointment, ...]:

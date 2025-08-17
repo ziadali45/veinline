@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from conftest import ACTOR, cli_json, cli_text
+from conftest import ACTOR, assert_blank_actor, cli_json, cli_text
 from veinline.labels import format_label
 
 SESSION_ADD = (
@@ -62,8 +62,7 @@ def test_session_errors_and_cancel(db: Path) -> None:
     assert payload["error"] == "invalid_session_transition"
     payload = call(db, "session cancel S-1")
     assert payload["session"]["status"] == "cancelled"  # type: ignore[index]
-    payload = cli_json(db, 2, *SESSION_ADD.format(sid="S-3", capacity=9).split())
-    assert payload["error"] == "blank_actor"
+    assert_blank_actor(db, *SESSION_ADD.format(sid="S-3", capacity=9).split())
 
 
 def test_donation_collect_show_and_lifecycle(db_with_donor: Path) -> None:

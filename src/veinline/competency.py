@@ -24,7 +24,13 @@ from dataclasses import dataclass, replace
 from datetime import date
 
 from veinline.failures import reject
-from veinline.validation import ParseableEnum, require_identifier, require_int_range, require_text
+from veinline.validation import (
+    ParseableEnum,
+    cleaned_record,
+    require_identifier,
+    require_int_range,
+    require_text,
+)
 
 
 class CompetencyArea(ParseableEnum):
@@ -76,9 +82,7 @@ def validate_definition(definition: CompetencyDefinition) -> CompetencyDefinitio
     both ends are refused rather than quietly stored.
     """
     require_int_range(definition.validity_months, "validity_months", minimum=1, maximum=60)
-    return replace(definition,
-        competency_id=require_identifier(definition.competency_id, "competency_id"),
-        title=require_text(definition.title, "title"))
+    return cleaned_record(definition, competency_id=require_identifier, title=require_text)
 
 
 @dataclass(frozen=True)
@@ -99,11 +103,8 @@ def validate_staff_member(member: StaffMember) -> StaffMember:
     a competency back to the actor on a mutation, which is the whole
     point of keeping the record.
     """
-    return replace(member,
-        staff_id=require_identifier(member.staff_id, "staff_id"),
-        operator_name=require_text(member.operator_name, "operator_name"),
-        full_name=require_text(member.full_name, "full_name"),
-        job_title=member.job_title.strip())
+    return cleaned_record(member, staff_id=require_identifier, operator_name=require_text,
+                          full_name=require_text, job_title=member.job_title.strip())
 
 
 @dataclass(frozen=True)
@@ -127,9 +128,8 @@ def _subject_ids(staff_id: str, competency_id: str) -> tuple[str, str]:
 def validate_training(record: TrainingRecord) -> TrainingRecord:
     """Return a normalised training record naming who taught it."""
     staff_id, competency_id = _subject_ids(record.staff_id, record.competency_id)
-    return replace(record, staff_id=staff_id, competency_id=competency_id,
-        training_id=require_identifier(record.training_id, "training_id"),
-        trainer=require_text(record.trainer, "trainer"), notes=record.notes.strip())
+    return cleaned_record(record, staff_id=staff_id, competency_id=competency_id,
+                          training_id=require_identifier, trainer=require_text)
 
 
 @dataclass(frozen=True)
@@ -154,10 +154,9 @@ def validate_assessment(assessment: CompetencyAssessment) -> CompetencyAssessmen
     verdict rests on must be recorded with it, either way it went.
     """
     staff_id, competency_id = _subject_ids(assessment.staff_id, assessment.competency_id)
-    return replace(assessment, staff_id=staff_id, competency_id=competency_id,
-        assessment_id=require_identifier(assessment.assessment_id, "assessment_id"),
-        assessor=require_text(assessment.assessor, "assessor"),
-        evidence=require_text(assessment.evidence, "evidence"), notes=assessment.notes.strip())
+    return cleaned_record(assessment, staff_id=staff_id, competency_id=competency_id,
+                          assessment_id=require_identifier, assessor=require_text,
+                          evidence=require_text)
 
 
 def renewal_due(definition: CompetencyDefinition, assessment: CompetencyAssessment) -> date:

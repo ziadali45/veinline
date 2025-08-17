@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from conftest import ACTOR, cli_json, cli_text, register_donor
+from conftest import ACTOR, assert_blank_actor, cli_json, cli_text, register_donor
 
 
 def record(db: Path, expect: int = 0, donor: str = "D-1", *extra: str) -> dict[str, object]:
@@ -53,8 +53,7 @@ def test_record_error_codes(db_with_donor: Path) -> None:
         "malformed_genotype_call"
     assert record(db_with_donor, 2, "D-1", "--call", "HLA=01/02")["error"] == "unknown_gene"
     assert record(db_with_donor, 1, "D-404", "--call", "KEL=01/02")["error"] == "donor_not_found"
-    no_actor = cli_json(db_with_donor, 2, "genotype", "record", "D-1", "--call", "KEL=01/02")
-    assert no_actor["error"] == "blank_actor"
+    assert_blank_actor(db_with_donor, "genotype", "record", "D-1", "--call", "KEL=01/02")
     assert cli_json(db_with_donor, 1, "genotype", "show", "D-1")["error"] == "genotype_not_found"
     assert cli_json(db_with_donor, 1, "genotype", "predict", "D-404")["error"] == \
         "donor_not_found"

@@ -8,13 +8,13 @@ Deadlines, attempt limits, and escalation are policy stated here once.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from fractions import Fraction
 
 from veinline.failures import reject
 from veinline.timeutil import require_aware
-from veinline.validation import ParseableEnum, require_identifier, require_text
+from veinline.validation import ParseableEnum, cleaned_record, require_identifier, require_text
 
 
 class NotificationTrigger(ParseableEnum):
@@ -82,11 +82,9 @@ def validate_notification(note: DonorNotification, *, today: date | None = None
                "notification_due_mismatch")
     if today is not None and note.triggered_on > today:
         reject("triggered_on is in the future", "future_triggered_on")
-    return replace(note, notification_id=require_identifier(note.notification_id,
-                                                            "notification_id"),
-                   donor_id=require_identifier(note.donor_id, "donor_id"),
-                   trigger_ref=require_text(note.trigger_ref, "trigger_ref"),
-                   created_by=require_text(note.created_by, "actor"), notes=note.notes.strip())
+    return cleaned_record(note, notification_id=require_identifier,
+                          donor_id=require_identifier, trigger_ref=require_text,
+                          created_by=(require_text, "actor"))
 
 
 class ContactChannel(ParseableEnum):
@@ -153,11 +151,9 @@ def validate_attempt(attempt: NotificationAttempt) -> NotificationAttempt:
         reject(f"{attempt.outcome.value} cannot happen by {attempt.channel.value}",
                "outcome_channel_mismatch")
     require_aware(attempt.attempted_at, message="attempted_at must carry a timezone")
-    return replace(attempt, attempt_id=require_identifier(attempt.attempt_id, "attempt_id"),
-                   notification_id=require_identifier(attempt.notification_id,
-                                                      "notification_id"),
-                   attempted_by=require_text(attempt.attempted_by, "actor"),
-                   notes=attempt.notes.strip())
+    return cleaned_record(attempt, attempt_id=require_identifier,
+                          notification_id=require_identifier,
+                          attempted_by=(require_text, "actor"))
 
 
 def attempt_notifies(attempt: NotificationAttempt, trigger: NotificationTrigger) -> bool:
@@ -275,11 +271,10 @@ def validate_session(session: CounsellingSession) -> CounsellingSession:
         reject("a made referral must name where the donor was referred", "referral_without_to")
     if referral_to and not session.referral_made:
         reject("referral_to without a made referral", "referral_to_without_referral")
-    return replace(session, session_id=require_identifier(session.session_id, "session_id"),
-                   notification_id=require_identifier(session.notification_id,
-                                                      "notification_id"),
-                   counsellor=require_text(session.counsellor, "actor"), topics=topics,
-                   referral_to=referral_to, notes=session.notes.strip())
+    return cleaned_record(session, session_id=require_identifier,
+                          notification_id=require_identifier,
+                          counsellor=(require_text, "actor"), topics=topics,
+                          referral_to=referral_to)
 
 
 def missing_topics(session: CounsellingSession,
@@ -356,10 +351,10 @@ def validate_partner_task(task: PartnerNotificationTask) -> PartnerNotificationT
             reject("resolved_on cannot precede created_on", "partner_resolved_before_created")
     elif task.resolved_on is not None or task.resolved_by.strip():
         reject("a pending partner task carries no resolution", "partner_pending_resolved")
-    return replace(task, task_id=require_identifier(task.task_id, "task_id"),
-                   notification_id=require_identifier(task.notification_id, "notification_id"),
-                   partner_ref=require_identifier(task.partner_ref, "partner_ref"),
-                   resolved_by=task.resolved_by.strip(), notes=task.notes.strip())
+    return cleaned_record(task, task_id=require_identifier,
+                          notification_id=require_identifier,
+                          partner_ref=require_identifier,
+                          resolved_by=task.resolved_by.strip())
 
 
 class NotificationState(ParseableEnum):

@@ -7,7 +7,6 @@ from datetime import datetime
 from veinline.donation_store import DonationStore
 from veinline.failures import block, reject
 from veinline.reactions import DonorReaction, validate_reaction
-from veinline.records import from_row
 from veinline.repository import Repository
 from veinline.store import Store
 from veinline.timeutil import format_datetime, utc_now
@@ -72,10 +71,9 @@ class ReactionStore(Repository):
 
     def open_follow_ups(self, *, limit: int = 100) -> tuple[DonorReaction, ...]:
         """Unresolved reactions flagged for follow-up, plus severe ones."""
-        open_rows = self._query(
+        return self._query_records(DonorReaction,
             "SELECT * FROM donor_reactions WHERE resolved_at IS NULL"
             " AND (follow_up_required = 1 OR severity = 'severe')"
             " ORDER BY occurred_at, reaction_id LIMIT ?",
             (validate_page(limit, 0)[0],),
         )
-        return tuple(from_row(DonorReaction, row) for row in open_rows)

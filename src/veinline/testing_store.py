@@ -23,7 +23,6 @@ from veinline.donation_rows import (
 from veinline.failures import block, reject
 from veinline.lab_qc_store import LabQcStore
 from veinline.positive_results import discard_for_positive, record_antibody
-from veinline.records import from_row
 from veinline.release_rules import BlockingReason, ReleaseEvaluation, evaluate_release
 from veinline.repository import Repository
 from veinline.test_algorithm import (
@@ -73,9 +72,9 @@ class TestingStore(Repository):
     __test__ = False  # not a pytest test class
 
     def _results(self, donation_id: str) -> tuple[ResultRow, ...]:
-        result_rows = self._query(
-            "SELECT * FROM test_results WHERE donation_id = ? ORDER BY rowid", (donation_id,))
-        return tuple(from_row(ResultRow, result_row) for result_row in result_rows)
+        return self._query_records(
+            ResultRow, "SELECT * FROM test_results WHERE donation_id = ? ORDER BY rowid",
+            (donation_id,))
 
     def panel_status(self, donation_id: str) -> PanelStatus:
         return self._panel(donation_snapshot(self._store, donation_id))

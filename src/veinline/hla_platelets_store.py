@@ -31,7 +31,7 @@ from veinline.hla_platelets import (
     validate_donor_typing,
     validate_patient_typing,
 )
-from veinline.records import from_row, render_values
+from veinline.records import RecordT, from_row, render_values
 from veinline.repository import Repository
 
 
@@ -64,7 +64,6 @@ class RankedDonors:
     reason_codes: tuple[str, ...]
 
 
-RecordT = TypeVar("RecordT")
 TypingT = TypeVar("TypingT", bound="PatientHlaTyping | DonorHlaTyping")
 
 
@@ -126,8 +125,8 @@ class HlaPlateletStore(Repository):
         return from_row(record_type, row) if row is not None else None
 
     def list_donor_typings(self) -> tuple[DonorHlaTyping, ...]:
-        rows = self._query("SELECT * FROM hla_donor_typings ORDER BY donor_id")
-        return tuple(from_row(DonorHlaTyping, row) for row in rows)
+        return self._query_records(DonorHlaTyping,
+                                   "SELECT * FROM hla_donor_typings ORDER BY donor_id")
 
     def record_antibody_panel(self, panel: AntibodyPanel, *, actor: str) -> AntibodyPanel:
         checked = validate_antibody_panel(panel)
@@ -169,9 +168,9 @@ class HlaPlateletStore(Repository):
 
     def _patient_history(self, table: str, order: str, patient_ref: str,
                          record_type: type[RecordT]) -> tuple[RecordT, ...]:
-        rows = self._query(f"SELECT * FROM {table} WHERE patient_ref = ? ORDER BY {order}",
-                           (patient_ref.strip(),))
-        return tuple(from_row(record_type, row) for row in rows)
+        return self._query_records(
+            record_type, f"SELECT * FROM {table} WHERE patient_ref = ? ORDER BY {order}",
+            (patient_ref.strip(),))
 
     def patient_summary(self, patient_ref: str) -> PatientHlaSummary:
         ref = patient_ref.strip()
