@@ -13,7 +13,6 @@ from datetime import datetime
 
 from veinline.blood import BloodGroup, ComponentType
 from veinline.failures import reject
-from veinline.records import from_row
 from veinline.repository import Repository
 from veinline.stock import StockAssessment, assess_stock
 from veinline.timeutil import format_datetime
@@ -54,10 +53,9 @@ class TargetStore(Repository):
         return StockTarget(component_type, blood_group, checked)
 
     def list_targets(self) -> tuple[StockTarget, ...]:
-        target_rows = self._query(
+        return self._query_records(StockTarget,
             "SELECT component_type, blood_group, target_units FROM stock_targets"
             " ORDER BY component_type, blood_group")
-        return tuple(from_row(StockTarget, target_row) for target_row in target_rows)
 
     def shortage_report(self, *, now: datetime) -> StockAssessment:
         """Targets joined with issuable counts in one grouped query."""

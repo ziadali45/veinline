@@ -6,12 +6,11 @@ import argparse
 from typing import TextIO
 
 from veinline.blood import BloodGroup, ComponentType, compatible, compatible_donor_groups
-from veinline.cli.common import PureArea, SubParsers, emit
+from veinline.cli.common import PureArea, SubParsers, command_group, emit
 
 
 def register(sub: SubParsers) -> None:
-    compat = sub.add_parser("compat", help="blood compatibility questions")
-    compat_sub = compat.add_subparsers(dest="compat_command", required=True)
+    compat_sub = command_group(sub, "compat", "blood compatibility questions")
     check = compat_sub.add_parser("check", help="can this donor supply this recipient?")
     check.add_argument("--donor", required=True, help="donor blood group, for example O-")
     donors_for = compat_sub.add_parser("donors-for", help="groups that may supply a recipient")
@@ -37,8 +36,7 @@ def run(args: argparse.Namespace, out: TextIO) -> int:
     groups_payload: dict[str, object] = {"recipient": recipient.value,
                                          "component": component.value,
                                          "donor_groups": [group.value for group in groups]}
-    emit(args, groups_payload, ", ".join(group.value for group in groups), out)
-    return 0
+    return emit(args, groups_payload, ", ".join(group.value for group in groups), out)
 
 
 AREA = PureArea("compat", register, run)

@@ -63,8 +63,7 @@ def _unit_line(unit: TransferUnit) -> str:
 
 
 def _emit_transfer(args: argparse.Namespace, request: TransferRequest, out: TextIO) -> int:
-    cli.emit_record(args, "transfer", request, _transfer_line(request), out)
-    return 0
+    return cli.emit_record(args, "transfer", request, _transfer_line(request), out)
 
 
 def _add_cell_arguments(parser: argparse.ArgumentParser, *, required: bool) -> None:
@@ -130,8 +129,8 @@ def _register_movement(commands: cli.SubParsers) -> None:
 
 
 def register(sub: cli.SubParsers) -> None:
-    transfer = sub.add_parser("transfer", help="inter-site stock transfers and site targets")
-    commands = transfer.add_subparsers(dest="transfer_command", required=True)
+    commands = cli.command_group(
+        sub, "transfer", "inter-site stock transfers and site targets")
     _register_planning(commands)
     _register_movement(commands)
 
@@ -150,15 +149,13 @@ def _target(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     target = TransferStore(store).set_site_target(
         args.location, ComponentType.parse(args.component_type),
         BloodGroup.parse(args.blood_group), args.target_units, actor=args.actor)
-    cli.emit_record(args, "site_target", target, _target_line(target), out)
-    return 0
+    return cli.emit_record(args, "site_target", target, _target_line(target), out)
 
 
 def _targets(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     targets = TransferStore(store).list_site_targets(
         location_id=args.location, **cli.page_kwargs(args))
-    cli.emit_records(args, "site_targets", targets, _target_line, "no site targets", out=out)
-    return 0
+    return cli.emit_records(args, "site_targets", targets, _target_line, "no site targets", out=out)
 
 
 def _request(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -178,8 +175,7 @@ def _list(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     transfers = TransferStore(store).list_transfers(
         status=status, from_location_id=args.from_location, to_location_id=args.to_location,
         **cli.page_kwargs(args))
-    cli.emit_records(args, "transfers", transfers, _transfer_line, "no transfers", out=out)
-    return 0
+    return cli.emit_records(args, "transfers", transfers, _transfer_line, "no transfers", out=out)
 
 
 def _emit_with_units(
@@ -189,8 +185,7 @@ def _emit_with_units(
     payload: dict[str, object] = {"transfer": render_values(request),
                                   "units": [render_values(unit) for unit in units]}
     lines = [_transfer_line(request), *(_unit_line(unit) for unit in units)]
-    cli.emit(args, payload, "\n".join(lines), out)
-    return 0
+    return cli.emit(args, payload, "\n".join(lines), out)
 
 
 def _show(args: argparse.Namespace, store: Store, out: TextIO) -> int:

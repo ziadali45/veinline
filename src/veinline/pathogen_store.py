@@ -143,13 +143,12 @@ class PathogenStore(ComponentRepository):
     def list_checks(self, unit_id: str) -> tuple[QualityCheck, ...]:
         """Every quality check for one unit, in recorded order."""
         self._fetch(unit_id)
-        rows = self._query(
-            "SELECT checks.* FROM pathogen_quality_checks checks"
+        return self._query_records(
+            QualityCheck, "SELECT checks.* FROM pathogen_quality_checks checks"
             " JOIN pathogen_treatments treatments"
             " ON treatments.treatment_id = checks.treatment_id"
             " WHERE treatments.unit_id = ? ORDER BY checks.checked_at, checks.check_id",
             (unit_id,))
-        return tuple(from_row(QualityCheck, row) for row in rows)
 
     def _latest_check(self, treatment_id: str) -> QualityCheck | None:
         row = self._query_one(
@@ -180,9 +179,10 @@ class PathogenStore(ComponentRepository):
         where = f" WHERE {' AND '.join(condition for condition, _ in conditions)}" \
             if conditions else ""
         bound = tuple(value for _, value in conditions)
-        treatments = [from_row(PathogenTreatment, row) for row in self._query(
+        treatments = list(self._query_records(
+            PathogenTreatment,
             f"SELECT * FROM pathogen_treatments{where} ORDER BY treated_at, treatment_id",
-            bound)]
+            bound))
         checks = self._checks_for(treatments)
         verdicts = [evaluate_quality_check(check) for check in checks]
         losses = [check.yield_loss_percent for check in checks
@@ -213,11 +213,11 @@ class PathogenStore(ComponentRepository):
     def _checks_for(self, treatments: list[PathogenTreatment]) -> list[QualityCheck]:
         if not treatments:
             return []
-        rows = self._query(
+        return list(self._query_records(
+            QualityCheck,
             "SELECT * FROM pathogen_quality_checks WHERE treatment_id" + _IN_JSON_EACH +
             " ORDER BY checked_at, check_id",
-            (json.dumps([treatment.treatment_id for treatment in treatments]),))
-        return [from_row(QualityCheck, row) for row in rows]
+            (json.dumps([treatment.treatment_id for treatment in treatments]),)))
 
     @staticmethod
     def _latest_by_treatment(checks: list[QualityCheck]) -> dict[str, QualityCheck]:

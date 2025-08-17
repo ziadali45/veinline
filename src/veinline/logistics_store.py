@@ -148,9 +148,9 @@ class LogisticsStore(Repository):
                   "expected_units_exceed_session")
 
     def _active_plans(self, column: str, value: str) -> tuple[lg.SessionPlan, ...]:
-        rows = self._query(
+        return self._query_records(
+            lg.SessionPlan,
             f"SELECT * FROM session_plans WHERE {column} = ? AND {_ACTIVE}", (value,))
-        return tuple(from_row(lg.SessionPlan, row) for row in rows)
 
     def get_plan(self, plan_id: str) -> lg.SessionPlan:
         return self._get("session_plans", plan_id, "plan_not_found", lg.SessionPlan)

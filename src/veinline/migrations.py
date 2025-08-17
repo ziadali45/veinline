@@ -1722,4 +1722,101 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
                    "location_id, wasted_at"),
         ),
     ),
+    (
+        38,
+        _migration(
+            # Transfusion reaction workups: one reaction per report,
+            # linked to the patient reference and the unit (and the
+            # transfusion record when known). Grade/imputability are
+            # the derived verdicts stored at report time; evidence is
+            # JSON codes. Vitals are one row per phase, workup items
+            # one row per completed checklist test.
+            _table(
+                "transfusion_reactions",
+                _pk("reaction_id"),
+                _texts("patient_ref"),
+                _UNIT_REF,
+                _optional_ref("transfusion_id", "transfusions", "transfusion_id"),
+                _texts("reaction_type onset_at reported_at"),
+                "onset_minutes INTEGER NOT NULL CHECK (onset_minutes >= 0)",
+                _texts("grade imputability alternative_cause symptoms"),
+                _text_default("evidence", "[]"),
+                _NOTES,
+                _text_default("recorded_by", ""),
+            ),
+            _index("transfusion_reactions_patient_idx", "transfusion_reactions",
+                   "patient_ref, onset_at"),
+            _index("transfusion_reactions_unit_idx", "transfusion_reactions",
+                   "unit_id, onset_at"),
+            _index("transfusion_reactions_type_idx", "transfusion_reactions",
+                   "reaction_type, onset_at"),
+            _table(
+                "reaction_vitals",
+                _ref("reaction_id", "transfusion_reactions", "reaction_id"),
+                _text("phase"),
+                _ints("temp_tenths systolic diastolic pulse resp_rate spo2"),
+                _composite_pk("reaction_id", "phase"),
+            ),
+            _table(
+                "reaction_workup_items",
+                _ref("reaction_id", "transfusion_reactions", "reaction_id"),
+                _texts("test_code completed_at"),
+                _text_default("result", ""),
+                _composite_pk("reaction_id", "test_code"),
+            ),
+            _index("reaction_workup_items_reaction_idx", "reaction_workup_items",
+                   "reaction_id, completed_at"),
+        ),
+    ),
+    (
+        39,
+        _migration(
+            # Donor infectious screening algorithm: recorded panel
+            # evaluations per donation (marker outcomes as recorded,
+            # repeats comma-joined, state/disposition derived at
+            # write time) and NAT minipools with member donations and
+            # their individual resolution outcomes.
+            _table(
+                "screening_algo_evaluations",
+                _pk("evaluation_id"),
+                _DONATION_REF,
+                _texts("evaluated_at decision"),
+                _ACTOR,
+                _NOTES,
+            ),
+            _index("screening_algo_evaluations_donation_idx",
+                   "screening_algo_evaluations", "donation_id, evaluated_at"),
+            _table(
+                "screening_algo_marker_results",
+                _ref("evaluation_id", "screening_algo_evaluations", "evaluation_id"),
+                _texts("marker initial state disposition"),
+                _text_default("repeats", ""),
+                _optional_text("confirmatory"),
+                _composite_pk("evaluation_id", "marker"),
+            ),
+            _index("screening_algo_marker_results_marker_idx",
+                   "screening_algo_marker_results", "marker, state"),
+            _table(
+                "screening_algo_pools",
+                _pk("pool_id"),
+                _texts("marker outcome recorded_at"),
+                _ACTOR,
+                _NOTES,
+            ),
+            _index("screening_algo_pools_marker_idx", "screening_algo_pools",
+                   "marker, recorded_at"),
+            _table(
+                "screening_algo_pool_members",
+                _ref("pool_id", "screening_algo_pools", "pool_id"),
+                _DONATION_REF,
+                "position INTEGER NOT NULL CHECK (position >= 1)",
+                _optional_text("individual_outcome"),
+                _text("disposition"),
+                _composite_pk("pool_id", "donation_id"),
+                "UNIQUE (pool_id, position)",
+            ),
+            _index("screening_algo_pool_members_donation_idx",
+                   "screening_algo_pool_members", "donation_id, disposition"),
+        ),
+    ),
 )

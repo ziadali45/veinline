@@ -138,8 +138,8 @@ class LabQcStore(Repository):
                           QcLot, limit=limit, offset=offset)
 
     def _runs(self, lot_id: str) -> tuple[QcRun, ...]:
-        rows = self._query("SELECT * FROM qc_runs WHERE lot_id = ? ORDER BY rowid", (lot_id,))
-        return tuple(from_row(QcRun, row) for row in rows)
+        return self._query_records(
+            QcRun, "SELECT * FROM qc_runs WHERE lot_id = ? ORDER BY rowid", (lot_id,))
 
     def runs_for(self, lot_id: str, *, limit: int = 100, offset: int = 0) -> tuple[QcRun, ...]:
         lot = self.get_lot(lot_id)

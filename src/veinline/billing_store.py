@@ -34,7 +34,7 @@ from veinline.billing import (
     validate_price_list,
 )
 from veinline.blood import ComponentType
-from veinline.failures import block, missing, reject
+from veinline.failures import block, block_if, missing, reject
 from veinline.hospital_store import HospitalStore
 from veinline.records import from_row
 from veinline.repository import Repository
@@ -91,8 +91,7 @@ class BillingStore(Repository):
     @staticmethod
     def _guard_transition(entity_id: str, current: str, target: str,
                           refusal: str | None) -> None:
-        if refusal is not None:
-            block(f"{entity_id}: {current} -> {target}", refusal)
+        block_if(refusal, f"{entity_id}: {current} -> {target}")
 
     def create_price_list(self, price_list: PriceList, *, actor: str) -> PriceList:
         checked = validate_price_list(price_list)
@@ -380,11 +379,10 @@ class BillingStore(Repository):
         params: tuple[object, ...] = (on.isoformat(),)
         if hospital_id:
             params = (*params, hospital_id)
-        rows = self._query("SELECT * FROM invoices WHERE (status = 'overdue'"
+        return self._query_records(Invoice, "SELECT * FROM invoices WHERE (status = 'overdue'"
                            f" OR (status = 'issued' AND due_date < ?)){scope}"
                            " ORDER BY due_date, invoice_id LIMIT ? OFFSET ?",
                            (*params, *validate_page(limit, offset)))
-        return tuple(from_row(Invoice, row) for row in rows)
 
     def statement(
         self, hospital_id: str, *, as_of: date | None = None, limit: int = 1000

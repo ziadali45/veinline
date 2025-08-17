@@ -38,9 +38,9 @@ def unit_line(unit: StockUnit) -> str:
 def emit_stock_units(
     args: argparse.Namespace, units: Sequence[StockUnit], empty_text: str, *, out: TextIO,
     **scope: object,
-) -> None:
+) -> int:
     """Emit a scoped listing of stock units (FEFO, expiring, held)."""
-    emit_scoped_listing(args, "units", [render_values(unit) for unit in units],
+    return emit_scoped_listing(args, "units", [render_values(unit) for unit in units],
                         [unit_line(unit) for unit in units], empty_text, out=out, **scope)
 
 

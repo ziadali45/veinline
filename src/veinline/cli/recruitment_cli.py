@@ -13,7 +13,7 @@ from __future__ import annotations
 import argparse
 from collections.abc import Callable, Sequence
 from fractions import Fraction
-from typing import TYPE_CHECKING, TextIO, TypeVar
+from typing import TYPE_CHECKING, TextIO
 
 from veinline.blood import BloodGroup, ComponentType
 from veinline.cli.common import (
@@ -25,6 +25,7 @@ from veinline.cli.common import (
     add_page_arguments,
     area_run,
     at_moment,
+    command_group,
     emit,
     emit_record,
     emit_records,
@@ -32,7 +33,7 @@ from veinline.cli.common import (
     log,
 )
 from veinline.failures import reject
-from veinline.records import render_values
+from veinline.records import RecordT, render_values
 from veinline.recruitment import (
     Campaign,
     CampaignProgress,
@@ -78,9 +79,7 @@ def _preference_line(preference: ContactPreference) -> str:
 
 
 def register(sub: SubParsers) -> None:
-    commands = sub.add_parser(
-        "recruitment", help="donor recruitment campaigns and invitations"
-    ).add_subparsers(dest="recruitment_command", required=True)
+    commands = command_group(sub, "recruitment", "donor recruitment campaigns and invitations")
     def command(name: str, help_text: str, *positionals: str) -> argparse.ArgumentParser:
         parser = commands.add_parser(name, help=help_text)
         for positional in positionals:
@@ -139,7 +138,6 @@ def _channel(text: str | None) -> ContactChannel | None:
     return ContactChannel.parse(text) if text else None
 
 
-RecordT = TypeVar("RecordT")
 
 
 def _record(key: str, line: Callable[[RecordT], str],
@@ -148,8 +146,7 @@ def _record(key: str, line: Callable[[RecordT], str],
 
     def handler(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         record = produce(args, store)
-        emit_record(args, key, record, line(record), out)
-        return 0
+        return emit_record(args, key, record, line(record), out)
 
     return handler
 
@@ -159,8 +156,7 @@ def _listing(key: str, line: Callable[[RecordT], str], empty: str,
     """Handler emitting the records ``produce`` returns, exit 0."""
 
     def handler(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-        emit_records(args, key, produce(args, store), line, empty, out=out)
-        return 0
+        return emit_records(args, key, produce(args, store), line, empty, out=out)
 
     return handler
 
@@ -214,8 +210,7 @@ def _invite(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     invitation = recruitment.invite(
         args.campaign_id, args.donor_id, actor=args.actor, channel=_channel(args.channel),
         at=at_moment(args), on=on, notes=args.notes)
-    emit_record(args, "invitation", invitation, _invitation_line(invitation), out)
-    return 0
+    return emit_record(args, "invitation", invitation, _invitation_line(invitation), out)
 
 
 def _invitations(args: argparse.Namespace, store: Store) -> tuple[Invitation, ...]:

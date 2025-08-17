@@ -110,8 +110,7 @@ def _summary_line(summary: PathogenSummary) -> str:
 
 
 def register(sub: cli.SubParsers) -> None:
-    parser = sub.add_parser("pathogen", help="pathogen reduction treatment (PRT)")
-    commands = parser.add_subparsers(dest="pathogen_command", required=True)
+    commands = cli.command_group(sub, "pathogen", "pathogen reduction treatment (PRT)")
     treat = commands.add_parser("treat", help="record a PRT treatment for one unit")
     treat.add_argument("unit_id")
     treat.add_argument("--id", required=True, help="unique treatment identifier")
@@ -178,8 +177,7 @@ def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     summary = pathogen_store.summary(
         method=cli.parse_or_none(pathogen.PrtMethod, args.method),
         component_type=cli.parse_or_none(ComponentType, args.component_type), at=at)
-    cli.emit(args, {"summary": _summary_payload(summary)}, _summary_line(summary), out)
-    return 0
+    return cli.emit(args, {"summary": _summary_payload(summary)}, _summary_line(summary), out)
 
 
 AREA = cli.DbArea("pathogen", register, cli.area_run(

@@ -12,7 +12,7 @@ from component_helpers import (
     seed_platelet_parents,
     set_donation_status,
 )
-from conftest import ACTOR, cli_json, cli_text, seed_donation
+from conftest import ACTOR, assert_blank_actor, cli_json, cli_text, seed_donation
 from veinline.store import Store
 
 AT = "2026-12-24T12:00"
@@ -94,7 +94,7 @@ def test_cli_error_codes(derived_db: Path, argv: tuple[str, ...], code: int, err
 
 def test_derive_without_actor_is_bad_input(db: Path) -> None:
     seed(db)
-    assert cli_json(db, 2, *DERIVE)["error"] == "blank_actor"
+    assert_blank_actor(db, *DERIVE)
 
 
 def test_process_discard_and_show_flow(derived_db: Path) -> None:
