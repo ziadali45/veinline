@@ -2,6 +2,8 @@
 
 from fractions import Fraction
 
+import pytest
+
 from conftest import refused
 from veinline import haemoglobin as hb
 
@@ -101,3 +103,71 @@ def test_screening_algorithm_order() -> None:
     assert referred.step is hb.ScreeningStep.REFER_HAEMATOLOGY
     closed = hb.screen_donor(indices(), confirmed=hb.HbVariant.AS)
     assert closed.step is hb.ScreeningStep.CONFIRMED
+@pytest.mark.parametrize(("variant", "sickle", "trait", "disease"), [
+    (hb.HbVariant.AA, False, False, False), (hb.HbVariant.AS, True, True, False),
+    (hb.HbVariant.SS, True, False, True), (hb.HbVariant.AC, False, True, False),
+    (hb.HbVariant.CC, False, False, True), (hb.HbVariant.SC, True, False, True),
+    (hb.HbVariant.AE, False, True, False), (hb.HbVariant.EE, False, False, True),
+    (hb.HbVariant.AD, False, True, False),
+    (hb.HbVariant.BETA_THAL_TRAIT, False, True, False),
+    (hb.HbVariant.BETA_THAL_MAJOR, False, False, True),
+    (hb.HbVariant.S_BETA_THAL, True, False, True),
+    (hb.HbVariant.HBH, False, False, True),
+])
+def test_variant_classes(variant: hb.HbVariant, sickle: bool, trait: bool,
+                         disease: bool) -> None:
+    assert variant.carries_sickle is sickle
+    assert variant.is_trait is trait
+    assert variant.is_disease is disease
+    assert hb.HbVariant.parse(variant.value) is variant
+    assert variant.label  # every pattern carries a display label
+
+
+def test_parse_exact_refuses_floats_units_and_garbage() -> None:
+    assert hb.parse_exact("72.5", "mcv", hb.MCV_BAND_FL) == Fraction(145, 2)
+    refused("bad_mcv", lambda: hb.parse_exact("wide", "mcv", hb.MCV_BAND_FL))
+    refused("implausible_mcv", lambda: hb.parse_exact("0.072", "mcv", hb.MCV_BAND_FL))
+    refused("implausible_rbc", lambda: indices(rbc="60"))
+    refused("mcv_not_exact", lambda: hb.require_in_band(
+        72.0, "mcv", hb.MCV_BAND_FL))  # type: ignore[arg-type]
+
+
+def test_eligibility_by_variant_and_floor() -> None:
+    trait = hb.variant_eligibility(hb.HbVariant.AS, haemoglobin_g_dl=Fraction(14),
+                                   sex="male")
+    assert trait.eligible and not trait.sickle_negative
+    assert not trait.neonatal_label and not trait.exchange_label
+    assert trait.reason_codes == ("trait_may_donate_general_use_only",)
+    low = hb.variant_eligibility(hb.HbVariant.AS, haemoglobin_g_dl=Fraction(13),
+                                 sex="male")  # below 13.5 male floor
+    assert not low.eligible
+    assert "haemoglobin_below_donor_floor" in low.reason_codes
+    female_edge = hb.variant_eligibility(hb.HbVariant.BETA_THAL_TRAIT,
+                                         haemoglobin_g_dl=Fraction(25, 2), sex="female")
+    assert female_edge.eligible and female_edge.sickle_negative
+    assert not female_edge.neonatal_label  # S-free is not variant-free
+    disease = hb.variant_eligibility(hb.HbVariant.SS, haemoglobin_g_dl=Fraction(15))
+    assert not disease.eligible and "variant_disease_defers" in disease.reason_codes
+    normal = hb.variant_eligibility(hb.HbVariant.AA, haemoglobin_g_dl=Fraction(14))
+    assert normal.eligible and normal.neonatal_label and normal.exchange_label
+    refused("bad_sex", lambda: hb.variant_eligibility(
+        hb.HbVariant.AA, haemoglobin_g_dl=Fraction(14), sex="other"))
+
+
+def test_unit_labelling_for_neonatal_and_exchange() -> None:
+    aa = hb.unit_label(hb.HbVariant.AA, hb.LabelPurpose.NEONATAL)
+    assert aa.allowed and aa.sickle_negative is True
+    assert aa.label_text == "sickle-negative (HbAA confirmed)"
+    as_exchange = hb.unit_label(hb.HbVariant.AS, hb.LabelPurpose.EXCHANGE)
+    assert not as_exchange.allowed and as_exchange.sickle_negative is False
+    assert as_exchange.reason_codes == ("sickle_trait_present",)
+    ac_neonatal = hb.unit_label(hb.HbVariant.AC, hb.LabelPurpose.NEONATAL)
+    assert not ac_neonatal.allowed and ac_neonatal.sickle_negative is True
+    assert ac_neonatal.reason_codes == ("variant_present",)
+    as_general = hb.unit_label(hb.HbVariant.AS, hb.LabelPurpose.GENERAL)
+    assert as_general.allowed and "not sickle-negative" in as_general.label_text
+    untested = hb.unit_label(None, hb.LabelPurpose.INTRAUTERINE)
+    assert not untested.allowed and untested.sickle_negative is None
+    assert hb.unit_label(None, hb.LabelPurpose.GENERAL).allowed
+    disease = hb.unit_label(hb.HbVariant.SC, hb.LabelPurpose.GENERAL)
+    assert not disease.allowed and disease.reason_codes == ("variant_disease_unit",)
