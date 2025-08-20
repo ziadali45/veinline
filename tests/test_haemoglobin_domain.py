@@ -1,5 +1,6 @@
 """Haemoglobin domain: exact indices, Mentzer line, variant classes."""
 
+from datetime import date
 from fractions import Fraction
 
 import pytest
@@ -171,3 +172,47 @@ def test_unit_labelling_for_neonatal_and_exchange() -> None:
     assert hb.unit_label(None, hb.LabelPurpose.GENERAL).allowed
     disease = hb.unit_label(hb.HbVariant.SC, hb.LabelPurpose.GENERAL)
     assert not disease.allowed and disease.reason_codes == ("variant_disease_unit",)
+
+def record(variant: hb.HbVariant = hb.HbVariant.AS, peak: str = "39",
+           a2: str = "2.5") -> hb.VariantRecord:
+    return hb.VariantRecord("HB-1", "D-1", variant, date(2026, 12, 20),
+                            hb.ConfirmationMethod.SECOND_SAMPLE_HPLC, indices(),
+                            Fraction(a2), Fraction("0.5"), Fraction(peak), "nurse-1")
+
+
+def test_record_validation_and_pattern_consistency() -> None:
+    stored = hb.validate_record(record(), today=date(2026, 12, 24))
+    assert stored.mentzer_index == Fraction(12)
+    refused("variant_pattern_mismatch", lambda: hb.validate_record(
+        record(hb.HbVariant.AA, peak="39"), today=date(2026, 12, 24)))
+    refused("variant_pattern_mismatch", lambda: hb.validate_record(
+        record(hb.HbVariant.BETA_THAL_TRAIT, peak="0", a2="2.5"),
+        today=date(2026, 12, 24)))  # beta trait without raised A2
+    thal = hb.validate_record(record(hb.HbVariant.BETA_THAL_TRAIT, peak="0", a2="5.5"),
+                              today=date(2026, 12, 24))
+    assert thal.hba2_pct == Fraction(11, 2)
+    refused("future_tested_on", lambda: hb.validate_record(
+        record(), today=date(2026, 12, 19)))
+    refused("implausible_variant", lambda: hb.validate_record(
+        record(peak="140"), today=date(2026, 12, 24)))
+
+
+def test_prevalence_exact_rates() -> None:
+    counts = {hb.HbVariant.AA: 940, hb.HbVariant.AS: 40,
+              hb.HbVariant.BETA_THAL_TRAIT: 15, hb.HbVariant.AC: 5}
+    rates = hb.prevalence(counts, 1000)
+    assert rates[0].variant is hb.HbVariant.AA
+    sickle = next(rate for rate in rates if rate.variant is hb.HbVariant.AS)
+    assert sickle.rate == Fraction(1, 25)
+    assert sickle.percent == Fraction(4) and sickle.per_1000 == Fraction(40)
+    assert sickle.one_in == Fraction(25)
+    absent = next(rate for rate in rates if rate.variant is hb.HbVariant.EE)
+    assert absent.rate == 0 and absent.one_in is None
+    assert hb.carrier_rate(counts, 1000) == Fraction(60, 1000)
+    # A third of a panel: exact, not 33.333...%.
+    third = hb.prevalence({hb.HbVariant.AS: 1}, 3)
+    assert third[0].percent == Fraction(100, 3)
+    refused("no_screened_donors", lambda: hb.prevalence(counts, 0))
+    refused("counts_exceed_screened", lambda: hb.prevalence(counts, 900))
+    refused("negative_variant_count", lambda: hb.prevalence(
+        {hb.HbVariant.AS: -1}, 10))
