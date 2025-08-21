@@ -14,7 +14,7 @@ from typing import TextIO
 from veinline import haemoglobin as hb
 from veinline.cli import common as cli
 from veinline.failures import reject
-from veinline.haemoglobin_store import HaemoglobinStore
+from veinline.haemoglobin_store import DonorVariantSummary, HaemoglobinStore
 from veinline.records import render_values
 from veinline.store import Store
 from veinline.timeutil import parse_date_or_none, utc_now
@@ -84,6 +84,34 @@ def _record_payload(record: hb.VariantRecord) -> dict[str, object]:
     return payload
 
 
+def _eligible(summary: DonorVariantSummary) -> bool:
+    return bool(summary.eligibility and summary.eligibility.eligible)
+
+
+def _label_payload(label: hb.LabelDecision) -> dict[str, object]:
+    return render_values(label)
+
+
+def _summary_payload(summary: DonorVariantSummary) -> dict[str, object]:
+    return {
+        "donor_id": summary.donor_id, "sex": summary.sex.value,
+        "variant": summary.variant.value if summary.variant else None,
+        "variant_label": summary.variant.label if summary.variant else None,
+        "latest": _record_payload(summary.latest) if summary.latest else None,
+        "eligibility": (render_values(summary.eligibility)
+                        if summary.eligibility else None),
+        "labels": {"general": _label_payload(summary.general_label),
+                   "neonatal": _label_payload(summary.neonatal_label),
+                   "exchange": _label_payload(summary.exchange_label)},
+        "record_count": summary.record_count,
+        "screening_count": summary.screening_count,
+        "latest_screening": (render_values(summary.latest_screening)
+                             if summary.latest_screening else None),
+        "action_needed": summary.action_needed,
+    }
+
+
+
 def register(sub: cli.SubParsers) -> None:
     commands = cli.command_group(sub, "haemoglobin",
                                  "haemoglobin variants and thalassaemia screening")
@@ -114,6 +142,9 @@ def register(sub: cli.SubParsers) -> None:
     for name in ("hba", "hba2", "hbf", "hbs", "hbc", "hbe", "hbd"):
         screen.add_argument(f"--{name}", default=None, help=f"{name.upper()} percent")
     cli.add_notes_argument(screen)
+    summary = commands.add_parser("summary", help="donor summary, or panel prevalence")
+    summary.add_argument("donor_id", nargs="?", default=None)
+    cli.add_page_arguments(summary)
 
 
 def _record(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -166,6 +197,56 @@ def _screen(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 
 
 
+def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    haemoglobin = HaemoglobinStore(store)
+    if args.donor_id:
+        summary = haemoglobin.summary(args.donor_id)
+        if summary.latest is None:
+            text = f"{summary.donor_id}\tno haemoglobin variant record"
+        else:
+            eligible = bool(summary.eligibility and summary.eligibility.eligible)
+            text = (f"{summary.donor_id}\t{summary.latest.variant.label}"
+                    f"\t{'eligible' if eligible else 'ineligible'}"
+                    f"\t{summary.neonatal_label.label_text}")
+        cli.emit(args, _summary_payload(summary), text, out)
+        return 1 if summary.action_needed or summary.latest is None else 0
+    return _panel_summary(args, haemoglobin, out)
+
+
+def _panel_summary(args: argparse.Namespace, haemoglobin: HaemoglobinStore,
+                   out: TextIO) -> int:
+    prevalence = haemoglobin.prevalence_summary()
+    units = haemoglobin.sickle_negative_units(**cli.page_kwargs(args))
+    rates = []
+    for rate in prevalence.rates:
+        entry = render_values(rate)
+        entry["rate"] = cli.fraction_payload(rate.rate, decimal=True)
+        entry["percent"] = cli.fraction_payload(rate.percent, decimal=True)
+        entry["per_1000"] = cli.fraction_payload(rate.per_1000, decimal=True)
+        entry["one_in"] = cli.fraction_payload(rate.one_in, decimal=True)
+        rates.append(entry)
+    payload: dict[str, object] = {
+        "screened_donors": prevalence.screened_donors,
+        "recorded_donors": prevalence.recorded_donors,
+        "carrier_rate": cli.fraction_payload(prevalence.carrier_rate, decimal=True),
+        "prevalence": rates,
+        "sickle_negative_units": [render_values(unit) for unit in units],
+        "sickle_negative_count": len(units),
+    }
+    lines = [f"screened {prevalence.screened_donors}\trecorded "
+             f"{prevalence.recorded_donors}\tcarrier rate "
+             f"{prevalence.carrier_rate if prevalence.carrier_rate is not None else '-'}"]
+    lines += [f"{rate.variant.label}\t{rate.donors}/{rate.screened}"
+              f"\t{rate.percent}%" for rate in prevalence.rates if rate.donors]
+    lines += [f"{unit.unit_id}\t{unit.blood_group}\t{unit.label_text}"
+              for unit in units]
+    cli.emit(args, payload, "\n".join(lines), out)
+    variant_present = any(rate.donors and rate.variant is not hb.HbVariant.AA
+                          for rate in prevalence.rates)
+    return 1 if variant_present else 0
+
+
+
 AREA = cli.DbArea("haemoglobin", register, cli.area_run(
-    {"record": _record, "screen": _screen},
+    {"record": _record, "screen": _screen, "summary": _summary},
     "haemoglobin_command"))
