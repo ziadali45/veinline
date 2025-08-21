@@ -3,7 +3,7 @@
 from datetime import date
 from fractions import Fraction
 
-from conftest import ACTOR, TODAY, refused
+from conftest import ACTOR, TODAY, make_donor, refused, seed_donation, seed_unit
 from veinline import haemoglobin as hb
 from veinline.haemoglobin_store import HaemoglobinStore
 from veinline.store import Store
@@ -75,3 +75,69 @@ def test_screening_recorded_and_confirmed_short_circuits(
     assert len(trail) == 1 and "hplc_required" in trail[0]["detail"]
     refused("duplicate_haemoglobin_screening", lambda: store.screen_donor(
         "SCR-1", "D-1", indices(), actor=ACTOR, screened_on=TODAY))
+
+
+def test_summary_untested_then_trait(store_with_donor: Store) -> None:
+    store = HaemoglobinStore(store_with_donor)
+    empty = store.summary("D-1")
+    assert empty.variant is None and empty.eligibility is None
+    assert not empty.neonatal_label.allowed
+    assert empty.neonatal_label.sickle_negative is None
+    store.record_variant(record(), actor=ACTOR, today=TODAY)
+    summary = store.summary("D-1")
+    assert summary.variant is hb.HbVariant.AS and summary.action_needed
+    assert summary.eligibility is not None and summary.eligibility.eligible
+    assert summary.general_label.allowed and not summary.exchange_label.allowed
+    assert summary.record_count == 1 and summary.screening_count == 0
+
+
+def test_prevalence_summary_exact(store: Store) -> None:
+    haemoglobin = HaemoglobinStore(store)
+    assert haemoglobin.prevalence_summary().screened_donors == 0
+    assert haemoglobin.prevalence_summary().carrier_rate is None
+    for donor_id, variant, peak in (("D-1", hb.HbVariant.AA, "0"),
+                                    ("D-2", hb.HbVariant.AS, "39"),
+                                    ("D-3", hb.HbVariant.AS, "38")):
+        store.add_donor(make_donor(donor_id), actor=ACTOR, today=TODAY)
+        haemoglobin.record_variant(
+            hb.VariantRecord(f"HB-{donor_id}", donor_id, variant, TODAY,
+                             hb.ConfirmationMethod.HPLC, indices(),
+                             Fraction("2.5"), Fraction("0.5"), Fraction(peak),
+                             ACTOR), actor=ACTOR, today=TODAY)
+    # A screened-but-unrecorded donor widens the denominator only.
+    store.add_donor(make_donor("D-4"), actor=ACTOR, today=TODAY)
+    haemoglobin.screen_donor("SCR-9", "D-4", indices(mcv="90"), actor=ACTOR,
+                             screened_on=TODAY)
+    summary = haemoglobin.prevalence_summary()
+    assert summary.screened_donors == 4 and summary.recorded_donors == 3
+    sickle = next(rate for rate in summary.rates
+                  if rate.variant is hb.HbVariant.AS)
+    assert sickle.rate == Fraction(1, 2) and sickle.percent == Fraction(50)
+    assert summary.carrier_rate == Fraction(1, 2)
+
+
+def test_sickle_negative_units_latest_pattern_only(store: Store) -> None:
+    haemoglobin = HaemoglobinStore(store)
+    for donor_id, variant, peak in (("D-1", hb.HbVariant.AA, "0"),
+                                    ("D-2", hb.HbVariant.AC, "38")):
+        store.add_donor(make_donor(donor_id), actor=ACTOR, today=TODAY)
+        haemoglobin.record_variant(
+            hb.VariantRecord(f"HB-{donor_id}", donor_id, variant, TODAY,
+                             hb.ConfirmationMethod.HPLC, indices(),
+                             Fraction("2.5"), Fraction("0.5"), Fraction(peak),
+                             ACTOR), actor=ACTOR, today=TODAY)
+        seed_donation(store, f"DON-{donor_id}", donor_id=donor_id)
+        seed_unit(store, f"U-{donor_id}", f"DON-{donor_id}", status="available")
+    seed_donation(store, "DON-D-3", donor_id="D-3")  # untested donor
+    seed_unit(store, "U-D-3", "DON-D-3", status="available")
+    seed_unit(store, "U-QUAR", "DON-D-1", status="quarantined")
+    units = haemoglobin.sickle_negative_units()
+    assert [unit.unit_id for unit in units] == ["U-D-1"]
+    assert units[0].label_text == "sickle-negative (HbAA confirmed)"
+    # Correction to AS removes the unit from the listing at once.
+    haemoglobin.record_variant(
+        hb.VariantRecord("HB-D-1B", "D-1", hb.HbVariant.AS, TODAY,
+                         hb.ConfirmationMethod.GLOBIN_GENOTYPE, indices(),
+                         Fraction("2.5"), Fraction("0.5"), Fraction(39), ACTOR),
+        actor=ACTOR, today=TODAY)
+    assert haemoglobin.sickle_negative_units() == ()
