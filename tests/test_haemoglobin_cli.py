@@ -65,3 +65,32 @@ def test_unusable_input_and_read_verbs(db_with_donor: Path) -> None:
     assert is_mutation(["record"], "haemoglobin")
     assert is_mutation(["screen"], "haemoglobin")
     assert not is_mutation(["summary"], "haemoglobin")
+
+
+def test_summary_donor_and_panel(db_with_donor: Path) -> None:
+    empty = cli_json(db_with_donor, 1, "haemoglobin", "summary", "D-1")
+    assert empty["variant"] is None and empty["latest"] is None
+    assert cli_text(db_with_donor, 1, "haemoglobin", "summary", "D-1") == \
+        "D-1\tno haemoglobin variant record\n"
+    cli_json(db_with_donor, 1, "--actor", ACTOR, "haemoglobin", "record",
+             "--id", "HB-1", "--donor", "D-1", "--variant", "beta_thal_trait",
+             *INDICES, "--hba2", "5.5", "--hbf", "1.5", "--variant-pct", "0")
+    summary = cli_json(db_with_donor, 1, "haemoglobin", "summary", "D-1")
+    assert summary["variant"] == "beta_thal_trait"
+    assert summary["action_needed"] is True
+    labels = summary["labels"]
+    assert isinstance(labels, dict)
+    assert labels["neonatal"]["sickle_negative"] is True  # type: ignore[index]
+    assert labels["neonatal"]["allowed"] is False  # type: ignore[index]
+    panel = cli_json(db_with_donor, 1, "haemoglobin", "summary")
+    assert panel["screened_donors"] == 1 and panel["recorded_donors"] == 1
+    assert panel["carrier_rate"]["fraction"] == "1"  # type: ignore[index]
+    rates = panel["prevalence"]
+    assert isinstance(rates, list)
+    thal = next(rate for rate in rates if rate["variant"] == "beta_thal_trait")
+    assert thal["percent"]["fraction"] == "100"  # type: ignore[index]
+    assert panel["sickle_negative_units"] == []
+    text = cli_text(db_with_donor, 1, "haemoglobin", "summary")
+    assert "beta-thalassaemia trait\t1/1\t100%" in text
+    missing = cli_json(db_with_donor, 1, "haemoglobin", "summary", "D-404")
+    assert missing["error"] == "donor_not_found"
