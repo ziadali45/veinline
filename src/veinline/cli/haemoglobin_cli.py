@@ -1,0 +1,171 @@
+"""Haemoglobin commands: record, screen, summary.
+
+Exit 1 carries the payload whenever a variant is present, the
+donor is ineligible, or screening needs action; unusable input
+exits 2. ``summary`` with a donor reports that donor; without
+one, panel prevalence and the sickle-negative unit listing."""
+
+from __future__ import annotations
+
+import argparse
+from fractions import Fraction
+from typing import TextIO
+
+from veinline import haemoglobin as hb
+from veinline.cli import common as cli
+from veinline.failures import reject
+from veinline.haemoglobin_store import HaemoglobinStore
+from veinline.records import render_values
+from veinline.store import Store
+from veinline.timeutil import parse_date_or_none, utc_now
+
+_INDEX_FLAGS = (("--mcv", "MCV in fL, exact e.g. 72.5"), ("--mch", "MCH in pg"),
+                ("--mchc", "MCHC in g/dL"), ("--rbc", "RBC x10^12/L"),
+                ("--haemoglobin", "haemoglobin in g/dL"),
+                ("--haematocrit", "haematocrit in percent"))
+
+
+def _add_indices(parser: argparse.ArgumentParser) -> None:
+    for flag, help_text in _INDEX_FLAGS:
+        parser.add_argument(flag, default=None, help=help_text)
+
+
+def _exact(text: str | None, field: str,
+           band: tuple[Fraction, Fraction]) -> Fraction | None:
+    return hb.parse_exact(text, field, band) if text is not None else None
+
+
+def _indices(args: argparse.Namespace) -> hb.RedCellIndices:
+    """Measured indices, or derived from Hb/haematocrit/RBC."""
+    rbc = _exact(args.rbc, "rbc", hb.RBC_BAND)
+    level = _exact(args.haemoglobin, "haemoglobin", hb.HB_BAND_G_DL)
+    if rbc is None or level is None:
+        reject("--rbc and --haemoglobin are required", "missing_indices")
+    mcv = _exact(args.mcv, "mcv", hb.MCV_BAND_FL)
+    mch = _exact(args.mch, "mch", hb.MCH_BAND_PG)
+    mchc = _exact(args.mchc, "mchc", hb.MCHC_BAND_G_DL)
+    hct = _exact(args.haematocrit, "haematocrit", hb.HCT_BAND_PCT)
+    if mcv is not None and mch is not None and mchc is not None and hct is not None:
+        return hb.validate_indices(hb.RedCellIndices(mcv, mch, mchc, rbc, level, hct))
+    if hct is not None and mcv is None and mch is None and mchc is None:
+        return hb.derive_indices(haemoglobin_g_dl=level, haematocrit_pct=hct,
+                                 rbc_10e12_l=rbc)
+    return reject("give --mcv/--mch/--mchc/--haematocrit, or --haematocrit "
+                  "alone to derive", "incomplete_indices")
+
+
+def _hplc(args: argparse.Namespace) -> hb.HplcFractions | None:
+    peaks = {name: _exact(getattr(args, name), name, hb.FRACTION_BAND_PCT)
+             for name in ("hba", "hba2", "hbf", "hbs", "hbc", "hbe", "hbd")}
+    if all(value is None for value in peaks.values()):
+        return None
+    if peaks["hba"] is None or peaks["hba2"] is None or peaks["hbf"] is None:
+        reject("HPLC needs --hba, --hba2, and --hbf beside any variant peak",
+               "incomplete_hplc")
+    return hb.validate_hplc(hb.HplcFractions(
+        peaks["hba"], peaks["hba2"], peaks["hbf"],
+        peaks["hbs"] or Fraction(0), peaks["hbc"] or Fraction(0),
+        peaks["hbe"] or Fraction(0), peaks["hbd"] or Fraction(0)))
+
+
+def _record_payload(record: hb.VariantRecord) -> dict[str, object]:
+    payload = render_values(record)
+    indices = payload["indices"]
+    assert isinstance(indices, dict)
+    for field in ("mcv_fl", "mch_pg", "mchc_g_dl", "rbc_10e12_l",
+                  "haemoglobin_g_dl", "haematocrit_pct"):
+        indices[field] = cli.fraction_payload(getattr(record.indices, field),
+                                              decimal=True)
+    for field in ("hba2_pct", "hbf_pct", "variant_pct"):
+        payload[field] = cli.fraction_payload(getattr(record, field), decimal=True)
+    payload["variant_label"] = record.variant.label
+    payload["mentzer_index"] = cli.fraction_payload(record.mentzer_index, decimal=True)
+    payload["mentzer_reading"] = hb.mentzer_reading(record.indices).value
+    return payload
+
+
+def register(sub: cli.SubParsers) -> None:
+    commands = cli.command_group(sub, "haemoglobin",
+                                 "haemoglobin variants and thalassaemia screening")
+    record = commands.add_parser("record", help="record a confirmed variant pattern")
+    record.add_argument("--id", required=True, help="unique record identifier")
+    record.add_argument("--donor", required=True, help="registered donor identifier")
+    record.add_argument("--variant", required=True,
+                        help="aa, as, ss, ac, cc, sc, ae, ee, ad, beta_thal_trait, "
+                             "beta_thal_major, beta_thal_intermedia, s_beta_thal, "
+                             "alpha_thal_trait, or hbh")
+    record.add_argument("--tested-on", default=None, help="test date, YYYY-MM-DD")
+    record.add_argument("--method", default="hplc",
+                        help="hplc, second_sample_hplc, globin_genotype, "
+                             "or isoelectric_focusing")
+    _add_indices(record)
+    record.add_argument("--hba2", default=None, help="HbA2 percent, exact")
+    record.add_argument("--hbf", default=None, help="HbF percent, exact")
+    record.add_argument("--variant-pct", default=None, help="variant peak percent")
+    cli.add_notes_argument(record)
+    screen = commands.add_parser("screen", help="run and record donor screening")
+    screen.add_argument("--id", required=True, help="unique screening identifier")
+    screen.add_argument("--donor", required=True, help="registered donor identifier")
+    screen.add_argument("--screened-on", default=None, help="screening date, YYYY-MM-DD")
+    screen.add_argument("--ferritin", default=None, help="ferritin ng/mL, exact")
+    screen.add_argument("--fresh", action="store_true",
+                        help="ignore any confirmed pattern and screen from indices")
+    _add_indices(screen)
+    for name in ("hba", "hba2", "hbf", "hbs", "hbc", "hbe", "hbd"):
+        screen.add_argument(f"--{name}", default=None, help=f"{name.upper()} percent")
+    cli.add_notes_argument(screen)
+
+
+def _record(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    tested_on = parse_date_or_none(args.tested_on, "tested-on") or utc_now().date()
+    fractions = {name: _exact(getattr(args, name), name, hb.FRACTION_BAND_PCT)
+                 for name in ("hba2", "hbf")}
+    peak = _exact(args.variant_pct, "variant", hb.FRACTION_BAND_PCT)
+    if fractions["hba2"] is None or fractions["hbf"] is None or peak is None:
+        reject("--hba2, --hbf, and --variant-pct are required", "missing_fractions")
+    record = hb.VariantRecord(
+        args.id, args.donor, hb.HbVariant.parse(args.variant), tested_on,
+        hb.ConfirmationMethod.parse(args.method), _indices(args),
+        fractions["hba2"], fractions["hbf"], peak, args.actor,
+        notes=args.notes)
+    stored = HaemoglobinStore(store).record_variant(record, actor=args.actor)
+    summary = HaemoglobinStore(store).summary(stored.donor_id)
+    payload: dict[str, object] = {"record": _record_payload(stored),
+               "eligibility": render_values(summary.eligibility)
+               if summary.eligibility else None,
+               "labels": {"general": render_values(summary.general_label),
+                          "neonatal": render_values(summary.neonatal_label),
+                          "exchange": render_values(summary.exchange_label)}}
+    eligible = bool(summary.eligibility and summary.eligibility.eligible)
+    text = (f"{stored.record_id}\t{stored.donor_id}\t{stored.variant.label}"
+            f"\tMentzer {stored.mentzer_index}"
+            f"\t{'eligible' if eligible else 'ineligible'}"
+            f"\t{summary.neonatal_label.label_text}")
+    cli.emit(args, payload, text, out)
+    variant_present = stored.variant is not hb.HbVariant.AA
+    return 1 if variant_present or summary.action_needed else 0
+
+
+def _screen(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    screened_on = parse_date_or_none(args.screened_on, "screened-on") or utc_now().date()
+    ferritin = _exact(args.ferritin, "ferritin", (Fraction(0), Fraction(2000)))
+    stored = HaemoglobinStore(store).screen_donor(
+        args.id, args.donor, _indices(args), actor=args.actor,
+        screened_on=screened_on, ferritin_ng_ml=ferritin, hplc=_hplc(args),
+        use_confirmed=not args.fresh, notes=args.notes)
+    payload = render_values(stored)
+    payload["mentzer_index"] = cli.fraction_payload(stored.mentzer_index, decimal=True)
+    payload["action_needed"] = stored.action_needed
+    suggested = stored.suggested_variant.label if stored.suggested_variant else "-"
+    text = (f"{stored.screening_id}\t{stored.donor_id}\t{stored.step.value}"
+            f"\tMentzer {stored.mentzer_index} ({stored.mentzer_reading.value})"
+            f"\tsuggested {suggested}"
+            f"\tnext {','.join(stored.next_tests) or 'none'}")
+    cli.emit(args, {"screening": payload}, text, out)
+    return 1 if stored.action_needed else 0
+
+
+
+AREA = cli.DbArea("haemoglobin", register, cli.area_run(
+    {"record": _record, "screen": _screen},
+    "haemoglobin_command"))
