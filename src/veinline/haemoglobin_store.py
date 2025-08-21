@@ -14,9 +14,10 @@ from datetime import date
 from fractions import Fraction
 
 from veinline import haemoglobin as hb
+from veinline.donors import Sex
 from veinline.repository import Repository
 from veinline.timeutil import utc_now
-from veinline.validation import require_identifier
+from veinline.validation import require_identifier, validate_page
 
 
 @dataclass(frozen=True)
@@ -126,6 +127,72 @@ class HaemoglobinStore(Repository):
                           "screened_on, screening_id", ScreeningRecord,
                           limit=limit, offset=offset)
 
+    def summary(self, donor_id: str) -> DonorVariantSummary:
+        """Variant, eligibility, and labels for one donor."""
+        donor = self._store.get_donor(donor_id.strip())
+        latest = self.latest(donor.donor_id)
+        variant = latest.variant if latest else None
+        eligibility = None
+        if latest is not None:
+            eligibility = hb.variant_eligibility(
+                latest.variant, haemoglobin_g_dl=latest.indices.haemoglobin_g_dl,
+                sex=donor.sex.value)
+        screenings = self.screenings(donor.donor_id, limit=1000)
+        return DonorVariantSummary(
+            donor.donor_id, donor.sex, latest, eligibility,
+            hb.unit_label(variant, hb.LabelPurpose.GENERAL),
+            hb.unit_label(variant, hb.LabelPurpose.NEONATAL),
+            hb.unit_label(variant, hb.LabelPurpose.EXCHANGE),
+            len(self.history(donor.donor_id, limit=1000)), len(screenings),
+            screenings[-1] if screenings else None)
+
+    def prevalence_summary(self) -> PrevalenceSummary:
+        """Exact prevalence over screened donors, latest pattern each."""
+        screened = self._screened_donors()
+        latest = self._latest_per_donor()
+        if screened == 0:
+            return PrevalenceSummary(0, 0, (), None)
+        counts: dict[hb.HbVariant, int] = {}
+        for record in latest:
+            counts[record.variant] = counts.get(record.variant, 0) + 1
+        return PrevalenceSummary(screened, len(latest),
+                                 hb.prevalence(counts, screened),
+                                 hb.carrier_rate(counts, screened))
+
+    def sickle_negative_units(self, *, limit: int = 100,
+                               offset: int = 0) -> tuple[SickleNegativeUnit, ...]:
+        """Available red-cell units from confirmed HbAA donors, FEFO.
+
+        Only the donor's latest pattern counts: a unit collected while
+        a donor read AA but since corrected to AS must not list, which
+        is why this joins the latest-per-donor set rather than any
+        historical AA record. Trait and untested donors never list,
+        however sickle-negative their pattern is in fact.
+        """
+        validate_page(limit, offset)
+        rows = self._query(
+            "SELECT unit.unit_id, donation.donor_id, unit.blood_group,"
+            " unit.component_type, unit.status, unit.expires_at"
+            " FROM component_units AS unit"
+            " JOIN donations AS donation ON donation.donation_id = unit.donation_id"
+            " JOIN haemoglobin_variant_records AS record"
+            "  ON record.donor_id = donation.donor_id AND record.variant = 'aa'"
+            " WHERE unit.status = 'available'"
+            "  AND unit.component_type IN ('red_cells', 'whole_blood')"
+            "  AND NOT EXISTS (SELECT 1 FROM haemoglobin_variant_records AS newer"
+            "   WHERE newer.donor_id = record.donor_id"
+            "   AND (newer.tested_on > record.tested_on"
+            "    OR (newer.tested_on = record.tested_on"
+            "     AND newer.record_id > record.record_id)))"
+            " ORDER BY unit.expires_at, unit.unit_id LIMIT ? OFFSET ?",
+            (limit, offset))
+        label = hb.unit_label(hb.HbVariant.AA, hb.LabelPurpose.NEONATAL).label_text
+        return tuple(SickleNegativeUnit(str(row["unit_id"]), str(row["donor_id"]),
+                                        str(row["blood_group"]),
+                                        str(row["component_type"]),
+                                        str(row["status"]), str(row["expires_at"]),
+                                        label) for row in rows)
+
     def _latest_per_donor(self) -> tuple[hb.VariantRecord, ...]:
         """Newest record per donor, donor order, for prevalence/labels."""
         return self._query_records(
@@ -144,3 +211,53 @@ class HaemoglobinStore(Repository):
             "SELECT COUNT(*) FROM (SELECT donor_id FROM haemoglobin_screenings"
             " UNION SELECT donor_id FROM haemoglobin_variant_records)")
 
+
+@dataclass(frozen=True)
+class DonorVariantSummary:
+    """One donor's variant picture, derived from records on read."""
+
+    donor_id: str
+    sex: Sex
+    latest: hb.VariantRecord | None
+    eligibility: hb.VariantEligibility | None
+    general_label: hb.LabelDecision
+    neonatal_label: hb.LabelDecision
+    exchange_label: hb.LabelDecision
+    record_count: int
+    screening_count: int
+    latest_screening: ScreeningRecord | None
+
+    @property
+    def variant(self) -> hb.HbVariant | None:
+        return self.latest.variant if self.latest else None
+
+    @property
+    def action_needed(self) -> bool:
+        """Variant present, ineligible, or screening still open."""
+        if self.eligibility is not None and not self.eligibility.eligible:
+            return True
+        if self.variant is not None and self.variant is not hb.HbVariant.AA:
+            return True
+        return bool(self.latest_screening and self.latest_screening.action_needed
+                    and self.latest is None)
+
+
+@dataclass(frozen=True)
+class PrevalenceSummary:
+    screened_donors: int
+    recorded_donors: int
+    rates: tuple[hb.PrevalenceRate, ...]
+    carrier_rate: Fraction | None
+
+
+@dataclass(frozen=True)
+class SickleNegativeUnit:
+    """An available unit labelled sickle-negative for strict use."""
+
+    unit_id: str
+    donor_id: str
+    blood_group: str
+    component_type: str
+    status: str
+    expires_at: str
+    label_text: str
