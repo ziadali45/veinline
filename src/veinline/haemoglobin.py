@@ -312,7 +312,10 @@ class ScreeningDecision:
 
     @property
     def action_needed(self) -> bool:
-        return self.step is not ScreeningStep.NO_FURTHER_ACTION
+        """Open step, or a variant pattern (even confirmed trait)."""
+        if self.step not in (ScreeningStep.NO_FURTHER_ACTION, ScreeningStep.CONFIRMED):
+            return True
+        return self.suggested is not None and self.suggested is not HbVariant.AA
 
 
 def screen_donor(indices: RedCellIndices, *, ferritin_ng_ml: Fraction | None = None,
