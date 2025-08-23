@@ -141,3 +141,12 @@ def test_sickle_negative_units_latest_pattern_only(store: Store) -> None:
                          Fraction("2.5"), Fraction("0.5"), Fraction(39), ACTOR),
         actor=ACTOR, today=TODAY)
     assert haemoglobin.sickle_negative_units() == ()
+
+
+def test_summary_ineligible_disease_donor(store_with_donor: Store) -> None:
+    store = HaemoglobinStore(store_with_donor)
+    store.record_variant(record("HB-9", hb.HbVariant.SS, "92"),
+                         actor=ACTOR, today=TODAY)
+    summary = store.summary("D-1")
+    assert summary.eligibility is not None and not summary.eligibility.eligible
+    assert summary.action_needed and not summary.general_label.allowed

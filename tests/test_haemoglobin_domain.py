@@ -216,3 +216,45 @@ def test_prevalence_exact_rates() -> None:
     refused("counts_exceed_screened", lambda: hb.prevalence(counts, 900))
     refused("negative_variant_count", lambda: hb.prevalence(
         {hb.HbVariant.AS: -1}, 10))
+
+
+def test_hplc_ambiguous_and_raised_f_patterns() -> None:
+    assert hplc(hba_pct="58", hbs_pct="39").variant_pct == Fraction(39)
+    multiple = hb.interpret_hplc(hplc(hba_pct="40", hbs_pct="30", hbe_pct="27"))
+    assert multiple.suggested is None
+    assert multiple.reasons == ("multiple_variant_peaks",)
+    raised_f = hb.interpret_hplc(hplc(hba_pct="92", hbf_pct="5.5"))
+    assert raised_f.suggested is None
+    assert raised_f.reasons == ("hbf_raised_without_variant",)
+    thal_f = hb.interpret_hplc(hplc(hba_pct="90", hba2_pct="5.5", hbf_pct="4.5"))
+    assert thal_f.suggested is hb.HbVariant.BETA_THAL_TRAIT
+    assert thal_f.reasons == ("hba2_raised", "hbf_raised")
+    # HbD has no disease mapping here; a dominant D peak is ambiguous,
+    # as is an S peak too large for trait beside a majority HbA.
+    dominant_d = hb.interpret_hplc(hplc(hba_pct="20", hbd_pct="77"))
+    assert dominant_d.suggested is None
+    big_s = hb.interpret_hplc(hplc(hba_pct="42", hbs_pct="55"))
+    assert big_s.reasons == ("variant_peak_pattern_ambiguous",)
+    ambiguous = hb.screen_donor(indices(), hplc=hplc(hba_pct="42", hbs_pct="55"))
+    assert ambiguous.step is hb.ScreeningStep.CONFIRMATION_REQUIRED
+    assert ambiguous.suggested is None
+    assert ambiguous.next_tests == ("repeat_hplc", "globin_genotype")
+
+
+def test_screening_indeterminate_mentzer_and_pattern_refusals() -> None:
+    on_line = hb.screen_donor(indices(mcv="78"))  # 78/6 = exactly 13
+    assert on_line.step is hb.ScreeningStep.HPLC_REQUIRED
+    assert on_line.next_tests == ("hplc", "ferritin")
+    refused("variant_pattern_mismatch", lambda: hb.validate_record(
+        record(hb.HbVariant.SS, peak="30"), today=date(2026, 12, 24)))
+    refused("variant_pattern_mismatch", lambda: hb.validate_record(
+        record(hb.HbVariant.ALPHA_THAL_TRAIT, peak="0", a2="5.5"),
+        today=date(2026, 12, 24)))
+    refused("variant_pattern_mismatch", lambda: hb.validate_record(
+        record(hb.HbVariant.AS, peak="60"), today=date(2026, 12, 24)))
+
+
+def test_normal_hplc_and_indices_close_screening() -> None:
+    closed = hb.screen_donor(indices(mcv="90", mch="30", rbc="5"), hplc=hplc())
+    assert closed.step is hb.ScreeningStep.NO_FURTHER_ACTION
+    assert closed.suggested is hb.HbVariant.AA and not closed.action_needed
