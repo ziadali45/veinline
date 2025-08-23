@@ -94,3 +94,22 @@ def test_summary_donor_and_panel(db_with_donor: Path) -> None:
     assert "beta-thalassaemia trait\t1/1\t100%" in text
     missing = cli_json(db_with_donor, 1, "haemoglobin", "summary", "D-404")
     assert missing["error"] == "donor_not_found"
+
+
+def test_incomplete_indices_hplc_and_fractions(db_with_donor: Path) -> None:
+    partial = cli_json(db_with_donor, 2, "--actor", ACTOR, "haemoglobin", "screen",
+                       "--id", "SCR-1", "--donor", "D-1", "--mcv", "72",
+                       "--rbc", "6", "--haemoglobin", "13.2")
+    assert partial["error"] == "incomplete_indices"
+    peaks = cli_json(db_with_donor, 2, "--actor", ACTOR, "haemoglobin", "screen",
+                     "--id", "SCR-2", "--donor", "D-1", *INDICES, "--hbs", "39")
+    assert peaks["error"] == "incomplete_hplc"
+    fractions = cli_json(db_with_donor, 2, "--actor", ACTOR, "haemoglobin",
+                         "record", "--id", "HB-1", "--donor", "D-1",
+                         "--variant", "as", *INDICES)
+    assert fractions["error"] == "missing_fractions"
+    # Open screening with no record yet: summary still needs action.
+    cli_json(db_with_donor, 1, "--actor", ACTOR, "haemoglobin", "screen",
+             "--id", "SCR-3", "--donor", "D-1", *INDICES)
+    summary = cli_json(db_with_donor, 1, "haemoglobin", "summary", "D-1")
+    assert summary["action_needed"] is True and summary["screening_count"] == 1
