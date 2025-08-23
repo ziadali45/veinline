@@ -92,6 +92,7 @@ def _label_payload(label: hb.LabelDecision) -> dict[str, object]:
     return render_values(label)
 
 
+
 def _summary_payload(summary: DonorVariantSummary) -> dict[str, object]:
     return {
         "donor_id": summary.donor_id, "sex": summary.sex.value,
@@ -112,12 +113,16 @@ def _summary_payload(summary: DonorVariantSummary) -> dict[str, object]:
 
 
 
+def _add_id_donor(parser: argparse.ArgumentParser, noun: str) -> None:
+    parser.add_argument("--id", required=True, help=f"unique {noun} identifier")
+    parser.add_argument("--donor", required=True, help="registered donor identifier")
+
+
 def register(sub: cli.SubParsers) -> None:
     commands = cli.command_group(sub, "haemoglobin",
                                  "haemoglobin variants and thalassaemia screening")
     record = commands.add_parser("record", help="record a confirmed variant pattern")
-    record.add_argument("--id", required=True, help="unique record identifier")
-    record.add_argument("--donor", required=True, help="registered donor identifier")
+    _add_id_donor(record, "record")
     record.add_argument("--variant", required=True,
                         help="aa, as, ss, ac, cc, sc, ae, ee, ad, beta_thal_trait, "
                              "beta_thal_major, beta_thal_intermedia, s_beta_thal, "
@@ -132,8 +137,7 @@ def register(sub: cli.SubParsers) -> None:
     record.add_argument("--variant-pct", default=None, help="variant peak percent")
     cli.add_notes_argument(record)
     screen = commands.add_parser("screen", help="run and record donor screening")
-    screen.add_argument("--id", required=True, help="unique screening identifier")
-    screen.add_argument("--donor", required=True, help="registered donor identifier")
+    _add_id_donor(screen, "screening")
     screen.add_argument("--screened-on", default=None, help="screening date, YYYY-MM-DD")
     screen.add_argument("--ferritin", default=None, help="ferritin ng/mL, exact")
     screen.add_argument("--fresh", action="store_true",
@@ -167,7 +171,7 @@ def _record(args: argparse.Namespace, store: Store, out: TextIO) -> int:
                "labels": {"general": render_values(summary.general_label),
                           "neonatal": render_values(summary.neonatal_label),
                           "exchange": render_values(summary.exchange_label)}}
-    eligible = bool(summary.eligibility and summary.eligibility.eligible)
+    eligible = _eligible(summary)
     text = (f"{stored.record_id}\t{stored.donor_id}\t{stored.variant.label}"
             f"\tMentzer {stored.mentzer_index}"
             f"\t{'eligible' if eligible else 'ineligible'}"
@@ -204,7 +208,7 @@ def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         if summary.latest is None:
             text = f"{summary.donor_id}\tno haemoglobin variant record"
         else:
-            eligible = bool(summary.eligibility and summary.eligibility.eligible)
+            eligible = _eligible(summary)
             text = (f"{summary.donor_id}\t{summary.latest.variant.label}"
                     f"\t{'eligible' if eligible else 'ineligible'}"
                     f"\t{summary.neonatal_label.label_text}")

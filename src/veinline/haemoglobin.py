@@ -308,7 +308,7 @@ class ScreeningDecision:
     mentzer_reading: MentzerReading
     suggested: HbVariant | None
     reasons: tuple[str, ...]
-    next_tests: tuple[str, ...]
+    next_tests: tuple[str, ...]  # ordered follow-up tests
 
     @property
     def action_needed(self) -> bool:
@@ -410,10 +410,10 @@ class VariantEligibility:
     """Whether this variant may donate, and how its units may label."""
 
     variant: HbVariant
-    eligible: bool
+    eligible: bool  # may donate at the measured haemoglobin
     sickle_negative: bool
     neonatal_label: bool
-    exchange_label: bool
+    exchange_label: bool  # red-cell exchange labelling
     reason_codes: tuple[str, ...]
 
 
@@ -518,7 +518,7 @@ class VariantRecord:
     """
 
     record_id: str
-    donor_id: str
+    donor_id: str  # registered donor this pattern belongs to
     variant: HbVariant
     tested_on: date
     method: ConfirmationMethod
@@ -527,7 +527,7 @@ class VariantRecord:
     hbf_pct: Fraction
     variant_pct: Fraction
     recorded_by: str
-    notes: str = ""
+    notes: str = ""  # free text from the confirming laboratory
 
     @property
     def mentzer_index(self) -> Fraction:
@@ -579,7 +579,7 @@ class PrevalenceRate:
 
     variant: HbVariant
     donors: int
-    screened: int
+    screened: int  # denominator: donors screened
 
     @property
     def rate(self) -> Fraction:
