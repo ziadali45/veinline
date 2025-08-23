@@ -21,6 +21,16 @@ def record(record_id: str = "HB-1", variant: hb.HbVariant = hb.HbVariant.AS,
                             Fraction("2.5"), Fraction("0.5"), Fraction(peak), ACTOR)
 
 
+def add_recorded(store: Store, donor_id: str, variant: hb.HbVariant,
+                 peak: str) -> None:
+    store.add_donor(make_donor(donor_id), actor=ACTOR, today=TODAY)
+    HaemoglobinStore(store).record_variant(
+        hb.VariantRecord(f"HB-{donor_id}", donor_id, variant, TODAY,
+                         hb.ConfirmationMethod.HPLC, indices(),
+                         Fraction("2.5"), Fraction("0.5"), Fraction(peak),
+                         ACTOR), actor=ACTOR, today=TODAY)
+
+
 def test_record_round_trip_exact_and_audited(store_with_donor: Store) -> None:
     store = HaemoglobinStore(store_with_donor)
     stored = store.record_variant(record(), actor=ACTOR, today=TODAY)
@@ -98,12 +108,7 @@ def test_prevalence_summary_exact(store: Store) -> None:
     for donor_id, variant, peak in (("D-1", hb.HbVariant.AA, "0"),
                                     ("D-2", hb.HbVariant.AS, "39"),
                                     ("D-3", hb.HbVariant.AS, "38")):
-        store.add_donor(make_donor(donor_id), actor=ACTOR, today=TODAY)
-        haemoglobin.record_variant(
-            hb.VariantRecord(f"HB-{donor_id}", donor_id, variant, TODAY,
-                             hb.ConfirmationMethod.HPLC, indices(),
-                             Fraction("2.5"), Fraction("0.5"), Fraction(peak),
-                             ACTOR), actor=ACTOR, today=TODAY)
+        add_recorded(store, donor_id, variant, peak)
     # A screened-but-unrecorded donor widens the denominator only.
     store.add_donor(make_donor("D-4"), actor=ACTOR, today=TODAY)
     haemoglobin.screen_donor("SCR-9", "D-4", indices(mcv="90"), actor=ACTOR,
@@ -120,12 +125,7 @@ def test_sickle_negative_units_latest_pattern_only(store: Store) -> None:
     haemoglobin = HaemoglobinStore(store)
     for donor_id, variant, peak in (("D-1", hb.HbVariant.AA, "0"),
                                     ("D-2", hb.HbVariant.AC, "38")):
-        store.add_donor(make_donor(donor_id), actor=ACTOR, today=TODAY)
-        haemoglobin.record_variant(
-            hb.VariantRecord(f"HB-{donor_id}", donor_id, variant, TODAY,
-                             hb.ConfirmationMethod.HPLC, indices(),
-                             Fraction("2.5"), Fraction("0.5"), Fraction(peak),
-                             ACTOR), actor=ACTOR, today=TODAY)
+        add_recorded(store, donor_id, variant, peak)
         seed_donation(store, f"DON-{donor_id}", donor_id=donor_id)
         seed_unit(store, f"U-{donor_id}", f"DON-{donor_id}", status="available")
     seed_donation(store, "DON-D-3", donor_id="D-3")  # untested donor
