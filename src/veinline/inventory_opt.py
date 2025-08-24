@@ -330,3 +330,135 @@ def substitution_cover(available_by_group: Mapping[BloodGroup, int],
         total_cover_days=days_of_cover(usable, daily),
         substitution_share=None if not usable else Fraction(substitute, usable),
         shortfall_after_substitution=shortfall)
+
+
+@dataclass(frozen=True)
+class SimulationDay:
+    """One simulated day: arrivals, expiry, demand, order, close."""
+
+    day: int  # 1-based position in the demand history
+    arrived_units: int
+    wasted_units: int
+    demand_units: int
+    fulfilled_units: int
+    unmet_units: int
+    ordered_units: int
+    closing_units: int
+
+
+@dataclass(frozen=True)
+class PolicySimulation:
+    """What a reorder/order-up-to policy would have done, exactly.
+
+    Rates are Fractions: fill rate over total demand (``None`` at
+    zero demand), wastage over resolved units (fulfilled + wasted,
+    ``None`` when none resolved), stockout share over days, and
+    mean closing stock over the whole horizon.
+    """
+
+    days: int
+    opening_units: int
+    reorder_point: int
+    order_up_to: int
+    lead_days: int
+    review_days: int
+    shelf_life_days: int
+    total_demand: int
+    fulfilled_units: int
+    unmet_units: int
+    stockout_days: int
+    wastage_units: int
+    orders_placed: int
+    units_ordered: int
+    closing_units: int
+    trace: tuple[SimulationDay, ...]
+
+    @property
+    def fill_rate(self) -> Fraction | None:
+        if not self.total_demand:
+            return None
+        return Fraction(self.fulfilled_units, self.total_demand)
+
+    @property
+    def wastage_rate(self) -> Fraction | None:
+        resolved = self.fulfilled_units + self.wastage_units
+        return None if not resolved else Fraction(self.wastage_units, resolved)
+
+    @property
+    def stockout_rate(self) -> Fraction:
+        return Fraction(self.stockout_days, self.days)
+
+    @property
+    def average_closing_units(self) -> Fraction:
+        return Fraction(sum(day.closing_units for day in self.trace), self.days)
+
+    @property
+    def had_stockout(self) -> bool:
+        return self.unmet_units > 0
+
+
+def simulate_policy(demand: Sequence[int], *, opening_units: int,
+                    reorder_point: int, order_up_to: int, lead_days: int,
+                    shelf_life_days: int, review_days: int = 1,
+                    opening_age_days: int = 0) -> PolicySimulation:
+    """Replay ``demand`` under a periodic-review policy, FEFO.
+
+    Each day in order: orders due arrive fresh; batches reaching
+    their shelf life expire as wastage (a batch arriving on day d
+    serves d .. d+shelf-1); demand is fulfilled oldest-expiry
+    first, the rest unmet; then, on a review day (every
+    ``review_days``-th day), if inventory position -- shelf plus
+    pipeline -- is at or below the reorder point, order up to par,
+    arriving ``lead_days`` later. Opening stock is one batch aged
+    ``opening_age_days``. Nothing is randomised: the same history
+    and policy always replay identically.
+    """
+    series = checked_demand(demand)
+    opening = checked_units(opening_units, "opening_units")
+    reorder = checked_units(reorder_point, "reorder_point")
+    par = checked_units(order_up_to, "order_up_to")
+    if par < reorder:
+        reject("order_up_to must not be below reorder_point", "par_below_reorder")
+    lead = require_int_range(lead_days, "lead_days", minimum=1, maximum=MAX_LEAD_DAYS)
+    review = require_int_range(review_days, "review_days", minimum=1,
+                               maximum=MAX_REVIEW_DAYS)
+    shelf_life = require_int_range(shelf_life_days, "shelf_life_days", minimum=1,
+                                   maximum=MAX_SERIES_DAYS)
+    opening_age = checked_units(opening_age_days, "opening_age_days")
+    # Batches as [units, expiry day index]; pipeline by arrival day.
+    batches: list[list[int]] = [[opening, shelf_life - opening_age]] if opening else []
+    pipeline: dict[int, int] = {}
+    trace: list[SimulationDay] = []
+    for index, wanted in enumerate(series):
+        arrived = pipeline.pop(index, 0)
+        if arrived:
+            batches.append([arrived, index + shelf_life])
+        wasted = sum(qty for qty, expiry in batches if expiry <= index)
+        batches = [batch for batch in batches if batch[1] > index]
+        batches.sort(key=lambda batch: batch[1])
+        remaining = wanted
+        for batch in batches:
+            taken = min(batch[0], remaining)
+            batch[0] -= taken
+            remaining -= taken
+        batches = [batch for batch in batches if batch[0] > 0]
+        closing = sum(batch[0] for batch in batches)
+        ordered = 0
+        if (index + 1) % review == 0:
+            position = closing + sum(pipeline.values())
+            if position <= reorder and par > position:
+                ordered = par - position
+                pipeline[index + lead] = pipeline.get(index + lead, 0) + ordered
+        trace.append(SimulationDay(index + 1, arrived, wasted, wanted,
+                                   wanted - remaining, remaining, ordered, closing))
+    return PolicySimulation(
+        days=len(series), opening_units=opening, reorder_point=reorder,
+        order_up_to=par, lead_days=lead, review_days=review,
+        shelf_life_days=shelf_life, total_demand=sum(series),
+        fulfilled_units=sum(day.fulfilled_units for day in trace),
+        unmet_units=sum(day.unmet_units for day in trace),
+        stockout_days=sum(1 for day in trace if day.unmet_units),
+        wastage_units=sum(day.wasted_units for day in trace),
+        orders_placed=sum(1 for day in trace if day.ordered_units),
+        units_ordered=sum(day.ordered_units for day in trace),
+        closing_units=trace[-1].closing_units, trace=tuple(trace))
