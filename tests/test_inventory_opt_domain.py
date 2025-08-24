@@ -3,13 +3,19 @@
 from fractions import Fraction
 
 from conftest import refused
+from veinline.blood import BloodGroup, ComponentType
 from veinline.inventory_opt import (
+    AgeBucket,
+    AgedUnit,
+    age_bucket,
+    age_profile,
     assess_stock,
     ceil_sqrt,
     demand_stats,
     par_level,
     safety_stock,
     service_level_z,
+    substitution_cover,
 )
 
 NINETY_FIVE = Fraction(95, 100)
@@ -69,3 +75,77 @@ def test_assess_stock_below_par_shortfall_surplus() -> None:
     assert assess_stock(12, policy).at_or_below_reorder
 
 
+
+def test_par_inputs_refused_not_clamped() -> None:
+    refused("empty_demand_history", lambda: demand_stats([]))
+    refused("bad_demand_units", lambda: demand_stats([1, -1]))
+    refused("bad_demand_units", lambda: demand_stats([True]))
+    refused("lead_days_out_of_range", lambda: par_level(
+        [1], lead_days=91, review_days=1, service_level=NINETY_FIVE))
+    refused("review_days_out_of_range", lambda: par_level(
+        [1], lead_days=1, review_days=0, service_level=NINETY_FIVE))
+    refused("bad_variance", lambda: safety_stock(Fraction(-1), 2, NINETY_FIVE))
+
+
+def test_age_buckets_exact_boundaries() -> None:
+    shelf = 40
+    cases = [(0, AgeBucket.FRESH), (9, AgeBucket.FRESH), (10, AgeBucket.MID),
+             (19, AgeBucket.MID), (20, AgeBucket.AGEING), (29, AgeBucket.AGEING),
+             (30, AgeBucket.OLD), (39, AgeBucket.OLD), (40, AgeBucket.EXPIRED),
+             (55, AgeBucket.EXPIRED)]
+    for age, bucket in cases:
+        assert age_bucket(AgedUnit(age, shelf)) is bucket, age
+
+
+def test_age_profile_counts_shares_freshness() -> None:
+    profile = age_profile([AgedUnit(0, 40), AgedUnit(10, 40), AgedUnit(20, 40),
+                           AgedUnit(30, 40), AgedUnit(44, 40)])
+    assert profile.total_units == 5
+    assert [profile.count(bucket) for bucket in AgeBucket] == [1, 1, 1, 1, 1]
+    assert profile.share(AgeBucket.OLD) == Fraction(1, 5)
+    assert profile.mean_age_days == Fraction(104, 5)
+    assert profile.mean_remaining_days == Fraction(96, 5)
+    # freshness: 1 + 3/4 + 1/2 + 1/4 + 0 (expired floored), over 5
+    assert profile.freshness_index == Fraction(1, 2)
+    assert profile.oldest_age_days == 44
+
+
+def test_age_profile_empty_and_refusals() -> None:
+    empty = age_profile([])
+    assert empty.total_units == 0 and empty.freshness_index is None
+    assert empty.share(AgeBucket.FRESH) is None and empty.oldest_age_days is None
+    refused("bad_age_days", lambda: age_profile([AgedUnit(-1, 40)]))
+    refused("shelf_life_days_out_of_range", lambda: age_profile([AgedUnit(1, 0)]))
+
+
+def test_substitution_cover_red_cells_exact() -> None:
+    shelf = {BloodGroup.A_POS: 6, BloodGroup.A_NEG: 2, BloodGroup.O_POS: 3,
+             BloodGroup.O_NEG: 1, BloodGroup.B_POS: 5, BloodGroup.AB_POS: 4}
+    cover = substitution_cover(shelf, ComponentType.RED_CELLS, BloodGroup.A_POS,
+                               Fraction(2), par_units=15)
+    assert (cover.exact_units, cover.substitute_units) == (6, 6)
+    assert cover.incompatible_units == 9 and cover.total_usable_units == 12
+    assert set(cover.substitute_groups) == {BloodGroup.A_NEG, BloodGroup.O_POS,
+                                            BloodGroup.O_NEG}
+    assert cover.exact_cover_days == Fraction(3)
+    assert cover.total_cover_days == Fraction(6)
+    assert cover.cover_gain_days == Fraction(3)
+    assert cover.substitution_share == Fraction(1, 2)
+    assert cover.shortfall_after_substitution == 3
+
+
+def test_substitution_cover_plasma_reverses_and_zero_demand() -> None:
+    # Plasma: AB is the universal donor, O recipient takes any group.
+    shelf = {BloodGroup.O_NEG: 2, BloodGroup.AB_POS: 2, BloodGroup.A_POS: 2}
+    cover = substitution_cover(shelf, ComponentType.PLASMA, BloodGroup.O_NEG,
+                               Fraction(0))
+    assert cover.exact_units == 2 and cover.substitute_units == 4
+    assert cover.incompatible_units == 0
+    assert cover.exact_cover_days is None and cover.cover_gain_days is None
+    assert cover.shortfall_after_substitution is None
+    empty = substitution_cover({}, ComponentType.RED_CELLS, BloodGroup.O_NEG,
+                               Fraction(1), par_units=4)
+    assert empty.substitution_share is None and empty.total_cover_days == Fraction(0)
+    assert empty.shortfall_after_substitution == 4
+    refused("bad_available", lambda: substitution_cover(
+        {BloodGroup.O_NEG: -1}, ComponentType.RED_CELLS, BloodGroup.O_NEG, Fraction(1)))
