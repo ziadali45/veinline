@@ -15,6 +15,7 @@ from veinline.inventory_opt import (
     par_level,
     safety_stock,
     service_level_z,
+    simulate_policy,
     substitution_cover,
 )
 
@@ -149,3 +150,62 @@ def test_substitution_cover_plasma_reverses_and_zero_demand() -> None:
     assert empty.shortfall_after_substitution == 4
     refused("bad_available", lambda: substitution_cover(
         {BloodGroup.O_NEG: -1}, ComponentType.RED_CELLS, BloodGroup.O_NEG, Fraction(1)))
+
+
+def test_simulation_reorder_cycle_exact() -> None:
+    run = simulate_policy([3, 3, 3, 3], opening_units=10, reorder_point=4,
+                          order_up_to=10, lead_days=2, shelf_life_days=35)
+    assert [day.closing_units for day in run.trace] == [7, 4, 1, 4]
+    assert [day.ordered_units for day in run.trace] == [0, 6, 0, 6]
+    assert run.trace[3].arrived_units == 6
+    assert (run.total_demand, run.fulfilled_units, run.unmet_units) == (12, 12, 0)
+    assert (run.orders_placed, run.units_ordered, run.closing_units) == (2, 12, 4)
+    assert run.fill_rate == Fraction(1) and run.wastage_rate == Fraction(0)
+    assert run.average_closing_units == Fraction(4) and not run.had_stockout
+
+
+def test_simulation_stockout_fill_rate_exact() -> None:
+    run = simulate_policy([5, 5], opening_units=3, reorder_point=10,
+                          order_up_to=10, lead_days=1, shelf_life_days=35)
+    assert (run.fulfilled_units, run.unmet_units, run.stockout_days) == (8, 2, 1)
+    assert run.fill_rate == Fraction(4, 5) and run.stockout_rate == Fraction(1, 2)
+    assert run.had_stockout and run.closing_units == 5
+
+
+def test_simulation_expiry_wastage_and_opening_age() -> None:
+    run = simulate_policy([1, 0, 0, 0], opening_units=5, reorder_point=0,
+                          order_up_to=0, lead_days=1, shelf_life_days=3)
+    assert [day.closing_units for day in run.trace] == [4, 4, 4, 0]
+    assert run.wastage_units == 4 and run.wastage_rate == Fraction(4, 5)
+    assert run.average_closing_units == Fraction(3)
+    aged = simulate_policy([0, 0], opening_units=5, reorder_point=0, order_up_to=0,
+                           lead_days=1, shelf_life_days=3, opening_age_days=2)
+    assert aged.wastage_units == 5 and aged.fill_rate is None
+
+
+def test_simulation_review_period_and_fefo() -> None:
+    run = simulate_policy([2, 2, 2, 2], opening_units=4, reorder_point=3,
+                          order_up_to=8, lead_days=1, shelf_life_days=35,
+                          review_days=2)
+    assert [day.ordered_units for day in run.trace] == [0, 8, 0, 0]
+    assert run.closing_units == 4 and run.orders_placed == 1
+    fefo = simulate_policy([0, 3, 0], opening_units=5, reorder_point=10,
+                           order_up_to=10, lead_days=1, shelf_life_days=4,
+                           opening_age_days=2)
+    # Demand takes the ageing opening batch first, so only its
+    # remaining 2 expire; LIFO would waste all 5.
+    assert fefo.wastage_units == 2 and fefo.closing_units == 8
+
+
+def test_simulation_refusals() -> None:
+    base = {"opening_units": 1, "reorder_point": 1, "order_up_to": 2,
+            "lead_days": 1, "shelf_life_days": 7}
+    refused("par_below_reorder", lambda: simulate_policy(
+        [1], **{**base, "order_up_to": 0}))
+    refused("lead_days_out_of_range", lambda: simulate_policy(
+        [1], **{**base, "lead_days": 0}))
+    refused("shelf_life_days_out_of_range", lambda: simulate_policy(
+        [1], **{**base, "shelf_life_days": 0}))
+    refused("bad_opening_units", lambda: simulate_policy(
+        [1], **{**base, "opening_units": -1}))
+    refused("empty_demand_history", lambda: simulate_policy([], **base))
