@@ -1819,4 +1819,42 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
                    "screening_algo_pool_members", "donation_id, disposition"),
         ),
     ),
+    (
+        40,
+        _migration(
+            # Haemoglobin variants: one confirmed pattern per record
+            # with its exact indices/fractions as text (Fractions,
+            # never floats), plus recorded screening decisions whose
+            # distinct donors are the prevalence denominator.
+            _table(
+                "haemoglobin_variant_records",
+                _pk("record_id"),
+                _DONOR_REF,
+                _texts("variant tested_on method"),
+                _texts("mcv_fl mch_pg mchc_g_dl rbc_10e12_l"),
+                _texts("haemoglobin_g_dl haematocrit_pct"),
+                _texts("hba2_pct hbf_pct variant_pct recorded_by"),
+                _NOTES,
+            ),
+            _index("haemoglobin_records_donor_idx",
+                   "haemoglobin_variant_records", "donor_id, tested_on, record_id"),
+            _index("haemoglobin_records_variant_idx",
+                   "haemoglobin_variant_records", "variant, tested_on"),
+            _table(
+                "haemoglobin_screenings",
+                _pk("screening_id"),
+                _DONOR_REF,
+                _texts("screened_on step mentzer_index mentzer_reading"),
+                _optional_text("suggested_variant"),
+                _text_default("reasons", "[]"),
+                _text_default("next_tests", "[]"),
+                _ACTOR,
+                _NOTES,
+            ),
+            _index("haemoglobin_screenings_donor_idx",
+                   "haemoglobin_screenings", "donor_id, screened_on, screening_id"),
+            _index("haemoglobin_screenings_step_idx",
+                   "haemoglobin_screenings", "step, screened_on"),
+        ),
+    ),
 )
