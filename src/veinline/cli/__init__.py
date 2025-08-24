@@ -37,6 +37,7 @@ from veinline.cli import (
     eqa_cli,
     ferritin_cli,
     genotype_cli,
+    haemoglobin_cli,
     haemovigilance_cli,
     health_cli,
     hla_cli,
@@ -98,6 +99,7 @@ AREAS: tuple[Area, ...] = (
     wastage_cli.AREA,
     reactions_cli.AREA,
     screening_algo_cli.AREA,
+    haemoglobin_cli.AREA,
 )
 
 
