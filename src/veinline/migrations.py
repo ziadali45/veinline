@@ -1819,4 +1819,45 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
                    "screening_algo_pool_members", "donation_id, disposition"),
         ),
     ),
+    (
+        40,
+        _migration(
+            # Inventory optimisation: recorded par policies per cell
+            # (demand mean/variance and service level as exact
+            # fraction text, never REAL) and simulation runs replayed
+            # against a policy, rates likewise exact or NULL.
+            _table(
+                "inventory_opt_policies",
+                _pk("policy_id"),
+                _texts("component_type blood_group"),
+                _ints("lead_days review_days history_days"),
+                _texts("service_level mean_daily variance_daily"),
+                _ints("safety_stock reorder_point order_up_to available_units"),
+                _flag("below_par"),
+                _texts("recorded_at"),
+                _ACTOR,
+                _NOTES,
+                "CHECK (lead_days >= 0 AND review_days >= 1 AND history_days >= 1)",
+                "CHECK (safety_stock >= 0 AND reorder_point >= 0 AND order_up_to >= 0)",
+            ),
+            _index("inventory_opt_policies_cell_idx", "inventory_opt_policies",
+                   "component_type, blood_group, recorded_at"),
+            _table(
+                "inventory_opt_simulations",
+                _pk("simulation_id"),
+                _ref("policy_id", "inventory_opt_policies", "policy_id"),
+                _ints("history_days opening_units shelf_life_days"),
+                _ints("total_demand fulfilled_units unmet_units stockout_days"),
+                _ints("wastage_units orders_placed units_ordered closing_units"),
+                _optional_texts("fill_rate wastage_rate"),
+                _texts("average_closing_units recorded_at"),
+                _ACTOR,
+                _NOTES,
+                "CHECK (history_days >= 1 AND shelf_life_days >= 1)",
+                "CHECK (unmet_units >= 0 AND wastage_units >= 0)",
+            ),
+            _index("inventory_opt_simulations_policy_idx",
+                   "inventory_opt_simulations", "policy_id, recorded_at"),
+        ),
+    ),
 )
