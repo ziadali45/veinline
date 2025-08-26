@@ -14,17 +14,25 @@ from datetime import datetime
 from fractions import Fraction
 
 from veinline.blood import BloodGroup, ComponentType
+from veinline.failures import reject
 from veinline.inventory_opt import (
+    AgeBucket,
+    AgedUnit,
+    AgeProfile,
     ParLevel,
+    PolicySimulation,
     StockAssessment,
     SubstitutionCover,
+    age_bucket,
+    age_profile,
     assess_stock,
     par_level,
+    simulate_policy,
     substitution_cover,
 )
 from veinline.reporting_store import ReportingStore
 from veinline.repository import Repository
-from veinline.timeutil import format_datetime
+from veinline.timeutil import format_datetime, require_aware, stored_datetime
 from veinline.validation import cleaned_record, require_identifier
 
 DEFAULT_HISTORY_DAYS, DEFAULT_LEAD_DAYS, DEFAULT_REVIEW_DAYS = 28, 2, 7
@@ -138,3 +146,153 @@ class InventoryOptStore(Repository):
         return self._page("inventory_opt_policies", filters,
                           "recorded_at, policy_id", PolicyRecord,
                           limit=limit, offset=offset)
+
+    def simulate_run(self, simulation_id: str, policy_id: str, *, at: datetime,
+                     shelf_life_days: int, opening_units: int | None = None,
+                     history_days: int | None = None, notes: str = "",
+                     actor: str) -> SimulationAssessment:
+        """Replay a recorded policy against demand history and store it.
+
+        Opening stock and history length default to the policy
+        snapshot's shelf and window, so a bare run answers "would
+        this policy have coped, starting from what we held?".
+        """
+        with self._write(actor, at) as recorder:
+            self._require_new("inventory_opt_simulations", simulation_id,
+                              "duplicate_simulation")
+            policy = self.get_policy(policy_id)
+            history = policy.history_days if history_days is None else history_days
+            opening = policy.available_units if opening_units is None else opening_units
+            if policy.lead_days < 1:
+                reject("a zero-lead-time policy cannot be simulated day by day",
+                       "simulation_needs_lead_time")
+            series = ReportingStore(self._store).demand_series(
+                policy.component_type, policy.blood_group, now=at,
+                history_days=history)
+            run = simulate_policy(
+                [point.units for point in series.points], opening_units=opening,
+                reorder_point=policy.reorder_point, order_up_to=policy.order_up_to,
+                lead_days=policy.lead_days, shelf_life_days=shelf_life_days,
+                review_days=policy.review_days)
+            record = cleaned_record(SimulationRecord(
+                simulation_id=simulation_id, policy_id=policy_id,
+                history_days=history, opening_units=opening,
+                shelf_life_days=shelf_life_days, total_demand=run.total_demand,
+                fulfilled_units=run.fulfilled_units, unmet_units=run.unmet_units,
+                stockout_days=run.stockout_days, wastage_units=run.wastage_units,
+                orders_placed=run.orders_placed, units_ordered=run.units_ordered,
+                closing_units=run.closing_units, fill_rate=run.fill_rate,
+                wastage_rate=run.wastage_rate,
+                average_closing_units=run.average_closing_units,
+                recorded_at=at, actor=recorder, notes=notes),
+                simulation_id=require_identifier)
+            self._insert("inventory_opt_simulations", record)
+            detail = (f"policy {policy_id} demand {run.total_demand} "
+                      f"unmet {run.unmet_units} wasted {run.wastage_units} "
+                      f"fill {run.fill_rate}")
+            self._audit_event(recorder, "inventory_opt.simulated",
+                              record.simulation_id, detail)
+        return SimulationAssessment(record, run, policy)
+
+    def list_simulations(self, *, policy_id: str | None = None,
+                         limit: int = 100, offset: int = 0
+                         ) -> tuple[SimulationRecord, ...]:
+        filters: dict[str, object] = {"policy_id": policy_id}
+        return self._page("inventory_opt_simulations", filters,
+                          "recorded_at, simulation_id", SimulationRecord,
+                          limit=limit, offset=offset)
+
+    def age_profiles(self, *, at: datetime,
+                     component_type: ComponentType | None = None,
+                     blood_group: BloodGroup | None = None
+                     ) -> tuple[CellAgeProfile, ...]:
+        """Age profile per shelf cell at ``at``, expired units included.
+
+        Available-status units past expiry stay in the profile as
+        the expired bucket: hiding them would flatter freshness
+        exactly where it matters. Age is whole days since
+        collection; shelf life is collection-to-expiry in whole
+        days, rounded up so a part-day of life still counts.
+        """
+        require_aware(at)
+        clauses = ["status = 'available'"]
+        params: list[object] = []
+        for column, value in (("component_type", component_type),
+                              ("blood_group", blood_group)):
+            if value is not None:
+                clauses.append(f"{column} = ?")
+                params.append(value.value)
+        rows = self._query(
+            "SELECT unit_id, component_type, blood_group, collected_at, expires_at"
+            f" FROM component_units WHERE {' AND '.join(clauses)}"
+            " ORDER BY component_type, blood_group, collected_at, unit_id",
+            tuple(params))
+        cells: dict[tuple[ComponentType, BloodGroup], list[tuple[str, AgedUnit]]] = {}
+        for row in rows:
+            collected = stored_datetime(str(row["collected_at"]))
+            expires = stored_datetime(str(row["expires_at"]))
+            if collected > at:
+                reject(f"unit {row['unit_id']} was collected after {at.isoformat()}",
+                       "collected_in_future")
+            age_days = int((at - collected).total_seconds()) // 86400
+            life_seconds = int((expires - collected).total_seconds())
+            shelf_days = max(1, -(-life_seconds // 86400))
+            cell = (ComponentType.parse(str(row["component_type"])),
+                    BloodGroup.parse(str(row["blood_group"])))
+            cells.setdefault(cell, []).append(
+                (str(row["unit_id"]), AgedUnit(age_days, shelf_days)))
+        profiles = []
+        for (component, group), units in sorted(
+                cells.items(), key=lambda item: (item[0][0].value, item[0][1].value)):
+            aged = [unit for _, unit in units]
+            expired = tuple(unit_id for unit_id, unit in units
+                            if age_bucket(unit) is AgeBucket.EXPIRED)
+            oldest = max(units, key=lambda item: item[1].age_days)[0]
+            profiles.append(CellAgeProfile(component, group, age_profile(aged),
+                                           expired, oldest))
+        return tuple(profiles)
+
+
+@dataclass(frozen=True)
+class SimulationRecord:
+    """One stored simulation run; rates exact text or ``None``."""
+
+    simulation_id: str
+    policy_id: str
+    history_days: int
+    opening_units: int
+    shelf_life_days: int
+    total_demand: int
+    fulfilled_units: int
+    unmet_units: int
+    stockout_days: int
+    wastage_units: int
+    orders_placed: int
+    units_ordered: int
+    closing_units: int
+    fill_rate: Fraction | None
+    wastage_rate: Fraction | None
+    average_closing_units: Fraction
+    recorded_at: datetime
+    actor: str
+    notes: str = ""
+
+
+@dataclass(frozen=True)
+class SimulationAssessment:
+    """A stored run with its replay trace and policy snapshot."""
+
+    record: SimulationRecord
+    run: PolicySimulation
+    policy: PolicyRecord
+
+
+@dataclass(frozen=True)
+class CellAgeProfile:
+    """Age profile of one component/group shelf cell."""
+
+    component_type: ComponentType
+    blood_group: BloodGroup
+    profile: AgeProfile
+    expired_unit_ids: tuple[str, ...]
+    oldest_unit_id: str | None

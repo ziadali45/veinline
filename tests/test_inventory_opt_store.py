@@ -63,3 +63,66 @@ def test_record_par_refusals_leave_no_record(store: Store) -> None:
         "POL-3", RC, O_NEG, at=NOW, history_days=4, actor=" "))
     refused("policy_not_found", lambda: opt.get_policy("POL-9"))
     assert [policy.policy_id for policy in opt.list_policies()] == ["POL-1"]
+
+
+def test_simulate_run_stores_exact_rates_and_audit(store: Store) -> None:
+    seed_cell(store)
+    opt = InventoryOptStore(store)
+    opt.record_par("POL-1", RC, O_NEG, at=NOW, history_days=4, lead_days=2,
+                   review_days=3, actor=ACTOR)
+    result = opt.simulate_run("SIM-1", "POL-1", at=NOW, shelf_life_days=35,
+                              actor=ACTOR)
+    record = result.record
+    assert (record.opening_units, record.history_days) == (4, 4)  # policy snapshot
+    assert (record.total_demand, record.fulfilled_units, record.unmet_units) == (4, 4, 0)
+    assert (record.orders_placed, record.units_ordered, record.closing_units) == (1, 7, 0)
+    assert record.fill_rate == Fraction(1) and record.wastage_rate == Fraction(0)
+    assert record.average_closing_units == Fraction(2)
+    assert [day.closing_units for day in result.run.trace] == [4, 2, 2, 0]
+    assert opt.list_simulations(policy_id="POL-1") == (record,)
+    assert opt.list_simulations(policy_id="POL-9") == ()
+    actions = [row["action"] for row in store.query(
+        "SELECT action FROM audit_log WHERE action LIKE 'inventory_opt%'"
+        " ORDER BY audit_id")]
+    assert actions == ["inventory_opt.par_recorded", "inventory_opt.simulated"]
+
+
+def test_simulate_run_stockout_and_refusals(store: Store) -> None:
+    seed_cell(store)
+    opt = InventoryOptStore(store)
+    opt.record_par("POL-1", RC, O_NEG, at=NOW, history_days=4, lead_days=2,
+                   review_days=3, actor=ACTOR)
+    empty = opt.simulate_run("SIM-1", "POL-1", at=NOW, shelf_life_days=35,
+                             opening_units=0, actor=ACTOR)
+    assert (empty.record.unmet_units, empty.record.stockout_days) == (4, 2)
+    assert empty.record.fill_rate == Fraction(0) and empty.run.had_stockout
+    refused("duplicate_simulation", lambda: opt.simulate_run(
+        "SIM-1", "POL-1", at=NOW, shelf_life_days=35, actor=ACTOR))
+    refused("policy_not_found", lambda: opt.simulate_run(
+        "SIM-2", "POL-9", at=NOW, shelf_life_days=35, actor=ACTOR))
+    refused("shelf_life_days_out_of_range", lambda: opt.simulate_run(
+        "SIM-3", "POL-1", at=NOW, shelf_life_days=0, actor=ACTOR))
+    assert len(opt.list_simulations()) == 1
+
+
+def test_age_profiles_cells_expired_and_freshness(store: Store) -> None:
+    seed_cell(store)
+    seed_wastage_unit(store, "U-OLD", collected_days_ago=40, expires_in_days=-5)
+    seed_wastage_unit(store, "U-PLT", component_type="platelets",
+                      collected_days_ago=1, expires_in_days=6)
+    opt = InventoryOptStore(store)
+    profiles = opt.age_profiles(at=NOW)
+    assert [(cell.component_type, cell.blood_group) for cell in profiles] == [
+        (ComponentType.PLATELETS, O_NEG), (RC, BloodGroup.A_POS), (RC, O_NEG)]
+    red = profiles[2].profile
+    # 4 shelf units age 10 of 30 (mid); U-OLD age 40 of 35 (expired).
+    assert (red.total_units, red.mid, red.expired) == (5, 4, 1)
+    assert red.mean_age_days == Fraction(16)
+    assert red.freshness_index == Fraction(8, 15)  # (4 * 2/3 + 0) / 5
+    assert profiles[2].expired_unit_ids == ("U-OLD",)
+    assert profiles[2].oldest_unit_id == "U-OLD"
+    platelet = profiles[0].profile
+    assert (platelet.fresh, platelet.freshness_index) == (1, Fraction(6, 7))
+    only_red = opt.age_profiles(at=NOW, component_type=RC, blood_group=O_NEG)
+    assert len(only_red) == 1 and only_red[0].profile.total_units == 5
+    assert opt.age_profiles(at=NOW, component_type=ComponentType.PLASMA) == ()
