@@ -125,13 +125,14 @@ def _simulate(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         args.id, args.policy_id, at=cli.at_moment(args),
         shelf_life_days=args.shelf_life_days, opening_units=args.opening_units,
         history_days=args.history_days, notes=args.notes, actor=args.actor)
-    record = result.record
-    text = (f"{record.simulation_id}\tpolicy {record.policy_id}"
-            f"\tdemand {record.total_demand}\tfulfilled {record.fulfilled_units}"
-            f"\tunmet {record.unmet_units}\twasted {record.wastage_units}"
-            f"\tfill_rate {record.fill_rate}\tclosing {record.closing_units}")
+    simulation_record = result.record
+    text = (f"{simulation_record.simulation_id}\tpolicy {simulation_record.policy_id}"
+            f"\tdemand {simulation_record.total_demand}"
+            f"\tfulfilled {simulation_record.fulfilled_units}"
+            f"\tunmet {simulation_record.unmet_units}\twasted {simulation_record.wastage_units}"
+            f"\tfill_rate {simulation_record.fill_rate}\tclosing {simulation_record.closing_units}")
     cli.emit(args, _simulate_payload(result), text, out)
-    return 1 if record.unmet_units else 0
+    return 1 if simulation_record.unmet_units else 0
 
 
 def _age_payload(cell: opt_store.CellAgeProfile) -> dict[str, object]:

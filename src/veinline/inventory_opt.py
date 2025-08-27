@@ -246,6 +246,9 @@ def age_bucket(unit: AgedUnit) -> AgeBucket:
     return AgeBucket.FRESH
 
 
+_BUCKET_ORDER = {bucket: index for index, bucket in enumerate(AgeBucket)}
+
+
 @dataclass(frozen=True)
 class AgeProfile:
     """Exact age distribution and freshness of one shelf cell."""
@@ -261,7 +264,7 @@ class AgeProfile:
         return sum(self.counts)
 
     def count(self, bucket: AgeBucket) -> int:
-        return self.counts[list(AgeBucket).index(bucket)]
+        return self.counts[_BUCKET_ORDER[bucket]]
 
     @property
     def fresh(self) -> int:
@@ -471,14 +474,15 @@ def simulate_policy(demand: Sequence[int], *, opening_units: int,
     ``opening_age_days``. Nothing is randomised: the same history
     and policy always replay identically.
     """
-    series = checked_demand(demand)
+    history = checked_demand(demand)
     opening = checked_units(opening_units, "opening_units")
     reorder = checked_units(reorder_point, "reorder_point")
     par = checked_units(order_up_to, "order_up_to")
     if par < reorder:
         reject("order_up_to must not be below reorder_point", "par_below_reorder")
     lead = _days(lead_days, "lead_days", minimum=1, maximum=MAX_LEAD_DAYS)
-    review = _days(review_days, "review_days", minimum=1, maximum=MAX_REVIEW_DAYS)
+    review_period = _days(review_days, "review_days", minimum=1,
+                          maximum=MAX_REVIEW_DAYS)
     shelf_life = _days(shelf_life_days, "shelf_life_days", minimum=1,
                        maximum=MAX_SERIES_DAYS)
     opening_age = checked_units(opening_age_days, "opening_age_days")
@@ -486,7 +490,7 @@ def simulate_policy(demand: Sequence[int], *, opening_units: int,
     batches: list[list[int]] = [[opening, shelf_life - opening_age]] if opening else []
     pipeline: dict[int, int] = {}
     trace: list[SimulationDay] = []
-    for index, wanted in enumerate(series):
+    for index, wanted in enumerate(history):
         arrived = pipeline.pop(index, 0)
         if arrived:
             batches.append([arrived, index + shelf_life])
@@ -501,7 +505,7 @@ def simulate_policy(demand: Sequence[int], *, opening_units: int,
         batches = [batch for batch in batches if batch[0] > 0]
         closing = sum(batch[0] for batch in batches)
         ordered = 0
-        if (index + 1) % review == 0:
+        if (index + 1) % review_period == 0:
             position = closing + sum(pipeline.values())
             if position <= reorder and par > position:
                 ordered = par - position
@@ -509,7 +513,65 @@ def simulate_policy(demand: Sequence[int], *, opening_units: int,
         trace.append(SimulationDay(index + 1, arrived, wasted, wanted,
                                    wanted - remaining, remaining, ordered, closing))
     return PolicySimulation(
-        days=len(series), opening_units=opening, reorder_point=reorder,
-        order_up_to=par, lead_days=lead, review_days=review,
+        days=len(history), opening_units=opening, reorder_point=reorder,
+        order_up_to=par, lead_days=lead, review_days=review_period,
         shelf_life_days=shelf_life, trace=tuple(trace))
+
+
+
+@dataclass(frozen=True)
+class PolicyCandidate:
+    """One reorder/order-up-to pair offered for comparison."""
+
+    reorder_point: int
+    order_up_to: int
+
+
+@dataclass(frozen=True)
+class CandidateResult:
+    """A candidate with its replayed outcome and exact rank keys."""
+
+    candidate: PolicyCandidate
+    run: PolicySimulation
+
+    @property
+    def fill_rate(self) -> Fraction:
+        """Fill rate for ranking; zero demand ranks every policy full."""
+        return self.run.fill_rate if self.run.fill_rate is not None else Fraction(1)
+
+    @property
+    def wastage_rate(self) -> Fraction:
+        rate = self.run.wastage_rate
+        return rate if rate is not None else Fraction(0)
+
+
+def rank_candidates(demand: Sequence[int],
+                    candidates: Sequence[PolicyCandidate], *,
+                    opening_units: int, lead_days: int,
+                    shelf_life_days: int, review_days: int = 1
+                    ) -> tuple[CandidateResult, ...]:
+    """Replay every candidate over ``demand`` and rank them exactly.
+
+    Ranking is lexicographic and stated, never a blended score
+    hiding the trade-off: highest fill rate first, then lowest
+    wastage rate, then fewest unmet units, then the smaller par
+    level (the cheaper shelf that achieves the same outcome).
+    Duplicate candidates are refused: comparing a policy with
+    itself proves nothing.
+    """
+    if not candidates:
+        reject("at least one policy candidate is required", "no_candidates")
+    pairs = [(candidate.reorder_point, candidate.order_up_to)
+             for candidate in candidates]
+    if len(set(pairs)) != len(pairs):
+        reject("policy candidates must be distinct", "duplicate_candidate")
+    results = [CandidateResult(candidate, simulate_policy(
+        demand, opening_units=opening_units,
+        reorder_point=candidate.reorder_point,
+        order_up_to=candidate.order_up_to, lead_days=lead_days,
+        shelf_life_days=shelf_life_days, review_days=review_days))
+        for candidate in candidates]
+    return tuple(sorted(results, key=lambda result: (
+        -result.fill_rate, result.wastage_rate, result.run.unmet_units,
+        result.candidate.order_up_to, result.candidate.reorder_point)))
 
