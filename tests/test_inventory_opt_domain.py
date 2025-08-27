@@ -16,6 +16,7 @@ from veinline.inventory_opt import (
     ceil_sqrt,
     demand_stats,
     par_level,
+    rank_candidates,
     safety_stock,
     service_level_z,
     simulate_policy,
@@ -218,3 +219,106 @@ def test_simulation_refusals() -> None:
         [1], **{**base, "opening_units": -1}))
     refused("empty_demand_history", lambda: simulate_policy([], **base))
 
+
+
+def test_service_level_table_is_monotonic_and_complete() -> None:
+    levels = sorted(SERVICE_LEVEL_Z)
+    assert levels == [Fraction(4, 5), Fraction(17, 20), Fraction(9, 10),
+                      Fraction(19, 20), Fraction(39, 40), Fraction(99, 100),
+                      Fraction(199, 200), Fraction(999, 1000)]
+    z_values = [SERVICE_LEVEL_Z[level] for level in levels]
+    assert z_values == sorted(z_values) and len(set(z_values)) == len(z_values)
+    # Higher service never lowers safety stock on the same history.
+    safeties = [par_level([0, 6, 0, 6], lead_days=3, review_days=4,
+                          service_level=level).protection_safety_stock
+                for level in levels]
+    assert safeties == sorted(safeties) and safeties[0] < safeties[-1]
+
+
+def test_par_grows_with_lead_and_review_periods() -> None:
+    history = [3, 5, 4, 6, 2]
+    short = par_level(history, lead_days=1, review_days=1, service_level=NINETY_FIVE)
+    longer_lead = par_level(history, lead_days=4, review_days=1,
+                            service_level=NINETY_FIVE)
+    longer_review = par_level(history, lead_days=1, review_days=7,
+                              service_level=NINETY_FIVE)
+    assert short.reorder_point < longer_lead.reorder_point
+    assert short.order_up_to < longer_lead.order_up_to < longer_review.order_up_to
+    assert longer_review.reorder_point == short.reorder_point
+    # Mean 4/day: protection means scale exactly with interval length.
+    assert (short.protection_mean, longer_review.protection_mean) == (
+        Fraction(8), Fraction(32))
+
+
+def test_age_shares_sum_to_one_and_freshness_orders_shelves() -> None:
+    young = age_profile([AgedUnit(1, 35), AgedUnit(3, 35), AgedUnit(7, 35)])
+    old = age_profile([AgedUnit(28, 35), AgedUnit(31, 35), AgedUnit(34, 35)])
+    for profile in (young, old):
+        shares = [profile.share(bucket) for bucket in AgeBucket]
+        assert sum(share for share in shares if share is not None) == Fraction(1)
+    assert young.freshness_index is not None and old.freshness_index is not None
+    assert young.freshness_index > old.freshness_index
+    assert young.mean_remaining_days is not None
+    assert old.mean_remaining_days is not None
+    assert young.mean_remaining_days - old.mean_remaining_days == Fraction(82, 3)
+
+
+def test_substitution_cover_platelets_and_universal_recipient() -> None:
+    shelf = {BloodGroup.AB_POS: 3, BloodGroup.AB_NEG: 2, BloodGroup.O_NEG: 4,
+             BloodGroup.B_POS: 1}
+    # AB+ recipient: every group is a compatible red-cell donor.
+    cover = substitution_cover(shelf, ComponentType.RED_CELLS, BloodGroup.AB_POS,
+                               Fraction(5, 2), par_units=12)
+    assert (cover.exact_units, cover.substitute_units) == (3, 7)
+    assert cover.incompatible_units == 0 and cover.total_usable_units == 10
+    assert cover.total_cover_days == Fraction(4)
+    assert cover.shortfall_after_substitution == 2
+    # Platelets follow plasma compatibility with the Rh guard.
+    platelet = substitution_cover(shelf, ComponentType.PLATELETS,
+                                  BloodGroup.O_NEG, Fraction(1))
+    assert platelet.exact_units == 4
+    assert BloodGroup.AB_POS not in platelet.substitute_groups
+
+
+def test_simulation_pipeline_prevents_double_ordering() -> None:
+    # Position counts pipeline stock, so a large order in transit
+    # suppresses reordering even while the shelf itself is empty.
+    run = simulate_policy([4, 4, 4, 4, 4], opening_units=4, reorder_point=6,
+                          order_up_to=20, lead_days=3, shelf_life_days=35)
+    assert [day.ordered_units for day in run.trace] == [20, 0, 0, 0, 0]
+    assert run.unmet_units == 8 and run.fulfilled_units == 12
+    assert run.trace[3].arrived_units == 20 and run.closing_units == 12
+
+
+def test_simulation_wastage_only_from_expired_batches() -> None:
+    # Short shelf life plus a high par wastes the surplus exactly
+    # when its batch ages out, not before.
+    run = simulate_policy([1, 1, 1, 1, 1, 1], opening_units=10,
+                          reorder_point=0, order_up_to=0, lead_days=1,
+                          shelf_life_days=4)
+    assert [day.wasted_units for day in run.trace] == [0, 0, 0, 0, 6, 0]
+    assert run.fulfilled_units == 4 and run.unmet_units == 2
+    assert run.wastage_rate == Fraction(3, 5)
+
+
+def test_rank_candidates_prefers_fill_then_low_wastage() -> None:
+    demand = [3, 3, 3, 3, 3, 3]
+    lean = PolicyCandidate(reorder_point=2, order_up_to=6)
+    ample = PolicyCandidate(reorder_point=6, order_up_to=12)
+    hoarding = PolicyCandidate(reorder_point=12, order_up_to=30)
+    ranked = rank_candidates(demand, [lean, hoarding, ample], opening_units=6,
+                             lead_days=2, shelf_life_days=5)
+    assert ranked[0].fill_rate == Fraction(1)
+    assert ranked[-1].candidate == lean and ranked[-1].fill_rate < Fraction(1)
+    best = rank_candidates(demand, [lean, ample], opening_units=6, lead_days=2,
+                           shelf_life_days=5)[0]
+    assert best.candidate == ample and best.run.unmet_units == 0
+    # Identical outcomes rank the smaller shelf first.
+    twins = rank_candidates([0, 0], [PolicyCandidate(4, 9), PolicyCandidate(2, 5)],
+                            opening_units=5, lead_days=1, shelf_life_days=35)
+    assert twins[0].candidate.order_up_to == 5
+    assert twins[0].fill_rate == Fraction(1)  # zero demand, stated not hidden
+    refused("no_candidates", lambda: rank_candidates(
+        demand, [], opening_units=0, lead_days=1, shelf_life_days=7))
+    refused("duplicate_candidate", lambda: rank_candidates(
+        demand, [lean, lean], opening_units=0, lead_days=1, shelf_life_days=7))
