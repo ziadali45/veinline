@@ -76,6 +76,12 @@ placed, and mean closing stock. Any unmet demand exits `1` with
 the full payload. A zero-lead-time policy cannot be simulated day
 by day and is refused rather than silently given a lead time.
 
+Candidate policies can be ranked against the same history in the
+domain layer (`rank_candidates`): highest fill rate first, then
+lowest wastage rate, then fewest unmet units, then the smaller
+shelf — a stated lexicographic order, never a blended score that
+hides the fill-versus-wastage trade-off being chosen.
+
 ## Shelf age and freshness
 
 `inventory-opt age` profiles available stock per cell by elapsed

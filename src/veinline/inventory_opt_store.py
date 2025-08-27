@@ -30,6 +30,7 @@ from veinline.inventory_opt import (
     simulate_policy,
     substitution_cover,
 )
+from veinline.records import RecordT
 from veinline.reporting_store import ReportingStore
 from veinline.repository import Repository
 from veinline.timeutil import format_datetime, require_aware, stored_datetime
@@ -145,6 +146,12 @@ class InventoryOptStore(Repository):
         return {BloodGroup.parse(str(row["blood_group"])): int(row["units"])
                 for row in rows}
 
+    def _list(self, table: str, record_type: type[RecordT], limit: int,
+              offset: int, **filters: object) -> tuple[RecordT, ...]:
+        key = "policy_id" if table.endswith("policies") else "simulation_id"
+        return self._page(table, filters, f"recorded_at, {key}", record_type,
+                          limit=limit, offset=offset)
+
     def get_policy(self, policy_id: str) -> PolicyRecord:
         return self._get("inventory_opt_policies", policy_id,
                          "policy_not_found", PolicyRecord)
@@ -153,11 +160,8 @@ class InventoryOptStore(Repository):
                       blood_group: BloodGroup | None = None,
                       limit: int = 100, offset: int = 0
                       ) -> tuple[PolicyRecord, ...]:
-        return self._page("inventory_opt_policies",
-                          {"component_type": component_type,
-                           "blood_group": blood_group},
-                          "recorded_at, policy_id", PolicyRecord,
-                          limit=limit, offset=offset)
+        return self._list("inventory_opt_policies", PolicyRecord, limit, offset,
+                          component_type=component_type, blood_group=blood_group)
 
     def simulate_run(self, simulation_id: str, policy_id: str, *, at: datetime,
                      shelf_life_days: int, opening_units: int | None = None,
@@ -207,9 +211,8 @@ class InventoryOptStore(Repository):
     def list_simulations(self, *, policy_id: str | None = None,
                          limit: int = 100, offset: int = 0
                          ) -> tuple[SimulationRecord, ...]:
-        return self._page("inventory_opt_simulations", {"policy_id": policy_id},
-                          "recorded_at, simulation_id", SimulationRecord,
-                          limit=limit, offset=offset)
+        return self._list("inventory_opt_simulations", SimulationRecord,
+                          limit, offset, policy_id=policy_id)
 
     def age_profiles(self, *, at: datetime,
                      component_type: ComponentType | None = None,
