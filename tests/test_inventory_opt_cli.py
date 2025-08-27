@@ -69,3 +69,28 @@ def test_unusable_input_and_actor_contract(db: Path) -> None:
     unknown = cli_json(db, 1, "--actor", ACTOR, "inventory-opt", "simulate",
                        "POL-9", "--id", "SIM-1", "--shelf-life-days", "35")
     assert unknown["error"] == "policy_not_found"
+
+
+def test_reads_need_no_actor_but_writes_are_role_checked(db: Path) -> None:
+    seed_db(db)
+    cli_json(db, 0, "--actor", "admin-1", "operator", "add",
+             "--actor-name", "admin-1", "--role", "admin")
+    cli_json(db, 0, "--actor", "admin-1", "operator", "add",
+             "--actor-name", "viewer-1", "--role", "viewer")
+    denied = cli_json(db, 1, "--actor", "viewer-1", *PAR)
+    assert denied["error"] == "permission_denied"
+    cli_json(db, 0, "--actor", "viewer-1", "inventory-opt", "age",
+             "--at", "2026-12-24T09:30")
+    # 97.5% parses exactly to 39/40 and is a tabulated level.
+    payload = cli_json(db, 1, "--actor", "admin-1", *PAR,
+                       "--service-level", "97.5")
+    policy = payload["policy"]
+    assert isinstance(policy, dict)
+    level = policy["service_level"]
+    assert isinstance(level, dict) and level["fraction"] == "39/40"
+    denied_sim = cli_json(db, 1, "--actor", "viewer-1", "inventory-opt",
+                          "simulate", "POL-1", "--id", "SIM-1",
+                          "--shelf-life-days", "35")
+    assert denied_sim["error"] == "permission_denied"
+    assert "freshness" in cli_text(db, 0, "inventory-opt", "age",
+                                   "--at", "2026-12-24T09:30")
