@@ -39,8 +39,18 @@ DEFAULT_HISTORY_DAYS, DEFAULT_LEAD_DAYS, DEFAULT_REVIEW_DAYS = 28, 2, 7
 DEFAULT_SERVICE_LEVEL = Fraction(95, 100)
 
 
-@dataclass(frozen=True)
-class PolicyRecord:
+@dataclass(frozen=True, kw_only=True)
+class _Recorded:
+    """Snapshot fields every inventory-opt record carries."""
+
+    history_days: int
+    recorded_at: datetime
+    actor: str
+    notes: str = ""
+
+
+@dataclass(frozen=True, kw_only=True)
+class PolicyRecord(_Recorded):
     """One recorded par policy; fractions stored as exact text."""
 
     policy_id: str
@@ -48,7 +58,6 @@ class PolicyRecord:
     blood_group: BloodGroup
     lead_days: int
     review_days: int
-    history_days: int
     service_level: Fraction
     mean_daily: Fraction
     variance_daily: Fraction
@@ -57,9 +66,6 @@ class PolicyRecord:
     order_up_to: int
     available_units: int
     below_par: bool
-    recorded_at: datetime
-    actor: str
-    notes: str = ""
 
 
 @dataclass(frozen=True)
@@ -92,9 +98,8 @@ class InventoryOptStore(Repository):
         with self._write(actor, at) as recorder:
             self._require_new("inventory_opt_policies", policy_id,
                               "duplicate_policy")
-            series = ReportingStore(self._store).demand_series(
-                component_type, blood_group, now=at, history_days=history_days)
-            policy = par_level([point.units for point in series.points],
+            policy = par_level(self._demand_units(component_type, blood_group,
+                                                  at, history_days),
                                lead_days=lead_days, review_days=review_days,
                                service_level=service_level)
             shelf = self._shelf_by_group(component_type, at)
@@ -122,6 +127,13 @@ class InventoryOptStore(Repository):
             par_units=policy.par_level)
         return ParAssessment(record, policy, assessment, substitution)
 
+    def _demand_units(self, component_type: ComponentType,
+                      blood_group: BloodGroup, at: datetime,
+                      history_days: int) -> list[int]:
+        series = ReportingStore(self._store).demand_series(
+            component_type, blood_group, now=at, history_days=history_days)
+        return [point.units for point in series.points]
+
     def _shelf_by_group(self, component_type: ComponentType,
                         at: datetime) -> dict[BloodGroup, int]:
         """Unexpired available units of one component, by group."""
@@ -141,9 +153,9 @@ class InventoryOptStore(Repository):
                       blood_group: BloodGroup | None = None,
                       limit: int = 100, offset: int = 0
                       ) -> tuple[PolicyRecord, ...]:
-        filters: dict[str, object] = {"component_type": component_type,
-                                      "blood_group": blood_group}
-        return self._page("inventory_opt_policies", filters,
+        return self._page("inventory_opt_policies",
+                          {"component_type": component_type,
+                           "blood_group": blood_group},
                           "recorded_at, policy_id", PolicyRecord,
                           limit=limit, offset=offset)
 
@@ -166,11 +178,9 @@ class InventoryOptStore(Repository):
             if policy.lead_days < 1:
                 reject("a zero-lead-time policy cannot be simulated day by day",
                        "simulation_needs_lead_time")
-            series = ReportingStore(self._store).demand_series(
-                policy.component_type, policy.blood_group, now=at,
-                history_days=history)
             run = simulate_policy(
-                [point.units for point in series.points], opening_units=opening,
+                self._demand_units(policy.component_type, policy.blood_group,
+                                   at, history), opening_units=opening,
                 reorder_point=policy.reorder_point, order_up_to=policy.order_up_to,
                 lead_days=policy.lead_days, shelf_life_days=shelf_life_days,
                 review_days=policy.review_days)
@@ -197,8 +207,7 @@ class InventoryOptStore(Repository):
     def list_simulations(self, *, policy_id: str | None = None,
                          limit: int = 100, offset: int = 0
                          ) -> tuple[SimulationRecord, ...]:
-        filters: dict[str, object] = {"policy_id": policy_id}
-        return self._page("inventory_opt_simulations", filters,
+        return self._page("inventory_opt_simulations", {"policy_id": policy_id},
                           "recorded_at, simulation_id", SimulationRecord,
                           limit=limit, offset=offset)
 
@@ -253,13 +262,12 @@ class InventoryOptStore(Repository):
         return tuple(profiles)
 
 
-@dataclass(frozen=True)
-class SimulationRecord:
+@dataclass(frozen=True, kw_only=True)
+class SimulationRecord(_Recorded):
     """One stored simulation run; rates exact text or ``None``."""
 
     simulation_id: str
     policy_id: str
-    history_days: int
     opening_units: int
     shelf_life_days: int
     total_demand: int
@@ -273,9 +281,6 @@ class SimulationRecord:
     fill_rate: Fraction | None
     wastage_rate: Fraction | None
     average_closing_units: Fraction
-    recorded_at: datetime
-    actor: str
-    notes: str = ""
 
 
 @dataclass(frozen=True)

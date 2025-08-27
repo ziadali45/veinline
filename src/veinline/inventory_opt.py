@@ -59,6 +59,10 @@ def checked_demand(demand: Sequence[int]) -> tuple[int, ...]:
     return tuple(checked_units(units, "demand_units") for units in demand)
 
 
+def _days(value: int, field: str, *, minimum: int, maximum: int) -> int:
+    return require_int_range(value, field, minimum=minimum, maximum=maximum)
+
+
 @dataclass(frozen=True)
 class DemandStats:
     """Exact mean and population variance (divide by n, not n-1:
@@ -101,9 +105,11 @@ def safety_stock(variance_daily: Fraction, interval_days: int,
     safety stock is the exact ceiling of ``z * sqrt(that)``."""
     if not isinstance(variance_daily, Fraction) or variance_daily < 0:
         reject("daily variance must be a non-negative fraction", "bad_variance")
-    interval = require_int_range(interval_days, "interval_days", minimum=0,
-                                 maximum=MAX_HORIZON_DAYS)
-    z = service_level_z(service_level)
+    interval = _days(interval_days, "interval_days", minimum=0, maximum=MAX_HORIZON_DAYS)
+    return _safety(variance_daily, interval, service_level_z(service_level))
+
+
+def _safety(variance_daily: Fraction, interval: int, z: Fraction) -> int:
     return ceil_sqrt(z * z * variance_daily * interval)
 
 
@@ -119,12 +125,8 @@ class ParLevel:
     review_days: int
     service_level: Fraction
     z: Fraction
-    lead_mean: Fraction
-    lead_variance: Fraction
     lead_safety_stock: int
     reorder_point: int
-    protection_mean: Fraction
-    protection_variance: Fraction
     protection_safety_stock: int
     order_up_to: int
 
@@ -132,27 +134,37 @@ class ParLevel:
     def par_level(self) -> int:
         return self.order_up_to
 
+    @property
+    def lead_mean(self) -> Fraction:
+        return self.stats.mean_daily * self.lead_days
+
+    @property
+    def lead_variance(self) -> Fraction:
+        return self.stats.variance_daily * self.lead_days
+
+    @property
+    def protection_mean(self) -> Fraction:
+        return self.stats.mean_daily * (self.lead_days + self.review_days)
+
+    @property
+    def protection_variance(self) -> Fraction:
+        return self.stats.variance_daily * (self.lead_days + self.review_days)
+
 
 def par_level(demand: Sequence[int], *, lead_days: int, review_days: int,
               service_level: Fraction) -> ParLevel:
     """Derive reorder point and order-up-to par from demand history."""
     stats = demand_stats(demand)
-    lead = require_int_range(lead_days, "lead_days", minimum=0, maximum=MAX_LEAD_DAYS)
-    review = require_int_range(review_days, "review_days", minimum=1,
-                               maximum=MAX_REVIEW_DAYS)
+    lead = _days(lead_days, "lead_days", minimum=0, maximum=MAX_LEAD_DAYS)
+    review = _days(review_days, "review_days", minimum=1, maximum=MAX_REVIEW_DAYS)
     z = service_level_z(service_level)
-    lead_safety = safety_stock(stats.variance_daily, lead, service_level)
+    lead_safety = _safety(stats.variance_daily, lead, z)
     protection = lead + review
-    protection_safety = safety_stock(stats.variance_daily, protection, service_level)
+    protection_safety = _safety(stats.variance_daily, protection, z)
     return ParLevel(
         stats=stats, lead_days=lead, review_days=review,
-        service_level=service_level, z=z,
-        lead_mean=stats.mean_daily * lead,
-        lead_variance=stats.variance_daily * lead,
-        lead_safety_stock=lead_safety,
+        service_level=service_level, z=z, lead_safety_stock=lead_safety,
         reorder_point=ceil(stats.mean_daily * lead) + lead_safety,
-        protection_mean=stats.mean_daily * protection,
-        protection_variance=stats.variance_daily * protection,
         protection_safety_stock=protection_safety,
         order_up_to=ceil(stats.mean_daily * protection) + protection_safety)
 
@@ -164,22 +176,28 @@ class StockAssessment:
     available: int
     par_level: int
     reorder_point: int
-    below_par: bool
-    at_or_below_reorder: bool
-    shortfall_units: int  # units to reach par; zero at or above par
-    surplus_units: int  # units above par; zero at or below par
+
+    @property
+    def below_par(self) -> bool:
+        return self.available < self.par_level
+
+    @property
+    def at_or_below_reorder(self) -> bool:
+        return self.available <= self.reorder_point
+
+    @property
+    def shortfall_units(self) -> int:
+        return max(0, self.par_level - self.available)
+
+    @property
+    def surplus_units(self) -> int:
+        return max(0, self.available - self.par_level)
 
 
 def assess_stock(available: int, policy: ParLevel) -> StockAssessment:
     """Judge ``available`` against ``policy``; below par is strict."""
     shelf = checked_units(available, "available")
-    return StockAssessment(
-        available=shelf, par_level=policy.par_level,
-        reorder_point=policy.reorder_point,
-        below_par=shelf < policy.par_level,
-        at_or_below_reorder=shelf <= policy.reorder_point,
-        shortfall_units=max(0, policy.par_level - shelf),
-        surplus_units=max(0, shelf - policy.par_level))
+    return StockAssessment(shelf, policy.par_level, policy.reorder_point)
 
 
 class AgeBucket(ParseableEnum):
@@ -211,8 +229,7 @@ class AgedUnit:
 
 def checked_aged(unit: AgedUnit) -> AgedUnit:
     checked_units(unit.age_days, "age_days")
-    require_int_range(unit.shelf_life_days, "shelf_life_days", minimum=1,
-                      maximum=MAX_SERIES_DAYS)
+    _days(unit.shelf_life_days, "shelf_life_days", minimum=1, maximum=MAX_SERIES_DAYS)
     return unit
 
 
@@ -233,19 +250,38 @@ def age_bucket(unit: AgedUnit) -> AgeBucket:
 class AgeProfile:
     """Exact age distribution and freshness of one shelf cell."""
 
-    total_units: int
-    fresh: int
-    mid: int
-    ageing: int
-    old: int
-    expired: int
+    counts: tuple[int, ...]  # per AgeBucket, in declaration order
     mean_age_days: Fraction | None
     mean_remaining_days: Fraction | None
     freshness_index: Fraction | None  # mean remaining-life share
     oldest_age_days: int | None
 
+    @property
+    def total_units(self) -> int:
+        return sum(self.counts)
+
     def count(self, bucket: AgeBucket) -> int:
-        return int(getattr(self, bucket.value))
+        return self.counts[list(AgeBucket).index(bucket)]
+
+    @property
+    def fresh(self) -> int:
+        return self.count(AgeBucket.FRESH)
+
+    @property
+    def mid(self) -> int:
+        return self.count(AgeBucket.MID)
+
+    @property
+    def ageing(self) -> int:
+        return self.count(AgeBucket.AGEING)
+
+    @property
+    def old(self) -> int:
+        return self.count(AgeBucket.OLD)
+
+    @property
+    def expired(self) -> int:
+        return self.count(AgeBucket.EXPIRED)
 
     def share(self, bucket: AgeBucket) -> Fraction | None:
         """Exact bucket share; ``None`` on an empty shelf."""
@@ -261,11 +297,9 @@ def age_profile(units: Sequence[AgedUnit]) -> AgeProfile:
         counts[age_bucket(unit)] += 1
     total = len(checked)
     if not total:
-        return AgeProfile(0, 0, 0, 0, 0, 0, None, None, None, None)
+        return AgeProfile((0, 0, 0, 0, 0), None, None, None, None)
     return AgeProfile(
-        total_units=total, fresh=counts[AgeBucket.FRESH], mid=counts[AgeBucket.MID],
-        ageing=counts[AgeBucket.AGEING], old=counts[AgeBucket.OLD],
-        expired=counts[AgeBucket.EXPIRED],
+        counts=tuple(counts[bucket] for bucket in AgeBucket),
         mean_age_days=Fraction(sum(u.age_days for u in checked), total),
         mean_remaining_days=Fraction(sum(u.remaining_days for u in checked), total),
         freshness_index=sum((u.freshness for u in checked), Fraction(0)) / total,
@@ -363,15 +397,39 @@ class PolicySimulation:
     lead_days: int
     review_days: int
     shelf_life_days: int
-    total_demand: int
-    fulfilled_units: int
-    unmet_units: int
-    stockout_days: int
-    wastage_units: int
-    orders_placed: int
-    units_ordered: int
-    closing_units: int
     trace: tuple[SimulationDay, ...]
+
+    @property
+    def total_demand(self) -> int:
+        return sum(day.demand_units for day in self.trace)
+
+    @property
+    def fulfilled_units(self) -> int:
+        return sum(day.fulfilled_units for day in self.trace)
+
+    @property
+    def unmet_units(self) -> int:
+        return sum(day.unmet_units for day in self.trace)
+
+    @property
+    def stockout_days(self) -> int:
+        return sum(1 for day in self.trace if day.unmet_units)
+
+    @property
+    def wastage_units(self) -> int:
+        return sum(day.wasted_units for day in self.trace)
+
+    @property
+    def orders_placed(self) -> int:
+        return sum(1 for day in self.trace if day.ordered_units)
+
+    @property
+    def units_ordered(self) -> int:
+        return sum(day.ordered_units for day in self.trace)
+
+    @property
+    def closing_units(self) -> int:
+        return self.trace[-1].closing_units
 
     @property
     def fill_rate(self) -> Fraction | None:
@@ -419,11 +477,10 @@ def simulate_policy(demand: Sequence[int], *, opening_units: int,
     par = checked_units(order_up_to, "order_up_to")
     if par < reorder:
         reject("order_up_to must not be below reorder_point", "par_below_reorder")
-    lead = require_int_range(lead_days, "lead_days", minimum=1, maximum=MAX_LEAD_DAYS)
-    review = require_int_range(review_days, "review_days", minimum=1,
-                               maximum=MAX_REVIEW_DAYS)
-    shelf_life = require_int_range(shelf_life_days, "shelf_life_days", minimum=1,
-                                   maximum=MAX_SERIES_DAYS)
+    lead = _days(lead_days, "lead_days", minimum=1, maximum=MAX_LEAD_DAYS)
+    review = _days(review_days, "review_days", minimum=1, maximum=MAX_REVIEW_DAYS)
+    shelf_life = _days(shelf_life_days, "shelf_life_days", minimum=1,
+                       maximum=MAX_SERIES_DAYS)
     opening_age = checked_units(opening_age_days, "opening_age_days")
     # Batches as [units, expiry day index]; pipeline by arrival day.
     batches: list[list[int]] = [[opening, shelf_life - opening_age]] if opening else []
@@ -454,11 +511,5 @@ def simulate_policy(demand: Sequence[int], *, opening_units: int,
     return PolicySimulation(
         days=len(series), opening_units=opening, reorder_point=reorder,
         order_up_to=par, lead_days=lead, review_days=review,
-        shelf_life_days=shelf_life, total_demand=sum(series),
-        fulfilled_units=sum(day.fulfilled_units for day in trace),
-        unmet_units=sum(day.unmet_units for day in trace),
-        stockout_days=sum(1 for day in trace if day.unmet_units),
-        wastage_units=sum(day.wasted_units for day in trace),
-        orders_placed=sum(1 for day in trace if day.ordered_units),
-        units_ordered=sum(day.ordered_units for day in trace),
-        closing_units=trace[-1].closing_units, trace=tuple(trace))
+        shelf_life_days=shelf_life, trace=tuple(trace))
+
