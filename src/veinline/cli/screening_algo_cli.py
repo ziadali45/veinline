@@ -22,9 +22,7 @@ from veinline.screening_algo import Marker, MarkerResult, Outcome
 from veinline.screening_algo_store import RecordedEvaluation, ScreeningAlgoStore
 from veinline.store import Store
 
-
-def _fraction(value: Fraction | None) -> dict[str, object] | None:
-    return cli.decimal_fraction_payload(value)
+_fraction = cli.decimal_fraction_payload
 
 
 def register(sub: cli.SubParsers) -> None:

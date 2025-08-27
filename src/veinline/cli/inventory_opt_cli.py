@@ -22,9 +22,7 @@ from veinline.inventory_opt import AgeBucket
 from veinline.records import render_values
 from veinline.store import Store
 
-
-def _fraction(value: Fraction | None) -> dict[str, object] | None:
-    return cli.fraction_payload(value, decimal=True)
+_fraction = cli.decimal_fraction_payload
 
 
 def _service_level(text: str) -> Fraction:
@@ -32,7 +30,7 @@ def _service_level(text: str) -> Fraction:
     try:
         percent = Decimal(text.strip())
     except InvalidOperation:
-        reject(f"service level {text!r} is not a percent", "bad_service_level")
+        percent = Decimal("NaN")
     if not percent.is_finite():
         reject(f"service level {text!r} is not a percent", "bad_service_level")
     return Fraction(percent) / 100

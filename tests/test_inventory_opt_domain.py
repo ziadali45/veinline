@@ -5,8 +5,11 @@ from fractions import Fraction
 from conftest import refused
 from veinline.blood import BloodGroup, ComponentType
 from veinline.inventory_opt import (
+    SERVICE_LEVEL_Z,
     AgeBucket,
     AgedUnit,
+    ParLevel,
+    PolicyCandidate,
     age_bucket,
     age_profile,
     assess_stock,
@@ -20,6 +23,11 @@ from veinline.inventory_opt import (
 )
 
 NINETY_FIVE = Fraction(95, 100)
+
+
+def example_policy() -> ParLevel:
+    return par_level([2, 4, 4, 6], lead_days=2, review_days=3,
+                     service_level=NINETY_FIVE)
 
 
 def test_demand_stats_exact_mean_variance_peak() -> None:
@@ -47,7 +55,7 @@ def test_ceil_sqrt_exact_without_floats() -> None:
 
 
 def test_par_level_reorder_and_order_up_to() -> None:
-    policy = par_level([2, 4, 4, 6], lead_days=2, review_days=3, service_level=NINETY_FIVE)
+    policy = example_policy()
     assert (policy.lead_mean, policy.lead_variance) == (Fraction(8), Fraction(4))
     assert (policy.lead_safety_stock, policy.reorder_point) == (4, 12)
     assert (policy.protection_mean, policy.protection_variance) == (Fraction(20), Fraction(10))
@@ -66,7 +74,7 @@ def test_par_level_zero_variance_and_zero_demand() -> None:
 
 
 def test_assess_stock_below_par_shortfall_surplus() -> None:
-    policy = par_level([2, 4, 4, 6], lead_days=2, review_days=3, service_level=NINETY_FIVE)
+    policy = example_policy()
     below = assess_stock(20, policy)
     assert below.below_par and not below.at_or_below_reorder
     assert (below.shortfall_units, below.surplus_units) == (6, 0)
@@ -209,3 +217,4 @@ def test_simulation_refusals() -> None:
     refused("bad_opening_units", lambda: simulate_policy(
         [1], **{**base, "opening_units": -1}))
     refused("empty_demand_history", lambda: simulate_policy([], **base))
+
