@@ -3,12 +3,14 @@ from pathlib import Path
 
 from conftest import ACTOR, assert_blank_actor, cli_json, cli_text
 from test_inventory_opt_store import seed_cell
+from test_operator_cli import seed_cli_registry
 from veinline.store import Store
 from wastage_helpers import seed_wastage_unit
 
+AT = ("--at", "2026-12-24T09:30")
 PAR = ("inventory-opt", "par", "--id", "POL-1", "--component-type", "red_cells",
        "--blood-group", "O-", "--history-days", "4", "--lead-days", "2",
-       "--review-days", "3", "--at", "2026-12-24T09:30")
+       "--review-days", "3", *AT)
 
 
 def seed_db(db: Path) -> None:
@@ -38,7 +40,7 @@ def test_simulate_and_age_exit_contract(db: Path) -> None:
     cli_json(db, 1, "--actor", ACTOR, *PAR)
     run = cli_json(db, 0, "--actor", ACTOR, "inventory-opt", "simulate", "POL-1",
                    "--id", "SIM-1", "--shelf-life-days", "35",
-                   "--at", "2026-12-24T09:30")
+                   *AT)
     simulation = run["simulation"]
     assert isinstance(simulation, dict) and simulation["unmet_units"] == 0
     fill = simulation["fill_rate"]
@@ -46,7 +48,7 @@ def test_simulate_and_age_exit_contract(db: Path) -> None:
     assert isinstance(run["trace"], list) and len(run["trace"]) == 4
     stockout = cli_json(db, 1, "--actor", ACTOR, "inventory-opt", "simulate",
                         "POL-1", "--id", "SIM-2", "--shelf-life-days", "35",
-                        "--opening-units", "0", "--at", "2026-12-24T09:30")
+                        "--opening-units", "0", *AT)
     short = stockout["simulation"]
     assert isinstance(short, dict) and short["unmet_units"] == 4
     age = cli_json(db, 0, "inventory-opt", "age", "--at", "2026-12-24T09:30",
@@ -55,7 +57,7 @@ def test_simulate_and_age_exit_contract(db: Path) -> None:
     assert isinstance(cells, list) and cells[0]["buckets"]["mid"] == 4
     with Store(db) as store:
         seed_wastage_unit(store, "U-OLD", collected_days_ago=40, expires_in_days=-5)
-    flagged = cli_json(db, 1, "inventory-opt", "age", "--at", "2026-12-24T09:30")
+    flagged = cli_json(db, 1, "inventory-opt", "age", *AT)
     assert flagged["expired_unit_ids"] == ["U-OLD"]
 
 
@@ -73,14 +75,11 @@ def test_unusable_input_and_actor_contract(db: Path) -> None:
 
 def test_reads_need_no_actor_but_writes_are_role_checked(db: Path) -> None:
     seed_db(db)
-    cli_json(db, 0, "--actor", "admin-1", "operator", "add",
-             "--actor-name", "admin-1", "--role", "admin")
-    cli_json(db, 0, "--actor", "admin-1", "operator", "add",
-             "--actor-name", "viewer-1", "--role", "viewer")
-    denied = cli_json(db, 1, "--actor", "viewer-1", *PAR)
+    seed_cli_registry(db)
+    denied = cli_json(db, 1, "--actor", "auditor-1", *PAR)
     assert denied["error"] == "permission_denied"
-    cli_json(db, 0, "--actor", "viewer-1", "inventory-opt", "age",
-             "--at", "2026-12-24T09:30")
+    cli_json(db, 0, "--actor", "auditor-1", "inventory-opt", "age",
+             *AT)
     # 97.5% parses exactly to 39/40 and is a tabulated level.
     payload = cli_json(db, 1, "--actor", "admin-1", *PAR,
                        "--service-level", "97.5")
@@ -88,9 +87,9 @@ def test_reads_need_no_actor_but_writes_are_role_checked(db: Path) -> None:
     assert isinstance(policy, dict)
     level = policy["service_level"]
     assert isinstance(level, dict) and level["fraction"] == "39/40"
-    denied_sim = cli_json(db, 1, "--actor", "viewer-1", "inventory-opt",
+    denied_sim = cli_json(db, 1, "--actor", "auditor-1", "inventory-opt",
                           "simulate", "POL-1", "--id", "SIM-1",
                           "--shelf-life-days", "35")
     assert denied_sim["error"] == "permission_denied"
     assert "freshness" in cli_text(db, 0, "inventory-opt", "age",
-                                   "--at", "2026-12-24T09:30")
+                                   *AT)

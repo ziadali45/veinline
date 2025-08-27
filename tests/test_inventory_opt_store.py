@@ -24,6 +24,16 @@ def seed_cell(store: Store) -> None:
         seed_wastage_unit(store, f"U-APLUS-{index}", blood_group="A+")
 
 
+def seeded_opt(store: Store) -> InventoryOptStore:
+    seed_cell(store)
+    return InventoryOptStore(store)
+
+
+def record_default(opt: InventoryOptStore) -> None:
+    opt.record_par("POL-1", RC, O_NEG, at=NOW, history_days=4, lead_days=2,
+                   review_days=3, actor=ACTOR)
+
+
 def test_record_par_exact_snapshot_and_audit(store: Store) -> None:
     seed_cell(store)
     result = InventoryOptStore(store).record_par(
@@ -51,8 +61,7 @@ def test_record_par_exact_snapshot_and_audit(store: Store) -> None:
 
 
 def test_record_par_refusals_leave_no_record(store: Store) -> None:
-    seed_cell(store)
-    opt = InventoryOptStore(store)
+    opt = seeded_opt(store)
     opt.record_par("POL-1", RC, O_NEG, at=NOW, history_days=4, actor=ACTOR)
     refused("duplicate_policy", lambda: opt.record_par(
         "POL-1", RC, O_NEG, at=NOW, history_days=4, actor=ACTOR))
@@ -66,10 +75,8 @@ def test_record_par_refusals_leave_no_record(store: Store) -> None:
 
 
 def test_simulate_run_stores_exact_rates_and_audit(store: Store) -> None:
-    seed_cell(store)
-    opt = InventoryOptStore(store)
-    opt.record_par("POL-1", RC, O_NEG, at=NOW, history_days=4, lead_days=2,
-                   review_days=3, actor=ACTOR)
+    opt = seeded_opt(store)
+    record_default(opt)
     result = opt.simulate_run("SIM-1", "POL-1", at=NOW, shelf_life_days=35,
                               actor=ACTOR)
     record = result.record
@@ -88,10 +95,8 @@ def test_simulate_run_stores_exact_rates_and_audit(store: Store) -> None:
 
 
 def test_simulate_run_stockout_and_refusals(store: Store) -> None:
-    seed_cell(store)
-    opt = InventoryOptStore(store)
-    opt.record_par("POL-1", RC, O_NEG, at=NOW, history_days=4, lead_days=2,
-                   review_days=3, actor=ACTOR)
+    opt = seeded_opt(store)
+    record_default(opt)
     empty = opt.simulate_run("SIM-1", "POL-1", at=NOW, shelf_life_days=35,
                              opening_units=0, actor=ACTOR)
     assert (empty.record.unmet_units, empty.record.stockout_days) == (4, 2)
@@ -106,11 +111,10 @@ def test_simulate_run_stockout_and_refusals(store: Store) -> None:
 
 
 def test_age_profiles_cells_expired_and_freshness(store: Store) -> None:
-    seed_cell(store)
+    opt = seeded_opt(store)
     seed_wastage_unit(store, "U-OLD", collected_days_ago=40, expires_in_days=-5)
     seed_wastage_unit(store, "U-PLT", component_type="platelets",
                       collected_days_ago=1, expires_in_days=6)
-    opt = InventoryOptStore(store)
     profiles = opt.age_profiles(at=NOW)
     assert [(cell.component_type, cell.blood_group) for cell in profiles] == [
         (ComponentType.PLATELETS, O_NEG), (RC, BloodGroup.A_POS), (RC, O_NEG)]
