@@ -93,8 +93,6 @@ def ceil_sqrt(value: Fraction) -> int:
     root = isqrt(value.numerator // value.denominator)
     while Fraction(root * root) < value:
         root += 1
-    while root > 0 and Fraction((root - 1) * (root - 1)) >= value:
-        root -= 1
     return root
 
 
