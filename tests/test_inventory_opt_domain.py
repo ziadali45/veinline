@@ -4,6 +4,7 @@ from fractions import Fraction
 
 from conftest import refused
 from veinline.blood import BloodGroup, ComponentType
+from veinline.forecasting import MAX_SERIES_DAYS
 from veinline.inventory_opt import (
     SERVICE_LEVEL_Z,
     AgeBucket,
@@ -322,3 +323,9 @@ def test_rank_candidates_prefers_fill_then_low_wastage() -> None:
         demand, [], opening_units=0, lead_days=1, shelf_life_days=7))
     refused("duplicate_candidate", lambda: rank_candidates(
         demand, [lean, lean], opening_units=0, lead_days=1, shelf_life_days=7))
+
+
+def test_demand_history_length_bound() -> None:
+    refused("demand_history_too_long",
+            lambda: demand_stats([0] * (MAX_SERIES_DAYS + 1)))
+    assert demand_stats([1] * MAX_SERIES_DAYS).days == MAX_SERIES_DAYS

@@ -130,3 +130,13 @@ def test_age_profiles_cells_expired_and_freshness(store: Store) -> None:
     only_red = opt.age_profiles(at=NOW, component_type=RC, blood_group=O_NEG)
     assert len(only_red) == 1 and only_red[0].profile.total_units == 5
     assert opt.age_profiles(at=NOW, component_type=ComponentType.PLASMA) == ()
+
+
+def test_zero_lead_policy_and_future_collection_refused(store: Store) -> None:
+    opt = seeded_opt(store)
+    opt.record_par("POL-Z", RC, O_NEG, at=NOW, history_days=4, lead_days=0,
+                   review_days=3, actor=ACTOR)
+    refused("simulation_needs_lead_time", lambda: opt.simulate_run(
+        "SIM-Z", "POL-Z", at=NOW, shelf_life_days=35, actor=ACTOR))
+    seed_wastage_unit(store, "U-FUTURE", collected_days_ago=-2, expires_in_days=30)
+    refused("collected_in_future", lambda: opt.age_profiles(at=NOW))
