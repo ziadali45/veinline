@@ -115,6 +115,8 @@ _KEY_COLUMNS = {
     "screening_algo_pool_members": "pool_id",
     "haemoglobin_variant_records": "record_id",
     "haemoglobin_screenings": "screening_id",
+    "inventory_opt_policies": "policy_id",
+    "inventory_opt_simulations": "simulation_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and
