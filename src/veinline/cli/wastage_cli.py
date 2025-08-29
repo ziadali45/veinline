@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import argparse
 from datetime import date
-from fractions import Fraction
 from typing import TextIO
 
 from veinline import wastage
@@ -26,9 +25,7 @@ from veinline.store import Store
 from veinline.timeutil import parse_date
 from veinline.wastage_store import WastagePareto, WastageStore, WastageSummary
 
-
-def _fraction(value: Fraction | None) -> dict[str, object] | None:
-    return cli.fraction_payload(value, decimal=True)
+_fraction = cli.decimal_fraction_payload
 
 
 def _cell_payload(cell: wastage.RateCell) -> dict[str, object]:

@@ -98,6 +98,7 @@ written to the audit trail), and `--version`.
 | `reactions` | Transfusion reaction workups: grading, imputability, rates |
 | `screening-algo` | Infectious panel, repeat-reactive rule, NAT pools, yield |
 | `haemoglobin` | Hb variants, Mentzer screening, sickle-negative labelling |
+| `inventory-opt` | Par levels, reorder point, policy simulation, shelf age |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -198,6 +199,9 @@ guides live in `docs/`:
   confirmation algorithm, donor eligibility by variant,
   sickle-negative labelling for neonatal/exchange units, exact
   prevalence rates.
+- `docs/inventory-opt.md` — exact par levels and reorder points,
+  substitution-aware cover, FEFO policy simulation, shelf age and
+  freshness index.
 
 ## Configuration
 
@@ -245,9 +249,11 @@ Exit codes are stable and safe to script against:
   expiry-risk forecast flagging expiring stock demand cannot
   absorb, a transfusion reaction that is severe or whose workup
   is incomplete, or a screening-algorithm evaluation or NAT pool
-  that is reactive, held, or discarded, or a haemoglobin answer
-  with a variant present, an ineligible donor, or screening still
-  needing action.
+  that is reactive, held, or discarded, a haemoglobin answer with
+  a variant present, an ineligible donor, or screening still
+  needing action, an inventory-optimisation par assessment below
+  par, a policy simulation with a stockout, or a shelf age
+  profile holding expired units.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database, or a failed
   health check. The error line
