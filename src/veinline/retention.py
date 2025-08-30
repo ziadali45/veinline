@@ -245,3 +245,237 @@ def risk_factors(history: DonorHistory, *, as_of: date) -> RiskFactors:
                        _deferral_points(checked), checked.distance_band.points)
 
 
+def lifecycle_state(history: DonorHistory, *, as_of: date) -> LifecycleState:
+    """New, regular, lapsed, or retired, by the published boundaries."""
+    checked = validate_history(history, as_of=as_of)
+    last = checked.last_donation_on
+    recency = (as_of - last).days if last is not None else None
+    if (checked.permanently_deferred or checked.age_on(as_of) > MAX_DONATION_AGE
+            or (recency is not None and recency >= RETIRED_DAYS)):
+        return LifecycleState.RETIRED
+    if recency is not None and recency > ACTIVE_DAYS:
+        return LifecycleState.LAPSED
+    return LifecycleState.NEW if checked.donation_count <= 1 else LifecycleState.REGULAR
+
+
+@dataclass(frozen=True)
+class RetentionAssessment:
+    """One donor judged as of one date, with every point explained."""
+
+    donor_id: str
+    as_of: date
+    state: LifecycleState
+    factors: RiskFactors
+    recency_days: int | None
+    lifetime: LifetimeValue
+    distance_band: DistanceBand
+    deferral_count: int
+    reason_codes: tuple[str, ...]
+
+    @property
+    def risk_score(self) -> int:
+        return self.factors.total
+
+    @property
+    def risk_band(self) -> RiskBand:
+        return RiskBand.for_score(self.risk_score)
+
+
+def _reason_codes(checked: DonorHistory, state: LifecycleState,
+                  recency: int | None) -> tuple[str, ...]:
+    reasons: list[str] = []
+    if checked.donation_count == 0:
+        reasons.append("never_donated")
+    elif checked.donation_count == 1:
+        reasons.append("first_time_donor")
+    if state is LifecycleState.LAPSED:
+        reasons.append("lapsed_over_a_year")
+    if state is LifecycleState.RETIRED:
+        reasons.append("retired")
+    if recency is not None and QUIET_DAYS <= recency <= ACTIVE_DAYS:
+        reasons.append("going_quiet")
+    if checked.deferral_count:
+        reasons.append("deferral_history")
+    if checked.distance_band is DistanceBand.FAR:
+        reasons.append("far_distance")
+    if checked.opted_out:
+        reasons.append("opted_out")
+    return tuple(reasons)
+
+
+def assess_donor(history: DonorHistory, *, as_of: date) -> RetentionAssessment:
+    checked = validate_history(history, as_of=as_of)
+    state = lifecycle_state(checked, as_of=as_of)
+    last = checked.last_donation_on
+    recency = (as_of - last).days if last is not None else None
+    return RetentionAssessment(
+        checked.donor_id, as_of, state, risk_factors(checked, as_of=as_of), recency,
+        lifetime_value(checked, as_of=as_of), checked.distance_band,
+        checked.deferral_count, _reason_codes(checked, state, recency))
+
+
+@dataclass(frozen=True)
+class CohortPoint:
+    """Retention at one horizon: exact rate over mature donors only."""
+
+    horizon_days: int
+    eligible_donors: int
+    retained_donors: int
+
+    @property
+    def rate(self) -> Fraction | None:
+        if not self.eligible_donors:
+            return None
+        return Fraction(self.retained_donors, self.eligible_donors)
+
+
+@dataclass(frozen=True)
+class CohortCurve:
+    """Donors grouped by first donation, and how many came back."""
+
+    cohort: str
+    grain: CohortGrain
+    donors: int
+    repeat_donors: int
+    total_donations: int
+    total_components: int
+    points: tuple[CohortPoint, ...]
+
+    @property
+    def repeat_rate(self) -> Fraction:
+        return Fraction(self.repeat_donors, self.donors)
+
+    @property
+    def mean_donations(self) -> Fraction:
+        return Fraction(self.total_donations, self.donors)
+
+    @property
+    def mean_components(self) -> Fraction:
+        return Fraction(self.total_components, self.donors)
+
+
+def cohort_key(first_on: date, grain: CohortGrain) -> str:
+    if grain is CohortGrain.YEAR:
+        return f"{first_on.year:04d}"
+    return f"{first_on.year:04d}-Q{(first_on.month - 1) // 3 + 1}"
+
+
+def _retained_within(history: DonorHistory, horizon_days: int) -> bool:
+    """A further donation after the first, inside the horizon."""
+    first = history.donation_dates[0]
+    return any(first < given and (given - first).days <= horizon_days
+               for given in history.donation_dates[1:])
+
+
+def cohort_curves(histories: tuple[DonorHistory, ...], *, as_of: date,
+                  grain: CohortGrain = CohortGrain.QUARTER) -> tuple[CohortCurve, ...]:
+    """Exact retention curves by first-donation year or quarter.
+
+    A donor enters a horizon's denominator only once that horizon
+    has fully elapsed since their first donation, so a young cohort
+    is never marked down for time it has not had. Never-donated
+    donors belong to no cohort.
+    """
+    grouped: dict[str, list[DonorHistory]] = {}
+    for history in histories:
+        checked = validate_history(history, as_of=as_of)
+        if checked.first_donation_on is not None:
+            grouped.setdefault(cohort_key(checked.first_donation_on, grain),
+                               []).append(checked)
+    curves = []
+    for key in sorted(grouped):
+        members = grouped[key]
+        points = []
+        for horizon in COHORT_HORIZONS:
+            mature = [member for member in members
+                      if member.first_donation_on is not None
+                      and (as_of - member.first_donation_on).days >= horizon]
+            retained = sum(_retained_within(member, horizon) for member in mature)
+            points.append(CohortPoint(horizon, len(mature), retained))
+        curves.append(CohortCurve(
+            key, grain, len(members),
+            sum(member.donation_count > 1 for member in members),
+            sum(member.donation_count for member in members),
+            sum(member.component_count for member in members), tuple(points)))
+    return tuple(curves)
+
+
+@dataclass(frozen=True)
+class ReturnAfterDeferral:
+    """Exact return rate over deferrals that have already ended."""
+
+    ended_deferrals: int
+    returned: int
+    median_days_to_return: Fraction | None
+
+    @property
+    def rate(self) -> Fraction | None:
+        if not self.ended_deferrals:
+            return None
+        return Fraction(self.returned, self.ended_deferrals)
+
+
+def _median(values: list[int]) -> Fraction | None:
+    if not values:
+        return None
+    ordered = sorted(values)
+    middle = len(ordered) // 2
+    if len(ordered) % 2:
+        return Fraction(ordered[middle])
+    return Fraction(ordered[middle - 1] + ordered[middle], 2)
+
+
+def return_after_deferral(histories: tuple[DonorHistory, ...], *,
+                          as_of: date) -> ReturnAfterDeferral:
+    """How many ended temporary deferrals were followed by a donation."""
+    ended = 0
+    waits: list[int] = []
+    for history in histories:
+        checked = validate_history(history, as_of=as_of)
+        for episode in checked.deferral_episodes:
+            if episode.ended_on is None or episode.ended_on > as_of:
+                continue
+            ended += 1
+            if episode.returned_on is not None:
+                waits.append((episode.returned_on - episode.ended_on).days)
+    return ReturnAfterDeferral(ended, len(waits), _median(waits))
+
+
+def target_refusal(history: DonorHistory, assessment: RetentionAssessment, *,
+                   min_score: int = DEFAULT_AT_RISK_SCORE) -> str | None:
+    """Why this donor must not be targeted for reactivation, if any.
+
+    Consent and safety first (opt-out, deferral, age), then the
+    lifecycle rule: only lapsed donors at or above the score floor
+    are reactivation targets. Retired donors are never chased.
+    """
+    require_int_range(min_score, "min_score", minimum=0, maximum=100)
+    if history.donor_id.strip() != assessment.donor_id:
+        reject("assessment belongs to a different donor", "assessment_donor_mismatch")
+    age = history.age_on(assessment.as_of)
+    checks = (
+        (history.opted_out, "donor_opted_out"),
+        (history.permanently_deferred, "permanently_deferred"),
+        (history.deferred_until is not None
+         and assessment.as_of < history.deferred_until, "temporarily_deferred"),
+        (age < MIN_DONATION_AGE, "under_minimum_age"),
+        (age > MAX_DONATION_AGE or assessment.state is LifecycleState.RETIRED, "retired"),
+        (assessment.state is not LifecycleState.LAPSED, "not_lapsed"),
+        (assessment.risk_score < min_score, "below_risk_threshold"),
+    )
+    return next((code for refused, code in checks if refused), None)
+
+
+def select_targets(histories: tuple[DonorHistory, ...], *, as_of: date,
+                   min_score: int = DEFAULT_AT_RISK_SCORE,
+                   limit: int = 100) -> tuple[RetentionAssessment, ...]:
+    """Ranked reactivation targets: score, then longest quiet, then id."""
+    require_int_range(limit, "limit", minimum=1, maximum=1000)
+    ranked = []
+    for history in histories:
+        assessment = assess_donor(history, as_of=as_of)
+        if target_refusal(history, assessment, min_score=min_score) is None:
+            ranked.append(assessment)
+    ranked.sort(key=lambda item: (-item.risk_score, -(item.recency_days or 0),
+                                  item.donor_id))
+    return tuple(ranked[:limit])
