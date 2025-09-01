@@ -113,6 +113,11 @@ _KEY_COLUMNS = {
     "screening_algo_marker_results": "evaluation_id",
     "screening_algo_pools": "pool_id",
     "screening_algo_pool_members": "pool_id",
+    "retention_profiles": "donor_id", "retention_snapshots": "snapshot_id",
+    "reactivation_campaigns": "campaign_id",
+    # Targets are keyed by the (campaign, donor) pair; campaign is
+    # the allowlist key for paging, pair lookups spell their WHERE.
+    "reactivation_targets": "campaign_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and
