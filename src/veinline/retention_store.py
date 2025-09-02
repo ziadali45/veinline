@@ -12,23 +12,35 @@ a campaign targets by are the numbers the reports showed.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 
+from veinline.failures import block
+from veinline.records import from_row
 from veinline.repository import Repository
 from veinline.retention import (
     DEFAULT_AT_RISK_SCORE,
+    CampaignTarget,
     CohortCurve,
     CohortGrain,
     DeferralEpisode,
     DistanceBand,
+    DistanceProfile,
     DonorHistory,
     LifecycleState,
+    ReactivationCampaign,
     RetentionAssessment,
+    RetentionSnapshot,
     ReturnAfterDeferral,
     assess_donor,
     cohort_curves,
     return_after_deferral,
+    select_targets,
+    snapshot_from,
+    validate_campaign,
+    validate_profile,
+    validate_target,
 )
+from veinline.timeutil import format_datetime, utc_now
 from veinline.validation import require_int_range, validate_page
 
 
@@ -54,6 +66,15 @@ class CohortSummary:
     donors: int
     total_donations: int
     total_components: int
+
+
+@dataclass(frozen=True)
+class CampaignResult:
+    """A created campaign with its ranked targets and snapshots."""
+
+    campaign: ReactivationCampaign
+    targets: tuple[CampaignTarget, ...]
+    snapshots: tuple[RetentionSnapshot, ...]
 
 
 def _optional_date(raw: object) -> date | None:
@@ -154,3 +175,152 @@ class RetentionStore(Repository):
             tuple((state, counts[state]) for state in LifecycleState),
             len(histories), sum(item.donation_count for item in histories),
             sum(item.component_count for item in histories))
+
+    def get_profile(self, donor_id: str) -> DistanceProfile | None:
+        self._store.get_donor(donor_id.strip())
+        row = self._query_one(
+            "SELECT * FROM retention_profiles WHERE donor_id = ?",
+            (donor_id.strip(),))
+        return None if row is None else from_row(DistanceProfile, row)
+
+    def record_distance(self, donor_id: str, band: DistanceBand, *, actor: str,
+                        at: datetime | None = None,
+                        notes: str = "") -> DistanceProfile:
+        """Record how far a donor travels; one audited upsert."""
+        profile = validate_profile(DistanceProfile(
+            donor_id, band, at or utc_now(), actor, notes))
+        with self._write(actor, at=profile.updated_at) as recorder:
+            self._store.get_donor(profile.donor_id)
+            self._upsert_profile(profile)
+            self._audit(recorder, "retention.distance_recorded",
+                        "retention_profile", profile.donor_id, band.value)
+        stored = self.get_profile(profile.donor_id)
+        if stored is None:  # the upsert above just wrote it
+            block(f"distance profile for {profile.donor_id} vanished",
+                  "retention_profile_missing")
+        return stored
+
+    def _upsert_profile(self, profile: DistanceProfile) -> None:
+        self._execute(
+            "INSERT INTO retention_profiles"
+            " (donor_id, distance_band, updated_at, actor, notes)"
+            " VALUES (?, ?, ?, ?, ?) ON CONFLICT (donor_id) DO UPDATE SET"
+            " distance_band = excluded.distance_band,"
+            " updated_at = excluded.updated_at, actor = excluded.actor,"
+            " notes = excluded.notes",
+            (profile.donor_id, profile.distance_band.value,
+             format_datetime(profile.updated_at), profile.actor, profile.notes))
+
+    def _history_for(self, donor_id: str, as_of: date) -> DonorHistory:
+        self._store.get_donor(donor_id.strip())
+        return next(item for item in self.histories(as_of=as_of)
+                    if item.donor_id == donor_id.strip())
+
+    def snapshot_donor(self, donor_id: str, *, as_of: date, actor: str,
+                       at: datetime | None = None, snapshot_id: str | None = None,
+                       notes: str = "") -> RetentionSnapshot:
+        """Freeze one donor's judgement at a date (append-only)."""
+        moment = at or utc_now()
+        with self._write(actor, at=moment) as recorder:
+            history = self._history_for(donor_id, as_of)
+            assessment = assess_donor(history, as_of=as_of)
+            snapshot = self._insert_snapshot(
+                assessment, actor=recorder, at=moment,
+                snapshot_id=snapshot_id, notes=notes)
+            self._audit(recorder, "retention.snapshot_recorded",
+                        "retention_snapshot", snapshot.snapshot_id,
+                        f"{snapshot.donor_id} {snapshot.lifecycle_state.value}"
+                        f" score {snapshot.risk_score} as of {as_of.isoformat()}")
+        return snapshot
+
+    def _insert_snapshot(self, assessment: RetentionAssessment, *, actor: str,
+                         at: datetime, snapshot_id: str | None = None,
+                         notes: str = "") -> RetentionSnapshot:
+        chosen_id = snapshot_id or self._next_derived_id(
+            "retention_snapshots", "donor_id", assessment.donor_id, "RET-SNAP")
+        snapshot = snapshot_from(assessment, snapshot_id=chosen_id,
+                                 actor=actor, created_at=at, notes=notes)
+        self._require_new("retention_snapshots", snapshot.snapshot_id,
+                          "duplicate_retention_snapshot")
+        self._insert("retention_snapshots", snapshot)
+        return snapshot
+
+    def list_snapshots(self, *, donor_id: str | None = None, limit: int = 100,
+                       offset: int = 0) -> tuple[RetentionSnapshot, ...]:
+        return self._page("retention_snapshots", {"donor_id": donor_id},
+                          "as_of, donor_id", RetentionSnapshot,
+                          limit=limit, offset=offset)
+
+    def get_campaign(self, campaign_id: str) -> ReactivationCampaign:
+        return self._get("reactivation_campaigns", campaign_id.strip(),
+                         "reactivation_campaign_not_found", ReactivationCampaign)
+
+    def list_campaigns(self, *, limit: int = 100,
+                       offset: int = 0) -> tuple[ReactivationCampaign, ...]:
+        return self._page("reactivation_campaigns", {}, "as_of, campaign_id",
+                          ReactivationCampaign, limit=limit, offset=offset)
+
+    def list_targets(self, campaign_id: str) -> tuple[CampaignTarget, ...]:
+        campaign = self.get_campaign(campaign_id)
+        return self._query_records(
+            CampaignTarget,
+            "SELECT * FROM reactivation_targets WHERE campaign_id = ?"
+            " ORDER BY target_rank", (campaign.campaign_id,))
+
+    def create_campaign(self, campaign_id: str, name: str, *, as_of: date,
+                        actor: str, min_score: int = DEFAULT_AT_RISK_SCORE,
+                        limit: int = 100, at: datetime | None = None,
+                        distances: dict[str, DistanceBand] | None = None,
+                        notes: str = "") -> CampaignResult:
+        """Target lapsed donors, freezing a snapshot behind each choice.
+
+        Distance bands supplied here are recorded first (audited), so
+        the scoring that ranks targets uses them and later reports
+        keep them. Nobody targetable is a refusal, not an empty
+        campaign; the whole run is one transaction.
+        """
+        moment = at or utc_now()
+        require_int_range(min_score, "min_score", minimum=0, maximum=100)
+        require_int_range(limit, "limit", minimum=1, maximum=1000)
+        with self._write(actor, at=moment) as creator:
+            self._require_new("reactivation_campaigns", campaign_id.strip(),
+                              "duplicate_reactivation_campaign")
+            for donor_id, band in sorted((distances or {}).items()):
+                profile = validate_profile(DistanceProfile(
+                    donor_id, band, moment, creator))
+                self._store.get_donor(profile.donor_id)
+                self._upsert_profile(profile)
+                self._audit(creator, "retention.distance_recorded",
+                            "retention_profile", profile.donor_id, band.value)
+            chosen = select_targets(self.histories(as_of=as_of), as_of=as_of,
+                                    min_score=min_score, limit=limit)
+            if not chosen:
+                block("no lapsed donor meets the reactivation rules"
+                      f" as of {as_of.isoformat()}", "no_reactivation_targets")
+            campaign = validate_campaign(ReactivationCampaign(
+                campaign_id, name, as_of, min_score, limit, len(chosen),
+                creator, moment, notes))
+            self._insert("reactivation_campaigns", campaign)
+            targets, snapshots = self._record_targets(
+                campaign, chosen, actor=creator, at=moment)
+            self._audit(creator, "retention.campaign_created",
+                        "reactivation_campaign", campaign.campaign_id,
+                        f"{campaign.name}; {len(chosen)} targets"
+                        f" at score >= {min_score} as of {as_of.isoformat()}")
+        return CampaignResult(campaign, targets, snapshots)
+
+    def _record_targets(self, campaign: ReactivationCampaign,
+                        chosen: tuple[RetentionAssessment, ...], *, actor: str,
+                        at: datetime) -> tuple[tuple[CampaignTarget, ...],
+                                                tuple[RetentionSnapshot, ...]]:
+        targets, snapshots = [], []
+        for rank, assessment in enumerate(chosen, start=1):
+            snapshot = self._insert_snapshot(assessment, actor=actor, at=at)
+            target = validate_target(CampaignTarget(
+                campaign.campaign_id, assessment.donor_id, rank,
+                assessment.risk_score, assessment.state,
+                assessment.reason_codes, snapshot.snapshot_id))
+            self._insert("reactivation_targets", target)
+            targets.append(target)
+            snapshots.append(snapshot)
+        return tuple(targets), tuple(snapshots)
