@@ -120,6 +120,9 @@ READ_VERBS = frozenset({
     # Reaction workup reads; report mutates, and workup
     # --complete-test checks the operator role in its handler.
     "workup",
+    # Retention reads: ``at-risk`` above already covers one;
+    # reactivate creates a campaign and mutates.
+    "cohorts",
 })
 
 # Read verbs whose spelling is a mutation in another area: ``qc``
