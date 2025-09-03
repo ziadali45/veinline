@@ -110,7 +110,7 @@ def _assessment_payload(item: rt.RetentionAssessment) -> dict[str, object]:
     return {
         "donor_id": item.donor_id, "state": item.state.value,
         "risk_score": item.risk_score, "risk_band": item.risk_band.value,
-        "factors": render_values(item.factors),
+        "factors": render_values(item.factors, total=item.risk_score),
         "recency_days": item.recency_days,
         "distance_band": item.distance_band.value,
         "deferral_count": item.deferral_count,
