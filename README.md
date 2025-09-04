@@ -97,6 +97,7 @@ written to the audit trail), and `--version`.
 | `wastage`   | Root-caused wastage events, target bands, Pareto, expiry risk |
 | `reactions` | Transfusion reaction workups: grading, imputability, rates |
 | `screening-algo` | Infectious panel, repeat-reactive rule, NAT pools, yield |
+| `retention` | Donor lifecycle, cohort curves, lapse risk, reactivation |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -192,6 +193,9 @@ guides live in `docs/`:
 - `docs/screening-algo.md` — donor infectious screening panel,
   repeat-reactive algorithm, confirmatory pathways, NAT minipool
   deconvolution, window-period residual risk, exact screening yield.
+- `docs/retention.md` — donor lifecycle states, exact cohort
+  retention curves, four-factor lapse risk score, return after
+  deferral, lifetime value, and reactivation campaign targeting.
 
 ## Configuration
 
@@ -239,7 +243,9 @@ Exit codes are stable and safe to script against:
   expiry-risk forecast flagging expiring stock demand cannot
   absorb, a transfusion reaction that is severe or whose workup
   is incomplete, or a screening-algorithm evaluation or NAT pool
-  that is reactive, held, or discarded.
+  that is reactive, held, or discarded, or a retention at-risk
+  list naming donors at or above the lapse-score floor, or a
+  reactivation run with nobody targetable.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database, or a failed
   health check. The error line
