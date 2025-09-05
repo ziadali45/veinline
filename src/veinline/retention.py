@@ -127,6 +127,10 @@ class DonorHistory:
     def returned_after_deferral(self) -> bool:
         return any(episode.returned_on is not None for episode in self.deferral_episodes)
 
+    def recency_days(self, as_of: date) -> int | None:
+        last = self.last_donation_on
+        return (as_of - last).days if last is not None else None
+
     def age_on(self, day: date) -> int:
         years = day.year - self.date_of_birth.year
         if (day.month, day.day) < (self.date_of_birth.month, self.date_of_birth.day):
@@ -163,6 +167,21 @@ def _validate_episode(episode: DeferralEpisode, as_of: date) -> None:
         reject("a return donation is after the as-of date", "future_donation")
 
 
+def _exact_rate(part: int, whole: int) -> Fraction | None:
+    """Exact rate; an empty denominator has no rate, not zero."""
+    return Fraction(part, whole) if whole else None
+
+
+def require_score_floor(min_score: int) -> int:
+    """A lapse-score floor is an integer in the score's own range."""
+    return require_int_range(min_score, "min_score", minimum=0, maximum=100)
+
+
+def require_target_limit(limit: int) -> int:
+    """A targeting run chooses between one and a thousand donors."""
+    return require_int_range(limit, "limit", minimum=1, maximum=1000)
+
+
 @dataclass(frozen=True)
 class LifetimeValue:
     """What one donor has given: donations, components, and pace."""
@@ -195,12 +214,15 @@ class LifetimeValue:
         return "none"
 
 
-def lifetime_value(history: DonorHistory, *, as_of: date) -> LifetimeValue:
-    checked = validate_history(history, as_of=as_of)
+def _lifetime_of(checked: DonorHistory, as_of: date) -> LifetimeValue:
     first = checked.first_donation_on
     tenure = (as_of - first).days if first is not None else 0
     return LifetimeValue(checked.donation_count, checked.component_count,
                          first, checked.last_donation_on, tenure)
+
+
+def lifetime_value(history: DonorHistory, *, as_of: date) -> LifetimeValue:
+    return _lifetime_of(validate_history(history, as_of=as_of), as_of)
 
 
 @dataclass(frozen=True)
@@ -238,27 +260,30 @@ def _deferral_points(history: DonorHistory) -> int:
     return max(0, base - 5) if history.returned_after_deferral else base
 
 
-def risk_factors(history: DonorHistory, *, as_of: date) -> RiskFactors:
-    """Exact factors: recency /40, frequency /25, deferral /20, distance /15."""
-    checked = validate_history(history, as_of=as_of)
-    last = checked.last_donation_on
-    recency = (as_of - last).days if last is not None else None
-    return RiskFactors(_recency_points(recency),
+def _factors_of(checked: DonorHistory, as_of: date) -> RiskFactors:
+    return RiskFactors(_recency_points(checked.recency_days(as_of)),
                        _frequency_points(checked.donation_count),
                        _deferral_points(checked), checked.distance_band.points)
 
 
-def lifecycle_state(history: DonorHistory, *, as_of: date) -> LifecycleState:
-    """New, regular, lapsed, or retired, by the published boundaries."""
-    checked = validate_history(history, as_of=as_of)
-    last = checked.last_donation_on
-    recency = (as_of - last).days if last is not None else None
+def risk_factors(history: DonorHistory, *, as_of: date) -> RiskFactors:
+    """Exact factors: recency /40, frequency /25, deferral /20, distance /15."""
+    return _factors_of(validate_history(history, as_of=as_of), as_of)
+
+
+def _state_of(checked: DonorHistory, as_of: date) -> LifecycleState:
+    recency = checked.recency_days(as_of)
     if (checked.permanently_deferred or checked.age_on(as_of) > MAX_DONATION_AGE
             or (recency is not None and recency >= RETIRED_DAYS)):
         return LifecycleState.RETIRED
     if recency is not None and recency > ACTIVE_DAYS:
         return LifecycleState.LAPSED
     return LifecycleState.NEW if checked.donation_count <= 1 else LifecycleState.REGULAR
+
+
+def lifecycle_state(history: DonorHistory, *, as_of: date) -> LifecycleState:
+    """New, regular, lapsed, or retired, by the published boundaries."""
+    return _state_of(validate_history(history, as_of=as_of), as_of)
 
 
 @dataclass(frozen=True)
@@ -307,13 +332,12 @@ def _reason_codes(checked: DonorHistory, state: LifecycleState,
 
 
 def assess_donor(history: DonorHistory, *, as_of: date) -> RetentionAssessment:
+    """Judge one donor, validating the history exactly once."""
     checked = validate_history(history, as_of=as_of)
-    state = lifecycle_state(checked, as_of=as_of)
-    last = checked.last_donation_on
-    recency = (as_of - last).days if last is not None else None
+    state, recency = _state_of(checked, as_of), checked.recency_days(as_of)
     return RetentionAssessment(
-        checked.donor_id, as_of, state, risk_factors(checked, as_of=as_of), recency,
-        lifetime_value(checked, as_of=as_of), checked.distance_band,
+        checked.donor_id, as_of, state, _factors_of(checked, as_of), recency,
+        _lifetime_of(checked, as_of), checked.distance_band,
         checked.deferral_count, _reason_codes(checked, state, recency))
 
 
@@ -327,9 +351,7 @@ class CohortPoint:
 
     @property
     def rate(self) -> Fraction | None:
-        if not self.eligible_donors:
-            return None
-        return Fraction(self.retained_donors, self.eligible_donors)
+        return _exact_rate(self.retained_donors, self.eligible_donors)
 
 
 @dataclass(frozen=True)
@@ -357,6 +379,11 @@ class CohortCurve:
         return Fraction(self.total_components, self.donors)
 
 
+def _validated(histories: tuple[DonorHistory, ...],
+               as_of: date) -> tuple[DonorHistory, ...]:
+    return tuple(validate_history(item, as_of=as_of) for item in histories)
+
+
 def cohort_key(first_on: date, grain: CohortGrain) -> str:
     if grain is CohortGrain.YEAR:
         return f"{first_on.year:04d}"
@@ -380,8 +407,7 @@ def cohort_curves(histories: tuple[DonorHistory, ...], *, as_of: date,
     donors belong to no cohort.
     """
     grouped: dict[str, list[DonorHistory]] = {}
-    for history in histories:
-        checked = validate_history(history, as_of=as_of)
+    for checked in _validated(histories, as_of):
         if checked.first_donation_on is not None:
             grouped.setdefault(cohort_key(checked.first_donation_on, grain),
                                []).append(checked)
@@ -413,9 +439,7 @@ class ReturnAfterDeferral:
 
     @property
     def rate(self) -> Fraction | None:
-        if not self.ended_deferrals:
-            return None
-        return Fraction(self.returned, self.ended_deferrals)
+        return _exact_rate(self.returned, self.ended_deferrals)
 
 
 def _median(values: list[int]) -> Fraction | None:
@@ -433,8 +457,7 @@ def return_after_deferral(histories: tuple[DonorHistory, ...], *,
     """How many ended temporary deferrals were followed by a donation."""
     ended = 0
     waits: list[int] = []
-    for history in histories:
-        checked = validate_history(history, as_of=as_of)
+    for checked in _validated(histories, as_of):
         for episode in checked.deferral_episodes:
             if episode.ended_on is None or episode.ended_on > as_of:
                 continue
@@ -452,7 +475,7 @@ def target_refusal(history: DonorHistory, assessment: RetentionAssessment, *,
     lifecycle rule: only lapsed donors at or above the score floor
     are reactivation targets. Retired donors are never chased.
     """
-    require_int_range(min_score, "min_score", minimum=0, maximum=100)
+    require_score_floor(min_score)
     if history.donor_id.strip() != assessment.donor_id:
         reject("assessment belongs to a different donor", "assessment_donor_mismatch")
     age = history.age_on(assessment.as_of)
@@ -473,7 +496,7 @@ def select_targets(histories: tuple[DonorHistory, ...], *, as_of: date,
                    min_score: int = DEFAULT_AT_RISK_SCORE,
                    limit: int = 100) -> tuple[RetentionAssessment, ...]:
     """Ranked reactivation targets: score, then longest quiet, then id."""
-    require_int_range(limit, "limit", minimum=1, maximum=1000)
+    require_target_limit(limit)
     ranked = []
     for history in histories:
         assessment = assess_donor(history, as_of=as_of)
