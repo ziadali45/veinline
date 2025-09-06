@@ -79,6 +79,10 @@ class CampaignResult:
     snapshots: tuple[RetentionSnapshot, ...]
 
 
+def _moment_or_now(at: datetime | None) -> datetime:
+    return at or utc_now()
+
+
 def _optional_date(raw: object) -> date | None:
     return date.fromisoformat(str(raw)) if raw else None
 
@@ -168,9 +172,9 @@ class RetentionStore(Repository):
     def cohort_summary(self, *, as_of: date,
                        grain: CohortGrain = CohortGrain.QUARTER) -> CohortSummary:
         histories = self.histories(as_of=as_of)
-        counts = dict.fromkeys(LifecycleState, 0)
-        for history in histories:
-            counts[assess_donor(history, as_of=as_of).state] += 1
+        judged = [assess_donor(item, as_of=as_of) for item in histories]
+        counts = {state: sum(item.state is state for item in judged)
+                  for state in LifecycleState}
         return CohortSummary(
             as_of, grain, cohort_curves(histories, as_of=as_of, grain=grain),
             return_after_deferral(histories, as_of=as_of),
@@ -226,12 +230,11 @@ class RetentionStore(Repository):
                        at: datetime | None = None, snapshot_id: str | None = None,
                        notes: str = "") -> RetentionSnapshot:
         """Freeze one donor's judgement at a date (append-only)."""
-        moment = at or utc_now()
+        moment = _moment_or_now(at)
         with self._write(actor, at=moment) as recorder:
-            history = self._history_for(donor_id, as_of)
-            assessment = assess_donor(history, as_of=as_of)
             snapshot = self._insert_snapshot(
-                assessment, actor=recorder, at=moment,
+                assess_donor(self._history_for(donor_id, as_of), as_of=as_of),
+                actor=recorder, at=moment,
                 snapshot_id=snapshot_id, notes=notes)
             self._audit(recorder, "retention.snapshot_recorded",
                         "retention_snapshot", snapshot.snapshot_id,
@@ -285,7 +288,7 @@ class RetentionStore(Repository):
         keep them. Nobody targetable is a refusal, not an empty
         campaign; the whole run is one transaction.
         """
-        moment = at or utc_now()
+        moment = _moment_or_now(at)
         require_score_floor(min_score)
         require_target_limit(limit)
         with self._write(actor, at=moment) as creator:
