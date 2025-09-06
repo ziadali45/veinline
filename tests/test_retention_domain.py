@@ -6,9 +6,9 @@ from fractions import Fraction
 import pytest
 
 from conftest import refused
+from retention_helpers import AS_OF
 from veinline import retention as rt
 
-AS_OF = date(2026, 12, 24)
 BORN = date(1990, 4, 2)
 
 
