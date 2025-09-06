@@ -3,21 +3,15 @@
 from pathlib import Path
 
 from conftest import ACTOR, assert_blank_actor, cli_json, cli_text
-from retention_helpers import seed_retention_base
 from veinline.roles import is_mutation
-from veinline.store import Store
 
 AS_OF = ("--as-of", "2026-12-24")
 
-
-def seed_db(db: Path) -> None:
-    with Store(db) as store:
-        seed_retention_base(store)
+pytest_plugins = ["retention_helpers"]
 
 
-def test_cohorts_payload_and_text(db: Path) -> None:
-    seed_db(db)
-    payload = cli_json(db, 0, "retention", "cohorts", *AS_OF)
+def test_cohorts_payload_and_text(seeded_db: Path) -> None:
+    payload = cli_json(seeded_db, 0, "retention", "cohorts", *AS_OF)
     assert payload["grain"] == "quarter" and payload["donors"] == 5
     assert payload["state_counts"] == {"new": 2, "regular": 1,
                                        "lapsed": 2, "retired": 0}
@@ -30,20 +24,19 @@ def test_cohorts_payload_and_text(db: Path) -> None:
     cohorts = payload["cohorts"]
     assert isinstance(cohorts, list)
     assert [row["cohort"] for row in cohorts] == ["2024-Q2", "2025-Q1", "2026-Q4"]
-    yearly = cli_json(db, 0, "retention", "cohorts", *AS_OF, "--grain", "year")
+    yearly = cli_json(seeded_db, 0, "retention", "cohorts", *AS_OF, "--grain", "year")
     assert yearly["grain"] == "year"
-    text = cli_text(db, 0, "retention", "cohorts", *AS_OF)
+    text = cli_text(seeded_db, 0, "retention", "cohorts", *AS_OF)
     assert "2024-Q2\tdonors 1\trepeat 1" in text
     assert "return_after_deferral 1 (1/1)" in text
-    bad = cli_json(db, 2, "retention", "cohorts", "--grain", "month")
+    bad = cli_json(seeded_db, 2, "retention", "cohorts", "--grain", "month")
     assert bad["error"] == "unknown_cohort_grain"
-    bad_date = cli_json(db, 2, "retention", "cohorts", "--as-of", "24-12-2026")
+    bad_date = cli_json(seeded_db, 2, "retention", "cohorts", "--as-of", "24-12-2026")
     assert bad_date["error"] == "bad_date"
 
 
-def test_at_risk_exits_1_with_payload(db: Path) -> None:
-    seed_db(db)
-    payload = cli_json(db, 1, "retention", "at-risk", *AS_OF)
+def test_at_risk_exits_1_with_payload(seeded_db: Path) -> None:
+    payload = cli_json(seeded_db, 1, "retention", "at-risk", *AS_OF)
     assert payload["total_at_risk"] == 3 and payload["count"] == 3
     rows = payload["at_risk"]
     assert isinstance(rows, list)
@@ -56,21 +49,20 @@ def test_at_risk_exits_1_with_payload(db: Path) -> None:
     assert isinstance(lifetime, dict)
     assert lifetime["donations"] == 2 and lifetime["components"] == 3
     assert lifetime["components_per_donation"]["fraction"] == "3/2"
-    text = cli_text(db, 1, "retention", "at-risk", *AS_OF)
+    text = cli_text(seeded_db, 1, "retention", "at-risk", *AS_OF)
     assert "D-1\tlapsed\tscore 54 (high)" in text
-    clear = cli_json(db, 0, "retention", "at-risk", *AS_OF, "--min-score", "99")
+    clear = cli_json(seeded_db, 0, "retention", "at-risk", *AS_OF, "--min-score", "99")
     assert clear["total_at_risk"] == 0 and clear["at_risk"] == []
     assert "no donors at risk" in cli_text(
-        db, 0, "retention", "at-risk", *AS_OF, "--min-score", "99")
-    invalid = cli_json(db, 2, "retention", "at-risk", "--min-score", "101")
+        seeded_db, 0, "retention", "at-risk", *AS_OF, "--min-score", "99")
+    invalid = cli_json(seeded_db, 2, "retention", "at-risk", "--min-score", "101")
     assert invalid["error"] == "min_score_out_of_range"
 
 
-def test_reactivate_creates_campaign(db: Path) -> None:
-    seed_db(db)
-    assert_blank_actor(db, "retention", "reactivate", "--id", "RC-1",
+def test_reactivate_creates_campaign(seeded_db: Path) -> None:
+    assert_blank_actor(seeded_db, "retention", "reactivate", "--id", "RC-1",
                        "--name", "Winter return", *AS_OF)
-    payload = cli_json(db, 0, "--actor", ACTOR, "retention", "reactivate",
+    payload = cli_json(seeded_db, 0, "--actor", ACTOR, "retention", "reactivate",
                        "--id", "RC-1", "--name", "Winter return", *AS_OF,
                        "--distance", "D-1:far", "--at", "2026-12-24T10:00")
     campaign = payload["campaign"]
@@ -82,32 +74,31 @@ def test_reactivate_creates_campaign(db: Path) -> None:
     snapshots = payload["snapshots"]
     assert isinstance(snapshots, list)
     assert snapshots[0]["risk_band"] == "high"
-    text = cli_text(db, 0, "--actor", ACTOR, "retention", "reactivate",
+    text = cli_text(seeded_db, 0, "--actor", ACTOR, "retention", "reactivate",
                     "--id", "RC-2", "--name", "Second wave", *AS_OF)
     assert "RC-2\tSecond wave\ttargets 1" in text
-    duplicate = cli_json(db, 1, "--actor", ACTOR, "retention", "reactivate",
+    duplicate = cli_json(seeded_db, 1, "--actor", ACTOR, "retention", "reactivate",
                          "--id", "RC-1", "--name", "Again", *AS_OF)
     assert duplicate["error"] == "duplicate_reactivation_campaign"
-    none = cli_json(db, 1, "--actor", ACTOR, "retention", "reactivate",
+    none = cli_json(seeded_db, 1, "--actor", ACTOR, "retention", "reactivate",
                     "--id", "RC-3", "--name", "Strict", *AS_OF,
                     "--min-score", "99")
     assert none["error"] == "no_reactivation_targets"
 
 
-def test_reactivate_input_errors_exit_2(db: Path) -> None:
-    seed_db(db)
+def test_reactivate_input_errors_exit_2(seeded_db: Path) -> None:
     for entry, code in (("D-1", "bad_distance_entry"),
                         ("D-1:orbit", "unknown_distance_band"),
                         ("D-1:unknown", "unknown_distance_band")):
-        payload = cli_json(db, 2, "--actor", ACTOR, "retention", "reactivate",
+        payload = cli_json(seeded_db, 2, "--actor", ACTOR, "retention", "reactivate",
                            "--id", "RC-9", "--name", "Bad", *AS_OF,
                            "--distance", entry)
         assert payload["error"] == code, entry
-    twice = cli_json(db, 2, "--actor", ACTOR, "retention", "reactivate",
+    twice = cli_json(seeded_db, 2, "--actor", ACTOR, "retention", "reactivate",
                      "--id", "RC-9", "--name", "Bad", *AS_OF,
                      "--distance", "D-1:far", "--distance", "D-1:near")
     assert twice["error"] == "duplicate_distance_entry"
-    ghost = cli_json(db, 1, "--actor", ACTOR, "retention", "reactivate",
+    ghost = cli_json(seeded_db, 1, "--actor", ACTOR, "retention", "reactivate",
                      "--id", "RC-9", "--name", "Ghost", *AS_OF,
                      "--distance", "D-404:far")
     assert ghost["error"] == "donor_not_found"
