@@ -33,6 +33,8 @@ from veinline.retention import (
     ReturnAfterDeferral,
     assess_donor,
     cohort_curves,
+    require_score_floor,
+    require_target_limit,
     return_after_deferral,
     select_targets,
     snapshot_from,
@@ -41,7 +43,7 @@ from veinline.retention import (
     validate_target,
 )
 from veinline.timeutil import format_datetime, utc_now
-from veinline.validation import require_int_range, validate_page
+from veinline.validation import validate_page
 
 
 @dataclass(frozen=True)
@@ -153,7 +155,7 @@ class RetentionStore(Repository):
     def at_risk(self, *, as_of: date, min_score: int = DEFAULT_AT_RISK_SCORE,
                 limit: int = 100, offset: int = 0) -> AtRiskReport:
         """Non-retired donors scoring at or above the floor, worst first."""
-        require_int_range(min_score, "min_score", minimum=0, maximum=100)
+        require_score_floor(min_score)
         validate_page(limit, offset)
         ranked = [item for item in self.assessments(as_of=as_of)
                   if item.state is not LifecycleState.RETIRED
@@ -190,15 +192,19 @@ class RetentionStore(Repository):
         profile = validate_profile(DistanceProfile(
             donor_id, band, at or utc_now(), actor, notes))
         with self._write(actor, at=profile.updated_at) as recorder:
-            self._store.get_donor(profile.donor_id)
-            self._upsert_profile(profile)
-            self._audit(recorder, "retention.distance_recorded",
-                        "retention_profile", profile.donor_id, band.value)
+            self._record_profile(profile, recorder)
         stored = self.get_profile(profile.donor_id)
         if stored is None:  # the upsert above just wrote it
             block(f"distance profile for {profile.donor_id} vanished",
                   "retention_profile_missing")
         return stored
+
+    def _record_profile(self, profile: DistanceProfile, actor: str) -> None:
+        """Upsert one distance band with its audit row, in the caller's txn."""
+        self._store.get_donor(profile.donor_id)
+        self._upsert_profile(profile)
+        self._audit(actor, "retention.distance_recorded", "retention_profile",
+                    profile.donor_id, profile.distance_band.value)
 
     def _upsert_profile(self, profile: DistanceProfile) -> None:
         self._execute(
@@ -280,18 +286,14 @@ class RetentionStore(Repository):
         campaign; the whole run is one transaction.
         """
         moment = at or utc_now()
-        require_int_range(min_score, "min_score", minimum=0, maximum=100)
-        require_int_range(limit, "limit", minimum=1, maximum=1000)
+        require_score_floor(min_score)
+        require_target_limit(limit)
         with self._write(actor, at=moment) as creator:
             self._require_new("reactivation_campaigns", campaign_id.strip(),
                               "duplicate_reactivation_campaign")
             for donor_id, band in sorted((distances or {}).items()):
-                profile = validate_profile(DistanceProfile(
-                    donor_id, band, moment, creator))
-                self._store.get_donor(profile.donor_id)
-                self._upsert_profile(profile)
-                self._audit(creator, "retention.distance_recorded",
-                            "retention_profile", profile.donor_id, band.value)
+                self._record_profile(validate_profile(DistanceProfile(
+                    donor_id, band, moment, creator)), creator)
             chosen = select_targets(self.histories(as_of=as_of), as_of=as_of,
                                     min_score=min_score, limit=limit)
             if not chosen:
