@@ -3,19 +3,19 @@
 from datetime import date
 
 from conftest import ACTOR, refused
-from retention_helpers import AS_OF, at, seed_retention_base
+from retention_helpers import AS_OF, at
 from veinline import retention as rt
 from veinline.retention_store import RetentionStore
 from veinline.store import Store
+
+pytest_plugins = ["retention_helpers"]
 
 
 def audit_actions(store: Store, entity_type: str, entity_id: str) -> list[str]:
     return [row["action"] for row in store.audit_trail(entity_type, entity_id)]
 
 
-def test_record_distance_upsert_and_audit(store: Store) -> None:
-    seed_retention_base(store)
-    retention = RetentionStore(store)
+def test_record_distance_upsert_and_audit(retention: RetentionStore, store: Store) -> None:
     assert retention.get_profile("D-1") is None
     profile = retention.record_distance(
         "D-1", rt.DistanceBand.FAR, actor=ACTOR, at=at(AS_OF), notes="rural")
@@ -36,9 +36,7 @@ def test_record_distance_upsert_and_audit(store: Store) -> None:
         "D-1", rt.DistanceBand.FAR, actor=" "))
 
 
-def test_snapshot_donor_freezes_judgement(store: Store) -> None:
-    seed_retention_base(store)
-    retention = RetentionStore(store)
+def test_snapshot_donor_freezes_judgement(retention: RetentionStore, store: Store) -> None:
     snapshot = retention.snapshot_donor(
         "D-1", as_of=AS_OF, actor=ACTOR, at=at(AS_OF))
     assert snapshot.snapshot_id == "RET-SNAP-D-1-1"
@@ -64,9 +62,8 @@ def test_snapshot_donor_freezes_judgement(store: Store) -> None:
         "D-1", as_of=AS_OF, actor=""))
 
 
-def test_create_campaign_targets_only_lapsed_eligible(store: Store) -> None:
-    seed_retention_base(store)
-    retention = RetentionStore(store)
+def test_create_campaign_targets_only_lapsed_eligible(
+        retention: RetentionStore, store: Store) -> None:
     result = retention.create_campaign(
         "RC-1", "Winter return", as_of=AS_OF, actor=ACTOR, at=at(AS_OF),
         distances={"D-1": rt.DistanceBand.FAR})
@@ -88,9 +85,7 @@ def test_create_campaign_targets_only_lapsed_eligible(store: Store) -> None:
     assert profile is not None and profile.distance_band is rt.DistanceBand.FAR
 
 
-def test_create_campaign_refusals_roll_back(store: Store) -> None:
-    seed_retention_base(store)
-    retention = RetentionStore(store)
+def test_create_campaign_refusals_roll_back(retention: RetentionStore, store: Store) -> None:
     retention.create_campaign("RC-1", "Winter return", as_of=AS_OF,
                               actor=ACTOR, at=at(AS_OF))
     refused("duplicate_reactivation_campaign", lambda: retention.create_campaign(

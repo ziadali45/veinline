@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 from datetime import date, datetime, time, timezone
+from pathlib import Path
+
+import pytest
 
 from conftest import ACTOR, TODAY, make_donor, seed_donation, seed_unit
 from veinline.assessment_store import AssessmentStore
 from veinline.deferrals import DeferralKind, DonorDeferral
 from veinline.recruitment_store import RecruitmentStore
+from veinline.retention_store import RetentionStore
 from veinline.store import Store
 
 AS_OF = date(2026, 12, 24)
@@ -55,3 +59,16 @@ def seed_retention_base(store: Store) -> None:
     give(store, "D-3", "DON-3A", date(2026, 12, 1), units=1)
     give(store, "D-4", "DON-4A", date(2025, 1, 15), units=1)
     RecruitmentStore(store).opt_out("D-4", actor=ACTOR, at=at(AS_OF))
+
+
+@pytest.fixture()
+def retention(store: Store) -> RetentionStore:
+    seed_retention_base(store)
+    return RetentionStore(store)
+
+
+@pytest.fixture()
+def seeded_db(db: Path) -> Path:
+    with Store(db) as store:
+        seed_retention_base(store)
+    return db
