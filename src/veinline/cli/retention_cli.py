@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import argparse
 from datetime import date
-from fractions import Fraction
 from typing import TextIO
 
 from veinline import retention as rt
@@ -26,10 +25,6 @@ from veinline.store import Store
 from veinline.timeutil import parse_date_or_none, utc_now
 
 
-def _fraction(value: Fraction | None) -> dict[str, object] | None:
-    return cli.fraction_payload(value, decimal=True)
-
-
 def _as_of(args: argparse.Namespace) -> date:
     return parse_date_or_none(args.as_of, "as_of") or utc_now().date()
 
@@ -39,20 +34,19 @@ def register(sub: cli.SubParsers) -> None:
         sub, "retention", "donor retention, lapse risk, reactivation")
     cohorts = commands.add_parser(
         "cohorts", help="exact retention curves by first-donation cohort")
-    cohorts.add_argument("--as-of", default=None, help="date, YYYY-MM-DD")
-    cohorts.add_argument("--grain", default="quarter", help="year or quarter")
     at_risk = commands.add_parser(
         "at-risk", help="donors at/above the lapse floor; exit 1 if any")
-    at_risk.add_argument("--as-of", default=None, help="date, YYYY-MM-DD")
-    at_risk.add_argument("--min-score", type=int, default=rt.DEFAULT_AT_RISK_SCORE)
-    cli.add_page_arguments(at_risk)
     reactivate = commands.add_parser(
         "reactivate", help="create a reactivation campaign over lapsed donors")
+    for parser in (cohorts, at_risk, reactivate):
+        parser.add_argument("--as-of", default=None, help="date, YYYY-MM-DD")
+    for parser in (at_risk, reactivate):
+        parser.add_argument("--min-score", type=int,
+                            default=rt.DEFAULT_AT_RISK_SCORE)
+    cohorts.add_argument("--grain", default="quarter", help="year or quarter")
+    cli.add_page_arguments(at_risk)
     reactivate.add_argument("--id", required=True, help="unique campaign identifier")
     reactivate.add_argument("--name", required=True, help="campaign name")
-    reactivate.add_argument("--as-of", default=None, help="date, YYYY-MM-DD")
-    reactivate.add_argument("--min-score", type=int,
-                            default=rt.DEFAULT_AT_RISK_SCORE)
     reactivate.add_argument("--limit", type=int, default=100,
                             help="maximum targets (default 100)")
     reactivate.add_argument(
@@ -63,10 +57,10 @@ def register(sub: cli.SubParsers) -> None:
 
 def _cohort_payload(curve: rt.CohortCurve) -> dict[str, object]:
     return render_values(
-        curve, repeat_rate=_fraction(curve.repeat_rate),
-        mean_donations=_fraction(curve.mean_donations),
-        mean_components=_fraction(curve.mean_components),
-        points=[render_values(point, rate=_fraction(point.rate))
+        curve, repeat_rate=cli.decimal_fraction_payload(curve.repeat_rate),
+        mean_donations=cli.decimal_fraction_payload(curve.mean_donations),
+        mean_components=cli.decimal_fraction_payload(curve.mean_components),
+        points=[render_values(point, rate=cli.decimal_fraction_payload(point.rate))
                 for point in curve.points])
 
 
@@ -81,8 +75,8 @@ def _cohorts(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         "state_counts": {state.value: count
                          for state, count in summary.state_counts},
         "return_after_deferral": render_values(
-            summary.returns, rate=_fraction(summary.returns.rate),
-            median_days_to_return=_fraction(
+            summary.returns, rate=cli.decimal_fraction_payload(summary.returns.rate),
+            median_days_to_return=cli.decimal_fraction_payload(
                 summary.returns.median_days_to_return)),
         "cohorts": [_cohort_payload(curve) for curve in summary.curves],
     }
@@ -117,9 +111,9 @@ def _assessment_payload(item: rt.RetentionAssessment) -> dict[str, object]:
         "reason_codes": list(item.reason_codes),
         "lifetime": render_values(
             lifetime,
-            components_per_donation=_fraction(
+            components_per_donation=cli.decimal_fraction_payload(
                 lifetime.components_per_donation),
-            donations_per_year=_fraction(lifetime.donations_per_year),
+            donations_per_year=cli.decimal_fraction_payload(lifetime.donations_per_year),
             tier=lifetime.tier),
     }
 
@@ -138,7 +132,7 @@ def _at_risk(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     report = RetentionStore(store).at_risk(
         as_of=_as_of(args), min_score=args.min_score,
         limit=args.limit, offset=args.offset)
-    payload: dict[str, object] = {
+    payload = {
         "as_of": report.as_of.isoformat(), "min_score": report.min_score,
         "total_at_risk": report.total,
         "at_risk": [_assessment_payload(item) for item in report.assessments],
@@ -169,7 +163,7 @@ def _reactivate(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         min_score=args.min_score, limit=args.limit, at=cli.at_moment(args),
         distances=_distances(args.distance), notes=args.notes)
     campaign = result.campaign
-    payload: dict[str, object] = {
+    payload = {
         "campaign": render_values(campaign),
         "targets": [render_values(target) for target in result.targets],
         "snapshots": [render_values(snapshot, risk_band=snapshot.risk_band.value)
