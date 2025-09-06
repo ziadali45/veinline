@@ -31,6 +31,7 @@ MAX_DONATION_AGE = 65
 MIN_DONATION_AGE = 18
 DEFAULT_AT_RISK_SCORE = 50
 COHORT_HORIZONS = (182, 365, 730, 1095)
+MAX_RECORDED_COUNT = 1_000_000
 MODERATE_SCORE = 25
 HIGH_SCORE = 50
 CRITICAL_SCORE = 75
@@ -148,7 +149,7 @@ def validate_history(history: DonorHistory, *, as_of: date) -> DonorHistory:
     if history.donation_dates and history.donation_dates[-1] > as_of:
         reject("a donation is dated after the as-of date", "future_donation")
     require_int_range(history.component_count, "component_count",
-                      minimum=0, maximum=1_000_000)
+                      minimum=0, maximum=MAX_RECORDED_COUNT)
     for episode in history.deferral_episodes:
         _validate_episode(episode, as_of)
     return replace(history, donor_id=donor_id)
@@ -239,20 +240,20 @@ class RiskFactors:
         return self.recency + self.frequency + self.deferral + self.distance
 
 
+_RECENCY_TABLE = ((84, 0), (182, 10), (365, 20), (730, 30), (1824, 38))
+_FREQUENCY_TABLE = ((0, 25), (1, 20), (2, 14), (4, 8), (9, 4))
+
+
 def _recency_points(recency_days: int | None) -> int:
     if recency_days is None:
         return 25
-    for ceiling, points in ((84, 0), (182, 10), (365, 20), (730, 30), (1824, 38)):
-        if recency_days <= ceiling:
-            return points
-    return 40
+    return next((points for ceiling, points in _RECENCY_TABLE
+                 if recency_days <= ceiling), 40)
 
 
 def _frequency_points(donations: int) -> int:
-    for ceiling, points in ((0, 25), (1, 20), (2, 14), (4, 8), (9, 4)):
-        if donations <= ceiling:
-            return points
-    return 0
+    return next((points for ceiling, points in _FREQUENCY_TABLE
+                 if donations <= ceiling), 0)
 
 
 def _deferral_points(history: DonorHistory) -> int:
@@ -497,11 +498,9 @@ def select_targets(histories: tuple[DonorHistory, ...], *, as_of: date,
                    limit: int = 100) -> tuple[RetentionAssessment, ...]:
     """Ranked reactivation targets: score, then longest quiet, then id."""
     require_target_limit(limit)
-    ranked = []
-    for history in histories:
-        assessment = assess_donor(history, as_of=as_of)
-        if target_refusal(history, assessment, min_score=min_score) is None:
-            ranked.append(assessment)
+    judged = [(history, assess_donor(history, as_of=as_of)) for history in histories]
+    ranked = [assessment for history, assessment in judged
+              if target_refusal(history, assessment, min_score=min_score) is None]
     ranked.sort(key=lambda item: (-item.risk_score, -(item.recency_days or 0),
                                   item.donor_id))
     return tuple(ranked[:limit])
@@ -587,7 +586,7 @@ def validate_snapshot(snapshot: RetentionSnapshot) -> RetentionSnapshot:
         reject("snapshot score must equal its factor points", "snapshot_score_mismatch")
     for field in ("donation_count", "component_count", "deferral_count"):
         require_int_range(getattr(snapshot, field), field,
-                          minimum=0, maximum=1_000_000)
+                          minimum=0, maximum=MAX_RECORDED_COUNT)
     first, last = snapshot.first_donation_on, snapshot.last_donation_on
     if bool(snapshot.donation_count) != (first is not None and last is not None):
         reject("snapshot donation dates disagree with its count",
