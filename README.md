@@ -99,6 +99,7 @@ written to the audit trail), and `--version`.
 | `screening-algo` | Infectious panel, repeat-reactive rule, NAT pools, yield |
 | `haemoglobin` | Hb variants, Mentzer screening, sickle-negative labelling |
 | `inventory-opt` | Par levels, reorder point, policy simulation, shelf age |
+| `retention` | Donor lifecycle, cohort curves, lapse risk, reactivation |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -202,6 +203,9 @@ guides live in `docs/`:
 - `docs/inventory-opt.md` — exact par levels and reorder points,
   substitution-aware cover, FEFO policy simulation, shelf age and
   freshness index.
+- `docs/retention.md` — donor lifecycle states, exact cohort
+  retention curves, four-factor lapse risk score, return after
+  deferral, lifetime value, and reactivation campaign targeting.
 
 ## Configuration
 
@@ -253,7 +257,9 @@ Exit codes are stable and safe to script against:
   a variant present, an ineligible donor, or screening still
   needing action, an inventory-optimisation par assessment below
   par, a policy simulation with a stockout, or a shelf age
-  profile holding expired units.
+  profile holding expired units, a retention at-risk list naming
+  donors at or above the lapse-score floor, or a reactivation run
+  with nobody targetable.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database, or a failed
   health check. The error line
