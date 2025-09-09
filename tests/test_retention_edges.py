@@ -34,16 +34,14 @@ def snapshot(**changes: object) -> rt.RetentionSnapshot:
 
 def test_snapshot_validator_caps_and_dates() -> None:
     assert rt.validate_snapshot(snapshot()).risk_score == 57
-    refused("recency_points_out_of_range",
-            lambda: rt.validate_snapshot(snapshot(recency_points=41)))
-    refused("frequency_points_out_of_range",
-            lambda: rt.validate_snapshot(snapshot(frequency_points=26)))
-    refused("deferral_points_out_of_range",
-            lambda: rt.validate_snapshot(snapshot(deferral_points=21)))
-    refused("distance_points_out_of_range",
-            lambda: rt.validate_snapshot(snapshot(distance_points=16)))
-    refused("component_count_out_of_range",
-            lambda: rt.validate_snapshot(snapshot(component_count=-1)))
+    caps = (({"recency_points": 41}, "recency_points_out_of_range"),
+            ({"frequency_points": 26}, "frequency_points_out_of_range"),
+            ({"deferral_points": 21}, "deferral_points_out_of_range"),
+            ({"distance_points": 16}, "distance_points_out_of_range"),
+            ({"component_count": -1}, "component_count_out_of_range"))
+    for changes, code in caps:
+        refused(code, lambda changes=changes: rt.validate_snapshot(
+            snapshot(**changes)))
     refused("snapshot_dates_mismatch", lambda: rt.validate_snapshot(
         snapshot(first_donation_on=date(2025, 11, 20))))
     refused("snapshot_dates_mismatch", lambda: rt.validate_snapshot(

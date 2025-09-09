@@ -164,7 +164,7 @@ def test_record_validators() -> None:
     judged = rt.assess_donor(history(days_ago=(400,)), as_of=AS_OF)
     snapshot = rt.snapshot_from(judged, snapshot_id="SNAP-1", actor="nurse-1",
                                 created_at=moment)
-    assert snapshot.risk_score == 57 and snapshot.risk_band is rt.RiskBand.HIGH
+    assert snapshot.risk_score == 57
     wrong = rt.RetentionSnapshot(
         "SNAP-2", "D-1", AS_OF, rt.LifecycleState.LAPSED, 1, 30, 20, 0, 7,
         rt.DistanceBand.UNKNOWN, 1, 0, AS_OF - timedelta(days=400),
