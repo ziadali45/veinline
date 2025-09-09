@@ -116,19 +116,18 @@ class RetentionStore(Repository):
         bands = {str(row["donor_id"]): DistanceBand.parse(str(row["distance_band"]))
                  for row in self._query(
                      "SELECT donor_id, distance_band FROM retention_profiles")}
-        histories = []
-        for row in self._query(
-                "SELECT donor_id, date_of_birth, deferred_until,"
-                " permanently_deferred FROM donors ORDER BY donor_id"):
-            donor_id = str(row["donor_id"])
-            histories.append(DonorHistory(
-                donor_id, date.fromisoformat(str(row["date_of_birth"])),
-                tuple(given.get(donor_id, ())), components.get(donor_id, 0),
-                tuple(episodes.get(donor_id, ())),
-                bands.get(donor_id, DistanceBand.UNKNOWN),
-                bool(row["permanently_deferred"]),
-                _optional_date(row["deferred_until"]), donor_id in opted_out))
-        return tuple(histories)
+        donor_rows = self._query(
+            "SELECT donor_id, date_of_birth, deferred_until,"
+            " permanently_deferred FROM donors ORDER BY donor_id")
+        return tuple(DonorHistory(
+            str(row["donor_id"]), date.fromisoformat(str(row["date_of_birth"])),
+            tuple(given.get(str(row["donor_id"]), ())),
+            components.get(str(row["donor_id"]), 0),
+            tuple(episodes.get(str(row["donor_id"]), ())),
+            bands.get(str(row["donor_id"]), DistanceBand.UNKNOWN),
+            bool(row["permanently_deferred"]),
+            _optional_date(row["deferred_until"]),
+            str(row["donor_id"]) in opted_out) for row in donor_rows)
 
     def _episodes(self, as_of: date,
                   given: dict[str, list[date]]) -> dict[str, list[DeferralEpisode]]:

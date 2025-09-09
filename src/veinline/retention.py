@@ -554,10 +554,6 @@ class RetentionSnapshot:
     created_at: datetime
     notes: str = ""
 
-    @property
-    def risk_band(self) -> RiskBand:
-        return RiskBand.for_score(self.risk_score)
-
 
 def snapshot_from(assessment: RetentionAssessment, *, snapshot_id: str,
                   actor: str, created_at: datetime,
