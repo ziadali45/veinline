@@ -166,7 +166,9 @@ def _reactivate(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     payload = {
         "campaign": render_values(campaign),
         "targets": [render_values(target) for target in result.targets],
-        "snapshots": [render_values(snapshot, risk_band=snapshot.risk_band.value)
+        "snapshots": [render_values(
+                      snapshot,
+                      risk_band=rt.RiskBand.for_score(snapshot.risk_score).value)
                       for snapshot in result.snapshots],
         "count": len(result.targets),
     }
