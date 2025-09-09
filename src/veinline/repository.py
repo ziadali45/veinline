@@ -117,6 +117,11 @@ _KEY_COLUMNS = {
     "haemoglobin_screenings": "screening_id",
     "inventory_opt_policies": "policy_id",
     "inventory_opt_simulations": "simulation_id",
+    "retention_profiles": "donor_id", "retention_snapshots": "snapshot_id",
+    "reactivation_campaigns": "campaign_id",
+    # Targets are keyed by the (campaign, donor) pair; campaign is
+    # the allowlist key for paging, pair lookups spell their WHERE.
+    "reactivation_targets": "campaign_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and

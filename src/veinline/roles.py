@@ -122,6 +122,9 @@ READ_VERBS = frozenset({
     "workup",
     # Inventory-opt reads; par/simulate record audited policies/runs.
     "age",
+    # Retention reads: ``at-risk`` above already covers one;
+    # reactivate creates a campaign and mutates.
+    "cohorts",
 })
 
 # Read verbs whose spelling is a mutation in another area: ``qc``
