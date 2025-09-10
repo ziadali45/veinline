@@ -22,9 +22,7 @@ from veinline.screening_algo import Marker, MarkerResult, Outcome
 from veinline.screening_algo_store import RecordedEvaluation, ScreeningAlgoStore
 from veinline.store import Store
 
-
-def _fraction(value: Fraction | None) -> dict[str, object] | None:
-    return cli.decimal_fraction_payload(value)
+_fraction = cli.decimal_fraction_payload
 
 
 def register(sub: cli.SubParsers) -> None:
@@ -115,8 +113,9 @@ def _evaluate(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     if incidences is not None:
         risks = algo.agent_residual_risks(incidences)
         payload["residual_risk"] = {
-            "per_agent": {agent: _fraction(risk) for agent, risk in risks.items()},
-            "panel": _fraction(sum(risks.values(), Fraction(0)))}
+            "per_agent": {agent: cli.decimal_fraction_payload(risk)
+                          for agent, risk in risks.items()},
+            "panel": cli.decimal_fraction_payload(sum(risks.values(), Fraction(0)))}
     lines = [f"{args.donation_id}\tdecision {panel.decision.value}"]
     lines += [f"{judged.marker.value}\t{judged.state.value}"
               f"\t{judged.disposition.value}\t{judged.next_step}"
@@ -165,12 +164,12 @@ def _pool(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 
 def _yield_payload(analysis: algo.YieldAnalysis) -> dict[str, object]:
     return {"counts": render_values(analysis.counts),
-            "initial_rate": _fraction(analysis.initial_rate),
-            "repeat_reactive_rate": _fraction(analysis.repeat_reactive_rate),
-            "confirmed_yield": _fraction(analysis.confirmed_yield),
-            "positive_predictive_value": _fraction(
+            "initial_rate": cli.decimal_fraction_payload(analysis.initial_rate),
+            "repeat_reactive_rate": cli.decimal_fraction_payload(analysis.repeat_reactive_rate),
+            "confirmed_yield": cli.decimal_fraction_payload(analysis.confirmed_yield),
+            "positive_predictive_value": cli.decimal_fraction_payload(
                 analysis.positive_predictive_value),
-            "false_positive_share": _fraction(analysis.false_positive_share)}
+            "false_positive_share": cli.decimal_fraction_payload(analysis.false_positive_share)}
 
 
 def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:

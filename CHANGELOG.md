@@ -5,6 +5,17 @@ Keep a Changelog and versions follow Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-25
+
+### Added
+
+- Haemoglobin variants (migration v40): variant catalogue, exact
+  indices, screening algorithm, sickle-negative labelling.
+- Inventory optimisation (migration v41): par levels, age profile,
+  substitution-aware cover, FEFO policy simulation.
+- Donor retention (migration v42): lifecycle, lapse score, cohort
+  curves, reactivation campaigns.
+
 ## [0.12.0] - 2026-12-25
 
 ### Added
