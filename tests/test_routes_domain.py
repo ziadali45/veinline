@@ -1,5 +1,7 @@
 """Route domain: exact grid inputs, sequencing, and feasibility."""
 
+from fractions import Fraction
+
 from conftest import refused
 from veinline.routes import (
     DeliveryPoint,
@@ -9,7 +11,9 @@ from veinline.routes import (
     checked_point,
     checked_request,
     checked_vehicle,
+    evaluate_route,
     manhattan_metres,
+    route_cost,
 )
 
 
@@ -76,3 +80,72 @@ def test_request_refuses_empty_repeated_and_oversized_point_sets() -> None:
     refused("invalid_depot_y_metres",
             lambda: checked_request(request(point("H-1", 0, 0),
                                             depot=GridPoint(0, -2_000_001))))
+
+
+def test_evaluation_exact_schedule_wait_load_and_cost() -> None:
+    # Depot (0,0) -> H-1 (3000,0): 6 min, waits to window 10, serves 5,
+    # departs 15; -> H-2 (3000,4000): 8 min, arrives 23, serves 5,
+    # departs 28; return 7000m = 14 min, back at 42. Distance 14000m.
+    result = evaluate_route(request(
+        point("H-1", 3000, 0, demand=10, start=10, end=60),
+        point("H-2", 3000, 4000, demand=15, start=0, end=60)))
+    assert result.feasible and result.reason_codes == ()
+    assert result.sequence_ids == ("H-1", "H-2")
+    first, second = result.stops
+    assert (first.leg_distance_metres, first.leg_travel_minutes) == (3000, Fraction(6))
+    assert (first.arrival_minutes, first.wait_minutes) == (Fraction(6), Fraction(4))
+    assert first.service_start_minutes == 10 and first.departure_minutes == 15
+    assert (first.load_after_units, second.load_after_units) == (15, 0)
+    assert first.cold_chain_remaining_minutes == 54
+    assert (second.arrival_minutes, second.departure_minutes) == (Fraction(23), Fraction(28))
+    assert result.return_leg_distance_metres == 7000
+    assert result.return_arrival_minutes == result.duration_minutes == 42
+    assert result.total_distance_metres == 14000
+    assert result.total_travel_minutes == 28 and result.total_wait_minutes == 4
+    assert result.total_service_minutes == 10
+    assert (result.load_units, result.remaining_capacity_units) == (25, 15)
+    assert result.capacity_utilisation == Fraction(5, 8)
+    # 2500 fixed + 14km * 90 = 3760 exactly, no rounding needed.
+    assert result.cost_exact_minor == 3760 and result.cost_minor == 3760
+    assert result.max_leg_travel_minutes == 14
+
+
+def test_cost_rounds_up_once_to_whole_minor_units() -> None:
+    exact, billed = route_cost(vehicle(), 1550)  # 2500 + 1.55km*90 = 2639.5
+    assert exact == Fraction(5279, 2) and billed == 2640
+    zero = evaluate_route(request(point("H-1", 0, 0, demand=1, service=0)))
+    assert zero.total_distance_metres == 0 and zero.cost_minor == 2500
+
+
+def test_infeasible_route_reports_every_reason_with_schedule() -> None:
+    van = vehicle(capacity_units=10, cold_chain_leg_minutes=5, shift_minutes=30)
+    result = evaluate_route(request(
+        point("H-1", 4000, 0, demand=8, start=0, end=7, service=0),
+        point("H-2", 4000, 4000, demand=8, start=0, end=480, service=0), van=van))
+    assert not result.feasible
+    # 8-min first leg misses the 7-min window and the 5-min cold
+    # budget; load 16 > 10; return leg 16 min; back at 32 > shift 30.
+    assert result.reason_codes == (
+        "capacity_exceeded", "window_missed:H-1",
+        "cold_chain_leg_exceeded:H-1", "cold_chain_leg_exceeded:H-2",
+        "cold_chain_leg_exceeded:depot_return", "shift_exceeded")
+    assert result.remaining_capacity_units == -6
+    assert result.stops[0].cold_chain_remaining_minutes == -3
+
+
+def test_single_demand_over_capacity_is_named() -> None:
+    result = evaluate_route(request(point("H-BIG", 100, 0, demand=41, service=0)))
+    assert result.reason_codes == ("capacity_exceeded",
+                                   "demand_exceeds_capacity:H-BIG")
+
+
+def test_order_must_be_a_permutation_of_the_points() -> None:
+    req = request(point("H-1", 1000, 0), point("H-2", 2000, 0))
+    refused("route_order_not_permutation",
+            lambda: evaluate_route(req, [req.points[0]]))
+    refused("route_order_not_permutation",
+            lambda: evaluate_route(req, [req.points[0], req.points[0]]))
+    refused("route_order_not_permutation",
+            lambda: evaluate_route(req, [point("H-9", 0, 0), req.points[1]]))
+    reversed_route = evaluate_route(req, list(reversed(req.points)))
+    assert reversed_route.sequence_ids == ("H-2", "H-1")
