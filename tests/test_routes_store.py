@@ -66,3 +66,51 @@ def test_record_plan_refusals(store: Store) -> None:
     assert store.scalar("SELECT COUNT(*) FROM route_plans") == 1
     assert DEPART.tzinfo is timezone.utc and vehicle().capacity_units == 40
     assert grid_request().points[0].point_id == "A"
+
+
+def test_optimise_plan_links_new_plan_and_keeps_source(store: Store) -> None:
+    record(store, req=grid_request())
+    routes = RoutesStore(store)
+    source_before = routes.get_plan("R-1")
+    result = routes.optimise_plan("R-1", "R-1-OPT", at=NOW, actor=ACTOR)
+    optimised = result.assessment.record
+    assert optimised.method is RouteMethod.OPTIMISED
+    assert optimised.source_plan_id == "R-1"
+    assert optimised.depart_at == source_before.depart_at
+    assert optimised.total_distance_metres == 32000 and optimised.feasible
+    assert [s.point_id for s in result.assessment.stops] == [
+        "E", "B", "F", "A", "D", "C"]
+    assert result.source == source_before
+    assert routes.get_plan("R-1") == source_before  # untouched
+    assert result.optimisation.distance_saved_vs_nearest_metres == 4000
+    assert result.optimisation.two_opt_moves == 1
+    audit = store.query("SELECT action FROM audit_log ORDER BY rowid")
+    assert [r[0] for r in audit] == ["route.input_recorded", "route.optimised_recorded"]
+    refused("duplicate_route_plan",
+            lambda: routes.optimise_plan("R-1", "R-1-OPT", at=NOW, actor=ACTOR))
+    refused("route_plan_not_found",
+            lambda: routes.optimise_plan("R-9", "R-2", at=NOW, actor=ACTOR))
+
+
+def test_summary_totals_savings_and_infeasible_scope(store: Store) -> None:
+    routes = RoutesStore(store)
+    empty = routes.summary()
+    assert (empty.plan_count, empty.total_distance_metres) == (0, 0)
+    assert empty.infeasible_plan_ids == ()
+    record(store, req=grid_request())
+    routes.optimise_plan("R-1", "R-1-OPT", at=NOW, actor=ACTOR)
+    record(store, "R-BAD", req=request(point("H-1", 4000, 0, demand=41, service=0)))
+    summary = routes.summary()
+    assert (summary.plan_count, summary.feasible_count) == (3, 2)
+    assert (summary.infeasible_count, summary.optimised_count) == (1, 1)
+    assert summary.infeasible_plan_ids == ("R-BAD",)
+    source, optimised = routes.get_plan("R-1"), routes.get_plan("R-1-OPT")
+    assert summary.distance_saved_metres == (
+        source.total_distance_metres - optimised.total_distance_metres)
+    assert summary.cost_saved_minor == source.cost_minor - optimised.cost_minor
+    assert summary.total_load_units == 6 + 6 + 41
+    scoped = routes.summary("R-1-OPT")
+    assert scoped.plan_count == 1
+    assert scoped.distance_saved_metres == summary.distance_saved_metres
+    assert routes.summary("R-BAD").infeasible_plan_ids == ("R-BAD",)
+    refused("route_plan_not_found", lambda: routes.summary("R-9"))

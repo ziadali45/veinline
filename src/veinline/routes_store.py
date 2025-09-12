@@ -17,12 +17,17 @@ from fractions import Fraction
 
 from veinline.repository import Repository
 from veinline.routes import (
+    DeliveryPoint,
+    GridPoint,
+    OptimisationResult,
     RouteEvaluation,
     RouteMethod,
     RouteRequest,
+    RouteVehicle,
     StopSchedule,
     checked_request,
     evaluate_route,
+    optimise_route,
 )
 from veinline.timeutil import require_aware
 from veinline.validation import cleaned_record, require_identifier
@@ -179,3 +184,91 @@ class RoutesStore(Repository):
             RouteStopRecord,
             "SELECT * FROM route_plan_stops WHERE plan_id = ? ORDER BY sequence",
             (plan_id,))
+
+
+    def optimise_plan(self, source_plan_id: str, plan_id: str, *,
+                       at: datetime, depart_at: datetime | None = None,
+                       notes: str = "", actor: str) -> OptimisedRouteAssessment:
+        """Optimise a recorded plan into a new linked plan.
+
+        The source keeps its sequence and verdict untouched; the new
+        plan carries the nearest-neighbour + 2-opt sequence, the same
+        vehicle envelope and points, and savings against the source
+        order in the returned comparison.
+        """
+        source = self.get_plan(source_plan_id)
+        request = checked_request(_request_from(source, self.plan_stops(source_plan_id)))
+        optimisation = optimise_route(request)
+        assessment = self._record(
+            plan_id, request, optimisation.optimised_evaluation, RouteMethod.OPTIMISED,
+            source_plan_id, depart_at=depart_at or source.depart_at, at=at,
+            notes=notes, actor=actor)
+        return OptimisedRouteAssessment(assessment, source, optimisation)
+
+    def summary(self, plan_id: str | None = None) -> RouteSummary:
+        """Totals over one plan or every recorded plan.
+
+        Savings sum each optimised plan against its source, even when
+        the scope is the optimised plan alone, so a scoped summary
+        still answers what optimisation bought.
+        """
+        plans = ((self.get_plan(plan_id),) if plan_id is not None else self._query_records(
+            RoutePlanRecord,
+            "SELECT * FROM route_plans ORDER BY recorded_at, plan_id", ()))
+        saved_distance = saved_cost = 0
+        for plan in plans:
+            if plan.source_plan_id is not None:
+                source = self.get_plan(plan.source_plan_id)
+                saved_distance += source.total_distance_metres - plan.total_distance_metres
+                saved_cost += source.cost_minor - plan.cost_minor
+        infeasible = tuple(plan.plan_id for plan in plans if not plan.feasible)
+        return RouteSummary(
+            plan_count=len(plans), feasible_count=len(plans) - len(infeasible),
+            infeasible_count=len(infeasible),
+            optimised_count=sum(p.method is RouteMethod.OPTIMISED for p in plans),
+            total_distance_metres=sum(p.total_distance_metres for p in plans),
+            total_cost_minor=sum(p.cost_minor for p in plans),
+            total_load_units=sum(p.load_units for p in plans),
+            distance_saved_metres=saved_distance, cost_saved_minor=saved_cost,
+            infeasible_plan_ids=infeasible)
+
+@dataclass(frozen=True)
+class OptimisedRouteAssessment:
+    """A stored optimised plan beside its source and comparison."""
+
+    assessment: RoutePlanAssessment
+    source: RoutePlanRecord
+    optimisation: OptimisationResult
+
+
+@dataclass(frozen=True)
+class RouteSummary:
+    """Aggregate over recorded plans in scope, savings included."""
+
+    plan_count: int
+    feasible_count: int
+    infeasible_count: int
+    optimised_count: int
+    total_distance_metres: int
+    total_cost_minor: int
+    total_load_units: int
+    distance_saved_metres: int
+    cost_saved_minor: int
+    infeasible_plan_ids: tuple[str, ...]
+
+
+def _request_from(record: RoutePlanRecord,
+                  stops: tuple[RouteStopRecord, ...]) -> RouteRequest:
+    """Rebuild the exact request a recorded plan was judged from."""
+    vehicle = RouteVehicle(
+        vehicle_id=record.vehicle_id, capacity_units=record.capacity_units,
+        speed_metres_per_minute=record.speed_metres_per_minute,
+        cold_chain_leg_minutes=record.cold_chain_leg_minutes,
+        shift_minutes=record.shift_minutes, fixed_cost_minor=record.fixed_cost_minor,
+        cost_per_km_minor=record.cost_per_km_minor)
+    points = tuple(DeliveryPoint(
+        stop.point_id, stop.x_metres, stop.y_metres, stop.demand_units,
+        stop.window_start_minutes, stop.window_end_minutes, stop.service_minutes)
+        for stop in stops)
+    return RouteRequest(GridPoint(record.depot_x_metres, record.depot_y_metres),
+                        vehicle, points)
