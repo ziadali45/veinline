@@ -309,3 +309,92 @@ def evaluate_route(request: RouteRequest,
         capacity_utilisation=Fraction(load, van.capacity_units),
         cost_exact_minor=exact_cost, cost_minor=cost_minor,
         feasible=not reasons, reason_codes=tuple(reasons))
+
+
+def nearest_neighbour_order(request: RouteRequest) -> tuple[DeliveryPoint, ...]:
+    """Greedy construction: nearest unvisited point, id breaks ties.
+
+    Distance only -- windows and capacity are judged by evaluation
+    afterwards, so a greedy order that strands a tight window shows
+    up as infeasible rather than being quietly reordered here.
+    """
+    checked = checked_request(request)
+    remaining = list(checked.points)
+    here_x, here_y = checked.depot.x_metres, checked.depot.y_metres
+    ordered: list[DeliveryPoint] = []
+    while remaining:
+        nxt = min(remaining, key=lambda p: (
+            manhattan_metres(here_x, here_y, p.x_metres, p.y_metres), p.point_id))
+        ordered.append(nxt)
+        remaining.remove(nxt)
+        here_x, here_y = nxt.x_metres, nxt.y_metres
+    return tuple(ordered)
+
+
+def _score(evaluation: RouteEvaluation) -> tuple[int, int, int]:
+    """2-opt objective: feasibility, then violations, then distance."""
+    return (0 if evaluation.feasible else 1, len(evaluation.reason_codes),
+            evaluation.total_distance_metres)
+
+
+def two_opt_order(request: RouteRequest, order: Sequence[DeliveryPoint]
+                  ) -> tuple[tuple[DeliveryPoint, ...], int]:
+    """Improve ``order`` by segment reversals until none helps.
+
+    First-improvement scan in fixed (start, end) order, restarting
+    after each accepted reversal; a reversal is accepted only when
+    its score is strictly lower, so the scan always terminates and
+    the same request always optimises to the same sequence. The
+    returned count is the number of accepted reversals.
+    """
+    checked = checked_request(request)
+    incumbent = list(_sequenced(checked, order))
+    best = _score(evaluate_route(checked, incumbent))
+    moves = 0
+    improved = True
+    while improved:
+        improved = False
+        for start in range(len(incumbent)):
+            for end in range(start + 1, len(incumbent)):
+                candidate = (incumbent[:start] + incumbent[start:end + 1][::-1]
+                             + incumbent[end + 1:])
+                score = _score(evaluate_route(checked, candidate))
+                if score < best:
+                    incumbent, best, moves, improved = candidate, score, moves + 1, True
+                    break
+            if improved:
+                break
+    return tuple(incumbent), moves
+
+
+@dataclass(frozen=True)
+class OptimisationResult:
+    """Input, greedy, and 2-opt evaluations of one request, compared."""
+
+    input_evaluation: RouteEvaluation
+    nearest_evaluation: RouteEvaluation
+    optimised_evaluation: RouteEvaluation
+    two_opt_moves: int
+
+    @property
+    def distance_saved_vs_input_metres(self) -> int:
+        return (self.input_evaluation.total_distance_metres
+                - self.optimised_evaluation.total_distance_metres)
+
+    @property
+    def distance_saved_vs_nearest_metres(self) -> int:
+        return (self.nearest_evaluation.total_distance_metres
+                - self.optimised_evaluation.total_distance_metres)
+
+    @property
+    def cost_saved_vs_input_minor(self) -> int:
+        return self.input_evaluation.cost_minor - self.optimised_evaluation.cost_minor
+
+
+def optimise_route(request: RouteRequest) -> OptimisationResult:
+    """Nearest-neighbour construction, then 2-opt improvement."""
+    checked = checked_request(request)
+    greedy = nearest_neighbour_order(checked)
+    improved, moves = two_opt_order(checked, greedy)
+    return OptimisationResult(evaluate_route(checked), evaluate_route(checked, greedy),
+                              evaluate_route(checked, improved), moves)
