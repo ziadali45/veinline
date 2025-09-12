@@ -13,7 +13,10 @@ from veinline.routes import (
     checked_vehicle,
     evaluate_route,
     manhattan_metres,
+    nearest_neighbour_order,
+    optimise_route,
     route_cost,
+    two_opt_order,
 )
 
 
@@ -149,3 +152,65 @@ def test_order_must_be_a_permutation_of_the_points() -> None:
             lambda: evaluate_route(req, [point("H-9", 0, 0), req.points[1]]))
     reversed_route = evaluate_route(req, list(reversed(req.points)))
     assert reversed_route.sequence_ids == ("H-2", "H-1")
+
+
+def grid_request(**point_overrides: dict[str, object]) -> RouteRequest:
+    """Six drops where greedy strands the far north-east point last."""
+    spots = {"A": (8000, 2000), "B": (1000, 3000), "C": (5000, 1000),
+             "D": (8000, 1000), "E": (0, 3000), "F": (7000, 8000)}
+    return request(*[point(pid, x, y, demand=1, service=0,
+                           **point_overrides.get(pid, {}))  # type: ignore[arg-type]
+                     for pid, (x, y) in spots.items()])
+
+
+def test_nearest_neighbour_then_two_opt_exact_sequence() -> None:
+    req = grid_request()
+    greedy = nearest_neighbour_order(req)
+    assert [p.point_id for p in greedy] == ["E", "B", "C", "D", "A", "F"]
+    result = optimise_route(req)
+    assert result.nearest_evaluation.total_distance_metres == 36000
+    # One reversal of the greedy tail (C,D,A,F -> F,A,D,C) is optimal.
+    assert result.optimised_evaluation.sequence_ids == ("E", "B", "F", "A", "D", "C")
+    assert result.optimised_evaluation.total_distance_metres == 32000
+    assert result.two_opt_moves == 1
+    assert result.distance_saved_vs_nearest_metres == 4000
+    assert result.distance_saved_vs_input_metres == (
+        result.input_evaluation.total_distance_metres - 32000)
+    assert result.cost_saved_vs_input_minor == (
+        result.input_evaluation.cost_minor
+        - result.optimised_evaluation.cost_minor)
+    assert result.optimised_evaluation.feasible
+    # Deterministic: the same request optimises identically twice.
+    assert optimise_route(req) == result
+
+
+def test_nearest_neighbour_ties_break_by_point_id() -> None:
+    req = request(point("H-2", 1000, 0), point("H-1", 0, 1000))
+    assert [p.point_id for p in nearest_neighbour_order(req)] == ["H-1", "H-2"]
+
+
+def test_two_opt_never_trades_feasibility_for_distance() -> None:
+    # C must start by minute 30: greedy reaches it at 20, the shorter
+    # reversal at 52, so optimisation keeps a feasible sequence.
+    result = optimise_route(grid_request(C={"end": 30}))
+    assert result.nearest_evaluation.feasible
+    assert result.optimised_evaluation.feasible
+    assert result.optimised_evaluation.sequence_ids != ("E", "B", "F", "A", "D", "C")
+
+
+def test_two_opt_still_shortens_an_infeasible_route() -> None:
+    # Capacity cannot be fixed by ordering; distance still improves
+    # and the capacity reason survives optimisation untouched.
+    spots = grid_request()
+    overloaded = RouteRequest(spots.depot, vehicle(capacity_units=3), spots.points)
+    result = optimise_route(overloaded)
+    assert not result.optimised_evaluation.feasible
+    assert result.optimised_evaluation.reason_codes == ("capacity_exceeded",)
+    assert result.optimised_evaluation.total_distance_metres == 32000
+
+
+def test_two_opt_on_single_point_is_a_no_op() -> None:
+    req = request(point("H-1", 1000, 1000, service=0))
+    order, moves = two_opt_order(req, req.points)
+    assert [p.point_id for p in order] == ["H-1"] and moves == 0
+    assert optimise_route(req).two_opt_moves == 0
