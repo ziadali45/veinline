@@ -73,12 +73,19 @@ class DeliveryPoint:
     """
 
     point_id: str
-    x_metres: int
-    y_metres: int
+    location: GridPoint
     demand_units: int
     window_start_minutes: int
     window_end_minutes: int
     service_minutes: int = 0
+
+    @property
+    def x_metres(self) -> int:
+        return self.location.x_metres
+
+    @property
+    def y_metres(self) -> int:
+        return self.location.y_metres
 
 
 @dataclass(frozen=True)
@@ -120,7 +127,7 @@ def checked_point(point: DeliveryPoint) -> DeliveryPoint:
                "window_inverted")
     return replace(
         point, point_id=require_identifier(point.point_id, "point_id"),
-        x_metres=x_metres, y_metres=y_metres,
+        location=GridPoint(x_metres, y_metres),
         demand_units=_whole(point.demand_units, "demand_units", minimum=1,
                             maximum=MAX_DEMAND_UNITS),
         window_start_minutes=start, window_end_minutes=end,
@@ -262,8 +269,18 @@ def evaluate_route(request: RouteRequest,
     returned so the planner sees by how much.
     """
     checked = checked_request(request)
+    return _evaluate(checked, _sequenced(checked, order))
+
+
+def _evaluate(checked: RouteRequest,
+              sequenced: tuple[DeliveryPoint, ...]) -> RouteEvaluation:
+    """Judge an already-checked request in an already-checked order.
+
+    The optimiser evaluates hundreds of candidate reversals; routing
+    them through here means validation runs once per request, not
+    once per candidate.
+    """
     van = checked.vehicle
-    sequenced = _sequenced(checked, order)
     load = sum(point.demand_units for point in sequenced)
     reasons: list[str] = []
     if load > van.capacity_units:
@@ -271,10 +288,10 @@ def evaluate_route(request: RouteRequest,
     reasons += [f"demand_exceeds_capacity:{point.point_id}" for point in sequenced
                 if point.demand_units > van.capacity_units]
     stops: list[StopSchedule] = []
-    clock, carried = Fraction(0), load
-    here_x, here_y = checked.depot.x_metres, checked.depot.y_metres
+    clock, carried, here = Fraction(0), load, checked.depot
     for sequence, point in enumerate(sequenced, start=1):
-        leg = manhattan_metres(here_x, here_y, point.x_metres, point.y_metres)
+        leg = manhattan_metres(here.x_metres, here.y_metres,
+                               point.x_metres, point.y_metres)
         travel = Fraction(leg, van.speed_metres_per_minute)
         arrival = clock + travel
         wait = max(Fraction(0), Fraction(point.window_start_minutes) - arrival)
@@ -287,9 +304,9 @@ def evaluate_route(request: RouteRequest,
         stops.append(StopSchedule(
             sequence, point, leg, travel, arrival, wait, departure, carried,
             Fraction(van.cold_chain_leg_minutes) - travel))
-        clock, here_x, here_y = departure, point.x_metres, point.y_metres
-    return_leg = manhattan_metres(here_x, here_y, checked.depot.x_metres,
-                                  checked.depot.y_metres)
+        clock, here = departure, point.location
+    return_leg = manhattan_metres(here.x_metres, here.y_metres,
+                                  checked.depot.x_metres, checked.depot.y_metres)
     return_travel = Fraction(return_leg, van.speed_metres_per_minute)
     if return_travel > van.cold_chain_leg_minutes:
         reasons.append("cold_chain_leg_exceeded:depot_return")
@@ -318,16 +335,19 @@ def nearest_neighbour_order(request: RouteRequest) -> tuple[DeliveryPoint, ...]:
     afterwards, so a greedy order that strands a tight window shows
     up as infeasible rather than being quietly reordered here.
     """
-    checked = checked_request(request)
-    remaining = list(checked.points)
-    here_x, here_y = checked.depot.x_metres, checked.depot.y_metres
+    return _nearest(checked_request(request))
+
+
+def _nearest(checked: RouteRequest) -> tuple[DeliveryPoint, ...]:
+    remaining, here = list(checked.points), checked.depot
     ordered: list[DeliveryPoint] = []
     while remaining:
         nxt = min(remaining, key=lambda p: (
-            manhattan_metres(here_x, here_y, p.x_metres, p.y_metres), p.point_id))
+            manhattan_metres(here.x_metres, here.y_metres, p.x_metres, p.y_metres),
+            p.point_id))
         ordered.append(nxt)
         remaining.remove(nxt)
-        here_x, here_y = nxt.x_metres, nxt.y_metres
+        here = nxt.location
     return tuple(ordered)
 
 
@@ -348,8 +368,13 @@ def two_opt_order(request: RouteRequest, order: Sequence[DeliveryPoint]
     returned count is the number of accepted reversals.
     """
     checked = checked_request(request)
-    incumbent = list(_sequenced(checked, order))
-    best = _score(evaluate_route(checked, incumbent))
+    return _two_opt(checked, _sequenced(checked, order))
+
+
+def _two_opt(checked: RouteRequest, sequenced: tuple[DeliveryPoint, ...]
+             ) -> tuple[tuple[DeliveryPoint, ...], int]:
+    incumbent = list(sequenced)
+    best = _score(_evaluate(checked, sequenced))
     moves = 0
     improved = True
     while improved:
@@ -358,7 +383,7 @@ def two_opt_order(request: RouteRequest, order: Sequence[DeliveryPoint]
             for end in range(start + 1, len(incumbent)):
                 candidate = (incumbent[:start] + incumbent[start:end + 1][::-1]
                              + incumbent[end + 1:])
-                score = _score(evaluate_route(checked, candidate))
+                score = _score(_evaluate(checked, tuple(candidate)))
                 if score < best:
                     incumbent, best, moves, improved = candidate, score, moves + 1, True
                     break
@@ -394,7 +419,8 @@ class OptimisationResult:
 def optimise_route(request: RouteRequest) -> OptimisationResult:
     """Nearest-neighbour construction, then 2-opt improvement."""
     checked = checked_request(request)
-    greedy = nearest_neighbour_order(checked)
-    improved, moves = two_opt_order(checked, greedy)
-    return OptimisationResult(evaluate_route(checked), evaluate_route(checked, greedy),
-                              evaluate_route(checked, improved), moves)
+    greedy = _nearest(checked)
+    improved, moves = _two_opt(checked, greedy)
+    return OptimisationResult(_evaluate(checked, checked.points),
+                              _evaluate(checked, greedy),
+                              _evaluate(checked, improved), moves)

@@ -9,15 +9,22 @@ AT = ("--at", "2026-12-24T09:30")
 POINTS = ("--point", "A:8000:2000:1:0:480:0", "--point", "B:1000:3000:1:0:480:0",
           "--point", "C:5000:1000:1:0:480:0", "--point", "D:8000:1000:1:0:480:0",
           "--point", "E:0:3000:1:0:480:0", "--point", "F:7000:8000:1:0:480:0")
+BAD_PLAN = ("routes", "plan", "--id", "R-1", "--vehicle-id", "VAN-1",
+            "--capacity-units", "40")
 PLAN = ("routes", "plan", "--id", "R-1", "--vehicle-id", "VAN-1",
         "--capacity-units", "40", "--fixed-cost-minor", "2500",
         "--cost-per-km-minor", "90", *POINTS, *AT)
 
 
-def test_plan_and_optimise_exact_payloads(db: Path) -> None:
-    payload = cli_json(db, 0, "--actor", ACTOR, *PLAN)
+def plan_of(payload: dict[str, object]) -> dict[str, object]:
     plan = payload["plan"]
     assert isinstance(plan, dict)
+    return plan
+
+
+def test_plan_and_optimise_exact_payloads(db: Path) -> None:
+    payload = cli_json(db, 0, "--actor", ACTOR, *PLAN)
+    plan = plan_of(payload)
     assert plan["sequence"] == ["A", "B", "C", "D", "E", "F"]
     assert plan["total_distance_metres"] == 64000
     assert plan["cost_minor"] == 2500 + 64 * 90
@@ -38,13 +45,13 @@ def test_plan_and_optimise_exact_payloads(db: Path) -> None:
     assert comparison["two_opt_moves"] == 1
     assert comparison["distance_saved_vs_input_metres"] == 32000
     assert comparison["cost_saved_vs_input_minor"] == 32 * 90
-    opt_plan = optimised["plan"]
-    assert isinstance(opt_plan, dict)
+    opt_plan = plan_of(optimised)
     assert opt_plan["sequence"] == ["E", "B", "F", "A", "D", "C"]
     assert opt_plan["source_plan_id"] == "R-1"
 
-    summary = cli_json(db, 0, "routes", "summary")["summary"]
-    assert isinstance(summary, dict)
+    summary_payload = cli_json(db, 0, "routes", "summary")["summary"]
+    assert isinstance(summary_payload, dict)
+    summary = summary_payload
     assert (summary["plan_count"], summary["optimised_count"]) == (2, 1)
     assert summary["distance_saved_metres"] == 32000
     assert "saved 32000m" in cli_text(db, 0, "routes", "summary",
@@ -57,8 +64,8 @@ def test_infeasible_plan_and_summary_exit_1_with_payload(db: Path) -> None:
         "--vehicle-id", "VAN-1", "--capacity-units", "10",
         "--cold-chain-leg-minutes", "5",
         "--point", "H-1:4000:0:41:0:7:0", *AT)
-    plan = payload["plan"]
-    assert isinstance(plan, dict) and plan["feasible"] is False
+    plan = plan_of(payload)
+    assert plan["feasible"] is False
     assert plan["reason_codes"] == [
         "capacity_exceeded", "demand_exceeds_capacity:H-1", "window_missed:H-1",
         "cold_chain_leg_exceeded:H-1", "cold_chain_leg_exceeded:depot_return"]
@@ -71,16 +78,13 @@ def test_infeasible_plan_and_summary_exit_1_with_payload(db: Path) -> None:
 
 def test_unusable_input_and_actor_contract(db: Path) -> None:
     assert_blank_actor(db, *PLAN)
-    bad_spec = cli_json(db, 2, "--actor", ACTOR, "routes", "plan", "--id", "R-1",
-                        "--vehicle-id", "VAN-1", "--capacity-units", "40",
+    bad_spec = cli_json(db, 2, "--actor", ACTOR, *BAD_PLAN,
                         "--point", "H-1:1000:0", *AT)
     assert bad_spec["error"] == "bad_point_spec"
-    bad_number = cli_json(db, 2, "--actor", ACTOR, "routes", "plan", "--id", "R-1",
-                          "--vehicle-id", "VAN-1", "--capacity-units", "40",
+    bad_number = cli_json(db, 2, "--actor", ACTOR, *BAD_PLAN,
                           "--point", "H-1:east:0:1:0:60:5", *AT)
     assert bad_number["error"] == "bad_point_spec"
-    bad_window = cli_json(db, 2, "--actor", ACTOR, "routes", "plan", "--id", "R-1",
-                          "--vehicle-id", "VAN-1", "--capacity-units", "40",
+    bad_window = cli_json(db, 2, "--actor", ACTOR, *BAD_PLAN,
                           "--point", "H-1:1000:0:1:90:30:5", *AT)
     assert bad_window["error"] == "window_inverted"
     cli_json(db, 0, "--actor", ACTOR, *PLAN)
