@@ -32,12 +32,11 @@ def test_record_plan_freezes_evaluation_stops_and_audit(store: Store) -> None:
     assert [s.point_id for s in result.stops] == ["H-1", "H-2"]  # type: ignore[attr-defined]
     assert result.stops[0].wait_minutes == Fraction(4)  # type: ignore[attr-defined]
     assert evaluation.sequence_ids == ("H-1", "H-2")
-    routes = RoutesStore(store)
-    assert routes.get_plan("R-1") == record_row
-    assert routes.plan_stops("R-1") == result.stops  # type: ignore[attr-defined]
-    assert [p.plan_id for p in routes.list_plans(feasible=True)] == ["R-1"]
-    assert routes.list_plans(feasible=False) == ()
-    assert routes.list_plans(method=RouteMethod.OPTIMISED) == ()
+    assert RoutesStore(store).get_plan("R-1") == record_row
+    assert RoutesStore(store).plan_stops("R-1") == result.stops  # type: ignore[attr-defined]
+    assert [p.plan_id for p in RoutesStore(store).list_plans(feasible=True)] == ["R-1"]
+    assert RoutesStore(store).list_plans(feasible=False) == ()
+    assert RoutesStore(store).list_plans(method=RouteMethod.OPTIMISED) == ()
     audit = store.query("SELECT action, entity_type, entity_id FROM audit_log")
     assert [(r[0], r[1], r[2]) for r in audit] == [
         ("route.input_recorded", "route", "R-1")]
@@ -93,18 +92,18 @@ def test_optimise_plan_links_new_plan_and_keeps_source(store: Store) -> None:
 
 
 def test_summary_totals_savings_and_infeasible_scope(store: Store) -> None:
-    routes = RoutesStore(store)
+    routes = RoutesStore(store)  # summary scope checks share one store
     empty = routes.summary()
     assert (empty.plan_count, empty.total_distance_metres) == (0, 0)
     assert empty.infeasible_plan_ids == ()
-    record(store, req=grid_request())
-    routes.optimise_plan("R-1", "R-1-OPT", at=NOW, actor=ACTOR)
+    record(store, "R-GRID", req=grid_request())
+    routes.optimise_plan("R-GRID", "R-1-OPT", at=NOW, actor=ACTOR)
     record(store, "R-BAD", req=request(point("H-1", 4000, 0, demand=41, service=0)))
     summary = routes.summary()
     assert (summary.plan_count, summary.feasible_count) == (3, 2)
     assert (summary.infeasible_count, summary.optimised_count) == (1, 1)
     assert summary.infeasible_plan_ids == ("R-BAD",)
-    source, optimised = routes.get_plan("R-1"), routes.get_plan("R-1-OPT")
+    source, optimised = routes.get_plan("R-GRID"), routes.get_plan("R-1-OPT")
     assert summary.distance_saved_metres == (
         source.total_distance_metres - optimised.total_distance_metres)
     assert summary.cost_saved_minor == source.cost_minor - optimised.cost_minor

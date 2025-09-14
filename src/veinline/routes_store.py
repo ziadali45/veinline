@@ -105,28 +105,27 @@ class RoutesStore(Repository):
                     actor: str) -> RoutePlanAssessment:
         """Evaluate the planner's own order and record it whole."""
         checked = checked_request(request)
-        return self._record(plan_id, checked, evaluate_route(checked),
-                            RouteMethod.INPUT, None, depart_at=depart_at, at=at,
-                            notes=notes, actor=actor)
+        return self._record(plan_id, checked, evaluate_route(checked), RouteMethod.INPUT,
+                            None, depart_at=depart_at, at=at, notes=notes, actor=actor)
 
     def _record(self, plan_id: str, checked: RouteRequest,
                 evaluation: RouteEvaluation, method: RouteMethod,
                 source_plan_id: str | None, *, depart_at: datetime,
                 at: datetime, notes: str, actor: str) -> RoutePlanAssessment:
         require_aware(depart_at, message="depart_at must carry a timezone")
-        van = checked.vehicle
+        vehicle = checked.vehicle
         with self._write(actor, at) as recorder:
             self._require_new("route_plans", plan_id, "duplicate_route_plan")
             record = cleaned_record(RoutePlanRecord(
                 plan_id=plan_id, source_plan_id=source_plan_id, method=method,
-                vehicle_id=van.vehicle_id, depot_x_metres=checked.depot.x_metres,
+                vehicle_id=vehicle.vehicle_id, depot_x_metres=checked.depot.x_metres,
                 depot_y_metres=checked.depot.y_metres,
-                capacity_units=van.capacity_units,
-                speed_metres_per_minute=van.speed_metres_per_minute,
-                cold_chain_leg_minutes=van.cold_chain_leg_minutes,
-                shift_minutes=van.shift_minutes,
-                fixed_cost_minor=van.fixed_cost_minor,
-                cost_per_km_minor=van.cost_per_km_minor, depart_at=depart_at,
+                capacity_units=vehicle.capacity_units,
+                speed_metres_per_minute=vehicle.speed_metres_per_minute,
+                cold_chain_leg_minutes=vehicle.cold_chain_leg_minutes,
+                shift_minutes=vehicle.shift_minutes,
+                fixed_cost_minor=vehicle.fixed_cost_minor,
+                cost_per_km_minor=vehicle.cost_per_km_minor, depart_at=depart_at,
                 point_count=len(evaluation.stops), load_units=evaluation.load_units,
                 remaining_capacity_units=evaluation.remaining_capacity_units,
                 total_distance_metres=evaluation.total_distance_metres,
@@ -146,7 +145,7 @@ class RoutesStore(Repository):
                 "infeasible " + ",".join(evaluation.reason_codes))
             self._audit_event(
                 recorder, f"route.{method.value}_recorded", record.plan_id,
-                f"{van.vehicle_id} {evaluation.total_distance_metres}m "
+                f"{vehicle.vehicle_id} {evaluation.total_distance_metres}m "
                 f"cost {evaluation.cost_minor} minor {verdict}")
         return RoutePlanAssessment(record, evaluation, stops)
 
@@ -197,12 +196,12 @@ class RoutesStore(Repository):
         order in the returned comparison.
         """
         source = self.get_plan(source_plan_id)
-        request = checked_request(_request_from(source, self.plan_stops(source_plan_id)))
-        optimisation = optimise_route(request)
+        request = _request_from(source, self.plan_stops(source_plan_id))
+        optimisation = optimise_route(request)  # validates the rebuild
         assessment = self._record(
-            plan_id, request, optimisation.optimised_evaluation, RouteMethod.OPTIMISED,
-            source_plan_id, depart_at=depart_at or source.depart_at, at=at,
-            notes=notes, actor=actor)
+            plan_id, checked_request(request), optimisation.optimised_evaluation,
+            RouteMethod.OPTIMISED, source_plan_id,
+            depart_at=depart_at or source.depart_at, at=at, notes=notes, actor=actor)
         return OptimisedRouteAssessment(assessment, source, optimisation)
 
     def summary(self, plan_id: str | None = None) -> RouteSummary:
@@ -267,7 +266,7 @@ def _request_from(record: RoutePlanRecord,
         shift_minutes=record.shift_minutes, fixed_cost_minor=record.fixed_cost_minor,
         cost_per_km_minor=record.cost_per_km_minor)
     points = tuple(DeliveryPoint(
-        stop.point_id, stop.x_metres, stop.y_metres, stop.demand_units,
+        stop.point_id, GridPoint(stop.x_metres, stop.y_metres), stop.demand_units,
         stop.window_start_minutes, stop.window_end_minutes, stop.service_minutes)
         for stop in stops)
     return RouteRequest(GridPoint(record.depot_x_metres, record.depot_y_metres),
