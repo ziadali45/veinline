@@ -37,7 +37,7 @@ def parse_point_spec(spec: str) -> DeliveryPoint:
     except ValueError:
         reject(f"point {spec!r} has a non-numeric field; {POINT_SPEC_HELP}",
                "bad_point_spec")
-    return DeliveryPoint(parts[0], numbers[0], numbers[1], numbers[2],
+    return DeliveryPoint(parts[0], GridPoint(numbers[0], numbers[1]), numbers[2],
                          numbers[3], numbers[4], numbers[5])
 
 
@@ -93,15 +93,16 @@ def _plan_payload(assessment: store_module.RoutePlanAssessment) -> dict[str, obj
 
 
 def _plan_text(assessment: store_module.RoutePlanAssessment) -> str:
-    record = assessment.record
-    verdict = "feasible" if record.feasible else (
-        "infeasible " + ",".join(record.reason_codes))
+    plan_record = assessment.record
+    verdict = "feasible" if plan_record.feasible else (
+        "infeasible " + ",".join(plan_record.reason_codes))
     sequence = ">".join(assessment.evaluation.sequence_ids)
-    return (f"{record.plan_id}\t{record.method.value}\t{record.vehicle_id}"
-            f"\t{sequence}\t{record.total_distance_metres}m"
-            f"\tduration {record.duration_minutes}min"
-            f"\tload {record.load_units}/{record.capacity_units}"
-            f"\tcost {record.cost_minor} minor\t{verdict}")
+    return (f"{plan_record.plan_id}\t{plan_record.method.value}"
+            f"\t{plan_record.vehicle_id}\t{sequence}"
+            f"\t{plan_record.total_distance_metres}m"
+            f"\tduration {plan_record.duration_minutes}min"
+            f"\tload {plan_record.load_units}/{plan_record.capacity_units}"
+            f"\tcost {plan_record.cost_minor} minor\t{verdict}")
 
 
 def _plan(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -117,17 +118,15 @@ def _plan(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         tuple(parse_point_spec(spec) for spec in args.point))
     depart_at = parse_datetime(args.depart_at, "depart_at") if args.depart_at else at
     assessment = store_module.RoutesStore(store).record_plan(
-        args.id, request, depart_at=depart_at, at=at, notes=args.notes,
-        actor=args.actor)
+        args.id, request, depart_at=depart_at, at=at, notes=args.notes, actor=args.actor)
     cli.emit(args, _plan_payload(assessment), _plan_text(assessment), out)
     return 0 if assessment.record.feasible else 1
 
 
 def _optimise(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    depart_at = parse_datetime(args.depart_at, "depart_at") if args.depart_at else None
     result = store_module.RoutesStore(store).optimise_plan(
-        args.source_plan_id, args.id, at=cli.at_moment(args),
-        depart_at=(parse_datetime(args.depart_at, "depart_at")
-                   if args.depart_at else None),
+        args.source_plan_id, args.id, at=cli.at_moment(args), depart_at=depart_at,
         notes=args.notes, actor=args.actor)
     optimisation = result.optimisation
     payload = _plan_payload(result.assessment)

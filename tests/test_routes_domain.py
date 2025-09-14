@@ -1,5 +1,6 @@
 """Route domain: exact grid inputs, sequencing, and feasibility."""
 
+from dataclasses import replace
 from fractions import Fraction
 
 from conftest import refused
@@ -22,16 +23,12 @@ from veinline.routes import (
 
 def point(point_id: str, x: int, y: int, *, demand: int = 5, start: int = 0,
           end: int = 480, service: int = 5) -> DeliveryPoint:
-    return DeliveryPoint(point_id, x, y, demand, start, end, service)
+    return DeliveryPoint(point_id, GridPoint(x, y), demand, start, end, service)
 
 
 def vehicle(**overrides: object) -> RouteVehicle:
-    fields: dict[str, object] = {
-        "vehicle_id": "VAN-1", "capacity_units": 40,
-        "speed_metres_per_minute": 500, "cold_chain_leg_minutes": 60,
-        "shift_minutes": 480, "fixed_cost_minor": 2500, "cost_per_km_minor": 90}
-    fields.update(overrides)
-    return RouteVehicle(**fields)  # type: ignore[arg-type]
+    base = RouteVehicle("VAN-1", 40, 500, 60, 480, 2500, 90)
+    return replace(base, **overrides)  # type: ignore[arg-type]
 
 
 def request(*points: DeliveryPoint, van: RouteVehicle | None = None,
@@ -144,12 +141,10 @@ def test_single_demand_over_capacity_is_named() -> None:
 
 def test_order_must_be_a_permutation_of_the_points() -> None:
     req = request(point("H-1", 1000, 0), point("H-2", 2000, 0))
-    refused("route_order_not_permutation",
-            lambda: evaluate_route(req, [req.points[0]]))
-    refused("route_order_not_permutation",
-            lambda: evaluate_route(req, [req.points[0], req.points[0]]))
-    refused("route_order_not_permutation",
-            lambda: evaluate_route(req, [point("H-9", 0, 0), req.points[1]]))
+    for bad_order in ([req.points[0]], [req.points[0], req.points[0]],
+                      [point("H-9", 0, 0), req.points[1]]):
+        refused("route_order_not_permutation",
+                lambda order=bad_order: evaluate_route(req, order))
     reversed_route = evaluate_route(req, list(reversed(req.points)))
     assert reversed_route.sequence_ids == ("H-2", "H-1")
 
@@ -204,9 +199,9 @@ def test_two_opt_still_shortens_an_infeasible_route() -> None:
     spots = grid_request()
     overloaded = RouteRequest(spots.depot, vehicle(capacity_units=3), spots.points)
     result = optimise_route(overloaded)
-    assert not result.optimised_evaluation.feasible
-    assert result.optimised_evaluation.reason_codes == ("capacity_exceeded",)
-    assert result.optimised_evaluation.total_distance_metres == 32000
+    optimised = result.optimised_evaluation
+    assert not optimised.feasible and optimised.reason_codes == ("capacity_exceeded",)
+    assert optimised.total_distance_metres == 32000
 
 
 def test_two_opt_on_single_point_is_a_no_op() -> None:
