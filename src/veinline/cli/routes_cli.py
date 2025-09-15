@@ -22,7 +22,7 @@ from veinline.routes import DeliveryPoint, GridPoint, RouteRequest, RouteVehicle
 from veinline.store import Store
 from veinline.timeutil import parse_datetime
 
-_exact_fraction = cli.decimal_exact_fraction_payload
+_exact_fraction = cli.decimal_fraction_payload
 POINT_SPEC_HELP = "id:x_metres:y_metres:demand:window_start:window_end:service_minutes"
 POINT_SPEC_FIELDS = 7
 
