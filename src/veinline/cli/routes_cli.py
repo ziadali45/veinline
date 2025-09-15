@@ -22,7 +22,7 @@ from veinline.routes import DeliveryPoint, GridPoint, RouteRequest, RouteVehicle
 from veinline.store import Store
 from veinline.timeutil import parse_datetime
 
-_fraction = cli.decimal_fraction_payload
+_exact_fraction = cli.decimal_exact_fraction_payload
 POINT_SPEC_HELP = "id:x_metres:y_metres:demand:window_start:window_end:service_minutes"
 POINT_SPEC_FIELDS = 7
 
@@ -72,21 +72,21 @@ def _plan_payload(assessment: store_module.RoutePlanAssessment) -> dict[str, obj
     record = assessment.record
     return {
         "plan": render_values(
-            record, total_travel_minutes=_fraction(record.total_travel_minutes),
-            total_wait_minutes=_fraction(record.total_wait_minutes),
-            duration_minutes=_fraction(record.duration_minutes),
-            cost_exact_minor=_fraction(record.cost_exact_minor),
-            capacity_utilisation=_fraction(
+            record, total_travel_minutes=_exact_fraction(record.total_travel_minutes),
+            total_wait_minutes=_exact_fraction(record.total_wait_minutes),
+            duration_minutes=_exact_fraction(record.duration_minutes),
+            cost_exact_minor=_exact_fraction(record.cost_exact_minor),
+            capacity_utilisation=_exact_fraction(
                 assessment.evaluation.capacity_utilisation),
-            max_leg_travel_minutes=_fraction(
+            max_leg_travel_minutes=_exact_fraction(
                 assessment.evaluation.max_leg_travel_minutes),
             sequence=list(assessment.evaluation.sequence_ids)),
         "stops": [render_values(
-            stop, leg_travel_minutes=_fraction(stop.leg_travel_minutes),
-            arrival_minutes=_fraction(stop.arrival_minutes),
-            wait_minutes=_fraction(stop.wait_minutes),
-            departure_minutes=_fraction(stop.departure_minutes),
-            cold_chain_remaining_minutes=_fraction(
+            stop, leg_travel_minutes=_exact_fraction(stop.leg_travel_minutes),
+            arrival_minutes=_exact_fraction(stop.arrival_minutes),
+            wait_minutes=_exact_fraction(stop.wait_minutes),
+            departure_minutes=_exact_fraction(stop.departure_minutes),
+            cold_chain_remaining_minutes=_exact_fraction(
                 stop.cold_chain_remaining_minutes))
             for stop in assessment.stops],
     }
