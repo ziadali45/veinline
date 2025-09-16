@@ -74,6 +74,7 @@ written to the audit trail), and `--version`.
 | `billing`   | Price lists, hospital contracts, invoices, statements, overdue |
 | `recruitment` | Donor campaigns, invitations, contact preferences, progress |
 | `logistics` | Mobile session vehicles, crew, equipment checklist, route plans |
+| `routes` | Distribution route optimisation: exact grid sequencing, cold-chain legs |
 | `consumables` | Reagent lots, FEFO issue to sessions, waste, par-level low stock |
 | `equipment` | Asset register, calibration/maintenance checks, overdue chase |
 | `qc` | Laboratory QC lots, Westgard runs, status, Levey-Jennings chart |
@@ -134,6 +135,9 @@ guides live in `docs/`:
   selection, invitations, contact preferences, funnel progress.
 - `docs/logistics.md` — mobile session vehicles, crew assignment,
   equipment checklist loading, route stops, departure readiness.
+- `docs/routes.md` — distribution route optimisation: exact
+  grid-Manhattan sequencing (nearest-neighbour + 2-opt), delivery
+  windows, vehicle capacity, cold-chain leg budgets, minor-unit cost.
 - `docs/consumables-and-equipment.md` — reagent lots, FEFO issue,
   waste/adjustments, par levels, calibration and maintenance.
 - `docs/lab-qc.md` — QC material lots, Westgard multirules, release
@@ -259,7 +263,9 @@ Exit codes are stable and safe to script against:
   par, a policy simulation with a stockout, or a shelf age
   profile holding expired units, a retention at-risk list naming
   donors at or above the lapse-score floor, or a reactivation run
-  with nobody targetable.
+  with nobody targetable, or a distribution route plan that is
+  infeasible (capacity, delivery window, cold-chain leg, or shift)
+  or a route summary naming infeasible plans.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database, or a failed
   health check. The error line
