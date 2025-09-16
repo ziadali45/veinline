@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+from datetime import date, datetime, timezone
 from fractions import Fraction
 
 from conftest import refused
 from veinline import exchange as ex
+from veinline.blood import BloodGroup
 from veinline.donors import Sex
 
 
@@ -64,3 +67,52 @@ def test_match_levels_name_their_antigens() -> None:
     assert ex.MatchLevel.RH_KELL.antigens == ("C", "c", "E", "e", "K")
     assert ex.MatchLevel.EXTENDED.antigens[-4:] == ("Jka", "Jkb", "S", "s")
     assert len(ex.MatchLevel.EXTENDED.antigens) == 11
+
+
+def make_plan(**overrides: object) -> ex.ExchangePlan:
+    values: dict[str, object] = {
+        "plan_id": "RCE-1", "patient_ref": "SCD-1",
+        "indication": ex.ExchangeIndication.ACUTE_CHEST, "sex": Sex.MALE,
+        "height_cm": 175, "weight_grams": 70_000, "blood_group": BloodGroup.O_POS,
+        "initial_haematocrit": Fraction(1, 4), "target_haematocrit": Fraction(3, 10),
+        "initial_hbs": Fraction(17, 20), "target_hbs": Fraction(3, 10),
+        "planned_on": date(2026, 12, 28),
+        "created_at": datetime(2026, 12, 25, 9, 30, tzinfo=timezone.utc),
+        "created_by": "nurse-1",
+    }
+    values.update(overrides)
+    return ex.build_plan(**values)  # type: ignore[arg-type]
+
+
+def test_plan_exact_volumes_units_and_iron() -> None:
+    plan = make_plan(antibody_antigens=("K",))
+    assert plan.total_blood_volume_ml == Fraction(3_087_203, 640)
+    assert plan.fraction_remaining == Fraction(36, 85)
+    assert plan.donor_rbc_ml == Fraction(101_877_699, 108_800)
+    assert plan.units_required == 6  # 936.38ml / 168ml per unit, rounded up
+    assert plan.supplied_rbc_ml == 1008 and plan.surplus_rbc_ml == Fraction(7_792_701, 108_800)
+    assert plan.projected_hbs == Fraction(3, 10)
+    assert plan.net_iron_mg == plan.donor_rbc_ml * Fraction(59, 50) - plan.iron_removed_mg
+    assert plan.requirement.sickle_negative and plan.requirement.leucodepleted
+    assert plan.requirement.antibody_negative_antigens == ("K",)
+    assert plan.requirement.phenotype_match_antigens == ("C", "c", "E", "e", "K")
+
+
+def test_haematocrit_neutral_exchange_is_iron_neutral() -> None:
+    plan = make_plan(target_haematocrit=Fraction(1, 4))
+    assert plan.net_iron_mg == 0
+    assert plan.iron_infused_mg == plan.iron_removed_mg > 0
+
+
+def test_plan_refusals() -> None:
+    refused("target_haematocrit_too_high",
+            lambda: make_plan(target_haematocrit=Fraction(34, 100)))
+    refused("target_hbs_not_below_initial",
+            lambda: make_plan(initial_hbs=Fraction(2, 5), target_hbs=Fraction(1, 2)))
+    refused("haematocrit_rise_too_large",
+            lambda: make_plan(initial_haematocrit=Fraction(1, 5),
+                              target_haematocrit=Fraction(33, 100)))
+    refused("plan_arithmetic_mismatch",
+            lambda: ex.validate_plan(replace(make_plan(), units_required=5)))
+    refused("sickle_negative_required",
+            lambda: ex.validate_plan(replace(make_plan(), sickle_negative=False)))
