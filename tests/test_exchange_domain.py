@@ -116,3 +116,51 @@ def test_plan_refusals() -> None:
             lambda: ex.validate_plan(replace(make_plan(), units_required=5)))
     refused("sickle_negative_required",
             lambda: ex.validate_plan(replace(make_plan(), sickle_negative=False)))
+
+
+def make_session(**overrides: object) -> ex.ExchangeSession:
+    values: dict[str, object] = {
+        "session_id": "EXS-1", "plan_id": "RCE-1", "patient_ref": "SCD-1",
+        "machine_id": "APH-1",
+        "performed_at": datetime(2026, 12, 28, 10, 0, tzinfo=timezone.utc),
+        "units_used": 6, "processed_ml": 4200,
+        "post_haematocrit": Fraction(29, 100), "post_hbs": Fraction(28, 100),
+        "outcome": ex.ExchangeOutcome.COMPLETED, "recorded_by": "nurse-1",
+    }
+    values.update(overrides)
+    return ex.validate_session(ex.ExchangeSession(**values))  # type: ignore[arg-type]
+
+
+def test_session_assessment_met_and_missed() -> None:
+    plan = make_plan()
+    assert ex.assess_session(plan, make_session()).target_met
+    missed = ex.assess_session(plan, make_session(post_hbs=Fraction(35, 100),
+                                                  post_haematocrit=Fraction(34, 100)))
+    assert not missed.target_met and missed.hbs_met is False
+    assert missed.reason_codes == ("post_hbs_above_target",
+                                   "post_haematocrit_above_target_band")
+    pending = ex.assess_session(plan, make_session(post_hbs=None, post_haematocrit=None))
+    assert pending.hbs_met is None and pending.haematocrit_met is None
+    assert pending.reason_codes == ("post_hbs_missing", "post_haematocrit_missing")
+
+
+def test_session_validation_and_stopped_assessment() -> None:
+    refused("outcome_notes_required",
+            lambda: make_session(outcome=ex.ExchangeOutcome.STOPPED))
+    refused("units_used_required", lambda: make_session(units_used=0))
+    stopped = make_session(outcome=ex.ExchangeOutcome.STOPPED, notes="access lost")
+    assert ex.assess_session(make_plan(), stopped).reason_codes[0] == "session_stopped"
+
+
+def test_summary_aggregates_iron_and_attainment() -> None:
+    plan = make_plan()
+    summary = ex.summarise("SCD-1", (plan,), (make_session(),))
+    assert (summary.plans, summary.sessions, summary.units_used) == (1, 1, 6)
+    assert summary.donor_rbc_supplied_ml == 1008
+    assert summary.gross_iron_infused_mg == Fraction(1008 * 59, 50)
+    assert summary.planned_net_iron_mg == plan.net_iron_mg
+    assert summary.target_met_sessions == 1 and summary.latest_target_met is True
+    assert summary.latest_post_hbs == Fraction(7, 25) and summary.reason_codes == ()
+    empty = ex.summarise("SCD-1", (plan,), ())
+    assert empty.latest_target_met is None
+    assert empty.reason_codes == ("no_completed_session",)
