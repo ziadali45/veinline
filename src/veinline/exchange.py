@@ -354,3 +354,141 @@ def build_plan(plan_id: str, patient_ref: str, *, indication: ExchangeIndication
                                  total_blood_volume_ml=blood_volume,
                                  initial_rbc_ml=initial_rbc, target_rbc_ml=target_rbc,
                                  donor_rbc_ml=donor_rbc, units_required=units))
+
+
+class ExchangeOutcome(ParseableEnum):
+    COMPLETED = "completed"
+    STOPPED = "stopped"
+
+
+@dataclass(frozen=True)
+class ExchangeSession:
+    """One performed exchange against a plan, on a named machine.
+
+    ``processed_ml`` is the whole blood the machine processed and
+    ``units_used`` the donor units actually given; neither proves
+    the target was met. Only the measured post-exchange HbS and
+    haematocrit do, and either may be missing when the laboratory
+    result is still pending -- the assessment says so rather than
+    assuming success.
+    """
+
+    session_id: str
+    plan_id: str
+    patient_ref: str
+    machine_id: str
+    performed_at: datetime
+    units_used: int
+    processed_ml: int
+    post_haematocrit: Fraction | None
+    post_hbs: Fraction | None
+    outcome: ExchangeOutcome
+    recorded_by: str
+    notes: str = ""
+
+
+def validate_session(session: ExchangeSession) -> ExchangeSession:
+    require_aware(session.performed_at)
+    require_int_range(session.units_used, "units_used", minimum=0, maximum=MAX_UNITS,
+                      message=f"units used {session.units_used} implausible")
+    require_int_range(session.processed_ml, "processed_ml", minimum=100, maximum=20_000,
+                      message=f"processed {session.processed_ml}ml outside 100..20000")
+    if session.post_haematocrit is not None:
+        _fraction_range(session.post_haematocrit, "post_haematocrit",
+                        Fraction(1, 10), Fraction(1, 2))
+    if session.post_hbs is not None:
+        _fraction_range(session.post_hbs, "post_hbs", Fraction(1, 100), Fraction(1))
+    notes = session.notes.strip()
+    if session.outcome is ExchangeOutcome.STOPPED and not notes:
+        reject("a stopped exchange requires notes saying why", "outcome_notes_required")
+    if session.outcome is ExchangeOutcome.COMPLETED and session.units_used < 1:
+        reject("a completed exchange used at least one donor unit", "units_used_required")
+    return replace(session, session_id=require_identifier(session.session_id, "session_id"),
+                   plan_id=require_identifier(session.plan_id, "plan_id"),
+                   patient_ref=require_identifier(session.patient_ref, "patient_ref"),
+                   machine_id=require_identifier(session.machine_id, "machine_id"),
+                   recorded_by=require_text(session.recorded_by, "recorded_by"), notes=notes)
+
+
+@dataclass(frozen=True)
+class SessionAssessment:
+    session_id: str
+    target_met: bool
+    hbs_met: bool | None
+    haematocrit_met: bool | None
+    reason_codes: tuple[str, ...]
+
+
+def assess_session(plan: ExchangePlan, session: ExchangeSession) -> SessionAssessment:
+    """Judge a session on measured results against its plan's targets."""
+    if session.plan_id != plan.plan_id:
+        reject(f"session {session.session_id} is for plan {session.plan_id}, "
+               f"not {plan.plan_id}", "session_plan_mismatch")
+    reasons: list[str] = []
+    if session.outcome is ExchangeOutcome.STOPPED:
+        reasons.append("session_stopped")
+    hbs_met = None if session.post_hbs is None else session.post_hbs <= plan.target_hbs
+    if hbs_met is None:
+        reasons.append("post_hbs_missing")
+    elif not hbs_met:
+        reasons.append("post_hbs_above_target")
+    if session.post_haematocrit is None:
+        haematocrit_met = None
+        reasons.append("post_haematocrit_missing")
+    elif session.post_haematocrit > plan.target_haematocrit + HAEMATOCRIT_BAND:
+        haematocrit_met = False
+        reasons.append("post_haematocrit_above_target_band")
+    elif session.post_haematocrit < plan.target_haematocrit - HAEMATOCRIT_BAND:
+        haematocrit_met = False
+        reasons.append("post_haematocrit_below_target_band")
+    else:
+        haematocrit_met = True
+    return SessionAssessment(session.session_id, not reasons, hbs_met, haematocrit_met,
+                             tuple(reasons))
+
+
+@dataclass(frozen=True)
+class ExchangeSummary:
+    """A patient's exchange history: volume, units, iron, attainment."""
+
+    patient_ref: str
+    plans: int
+    sessions: int
+    completed_sessions: int
+    stopped_sessions: int
+    units_used: int
+    donor_rbc_supplied_ml: Fraction
+    planned_net_iron_mg: Fraction
+    gross_iron_infused_mg: Fraction
+    target_met_sessions: int
+    latest_post_hbs: Fraction | None
+    latest_target_met: bool | None
+    reason_codes: tuple[str, ...]
+
+
+def summarise(patient_ref: str, plans: tuple[ExchangePlan, ...],
+              sessions: tuple[ExchangeSession, ...]) -> ExchangeSummary:
+    """Aggregate one patient's plans and sessions, oldest plan first.
+
+    Gross iron infused counts every donor unit actually given;
+    planned net iron is the plans' net balance. The gap between
+    them is the iron exchange removed, which a top-up programme
+    giving the same units would have left in the patient.
+    """
+    by_plan = {plan.plan_id: plan for plan in plans}
+    assessments = [assess_session(by_plan[item.plan_id], item) for item in sessions]
+    supplied = sum((item.units_used * by_plan[item.plan_id].unit_rbc_ml
+                    for item in sessions), Fraction(0))
+    completed = [item for item in sessions if item.outcome is ExchangeOutcome.COMPLETED]
+    latest = completed[-1] if completed else None
+    latest_assessment = assessments[sessions.index(latest)] if latest is not None else None
+    reasons = latest_assessment.reason_codes if latest_assessment else ("no_completed_session",)
+    measured = [item.post_hbs for item in sessions if item.post_hbs is not None]
+    return ExchangeSummary(
+        patient_ref, len(plans), len(sessions), len(completed),
+        len(sessions) - len(completed), sum(item.units_used for item in sessions),
+        supplied, sum((plan.net_iron_mg for plan in plans), Fraction(0)),
+        supplied * IRON_MG_PER_ML_RBC,
+        sum(1 for item in assessments if item.target_met),
+        measured[-1] if measured else None,
+        latest_assessment.target_met if latest_assessment else None, reasons)
