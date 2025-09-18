@@ -122,6 +122,7 @@ _KEY_COLUMNS = {
     # Targets are keyed by the (campaign, donor) pair; campaign is
     # the allowlist key for paging, pair lookups spell their WHERE.
     "reactivation_targets": "campaign_id",
+    "exchange_plans": "plan_id", "exchange_sessions": "session_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and
