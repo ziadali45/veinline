@@ -109,8 +109,10 @@ def parse_exchange_weight_kg(text: str) -> int:
 
 
 def parse_haematocrit(text: str, field: str) -> Fraction:
+    # Wide enough for donor-unit haematocrit; plan/session validation
+    # narrows patient and post-exchange values to their own ranges.
     return _fraction_range(_parse_decimal(text, field), field,
-                           Fraction(1, 10), Fraction(1, 2))
+                           Fraction(1, 10), Fraction(7, 10))
 
 
 def parse_hbs_percent(text: str, field: str) -> Fraction:
