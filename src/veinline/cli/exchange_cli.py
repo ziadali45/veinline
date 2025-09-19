@@ -128,7 +128,9 @@ def _plan(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         initial_hbs=ex.parse_hbs_percent(args.initial_hbs_percent, "initial_hbs"),
         target_hbs=ex.parse_hbs_percent(args.target_hbs_percent, "target_hbs"),
         planned_on=parse_date(args.planned_on, "planned_on"),
-        created_at=cli.at_moment(args), created_by=args.actor,
+        # The store stamps the audited actor and refuses a blank one
+        # with blank_actor; the placeholder never reaches the database.
+        created_at=cli.at_moment(args), created_by=args.actor.strip() or "unattributed",
         donor_unit_volume_ml=args.donor_unit_volume_ml,
         donor_unit_haematocrit=ex.parse_haematocrit(args.donor_unit_haematocrit,
                                                     "donor_unit_haematocrit"),
