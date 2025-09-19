@@ -1,0 +1,100 @@
+"""Exchange CLI: exact plan payload, exit 0/1/2 contract, read verbs."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import cast
+
+from conftest import ACTOR, assert_blank_actor, cli_json, cli_text, run_cli
+from veinline.roles import is_mutation
+
+PLAN = ("exchange", "plan", "--id", "RCE-1", "--patient", "SCD-1",
+        "--indication", "acute_chest", "--sex", "male", "--height-cm", "175",
+        "--weight-kg", "70", "--blood-group", "O+", "--initial-haematocrit", "0.25",
+        "--target-haematocrit", "0.30", "--initial-hbs-percent", "85",
+        "--planned-on", "2026-12-28", "--at", "2026-12-25T09:30")
+
+
+def seed_machine(db: Path) -> None:
+    code, text = run_cli(db, "--actor", ACTOR, "apheresis", "machine-add", "--id", "APH-1",
+                         "--site", "North Hall", "--procedures", "red_cell_exchange")
+    assert code == 0, text
+
+
+def make_plan(db: Path) -> dict[str, object]:
+    payload = cli_json(db, 0, "--actor", ACTOR, *PLAN, "--antibody-antigens", "K")
+    return cast(dict[str, object], payload["plan"])
+
+
+def record_session(db: Path, expect: int, post_hbs: str) -> dict[str, object]:
+    return cli_json(db, expect, "--actor", ACTOR, "exchange", "session", "--id", "EXS-1",
+                    "--plan", "RCE-1", "--machine", "APH-1", "--units-used", "6",
+                    "--processed-ml", "4200", "--post-haematocrit", "0.29",
+                    "--post-hbs-percent", post_hbs, "--at", "2026-12-28T10:00")
+
+
+def test_plan_payload_is_exact(db: Path) -> None:
+    plan = make_plan(db)
+    assert plan["units_required"] == 6
+    assert cast(dict[str, object], plan["fraction_remaining"])["fraction"] == "36/85"
+    assert cast(dict[str, object], plan["total_blood_volume_ml"])["decimal"] == "4823.754688"
+    assert cast(dict[str, object], plan["projected_hbs"])["fraction"] == "3/10"
+    requirement = cast(dict[str, object], plan["requirement"])
+    assert requirement["sickle_negative"] is True
+    assert requirement["phenotype_match_antigens"] == ["C", "c", "E", "e", "K"]
+    assert requirement["antibody_negative_antigens"] == ["K"]
+    listed = cli_json(db, 0, "exchange", "plans", "--patient", "SCD-1")
+    assert listed["count"] == 1
+    assert "6 units sickle-negative" in cli_text(db, 0, "exchange", "plans")
+
+
+def test_session_target_met_exits_zero(db: Path) -> None:
+    seed_machine(db)
+    make_plan(db)
+    payload = record_session(db, 0, "28")
+    assessment = cast(dict[str, object], payload["assessment"])
+    assert assessment["target_met"] is True and assessment["reason_codes"] == []
+    summary = cli_json(db, 0, "exchange", "summary", "--patient", "SCD-1")
+    assert summary["latest_target_met"] is True and summary["units_used"] == 6
+    assert cast(dict[str, object], summary["gross_iron_infused_mg"])["fraction"] == "29736/25"
+    sessions = cli_json(db, 0, "exchange", "sessions", "--plan", "RCE-1")
+    assert sessions["count"] == 1
+
+
+def test_session_target_not_met_exits_one_with_payload(db: Path) -> None:
+    seed_machine(db)
+    make_plan(db)
+    payload = record_session(db, 1, "35")
+    assessment = cast(dict[str, object], payload["assessment"])
+    assert assessment["target_met"] is False
+    assert assessment["reason_codes"] == ["post_hbs_above_target"]
+    summary = cli_json(db, 1, "exchange", "summary", "--patient", "SCD-1")
+    assert summary["latest_target_met"] is False
+    assert summary["reason_codes"] == ["post_hbs_above_target"]
+    text = cli_text(db, 1, "exchange", "summary", "--patient", "SCD-1")
+    assert "target not met: post_hbs_above_target" in text
+
+
+def test_summary_without_session_exits_one(db: Path) -> None:
+    make_plan(db)
+    summary = cli_json(db, 1, "exchange", "summary", "--patient", "SCD-1")
+    assert summary["reason_codes"] == ["no_completed_session"]
+    unknown = cli_json(db, 1, "exchange", "summary", "--patient", "SCD-9")
+    assert unknown["error"] == "exchange_patient_not_found"
+
+
+def test_invalid_plan_exits_two(db: Path) -> None:
+    argv = [arg if arg != "0.30" else "0.34" for arg in PLAN]
+    payload = cli_json(db, 2, "--actor", ACTOR, *argv)
+    assert payload["error"] == "target_haematocrit_too_high"
+    assert_blank_actor(db, *PLAN)
+
+
+def test_exchange_read_and_mutation_verbs() -> None:
+    assert is_mutation(["plan"], "exchange")
+    assert is_mutation(["session"], "exchange")
+    assert not is_mutation(["plans"], "exchange")
+    assert not is_mutation(["sessions"], "exchange")
+    assert not is_mutation(["summary"], "exchange")
+    # The same spelling stays a read where it only reports volumes.
+    assert not is_mutation(["plan"], "neonatal")
