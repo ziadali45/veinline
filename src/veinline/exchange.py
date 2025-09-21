@@ -27,7 +27,7 @@ from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 
-from veinline.blood import BloodGroup
+from veinline.blood import BloodGroup, red_cell_compatible
 from veinline.donors import Sex
 from veinline.failures import reject
 from veinline.orders import normalise_antigens
@@ -494,3 +494,72 @@ def summarise(patient_ref: str, plans: tuple[ExchangePlan, ...],
         sum(1 for item in assessments if item.target_met),
         measured[-1] if measured else None,
         latest_assessment.target_met if latest_assessment else None, reasons)
+
+
+@dataclass(frozen=True)
+class CandidateUnit:
+    """One donor unit offered against a plan's requirement."""
+
+    unit_id: str
+    blood_group: BloodGroup
+    sickle_negative: bool
+    leucodepleted: bool
+    negative_antigens: tuple[str, ...]
+    age_days: int
+    volume_ml: int
+    haematocrit: Fraction
+
+
+@dataclass(frozen=True)
+class UnitSuitability:
+    unit_id: str
+    plan_id: str
+    suitable: bool
+    reason_codes: tuple[str, ...]
+    required_negative_antigens: tuple[str, ...]
+    missing_antigens: tuple[str, ...]
+    rbc_ml: Fraction
+
+
+def check_candidate_unit(plan: ExchangePlan, candidate: CandidateUnit,
+                         patient_negative_antigens: tuple[str, ...] | None = None,
+                         ) -> UnitSuitability:
+    """Judge one offered unit against a plan, reason by reason.
+
+    Phenotype matching means the unit must lack the matched antigens
+    the patient lacks, plus every antigen the patient has antibodies
+    to. When the patient's own negative antigens are not supplied,
+    the strict reading applies: the unit must lack every matched
+    antigen. An antigen merely untyped on the unit is missing, never
+    assumed negative.
+    """
+    require_identifier(candidate.unit_id, "unit_id")
+    require_int_range(candidate.age_days, "age_days", minimum=0, maximum=42,
+                      message=f"unit age {candidate.age_days}d outside 0..42")
+    require_int_range(candidate.volume_ml, "volume_ml", minimum=MIN_UNIT_VOLUME_ML,
+                      maximum=MAX_UNIT_VOLUME_ML,
+                      message=f"unit volume {candidate.volume_ml}ml outside range")
+    _fraction_range(candidate.haematocrit, "unit_haematocrit",
+                    MIN_UNIT_HAEMATOCRIT, MAX_UNIT_HAEMATOCRIT)
+    normalise_antigens(candidate.negative_antigens)
+    matched = set(plan.match_level.antigens)
+    patient_negative = matched if patient_negative_antigens is None else set(
+        normalise_antigens(patient_negative_antigens))
+    required = tuple(name for name in ANTIGEN_ORDER
+                     if name in (matched & patient_negative)
+                     or name in plan.antibody_antigens)
+    missing = tuple(name for name in required if name not in candidate.negative_antigens)
+    reasons: list[str] = []
+    if not red_cell_compatible(candidate.blood_group, plan.blood_group):
+        reasons.append("blood_group_incompatible")
+    if not candidate.sickle_negative:
+        reasons.append("not_sickle_negative")
+    if not candidate.leucodepleted:
+        reasons.append("not_leucodepleted")
+    if missing:
+        reasons.append("phenotype_not_matched")
+    if candidate.age_days > plan.max_unit_age_days:
+        reasons.append("unit_too_old")
+    return UnitSuitability(candidate.unit_id, plan.plan_id, not reasons, tuple(reasons),
+                           required, missing,
+                           candidate.volume_ml * candidate.haematocrit)
