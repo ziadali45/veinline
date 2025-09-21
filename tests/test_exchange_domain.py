@@ -164,3 +164,42 @@ def test_summary_aggregates_iron_and_attainment() -> None:
     empty = ex.summarise("SCD-1", (plan,), ())
     assert empty.latest_target_met is None
     assert empty.reason_codes == ("no_completed_session",)
+
+
+def make_candidate(**overrides: object) -> ex.CandidateUnit:
+    values: dict[str, object] = {
+        "unit_id": "U-1", "blood_group": BloodGroup.O_NEG, "sickle_negative": True,
+        "leucodepleted": True, "negative_antigens": ("C", "c", "E", "e", "K"),
+        "age_days": 6, "volume_ml": 280, "haematocrit": Fraction(3, 5),
+    }
+    values.update(overrides)
+    return ex.CandidateUnit(**values)  # type: ignore[arg-type]
+
+
+def test_candidate_unit_suitable_exact_rbc() -> None:
+    verdict = ex.check_candidate_unit(make_plan(), make_candidate())
+    assert verdict.suitable and verdict.reason_codes == ()
+    assert verdict.rbc_ml == 168
+    assert verdict.required_negative_antigens == ("C", "c", "E", "e", "K")
+
+
+def test_candidate_unit_reasons_accumulate() -> None:
+    verdict = ex.check_candidate_unit(
+        make_plan(antibody_antigens=("Fya",)),
+        make_candidate(blood_group=BloodGroup.A_POS, sickle_negative=False,
+                       leucodepleted=False, negative_antigens=("C", "K"), age_days=20))
+    assert not verdict.suitable
+    assert verdict.reason_codes == ("blood_group_incompatible", "not_sickle_negative",
+                                    "not_leucodepleted", "phenotype_not_matched",
+                                    "unit_too_old")
+    assert verdict.missing_antigens == ("c", "E", "e", "Fya")
+
+
+def test_candidate_matching_only_antigens_patient_lacks() -> None:
+    # Patient is C-positive and e-positive: those need not be negative
+    # on the unit, but c, E, and K still must be.
+    verdict = ex.check_candidate_unit(
+        make_plan(), make_candidate(negative_antigens=("c", "E", "K")),
+        patient_negative_antigens=("c", "E", "K"))
+    assert verdict.suitable
+    assert verdict.required_negative_antigens == ("c", "E", "K")
