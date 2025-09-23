@@ -6,6 +6,8 @@ from dataclasses import replace
 from datetime import date, datetime, timezone
 from fractions import Fraction
 
+import pytest
+
 from conftest import ACTOR, refused
 from test_exchange_domain import make_plan, make_session
 from veinline.apheresis import ApheresisMachine, MachineStatus
@@ -22,8 +24,19 @@ def seed_machine(store: Store, status: MachineStatus = MachineStatus.ACTIVE) -> 
         machines.transition_machine("APH-1", status, actor=ACTOR)
 
 
-def test_plan_round_trip_and_audit(store: Store) -> None:
-    exchange = ExchangeStore(store)
+@pytest.fixture()
+def exchange(store: Store) -> ExchangeStore:
+    return ExchangeStore(store)
+
+
+@pytest.fixture()
+def planned(exchange: ExchangeStore, store: Store) -> ExchangeStore:
+    seed_machine(store)
+    exchange.add_plan(make_plan(), actor=ACTOR)
+    return exchange
+
+
+def test_plan_round_trip_and_audit(store: Store, exchange: ExchangeStore) -> None:
     stored = exchange.add_plan(make_plan(), actor=ACTOR)
     assert exchange.get_plan("RCE-1") == stored
     assert stored.fraction_remaining == Fraction(36, 85)
@@ -36,10 +49,9 @@ def test_plan_round_trip_and_audit(store: Store) -> None:
     refused("blank_actor", lambda: exchange.add_plan(make_plan(plan_id="RCE-2"), actor=" "))
 
 
-def test_session_recorded_assessed_and_summarised(store: Store) -> None:
-    seed_machine(store)
-    exchange = ExchangeStore(store)
-    exchange.add_plan(make_plan(), actor=ACTOR)
+def test_session_recorded_assessed_and_summarised(store: Store,
+                                                  planned: ExchangeStore) -> None:
+    exchange = planned
     session, assessment = exchange.record_session(make_session(), actor=ACTOR)
     assert assessment.target_met and session.recorded_by == ACTOR
     summary = exchange.summary("SCD-1")
@@ -49,18 +61,15 @@ def test_session_recorded_assessed_and_summarised(store: Store) -> None:
     assert "target met" in str(rows[0]["detail"])
 
 
-def test_missed_target_is_recorded_not_refused(store: Store) -> None:
-    seed_machine(store)
-    exchange = ExchangeStore(store)
-    exchange.add_plan(make_plan(), actor=ACTOR)
+def test_missed_target_is_recorded_not_refused(planned: ExchangeStore) -> None:
+    exchange = planned
     _, assessment = exchange.record_session(
         make_session(post_hbs=Fraction(2, 5)), actor=ACTOR)
     assert not assessment.target_met
     assert exchange.summary("SCD-1").reason_codes == ("post_hbs_above_target",)
 
 
-def test_session_guards(store: Store) -> None:
-    exchange = ExchangeStore(store)
+def test_session_guards(store: Store, exchange: ExchangeStore) -> None:
     exchange.add_plan(make_plan(), actor=ACTOR)
     refused("machine_not_found", lambda: exchange.record_session(make_session(), actor=ACTOR))
     seed_machine(store, MachineStatus.MAINTENANCE)

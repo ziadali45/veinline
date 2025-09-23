@@ -30,10 +30,14 @@ _INDICATIONS = ("acute_chest, stroke, pre_operative, chronic_programme, "
                 "priapism, multiorgan_failure, other")
 
 
+def _id_argument(parser: argparse.ArgumentParser, noun: str) -> None:
+    parser.add_argument("--id", required=True, help=f"unique {noun} identifier")
+
+
 def register(sub: cli.SubParsers) -> None:
     commands = cli.command_group(sub, "exchange", "red-cell exchange planning")
     plan = commands.add_parser("plan", help="plan one red-cell exchange")
-    plan.add_argument("--id", required=True, help="unique plan identifier")
+    _id_argument(plan, "plan")
     cli.add_patient_argument(plan, required=True)
     plan.add_argument("--indication", required=True, help=_INDICATIONS)
     plan.add_argument("--sex", required=True, help="male or female (Nadler coefficients)")
@@ -56,7 +60,7 @@ def register(sub: cli.SubParsers) -> None:
     cli.add_patient_argument(plans)
     cli.add_page_arguments(plans)
     session = commands.add_parser("session", help="record a performed exchange")
-    session.add_argument("--id", required=True, help="unique session identifier")
+    _id_argument(session, "session")
     session.add_argument("--plan", required=True, help="exchange plan identifier")
     session.add_argument("--machine", required=True, help="apheresis machine identifier")
     session.add_argument("--units-used", type=int, required=True)
@@ -195,17 +199,17 @@ def _sessions(args: argparse.Namespace, store: Store, out: TextIO) -> int:
                                    limit=args.limit, offset=args.offset)
     assessed = [(item, ex.assess_session(exchange.get_plan(item.plan_id), item))
                 for item in found]
-    entries: list[dict[str, object]] = [
+    session_entries: list[dict[str, object]] = [
         {"session": render_values(item), "assessment": render_values(verdict)}
         for item, verdict in assessed]
-    return cli.emit_listing(args, "sessions", entries,
+    return cli.emit_listing(args, "sessions", session_entries,
                             [_session_line(item, verdict) for item, verdict in assessed],
                             "no sessions found", out=out)
 
 
 def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     summary = ExchangeStore(store).summary(args.patient)
-    payload: dict[str, object] = {
+    summary_payload: dict[str, object] = {
         "patient_ref": summary.patient_ref, "plans": summary.plans,
         "sessions": summary.sessions, "completed_sessions": summary.completed_sessions,
         "stopped_sessions": summary.stopped_sessions, "units_used": summary.units_used,
@@ -221,7 +225,7 @@ def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     text = (f"{summary.patient_ref}\t{summary.plans} plans\t{summary.sessions} sessions"
             f"\t{summary.units_used} units\tgross iron {summary.gross_iron_infused_mg}mg"
             f"\t{verdict}")
-    cli.emit(args, payload, text, out)
+    cli.emit(args, summary_payload, text, out)
     return 0 if summary.latest_target_met else 1
 
 
@@ -235,7 +239,7 @@ def _check_unit(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     patient_negative = (ex.parse_antigen_list(args.patient_negative_antigens)
                         if args.patient_negative_antigens else None)
     verdict = ex.check_candidate_unit(plan, candidate, patient_negative)
-    payload: dict[str, object] = {
+    unit_payload: dict[str, object] = {
         "unit_id": verdict.unit_id, "plan_id": verdict.plan_id,
         "suitable": verdict.suitable, "reason_codes": list(verdict.reason_codes),
         "required_negative_antigens": list(verdict.required_negative_antigens),
@@ -245,7 +249,7 @@ def _check_unit(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     text = (f"{verdict.unit_id}\t{verdict.plan_id}\t"
             + ("suitable" if verdict.suitable
                else "not suitable: " + ", ".join(verdict.reason_codes)))
-    cli.emit(args, payload, text, out)
+    cli.emit(args, unit_payload, text, out)
     return 0 if verdict.suitable else 1
 
 
