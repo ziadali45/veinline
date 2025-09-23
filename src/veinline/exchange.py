@@ -121,8 +121,8 @@ def parse_hbs_percent(text: str, field: str) -> Fraction:
                            Fraction(1, 100), Fraction(1))
 
 
-def parse_antibody_antigens(text: str | None) -> tuple[str, ...]:
-    """Comma-separated antibody antigens, in clinical reporting order."""
+def parse_antigen_list(text: str | None) -> tuple[str, ...]:
+    """Comma-separated antigen names, in clinical reporting order."""
     if not text:
         return ()
     known = normalise_antigens(tuple(text.split(",")))
