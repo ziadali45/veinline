@@ -98,3 +98,19 @@ def test_exchange_read_and_mutation_verbs() -> None:
     assert not is_mutation(["summary"], "exchange")
     # The same spelling stays a read where it only reports volumes.
     assert not is_mutation(["plan"], "neonatal")
+
+
+def test_check_unit_suitable_and_not(db: Path) -> None:
+    make_plan(db)
+    base = ("exchange", "check-unit", "--plan", "RCE-1", "--unit", "U-1",
+            "--blood-group", "O-", "--age-days", "6")
+    good = cli_json(db, 0, *base, "--sickle-negative", "--leucodepleted",
+                    "--negative-antigens", "C,c,E,e,K")
+    assert good["suitable"] is True
+    assert cast(dict[str, object], good["rbc_ml"])["fraction"] == "168"
+    bad = cli_json(db, 1, *base, "--negative-antigens", "C,K")
+    assert bad["suitable"] is False
+    assert bad["reason_codes"] == ["not_sickle_negative", "not_leucodepleted",
+                                   "phenotype_not_matched"]
+    assert bad["missing_antigens"] == ["c", "E", "e"]
+    assert not is_mutation(["check-unit"], "exchange")

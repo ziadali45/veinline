@@ -72,6 +72,21 @@ def register(sub: cli.SubParsers) -> None:
     cli.add_page_arguments(sessions)
     summary = commands.add_parser("summary", help="one patient's exchange history")
     cli.add_patient_argument(summary, required=True)
+    check = commands.add_parser("check-unit", help="judge an offered unit against a plan")
+    check.add_argument("--plan", required=True, help="exchange plan identifier")
+    check.add_argument("--unit", required=True, help="offered unit identifier")
+    check.add_argument("--blood-group", required=True, help="unit group, for example O-")
+    check.add_argument("--sickle-negative", action="store_true",
+                       help="unit is labelled sickle-negative")
+    check.add_argument("--leucodepleted", action="store_true",
+                       help="unit is leucodepleted")
+    check.add_argument("--negative-antigens", default=None,
+                       help="comma-separated antigens typed negative on the unit")
+    check.add_argument("--patient-negative-antigens", default=None,
+                       help="antigens the patient lacks (default: every matched antigen)")
+    check.add_argument("--age-days", type=int, required=True)
+    check.add_argument("--volume-ml", type=int, default=280)
+    check.add_argument("--haematocrit", default="0.60", help="unit haematocrit")
 
 
 def _exact(value: Fraction) -> dict[str, object] | None:
@@ -135,7 +150,7 @@ def _plan(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         donor_unit_haematocrit=ex.parse_haematocrit(args.donor_unit_haematocrit,
                                                     "donor_unit_haematocrit"),
         match_level=ex.MatchLevel.parse(args.match_level),
-        antibody_antigens=ex.parse_antibody_antigens(args.antibody_antigens),
+        antibody_antigens=ex.parse_antigen_list(args.antibody_antigens),
         max_unit_age_days=args.max_unit_age_days, notes=args.notes)
     stored = ExchangeStore(store).add_plan(plan, actor=args.actor)
     cli.log.info("exchange.plan_recorded", plan_id=stored.plan_id, actor=args.actor)
@@ -212,7 +227,31 @@ def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     return 0 if summary.latest_target_met else 1
 
 
+def _check_unit(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    plan = ExchangeStore(store).get_plan(args.plan)
+    candidate = ex.CandidateUnit(
+        args.unit, BloodGroup.parse(args.blood_group), args.sickle_negative,
+        args.leucodepleted, ex.parse_antigen_list(args.negative_antigens),
+        args.age_days, args.volume_ml,
+        ex.parse_haematocrit(args.haematocrit, "unit_haematocrit"))
+    patient_negative = (ex.parse_antigen_list(args.patient_negative_antigens)
+                        if args.patient_negative_antigens else None)
+    verdict = ex.check_candidate_unit(plan, candidate, patient_negative)
+    payload: dict[str, object] = {
+        "unit_id": verdict.unit_id, "plan_id": verdict.plan_id,
+        "suitable": verdict.suitable, "reason_codes": list(verdict.reason_codes),
+        "required_negative_antigens": list(verdict.required_negative_antigens),
+        "missing_antigens": list(verdict.missing_antigens),
+        "rbc_ml": _exact(verdict.rbc_ml),
+    }
+    text = (f"{verdict.unit_id}\t{verdict.plan_id}\t"
+            + ("suitable" if verdict.suitable
+               else "not suitable: " + ", ".join(verdict.reason_codes)))
+    cli.emit(args, payload, text, out)
+    return 0 if verdict.suitable else 1
+
+
 _HANDLERS = {"plan": _plan, "plans": _plans, "session": _session,
-             "sessions": _sessions, "summary": _summary}
+             "sessions": _sessions, "summary": _summary, "check-unit": _check_unit}
 
 AREA = cli.DbArea("exchange", register, cli.area_run(_HANDLERS, "exchange_command"))
