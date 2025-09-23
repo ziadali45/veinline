@@ -56,11 +56,11 @@ def test_parsers_are_exact() -> None:
     assert ex.parse_hbs_percent("82.5", "initial_hbs") == Fraction(33, 40)
     assert ex.parse_haematocrit("0.27", "initial_haematocrit") == Fraction(27, 100)
     assert ex.parse_exchange_weight_kg("70.5") == 70_500
-    assert ex.parse_antibody_antigens("K,C") == ("C", "K")
-    assert ex.parse_antibody_antigens(None) == ()
+    assert ex.parse_antigen_list("K,C") == ("C", "K")
+    assert ex.parse_antigen_list(None) == ()
     refused("bad_initial_hbs", lambda: ex.parse_hbs_percent("high", "initial_hbs"))
     refused("initial_hbs_out_of_range", lambda: ex.parse_hbs_percent("101", "initial_hbs"))
-    refused("unknown_antigen", lambda: ex.parse_antibody_antigens("Zz"))
+    refused("unknown_antigen", lambda: ex.parse_antigen_list("Zz"))
 
 
 def test_match_levels_name_their_antigens() -> None:

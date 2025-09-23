@@ -125,6 +125,9 @@ READ_VERBS = frozenset({
     # Retention reads: ``at-risk`` above already covers one;
     # reactivate creates a campaign and mutates.
     "cohorts",
+    # Exchange reads: ``plans``/``sessions``/``summary`` above cover
+    # three; plan/session mutate (area-scoped below).
+    "check-unit",
 })
 
 # Read verbs whose spelling is a mutation in another area: ``qc``
