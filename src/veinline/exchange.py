@@ -27,19 +27,14 @@ from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 
+from veinline import validation
 from veinline.blood import BloodGroup, red_cell_compatible
 from veinline.donors import Sex
 from veinline.failures import reject
 from veinline.orders import normalise_antigens
 from veinline.phenotypes import ANTIGEN_ORDER
 from veinline.timeutil import require_aware
-from veinline.validation import (
-    ParseableEnum,
-    parse_weight_grams,
-    require_identifier,
-    require_int_range,
-    require_text,
-)
+from veinline.validation import ParseableEnum, parse_weight_grams, require_int_range
 
 MIN_HEIGHT_CM, MAX_HEIGHT_CM = 120, 220
 MIN_WEIGHT_GRAMS, MAX_WEIGHT_GRAMS = 30_000, 200_000
@@ -168,6 +163,38 @@ def projected_hbs(initial_hbs: Fraction, remaining: Fraction,
     return initial_hbs * remaining * initial_haematocrit / post_haematocrit
 
 
+# Identifier and trailing fields shared by the records below, defined
+# once so the field spelling cannot drift between plan and session.
+@dataclass(frozen=True)
+class _PlanRef:
+    plan_id: str
+
+
+@dataclass(frozen=True)
+class _PatientRef:
+    patient_ref: str
+
+
+@dataclass(frozen=True)
+class _SessionRef:
+    session_id: str
+
+
+@dataclass(frozen=True)
+class _UnitRef:
+    unit_id: str
+
+
+@dataclass(frozen=True, kw_only=True)
+class _Noted:
+    notes: str = ""
+
+
+@dataclass(frozen=True, kw_only=True)
+class _Reasoned:
+    reason_codes: tuple[str, ...]
+
+
 @dataclass(frozen=True)
 class DonorUnitRequirement:
     """What every unit for one plan must be, besides ABO/Rh suitable."""
@@ -182,7 +209,7 @@ class DonorUnitRequirement:
 
 
 @dataclass(frozen=True)
-class ExchangePlan:
+class ExchangePlan(_Noted, _PatientRef, _PlanRef):
     """One planned exchange; derived volumes frozen beside the inputs.
 
     Freezing the exact fractions means a later coefficient or policy
@@ -191,8 +218,6 @@ class ExchangePlan:
     with the inputs it was derived from.
     """
 
-    plan_id: str
-    patient_ref: str
     indication: ExchangeIndication
     sex: Sex
     height_cm: int
@@ -217,7 +242,6 @@ class ExchangePlan:
     planned_on: date
     created_at: datetime
     created_by: str
-    notes: str = ""
 
     @property
     def patient_rbc_removed_ml(self) -> Fraction:
@@ -317,12 +341,11 @@ def validate_plan(plan: ExchangePlan) -> ExchangePlan:
     """Normalise a plan, proving its frozen arithmetic from its inputs."""
     require_aware(plan.created_at)
     _check_targets(plan)
-    checked = replace(plan, plan_id=require_identifier(plan.plan_id, "plan_id"),
-                      patient_ref=require_identifier(plan.patient_ref, "patient_ref"),
-                      created_by=require_text(plan.created_by, "created_by"),
-                      antibody_antigens=tuple(name for name in ANTIGEN_ORDER
-                                              if name in plan.antibody_antigens),
-                      notes=plan.notes.strip())
+    checked = validation.cleaned_record(
+        plan, plan_id=validation.require_identifier,
+        patient_ref=validation.require_identifier, created_by=validation.require_text,
+        antibody_antigens=tuple(name for name in ANTIGEN_ORDER
+                                if name in plan.antibody_antigens))
     expected = _derived(checked)
     stored = (checked.fraction_remaining, checked.total_blood_volume_ml,
               checked.initial_rbc_ml, checked.target_rbc_ml, checked.donor_rbc_ml,
@@ -349,7 +372,7 @@ def build_plan(plan_id: str, patient_ref: str, *, indication: ExchangeIndication
                          target_hbs, Fraction(0), Fraction(0), Fraction(0), Fraction(0),
                          Fraction(0), donor_unit_volume_ml, donor_unit_haematocrit, 0,
                          match_level, antibody_antigens, True, max_unit_age_days,
-                         planned_on, created_at, created_by, notes)
+                         planned_on, created_at, created_by, notes=notes)
     _check_targets(draft)
     remaining, blood_volume, initial_rbc, target_rbc, donor_rbc, units = _derived(draft)
     return validate_plan(replace(draft, fraction_remaining=remaining,
@@ -364,7 +387,7 @@ class ExchangeOutcome(ParseableEnum):
 
 
 @dataclass(frozen=True)
-class ExchangeSession:
+class ExchangeSession(_Noted, _PatientRef, _PlanRef, _SessionRef):
     """One performed exchange against a plan, on a named machine.
 
     ``processed_ml`` is the whole blood the machine processed and
@@ -375,9 +398,6 @@ class ExchangeSession:
     assuming success.
     """
 
-    session_id: str
-    plan_id: str
-    patient_ref: str
     machine_id: str
     performed_at: datetime
     units_used: int
@@ -386,7 +406,6 @@ class ExchangeSession:
     post_hbs: Fraction | None
     outcome: ExchangeOutcome
     recorded_by: str
-    notes: str = ""
 
 
 def validate_session(session: ExchangeSession) -> ExchangeSession:
@@ -405,20 +424,17 @@ def validate_session(session: ExchangeSession) -> ExchangeSession:
         reject("a stopped exchange requires notes saying why", "outcome_notes_required")
     if session.outcome is ExchangeOutcome.COMPLETED and session.units_used < 1:
         reject("a completed exchange used at least one donor unit", "units_used_required")
-    return replace(session, session_id=require_identifier(session.session_id, "session_id"),
-                   plan_id=require_identifier(session.plan_id, "plan_id"),
-                   patient_ref=require_identifier(session.patient_ref, "patient_ref"),
-                   machine_id=require_identifier(session.machine_id, "machine_id"),
-                   recorded_by=require_text(session.recorded_by, "recorded_by"), notes=notes)
+    return validation.cleaned_record(
+        session, session_id=validation.require_identifier,
+        plan_id=validation.require_identifier, patient_ref=validation.require_identifier,
+        machine_id=validation.require_identifier, recorded_by=validation.require_text)
 
 
 @dataclass(frozen=True)
-class SessionAssessment:
-    session_id: str
+class SessionAssessment(_Reasoned, _SessionRef):
     target_met: bool
     hbs_met: bool | None
     haematocrit_met: bool | None
-    reason_codes: tuple[str, ...]
 
 
 def assess_session(plan: ExchangePlan, session: ExchangeSession) -> SessionAssessment:
@@ -446,14 +462,18 @@ def assess_session(plan: ExchangePlan, session: ExchangeSession) -> SessionAsses
     else:
         haematocrit_met = True
     return SessionAssessment(session.session_id, not reasons, hbs_met, haematocrit_met,
-                             tuple(reasons))
+                             reason_codes=tuple(reasons))
+
+
+def verdict_text(target_met: bool, reason_codes: tuple[str, ...]) -> str:
+    """One wording for a target verdict, in audit rows and CLI alike."""
+    return "target met" if target_met else "target not met: " + ", ".join(reason_codes)
 
 
 @dataclass(frozen=True)
-class ExchangeSummary:
+class ExchangeSummary(_Reasoned, _PatientRef):
     """A patient's exchange history: volume, units, iron, attainment."""
 
-    patient_ref: str
     plans: int
     sessions: int
     completed_sessions: int
@@ -465,7 +485,6 @@ class ExchangeSummary:
     target_met_sessions: int
     latest_post_hbs: Fraction | None
     latest_target_met: bool | None
-    reason_codes: tuple[str, ...]
 
 
 def summarise(patient_ref: str, plans: tuple[ExchangePlan, ...],
@@ -493,14 +512,14 @@ def summarise(patient_ref: str, plans: tuple[ExchangePlan, ...],
         supplied * IRON_MG_PER_ML_RBC,
         sum(1 for item in assessments if item.target_met),
         measured[-1] if measured else None,
-        latest_assessment.target_met if latest_assessment else None, reasons)
+        latest_assessment.target_met if latest_assessment else None,
+        reason_codes=reasons)
 
 
 @dataclass(frozen=True)
-class CandidateUnit:
+class CandidateUnit(_UnitRef):
     """One donor unit offered against a plan's requirement."""
 
-    unit_id: str
     blood_group: BloodGroup
     sickle_negative: bool
     leucodepleted: bool
@@ -511,11 +530,8 @@ class CandidateUnit:
 
 
 @dataclass(frozen=True)
-class UnitSuitability:
-    unit_id: str
-    plan_id: str
+class UnitSuitability(_Reasoned, _PlanRef, _UnitRef):
     suitable: bool
-    reason_codes: tuple[str, ...]
     required_negative_antigens: tuple[str, ...]
     missing_antigens: tuple[str, ...]
     rbc_ml: Fraction
@@ -533,7 +549,7 @@ def check_candidate_unit(plan: ExchangePlan, candidate: CandidateUnit,
     antigen. An antigen merely untyped on the unit is missing, never
     assumed negative.
     """
-    require_identifier(candidate.unit_id, "unit_id")
+    validation.require_identifier(candidate.unit_id, "unit_id")
     require_int_range(candidate.age_days, "age_days", minimum=0, maximum=42,
                       message=f"unit age {candidate.age_days}d outside 0..42")
     require_int_range(candidate.volume_ml, "volume_ml", minimum=MIN_UNIT_VOLUME_ML,
@@ -560,6 +576,6 @@ def check_candidate_unit(plan: ExchangePlan, candidate: CandidateUnit,
         reasons.append("phenotype_not_matched")
     if candidate.age_days > plan.max_unit_age_days:
         reasons.append("unit_too_old")
-    return UnitSuitability(candidate.unit_id, plan.plan_id, not reasons, tuple(reasons),
-                           required, missing,
-                           candidate.volume_ml * candidate.haematocrit)
+    return UnitSuitability(candidate.unit_id, plan.plan_id, not reasons, required, missing,
+                           candidate.volume_ml * candidate.haematocrit,
+                           reason_codes=tuple(reasons))
