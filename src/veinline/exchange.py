@@ -43,7 +43,7 @@ MIN_TARGET_HAEMATOCRIT, MAX_TARGET_HAEMATOCRIT = Fraction(1, 5), Fraction(33, 10
 MAX_HAEMATOCRIT_RISE = Fraction(1, 10)
 MIN_INITIAL_HBS, MIN_TARGET_HBS, MAX_TARGET_HBS = Fraction(3, 10), Fraction(1, 20), Fraction(1, 2)
 MIN_UNIT_VOLUME_ML, MAX_UNIT_VOLUME_ML = 220, 320
-MIN_UNIT_HAEMATOCRIT, MAX_UNIT_HAEMATOCRIT = Fraction(1, 2), Fraction(7, 10)
+UNIT_HAEMATOCRIT_RANGE = (Fraction(1, 2), Fraction(7, 10))
 MAX_UNITS, MAX_UNIT_AGE_DAYS = 24, 35
 # Red cells carry about 340 g/l haemoglobin and haemoglobin 3.47 mg
 # iron per gram, so one millilitre of red cells holds ~1.18 mg iron.
@@ -310,7 +310,7 @@ def _check_targets(plan: ExchangePlan) -> None:
     if plan.target_hbs >= plan.initial_hbs:
         reject("target HbS must be below initial HbS", "target_hbs_not_below_initial")
     _fraction_range(plan.donor_unit_haematocrit, "donor_unit_haematocrit",
-                    MIN_UNIT_HAEMATOCRIT, MAX_UNIT_HAEMATOCRIT)
+                    *UNIT_HAEMATOCRIT_RANGE)
     require_int_range(plan.donor_unit_volume_ml, "donor_unit_volume_ml",
                       minimum=MIN_UNIT_VOLUME_ML, maximum=MAX_UNIT_VOLUME_ML,
                       message=f"donor unit {plan.donor_unit_volume_ml}ml outside range")
@@ -437,32 +437,36 @@ class SessionAssessment(_Reasoned, _SessionRef):
     haematocrit_met: bool | None
 
 
+def _haematocrit_band(plan: ExchangePlan,
+                      post: Fraction | None) -> tuple[bool | None, str | None]:
+    """Whether measured haematocrit landed within the target band."""
+    if post is None:
+        return None, "post_haematocrit_missing"
+    if post > plan.target_haematocrit + HAEMATOCRIT_BAND:
+        return False, "post_haematocrit_above_target_band"
+    if post < plan.target_haematocrit - HAEMATOCRIT_BAND:
+        return False, "post_haematocrit_below_target_band"
+    return True, None
+
+
 def assess_session(plan: ExchangePlan, session: ExchangeSession) -> SessionAssessment:
     """Judge a session on measured results against its plan's targets."""
     if session.plan_id != plan.plan_id:
         reject(f"session {session.session_id} is for plan {session.plan_id}, "
                f"not {plan.plan_id}", "session_plan_mismatch")
-    reasons: list[str] = []
+    session_reasons: list[str] = []
     if session.outcome is ExchangeOutcome.STOPPED:
-        reasons.append("session_stopped")
+        session_reasons.append("session_stopped")
     hbs_met = None if session.post_hbs is None else session.post_hbs <= plan.target_hbs
     if hbs_met is None:
-        reasons.append("post_hbs_missing")
+        session_reasons.append("post_hbs_missing")
     elif not hbs_met:
-        reasons.append("post_hbs_above_target")
-    if session.post_haematocrit is None:
-        haematocrit_met = None
-        reasons.append("post_haematocrit_missing")
-    elif session.post_haematocrit > plan.target_haematocrit + HAEMATOCRIT_BAND:
-        haematocrit_met = False
-        reasons.append("post_haematocrit_above_target_band")
-    elif session.post_haematocrit < plan.target_haematocrit - HAEMATOCRIT_BAND:
-        haematocrit_met = False
-        reasons.append("post_haematocrit_below_target_band")
-    else:
-        haematocrit_met = True
-    return SessionAssessment(session.session_id, not reasons, hbs_met, haematocrit_met,
-                             reason_codes=tuple(reasons))
+        session_reasons.append("post_hbs_above_target")
+    haematocrit_met, band_reason = _haematocrit_band(plan, session.post_haematocrit)
+    if band_reason is not None:
+        session_reasons.append(band_reason)
+    return SessionAssessment(session.session_id, not session_reasons, hbs_met, haematocrit_met,
+                             reason_codes=tuple(session_reasons))
 
 
 def verdict_text(target_met: bool, reason_codes: tuple[str, ...]) -> str:
@@ -555,8 +559,7 @@ def check_candidate_unit(plan: ExchangePlan, candidate: CandidateUnit,
     require_int_range(candidate.volume_ml, "volume_ml", minimum=MIN_UNIT_VOLUME_ML,
                       maximum=MAX_UNIT_VOLUME_ML,
                       message=f"unit volume {candidate.volume_ml}ml outside range")
-    _fraction_range(candidate.haematocrit, "unit_haematocrit",
-                    MIN_UNIT_HAEMATOCRIT, MAX_UNIT_HAEMATOCRIT)
+    _fraction_range(candidate.haematocrit, "unit_haematocrit", *UNIT_HAEMATOCRIT_RANGE)
     normalise_antigens(candidate.negative_antigens)
     matched = set(plan.match_level.antigens)
     patient_negative = matched if patient_negative_antigens is None else set(
@@ -565,17 +568,18 @@ def check_candidate_unit(plan: ExchangePlan, candidate: CandidateUnit,
                      if name in (matched & patient_negative)
                      or name in plan.antibody_antigens)
     missing = tuple(name for name in required if name not in candidate.negative_antigens)
-    reasons: list[str] = []
+    candidate_reasons: list[str] = []
     if not red_cell_compatible(candidate.blood_group, plan.blood_group):
-        reasons.append("blood_group_incompatible")
+        candidate_reasons.append("blood_group_incompatible")
     if not candidate.sickle_negative:
-        reasons.append("not_sickle_negative")
+        candidate_reasons.append("not_sickle_negative")
     if not candidate.leucodepleted:
-        reasons.append("not_leucodepleted")
+        candidate_reasons.append("not_leucodepleted")
     if missing:
-        reasons.append("phenotype_not_matched")
+        candidate_reasons.append("phenotype_not_matched")
     if candidate.age_days > plan.max_unit_age_days:
-        reasons.append("unit_too_old")
-    return UnitSuitability(candidate.unit_id, plan.plan_id, not reasons, required, missing,
+        candidate_reasons.append("unit_too_old")
+    return UnitSuitability(candidate.unit_id, plan.plan_id, not candidate_reasons,
+                           required, missing,
                            candidate.volume_ml * candidate.haematocrit,
-                           reason_codes=tuple(reasons))
+                           reason_codes=tuple(candidate_reasons))
