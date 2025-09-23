@@ -88,8 +88,7 @@ class ExchangeStore(Repository):
                               "duplicate_exchange_session")
             self._insert("exchange_sessions", stored)
             assessment = ex.assess_session(plan, stored)
-            verdict = "target met" if assessment.target_met else (
-                "target not met: " + ", ".join(assessment.reason_codes))
+            verdict = ex.verdict_text(assessment.target_met, assessment.reason_codes)
             self._audit_event(recorder, "exchange_session.record", stored.session_id,
                               f"{plan.plan_id} {stored.units_used} units "
                               f"{stored.processed_ml}ml processed on "

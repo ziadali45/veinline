@@ -159,14 +159,13 @@ def _plan(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 
 def _plans(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     found = ExchangeStore(store).list_plans(patient_ref=args.patient,
-                                            **cli.page_kwargs(args))
+                                            limit=args.limit, offset=args.offset)
     return cli.emit_listing(args, "plans", [_plan_payload(plan) for plan in found],
                             [_plan_line(plan) for plan in found], "no plans found", out=out)
 
 
 def _session_line(session: ex.ExchangeSession, assessment: ex.SessionAssessment) -> str:
-    verdict = "target met" if assessment.target_met else (
-        "target not met: " + ", ".join(assessment.reason_codes))
+    verdict = ex.verdict_text(assessment.target_met, assessment.reason_codes)
     return (f"{session.session_id}\t{session.plan_id}\t{session.performed_at.isoformat()}"
             f"\t{session.units_used} units\t{session.processed_ml}ml processed"
             f"\t{session.outcome.value}\t{verdict}")
@@ -193,7 +192,7 @@ def _session(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 def _sessions(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     exchange = ExchangeStore(store)
     found = exchange.list_sessions(plan_id=args.plan, patient_ref=args.patient,
-                                   **cli.page_kwargs(args))
+                                   limit=args.limit, offset=args.offset)
     assessed = [(item, ex.assess_session(exchange.get_plan(item.plan_id), item))
                 for item in found]
     entries: list[dict[str, object]] = [
@@ -218,8 +217,7 @@ def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         "latest_target_met": summary.latest_target_met,
         "reason_codes": list(summary.reason_codes),
     }
-    verdict = "target met" if summary.latest_target_met else (
-        "target not met: " + ", ".join(summary.reason_codes))
+    verdict = ex.verdict_text(bool(summary.latest_target_met), summary.reason_codes)
     text = (f"{summary.patient_ref}\t{summary.plans} plans\t{summary.sessions} sessions"
             f"\t{summary.units_used} units\tgross iron {summary.gross_iron_infused_mg}mg"
             f"\t{verdict}")
