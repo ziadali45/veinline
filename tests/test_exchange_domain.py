@@ -69,8 +69,12 @@ def test_match_levels_name_their_antigens() -> None:
     assert len(ex.MatchLevel.EXTENDED.antigens) == 11
 
 
+def _merged(defaults: dict[str, object], overrides: dict[str, object]) -> dict[str, object]:
+    return {**defaults, **overrides}
+
+
 def make_plan(**overrides: object) -> ex.ExchangePlan:
-    values: dict[str, object] = {
+    return ex.build_plan(**_merged({  # type: ignore[arg-type]
         "plan_id": "RCE-1", "patient_ref": "SCD-1",
         "indication": ex.ExchangeIndication.ACUTE_CHEST, "sex": Sex.MALE,
         "height_cm": 175, "weight_grams": 70_000, "blood_group": BloodGroup.O_POS,
@@ -79,9 +83,7 @@ def make_plan(**overrides: object) -> ex.ExchangePlan:
         "planned_on": date(2026, 12, 28),
         "created_at": datetime(2026, 12, 25, 9, 30, tzinfo=timezone.utc),
         "created_by": "nurse-1",
-    }
-    values.update(overrides)
-    return ex.build_plan(**values)  # type: ignore[arg-type]
+    }, overrides))
 
 
 def test_plan_exact_volumes_units_and_iron() -> None:
@@ -119,27 +121,25 @@ def test_plan_refusals() -> None:
 
 
 def make_session(**overrides: object) -> ex.ExchangeSession:
-    values: dict[str, object] = {
+    return ex.validate_session(ex.ExchangeSession(**_merged({  # type: ignore[arg-type]
         "session_id": "EXS-1", "plan_id": "RCE-1", "patient_ref": "SCD-1",
         "machine_id": "APH-1",
         "performed_at": datetime(2026, 12, 28, 10, 0, tzinfo=timezone.utc),
         "units_used": 6, "processed_ml": 4200,
         "post_haematocrit": Fraction(29, 100), "post_hbs": Fraction(28, 100),
         "outcome": ex.ExchangeOutcome.COMPLETED, "recorded_by": "nurse-1",
-    }
-    values.update(overrides)
-    return ex.validate_session(ex.ExchangeSession(**values))  # type: ignore[arg-type]
+    }, overrides)))
 
 
 def test_session_assessment_met_and_missed() -> None:
-    plan = make_plan()
-    assert ex.assess_session(plan, make_session()).target_met
-    missed = ex.assess_session(plan, make_session(post_hbs=Fraction(35, 100),
+    exchange_plan = make_plan()
+    assert ex.assess_session(exchange_plan, make_session()).target_met
+    missed = ex.assess_session(exchange_plan, make_session(post_hbs=Fraction(35, 100),
                                                   post_haematocrit=Fraction(34, 100)))
     assert not missed.target_met and missed.hbs_met is False
     assert missed.reason_codes == ("post_hbs_above_target",
                                    "post_haematocrit_above_target_band")
-    pending = ex.assess_session(plan, make_session(post_hbs=None, post_haematocrit=None))
+    pending = ex.assess_session(exchange_plan, make_session(post_hbs=None, post_haematocrit=None))
     assert pending.hbs_met is None and pending.haematocrit_met is None
     assert pending.reason_codes == ("post_hbs_missing", "post_haematocrit_missing")
 
@@ -167,13 +167,11 @@ def test_summary_aggregates_iron_and_attainment() -> None:
 
 
 def make_candidate(**overrides: object) -> ex.CandidateUnit:
-    values: dict[str, object] = {
+    return ex.CandidateUnit(**_merged({  # type: ignore[arg-type]
         "unit_id": "U-1", "blood_group": BloodGroup.O_NEG, "sickle_negative": True,
         "leucodepleted": True, "negative_antigens": ("C", "c", "E", "e", "K"),
         "age_days": 6, "volume_ml": 280, "haematocrit": Fraction(3, 5),
-    }
-    values.update(overrides)
-    return ex.CandidateUnit(**values)  # type: ignore[arg-type]
+    }, overrides))
 
 
 def test_candidate_unit_suitable_exact_rbc() -> None:
