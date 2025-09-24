@@ -52,7 +52,15 @@ or `extended` (adding Fya, Fyb, Jka, Jkb, S, s) — and negative for
 any antigens the patient has antibodies to, named with
 `--antibody-antigens`. Units must be no older than
 `--max-unit-age-days` (default 10). The requirement travels in the
-plan payload so the laboratory can select against it.
+plan payload so the laboratory can select against it, and
+`exchange check-unit` judges one offered unit against it reason by
+reason: ABO/Rh compatibility, sickle-negative and leucodepleted
+labelling, phenotype matching, and age. Matching means the unit must
+lack the matched antigens the patient lacks (`--patient-negative-
+antigens`; without it, every matched antigen must be negative on the
+unit) plus every antibody antigen. An antigen untyped on the unit is
+missing, never assumed negative. A suitable unit exits `0`, an
+unsuitable one exits `1` with its reason codes.
 
 ## Iron balance
 
@@ -71,6 +79,8 @@ uv run veinline --db service.db init
 uv run veinline --db service.db --actor nurse-1 apheresis machine-add --id APH-1 --site "North Hall" --procedures red_cell_exchange
 uv run veinline --db service.db --actor nurse-1 exchange plan --id RCE-1 --patient SCD-1 --indication acute_chest --sex male --height-cm 175 --weight-kg 70 --blood-group O+ --initial-haematocrit 0.25 --target-haematocrit 0.30 --initial-hbs-percent 85 --planned-on 2026-12-28 --at 2026-12-25T09:30
 uv run veinline --db service.db exchange plans --patient SCD-1
+uv run veinline --db service.db exchange check-unit --plan RCE-1 --unit U-1 --blood-group O- --sickle-negative --leucodepleted --negative-antigens C,c,E,e,K --age-days 6
+uv run veinline --db service.db exchange check-unit --plan RCE-1 --unit U-2 --blood-group O- --age-days 6 # exit 1
 uv run veinline --db service.db --actor nurse-1 exchange session --id EXS-1 --plan RCE-1 --machine APH-1 --units-used 6 --processed-ml 4200 --post-haematocrit 0.29 --post-hbs-percent 28 --at 2026-12-28T10:00
 uv run veinline --db service.db exchange sessions --plan RCE-1
 uv run veinline --db service.db exchange summary --patient SCD-1
