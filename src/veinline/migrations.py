@@ -2024,4 +2024,53 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
                    "plan_id, sequence"),
         ),
     ),
+    (
+        44,
+        _migration(
+            # Red-cell exchange: plans freeze their exact derived
+            # fractions as text beside the measured inputs, and
+            # sessions record processed volume, units given, and the
+            # measured post-exchange results they are judged on.
+            _table(
+                "exchange_plans",
+                _pk("plan_id"),
+                _texts("patient_ref indication sex"),
+                _ints("height_cm weight_grams"),
+                _text("blood_group"),
+                _texts("initial_haematocrit target_haematocrit initial_hbs target_hbs"),
+                _texts("fraction_remaining total_blood_volume_ml"),
+                _texts("initial_rbc_ml target_rbc_ml donor_rbc_ml"),
+                _int("donor_unit_volume_ml"),
+                _text("donor_unit_haematocrit"),
+                _int("units_required"),
+                _text("match_level"),
+                _text_default("antibody_antigens", "[]"),
+                _flag("sickle_negative"),
+                _int("max_unit_age_days"),
+                _texts("planned_on created_at created_by"),
+                _NOTES,
+                "CHECK (height_cm BETWEEN 120 AND 220 AND weight_grams >= 30000)",
+                "CHECK (units_required BETWEEN 1 AND 24 AND sickle_negative = 1)",
+                "CHECK (max_unit_age_days BETWEEN 1 AND 35)",
+            ),
+            _index("exchange_plans_patient_idx", "exchange_plans",
+                   "patient_ref, planned_on, plan_id"),
+            _table(
+                "exchange_sessions",
+                _pk("session_id"),
+                _ref("plan_id", "exchange_plans", "plan_id"),
+                _texts("patient_ref machine_id performed_at"),
+                _ints("units_used processed_ml"),
+                _optional_texts("post_haematocrit post_hbs"),
+                _texts("outcome recorded_by"),
+                _NOTES,
+                "CHECK (units_used BETWEEN 0 AND 24)",
+                "CHECK (processed_ml BETWEEN 100 AND 20000)",
+            ),
+            _index("exchange_sessions_plan_idx", "exchange_sessions",
+                   "plan_id, performed_at, session_id"),
+            _index("exchange_sessions_patient_idx", "exchange_sessions",
+                   "patient_ref, performed_at, session_id"),
+        ),
+    ),
 )
