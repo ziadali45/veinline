@@ -101,6 +101,7 @@ written to the audit trail), and `--version`.
 | `haemoglobin` | Hb variants, Mentzer screening, sickle-negative labelling |
 | `inventory-opt` | Par levels, reorder point, policy simulation, shelf age |
 | `retention` | Donor lifecycle, cohort curves, lapse risk, reactivation |
+| `exchange`  | Red-cell exchange plans, HbS targets, iron balance, sessions |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -210,6 +211,10 @@ guides live in `docs/`:
 - `docs/retention.md` — donor lifecycle states, exact cohort
   retention curves, four-factor lapse risk score, return after
   deferral, lifetime value, and reactivation campaign targeting.
+- `docs/exchange.md` — red-cell exchange planning for sickle-cell
+  patients: Nadler blood volume, exact fraction of cells remaining,
+  HbS and haematocrit targets, sickle-negative phenotype-matched
+  donor units, iron balance, and session target assessment.
 
 ## Configuration
 
@@ -263,9 +268,11 @@ Exit codes are stable and safe to script against:
   par, a policy simulation with a stockout, or a shelf age
   profile holding expired units, a retention at-risk list naming
   donors at or above the lapse-score floor, or a reactivation run
-  with nobody targetable, or a distribution route plan that is
+  with nobody targetable, a distribution route plan that is
   infeasible (capacity, delivery window, cold-chain leg, or shift)
-  or a route summary naming infeasible plans.
+  or a route summary naming infeasible plans, or a red-cell
+  exchange session or summary whose measured HbS or haematocrit
+  missed the plan target.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database, or a failed
   health check. The error line

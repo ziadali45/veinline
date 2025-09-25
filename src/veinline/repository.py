@@ -125,6 +125,7 @@ _KEY_COLUMNS = {
     "route_plans": "plan_id",
     # Stops are keyed by (plan, sequence); plan is the allowlist key.
     "route_plan_stops": "plan_id",
+    "exchange_plans": "plan_id", "exchange_sessions": "session_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and
