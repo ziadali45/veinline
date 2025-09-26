@@ -153,7 +153,7 @@ MUTATION_VERBS_BY_AREA = {"pbm": frozenset({"screen", "plan", "salvage", "episod
                           "haemoglobin": frozenset({"screen"}),  # audited
                           # Routes plan/optimise record audited plans;
                           # ``plan`` alone is a neonatal read above.
-                          "routes": frozenset({"plan", "optimise"})}
+                          "routes": frozenset({"plan", "optimise"}),
                           # Exchange plan/session record audited plans
                           # and sessions; plans/sessions/summary read.
                           "exchange": frozenset({"plan", "session"})}
