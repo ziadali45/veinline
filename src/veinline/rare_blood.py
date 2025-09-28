@@ -13,11 +13,19 @@ untyped antigen never matches a search.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
+from datetime import date
 from fractions import Fraction
 
 from veinline.failures import reject
-from veinline.validation import ParseableEnum, require_int_range
+from veinline.validation import (
+    ParseableEnum,
+    cleaned_record,
+    require_identifier,
+    require_int_range,
+    require_text,
+)
 
 # Extended profile, reporting order; names are case-sensitive.
 RARE_ANTIGEN_ORDER = (
@@ -30,6 +38,7 @@ RARE_ANTIGENS = frozenset(RARE_ANTIGEN_ORDER)
 
 # At or below 1 in 1,000 a phenotype is rare for programme purposes.
 RARE_FREQUENCY_CEILING = Fraction(1, 1000)
+_COUNTRY_CODE = re.compile(r"[A-Z]{2}")
 
 
 class RarePhenotypeCode(ParseableEnum):
@@ -186,3 +195,78 @@ def matches_antigen_profile(negatives: tuple[str, ...],
     """True when every required antigen is typed negative in profile."""
     return set(normalise_rare_antigens(required)) <= set(negatives)
 
+
+class RegistryStatus(ParseableEnum):
+    ACTIVE = "active"
+    PAUSED = "paused"
+    WITHDRAWN = "withdrawn"
+
+
+@dataclass(frozen=True)
+class RareDonorRegistration:
+    """One donor on the rare registry, with contact consent state.
+
+    Consent is explicit and split: ``consent_contact`` allows recall
+    for a matching patient, ``consent_international`` additionally
+    allows the (de-identified) profile to be shared with other
+    countries' rare-donor panels. Withdrawal clears both.
+    """
+
+    donor_id: str
+    phenotype_code: RarePhenotypeCode
+    negative_antigens: tuple[str, ...]
+    country_code: str
+    centre: str
+    status: RegistryStatus
+    consent_contact: bool
+    consent_international: bool
+    registered_on: date
+    actor: str
+    notes: str = ""
+
+    @property
+    def definition(self) -> RarePhenotypeDefinition:
+        return definition_for(self.phenotype_code)
+
+    @property
+    def contactable(self) -> bool:
+        return self.status is RegistryStatus.ACTIVE and self.consent_contact
+
+
+def validate_country_code(text: str, field: str = "country_code") -> str:
+    """Two-letter country code, upper-cased; anything else refused."""
+    cleaned = text.strip().upper()
+    if not _COUNTRY_CODE.fullmatch(cleaned):
+        reject(f"{field} {text!r} is not a two-letter country code",
+               f"bad_{field}")
+    return cleaned
+
+
+def validate_registration(entry: RareDonorRegistration, *,
+                          today: date) -> RareDonorRegistration:
+    """Normalise a registration, refusing unproven or unconsented claims."""
+    negatives = require_definition_antigens(entry.phenotype_code,
+                                            entry.negative_antigens)
+    if entry.registered_on > today:
+        reject(f"registered_on {entry.registered_on.isoformat()} is in the future",
+               "future_registered_on")
+    if entry.consent_international and not entry.consent_contact:
+        reject("international sharing consent needs contact consent first",
+               "international_without_contact_consent")
+    if entry.status is RegistryStatus.ACTIVE and not entry.consent_contact:
+        reject("an active registry entry needs contact consent",
+               "active_without_contact_consent")
+    if entry.status is RegistryStatus.WITHDRAWN and (
+            entry.consent_contact or entry.consent_international):
+        reject("a withdrawn registry entry cannot keep consent flags",
+               "withdrawn_with_consent")
+    return cleaned_record(
+        entry, donor_id=require_identifier, centre=require_text,
+        country_code=validate_country_code(entry.country_code),
+        negative_antigens=negatives, actor=(require_text, "actor"))
+
+
+def extra_negative_count(negatives: tuple[str, ...],
+                         required: tuple[str, ...]) -> int:
+    """Typed negatives beyond the requirement: search breadth rank."""
+    return len(set(negatives) - set(normalise_rare_antigens(required)))

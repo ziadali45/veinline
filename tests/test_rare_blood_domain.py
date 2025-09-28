@@ -1,5 +1,6 @@
 """Rare blood domain: exact frequencies, profiles, frozen stock, requests."""
 
+from datetime import date
 from fractions import Fraction
 
 import pytest
@@ -58,3 +59,45 @@ def test_antigen_profile_normalisation_and_matching() -> None:
     assert ordered == ("D", "C", "c", "E", "e", "K")
     refused("missing_definition_antigens", lambda: rb.require_definition_antigens(
         rb.RarePhenotypeCode.BOMBAY, ("H", "K")))
+
+
+def _registration(**overrides: object) -> rb.RareDonorRegistration:
+    fields: dict[str, object] = {
+        "donor_id": " D-9 ", "phenotype_code": rb.RarePhenotypeCode.JR_A_NEGATIVE,
+        "negative_antigens": ("K", "Jra"), "country_code": " eg ",
+        "centre": " Cairo centre ", "status": rb.RegistryStatus.ACTIVE,
+        "consent_contact": True, "consent_international": True,
+        "registered_on": date(2026, 12, 20), "actor": " nurse-1 ",
+        "notes": " panel donor "}
+    fields.update(overrides)
+    return rb.RareDonorRegistration(**fields)  # type: ignore[arg-type]
+
+
+def test_registration_normalises_and_contactable() -> None:
+    entry = rb.validate_registration(_registration(), today=date(2026, 12, 24))
+    assert (entry.donor_id, entry.country_code, entry.centre) == (
+        "D-9", "EG", "Cairo centre")
+    assert entry.negative_antigens == ("K", "Jra")
+    assert entry.definition.label == "Jr(a-)" and entry.contactable
+    paused = rb.validate_registration(
+        _registration(status=rb.RegistryStatus.PAUSED), today=date(2026, 12, 24))
+    assert not paused.contactable
+    assert rb.extra_negative_count(entry.negative_antigens, ("Jra",)) == 1
+    assert rb.validate_country_code("gb", "requesting_country") == "GB"
+
+
+@pytest.mark.parametrize(("overrides", "code"), [
+    ({"registered_on": date(2026, 12, 25)}, "future_registered_on"),
+    ({"consent_contact": False}, "international_without_contact_consent"),
+    ({"consent_contact": False, "consent_international": False},
+     "active_without_contact_consent"),
+    ({"status": rb.RegistryStatus.WITHDRAWN}, "withdrawn_with_consent"),
+    ({"country_code": "EGY"}, "bad_country_code"),
+    ({"country_code": "E1"}, "bad_country_code"),
+    ({"negative_antigens": ("K",)}, "missing_definition_antigens"),
+    ({"donor_id": "D 9"}, "invalid_donor_id"),
+    ({"centre": " "}, "blank_centre"),
+    ({"actor": " "}, "blank_actor")])
+def test_registration_refusals(overrides: dict[str, object], code: str) -> None:
+    refused(code, lambda: rb.validate_registration(
+        _registration(**overrides), today=date(2026, 12, 24)))
