@@ -1,6 +1,7 @@
 """Rare blood domain: exact frequencies, profiles, frozen stock, requests."""
 
-from datetime import date
+from dataclasses import replace
+from datetime import date, datetime, timezone
 from fractions import Fraction
 
 import pytest
@@ -101,3 +102,65 @@ def test_registration_normalises_and_contactable() -> None:
 def test_registration_refusals(overrides: dict[str, object], code: str) -> None:
     refused(code, lambda: rb.validate_registration(
         _registration(**overrides), today=date(2026, 12, 24)))
+
+
+_FROZEN_AT = datetime(2026, 12, 20, 10, tzinfo=timezone.utc)
+_THAW_AT = datetime(2027, 1, 5, tzinfo=timezone.utc)
+
+
+def _frozen(**overrides: object) -> rb.FrozenRareUnit:
+    unit = rb.FrozenRareUnit(
+        "FRZ-1", "D-9", rb.RarePhenotypeCode.JR_A_NEGATIVE, rb.BloodGroup.O_NEG,
+        ("Jra", "K"), "SRC-1", 280, rb.GlycerolMethod.HIGH_GLYCEROL, Fraction(40),
+        "FREEZER-1", Fraction(-80), rb.FrozenUnitStatus.FROZEN, _FROZEN_AT,
+        date(2036, 12, 20), None, None, "tech-1")
+    return replace(unit, **overrides)  # type: ignore[arg-type]
+
+
+def test_frozen_unit_validation_and_expiry() -> None:
+    unit = rb.validate_frozen_unit(_frozen())
+    assert unit.negative_antigens == ("K", "Jra") and unit.definition.label == "Jr(a-)"
+    assert not unit.is_expired(date(2036, 12, 20)) and unit.is_expired(date(2036, 12, 21))
+    assert unit.remaining_frozen_days(date(2026, 12, 20)) == 3653
+    assert rb.derive_frozen_expiry(
+        datetime(2028, 2, 29, tzinfo=timezone.utc)) == date(2038, 2, 28)
+    low = rb.GlycerolMethod.LOW_GLYCEROL
+    assert (low.nominal_pct, low.max_storage_celsius) == (Fraction(20), Fraction(-120))
+    assert rb.WashMethod.AUTOMATED_CLOSED.post_thaw_hours == 336
+    assert rb.WashMethod.MANUAL_OPEN.post_thaw_hours == 24
+    thawed = rb.validate_frozen_unit(_frozen(
+        status=rb.FrozenUnitStatus.THAWED, thawed_at=_THAW_AT,
+        post_thaw_expires_at=datetime(2027, 1, 19, tzinfo=timezone.utc)))
+    assert thawed.status is rb.FrozenUnitStatus.THAWED
+    rb.validate_frozen_unit(_frozen(status=rb.FrozenUnitStatus.DISCARDED))
+
+
+@pytest.mark.parametrize(("overrides", "code"), [
+    ({"volume_ml": 99}, "volume_ml_out_of_range"),
+    ({"glycerol_pct": Fraction(34)}, "implausible_glycerol_pct"),
+    ({"glycerol_pct": 40.0}, "glycerol_pct_not_exact"),
+    ({"storage_celsius": Fraction(-60)}, "implausible_storage_celsius"),
+    ({"frozen_expires_on": date(2036, 12, 21)}, "implausible_frozen_expiry"),
+    ({"frozen_expires_on": date(2026, 12, 20)}, "implausible_frozen_expiry"),
+    ({"thawed_at": _THAW_AT}, "thaw_timestamps_on_frozen_unit"),
+    ({"status": rb.FrozenUnitStatus.THAWED}, "thawed_without_timestamps"),
+    ({"status": rb.FrozenUnitStatus.THAWED, "thawed_at": _THAW_AT,
+      "post_thaw_expires_at": _THAW_AT}, "post_thaw_expiry_order"),
+    ({"glycerolised_at": datetime(2026, 12, 20)}, "naive_datetime")])
+def test_frozen_unit_refusals(overrides: dict[str, object], code: str) -> None:
+    refused(code, lambda: rb.validate_frozen_unit(_frozen(**overrides)))
+
+
+def test_rare_unit_event_validation() -> None:
+    event = rb.RareUnitEvent(
+        "EV-1", "FRZ-1", rb.RareUnitEventKind.GLYCEROLISATION, "high_glycerol",
+        _FROZEN_AT, Fraction(40), 280, 300, "tech-1")
+    assert rb.validate_event(event).method == "high_glycerol"
+    wash = replace(event, event_id="EV-2", method="manual_open", occurred_at=_THAW_AT,
+                   kind=rb.RareUnitEventKind.DEGLYCEROLISATION,
+                   glycerol_pct=Fraction(1, 2), pre_volume_ml=300, post_volume_ml=260)
+    assert rb.validate_event(wash).glycerol_pct == Fraction(1, 2)
+    refused("bad_rare_unit_method",
+            lambda: rb.validate_event(replace(event, method="manual_open")))
+    refused("pre_volume_ml_out_of_range",
+            lambda: rb.validate_event(replace(event, pre_volume_ml=10)))
