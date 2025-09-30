@@ -164,3 +164,68 @@ def test_rare_unit_event_validation() -> None:
             lambda: rb.validate_event(replace(event, method="manual_open")))
     refused("pre_volume_ml_out_of_range",
             lambda: rb.validate_event(replace(event, pre_volume_ml=10)))
+
+
+def _assess(**overrides: object) -> rb.ThawWashAssessment:
+    fields: dict[str, object] = {
+        "wash_method": rb.WashMethod.AUTOMATED_CLOSED, "thawed_at": _THAW_AT,
+        "pre_freeze_rbc_ml": 210, "recovered_rbc_ml": 182,
+        "haematocrit_pct": Fraction(45), "haemolysis_pct": Fraction(1, 2),
+        "residual_glycerol_pct": Fraction(1, 4)}
+    fields.update(overrides)
+    return rb.assess_thaw_wash(**fields)  # type: ignore[arg-type]
+
+
+def test_thaw_wash_exact_recovery_and_expiry() -> None:
+    assessed = _assess()
+    assert assessed.recovery_pct == Fraction(260, 3)  # 182/210, exact
+    assert assessed.passed and assessed.reason_codes == ()
+    assert assessed.expires_at == datetime(2027, 1, 19, tzinfo=timezone.utc)
+    manual = _assess(wash_method=rb.WashMethod.MANUAL_OPEN)
+    assert manual.expires_at == datetime(2027, 1, 6, tzinfo=timezone.utc)
+    on_floor = _assess(pre_freeze_rbc_ml=200, recovered_rbc_ml=160)
+    assert on_floor.recovery_pct == Fraction(80) and on_floor.passed
+
+
+@pytest.mark.parametrize(("overrides", "reason"), [
+    ({"recovered_rbc_ml": 167}, "recovery_below_80"),
+    ({"haemolysis_pct": Fraction(1)}, "haemolysis_at_or_above_1"),
+    ({"haematocrit_pct": Fraction(34)}, "haematocrit_outside_35_65"),
+    ({"haematocrit_pct": Fraction(66)}, "haematocrit_outside_35_65"),
+    ({"residual_glycerol_pct": Fraction(3, 2)}, "residual_glycerol_above_1")])
+def test_thaw_wash_each_limit_fails(overrides: dict[str, object], reason: str) -> None:
+    assessed = _assess(**overrides)
+    assert not assessed.passed and assessed.reason_codes == (reason,)
+
+
+def test_thaw_wash_all_limits_report_together() -> None:
+    assessed = _assess(recovered_rbc_ml=100, haemolysis_pct=Fraction(2),
+                       haematocrit_pct=Fraction(20),
+                       residual_glycerol_pct=Fraction(2))
+    assert assessed.reason_codes == (
+        "recovery_below_80", "haemolysis_at_or_above_1",
+        "haematocrit_outside_35_65", "residual_glycerol_above_1")
+
+
+@pytest.mark.parametrize(("overrides", "code"), [
+    ({"recovered_rbc_ml": 211}, "recovery_over_100"),
+    ({"pre_freeze_rbc_ml": 49}, "pre_freeze_rbc_ml_out_of_range"),
+    ({"haemolysis_pct": Fraction(101)}, "implausible_haemolysis_pct"),
+    ({"haematocrit_pct": 45.0}, "haematocrit_pct_not_exact"),
+    ({"thawed_at": datetime(2027, 1, 5)}, "naive_datetime")])
+def test_thaw_wash_unusable_inputs(overrides: dict[str, object], code: str) -> None:
+    refused(code, lambda: _assess(**overrides))
+
+
+def test_build_and_validate_thaw_check() -> None:
+    check = rb.build_thaw_check(
+        "CHK-1", "FRZ-1", wash_method=rb.WashMethod.MANUAL_OPEN, thawed_at=_THAW_AT,
+        pre_freeze_rbc_ml=210, recovered_rbc_ml=182, haematocrit_pct=Fraction(45),
+        haemolysis_pct=Fraction(1, 2), residual_glycerol_pct=Fraction(1, 4),
+        actor="tech-1", notes=" washed ")
+    assert check.passed and check.recovery_pct == Fraction(260, 3)
+    assert check.notes == "washed"
+    refused("thaw_check_verdict_mismatch",
+            lambda: rb.validate_thaw_check(replace(check, passed=False)))
+    refused("thaw_check_verdict_mismatch", lambda: rb.validate_thaw_check(
+        replace(check, recovery_pct=Fraction(87))))
