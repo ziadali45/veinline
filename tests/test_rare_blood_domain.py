@@ -229,3 +229,76 @@ def test_build_and_validate_thaw_check() -> None:
             lambda: rb.validate_thaw_check(replace(check, passed=False)))
     refused("thaw_check_verdict_mismatch", lambda: rb.validate_thaw_check(
         replace(check, recovery_pct=Fraction(87))))
+
+
+def _request(**overrides: object) -> rb.InternationalRareRequest:
+    request = rb.InternationalRareRequest(
+        "REQ-1", rb.RarePhenotypeCode.BOMBAY, ("K", "H", "A", "B"),
+        rb.BloodGroup.O_NEG, 2, "gb", "London centre", "PAT-7",
+        rb.RequestUrgency.URGENT, rb.RequestStatus.SUBMITTED, _FROZEN_AT,
+        datetime(2026, 12, 23, 10, tzinfo=timezone.utc), None, None, "coord-1")
+    return replace(request, **overrides)  # type: ignore[arg-type]
+
+
+def test_request_validation_lead_time_and_target() -> None:
+    request = rb.validate_request(_request())
+    assert request.required_antigens == ("K", "H", "A", "B")
+    assert request.requesting_country == "GB"
+    assert request.definition.label == "Bombay (Oh)"
+    assert request.lead_time_hours(_FROZEN_AT) == Fraction(72)
+    assert request.within_target() and request.status.is_open
+    routine = _request(urgency=rb.RequestUrgency.ROUTINE,
+                       needed_by=datetime(2027, 1, 10, tzinfo=timezone.utc))
+    assert rb.RequestUrgency.ROUTINE.target_hours == 336
+    assert rb.RequestUrgency.EMERGENCY.target_hours == 24
+    assert not routine.within_target()
+    assert not rb.RequestStatus.FULFILLED.is_open
+    overdue = _request(needed_by=datetime(2026, 12, 21, tzinfo=timezone.utc))
+    assert overdue.lead_time_hours(
+        datetime(2026, 12, 22, tzinfo=timezone.utc)) == Fraction(-24)
+
+
+@pytest.mark.parametrize(("current", "target", "refusal"), [
+    (rb.RequestStatus.SUBMITTED, rb.RequestStatus.SEARCHING, None),
+    (rb.RequestStatus.SEARCHING, rb.RequestStatus.MATCHED, None),
+    (rb.RequestStatus.MATCHED, rb.RequestStatus.SHIPPED, None),
+    (rb.RequestStatus.SHIPPED, rb.RequestStatus.FULFILLED, None),
+    (rb.RequestStatus.SUBMITTED, rb.RequestStatus.SHIPPED,
+     "rare_request_transition_forbidden"),
+    (rb.RequestStatus.FULFILLED, rb.RequestStatus.SEARCHING,
+     "rare_request_transition_forbidden"),
+    (rb.RequestStatus.SEARCHING, rb.RequestStatus.SEARCHING,
+     "rare_request_status_unchanged")])
+def test_request_transitions(current: rb.RequestStatus, target: rb.RequestStatus,
+                             refusal: str | None) -> None:
+    assert rb.request_transition_refusal(current, target) == refusal
+
+
+@pytest.mark.parametrize(("overrides", "code"), [
+    ({"units_needed": 0}, "units_needed_out_of_range"),
+    ({"needed_by": _FROZEN_AT}, "needed_by_not_future"),
+    ({"status": rb.RequestStatus.MATCHED}, "matched_without_match"),
+    ({"status": rb.RequestStatus.SHIPPED, "matched_donor_id": "D-9"},
+     "shipped_without_unit"),
+    ({"requesting_country": "GBR"}, "bad_requesting_country"),
+    ({"required_antigens": ("H",)}, "missing_definition_antigens")])
+def test_request_refusals(overrides: dict[str, object], code: str) -> None:
+    refused(code, lambda: rb.validate_request(_request(**overrides)))
+
+
+@pytest.mark.parametrize(("frozen", "donors", "cover", "recommendation"), [
+    (3, 0, (2, 0, 0), "frozen_stock"), (1, 1, (1, 1, 0), "donor_recall"),
+    (0, 2, (0, 2, 0), "donor_recall"), (1, 0, (1, 0, 1),
+                                        "international_escalation"),
+    (0, 0, (0, 0, 2), "international_escalation")])
+def test_fulfilment_cover_order(frozen: int, donors: int,
+                                cover: tuple[int, int, int],
+                                recommendation: str) -> None:
+    assessed = rb.assess_fulfilment(_request(), frozen_available=frozen,
+                                    active_donors=donors)
+    assert (assessed.frozen_cover, assessed.donor_cover,
+            assessed.shortfall) == cover
+    assert assessed.recommendation == recommendation
+    assert assessed.can_fulfil_locally is (cover[2] == 0)
+    refused("frozen_available_out_of_range", lambda: rb.assess_fulfilment(
+        _request(), frozen_available=-1, active_donors=0))
