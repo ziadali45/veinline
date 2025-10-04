@@ -11,14 +11,16 @@ a stored ``active`` flag beside a current deferral.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from datetime import date
+from datetime import date, datetime
+from fractions import Fraction
 
 from veinline import rare_blood as rb
 from veinline.blood import BloodGroup, ComponentType, compatible
+from veinline.failures import block, reject
 from veinline.phenotype_store import is_recruitable
 from veinline.records import from_row
 from veinline.repository import Repository
-from veinline.timeutil import utc_now
+from veinline.timeutil import format_datetime, utc_now
 
 
 @dataclass(frozen=True)
@@ -42,6 +44,15 @@ class RareSearchResult:
     @property
     def found(self) -> bool:
         return bool(self.donors or self.frozen_units)
+
+
+@dataclass(frozen=True)
+class ThawResult:
+    """A thawed unit with its quality check and wash event."""
+
+    unit: rb.FrozenRareUnit
+    check: rb.ThawWashCheck
+    event: rb.RareUnitEvent
 
 
 class RareBloodStore(Repository):
@@ -161,3 +172,131 @@ class RareBloodStore(Repository):
         return self._query_records(
             rb.FrozenRareUnit,
             "SELECT * FROM frozen_rare_units ORDER BY frozen_unit_id")
+
+    def freeze_unit(self, unit: rb.FrozenRareUnit, *, event_id: str,
+                    pre_volume_ml: int, post_volume_ml: int,
+                    actor: str) -> rb.FrozenRareUnit:
+        """Glycerolise and freeze one registered donor's rare unit.
+
+        The unit's phenotype, group, and antigen profile must agree
+        with the donor and registry records: a frozen unit is the
+        stock a future patient trusts, so its label is never
+        allowed to claim more than the registry typing proved.
+        """
+        with self._write(actor, at=unit.glycerolised_at) as freezer:
+            donor = self._store.get_donor(unit.donor_id.strip())
+            entry = self.get_registration(unit.donor_id)
+            stored = rb.validate_frozen_unit(replace(unit, actor=freezer))
+            if stored.status is not rb.FrozenUnitStatus.FROZEN:
+                block("only a frozen-status unit can enter frozen inventory",
+                      "freeze_status_not_frozen")
+            if stored.phenotype_code is not entry.phenotype_code:
+                block(f"unit phenotype {stored.phenotype_code.value} does not "
+                      f"match registration {entry.phenotype_code.value}",
+                      "phenotype_mismatch")
+            if stored.blood_group is not donor.blood_group:
+                block(f"unit group {stored.blood_group.value} does not match "
+                      f"donor group {donor.blood_group.value}",
+                      "blood_group_mismatch")
+            if not set(stored.negative_antigens) <= set(entry.negative_antigens):
+                block("unit profile claims negatives the registry never typed",
+                      "unit_profile_exceeds_registration")
+            self._require_new("frozen_rare_units", stored.frozen_unit_id,
+                              "duplicate_frozen_rare_unit")
+            if self._exists("SELECT 1 FROM frozen_rare_units"
+                            " WHERE source_unit_id = ?", (stored.source_unit_id,)):
+                block(f"source unit {stored.source_unit_id} is already frozen",
+                      "duplicate_source_unit")
+            event = rb.validate_event(rb.RareUnitEvent(
+                event_id, stored.frozen_unit_id,
+                rb.RareUnitEventKind.GLYCEROLISATION,
+                stored.glycerol_method.value, stored.glycerolised_at,
+                stored.glycerol_pct, pre_volume_ml, post_volume_ml, freezer,
+                stored.notes))
+            self._require_new("rare_unit_events", event.event_id,
+                              "duplicate_rare_unit_event")
+            self._insert("frozen_rare_units", stored)
+            self._insert("rare_unit_events", event)
+            self._audit_event(
+                freezer, "frozen_rare_unit.frozen", stored.frozen_unit_id,
+                f"{stored.definition.label} {stored.blood_group.value} "
+                f"{stored.glycerol_method.value} {stored.glycerol_pct}% "
+                f"at {stored.storage_location} expires "
+                f"{stored.frozen_expires_on.isoformat()}")
+        return stored
+
+    def thaw_unit(self, frozen_unit_id: str, *, check_id: str, event_id: str,
+                  wash_method: rb.WashMethod, thawed_at: datetime,
+                  pre_freeze_rbc_ml: int, recovered_rbc_ml: int,
+                  haematocrit_pct: Fraction, haemolysis_pct: Fraction,
+                  residual_glycerol_pct: Fraction, pre_volume_ml: int,
+                  post_volume_ml: int, actor: str,
+                  notes: str = "") -> ThawResult:
+        """Deglycerolise one frozen unit and judge its quality.
+
+        A passed check releases the unit as thawed until its
+        post-thaw expiry; a failed check discards it in the same
+        transaction, because washed cells cannot be re-frozen and
+        a failed unit must never drift back into available stock.
+        """
+        with self._write(actor, at=thawed_at) as washer:
+            unit = self.get_frozen_unit(frozen_unit_id)
+            if unit.status is not rb.FrozenUnitStatus.FROZEN:
+                block(f"unit {unit.frozen_unit_id} is {unit.status.value}, "
+                      "not frozen", "frozen_unit_not_frozen")
+            if thawed_at <= unit.glycerolised_at:
+                reject("thaw must be after glycerolisation",
+                       "thaw_before_glycerolisation")
+            if unit.is_expired(thawed_at.date()):
+                block(f"unit {unit.frozen_unit_id} expired frozen on "
+                      f"{unit.frozen_expires_on.isoformat()}",
+                      "frozen_unit_expired")
+            check = rb.build_thaw_check(
+                check_id, unit.frozen_unit_id, wash_method=wash_method,
+                thawed_at=thawed_at, pre_freeze_rbc_ml=pre_freeze_rbc_ml,
+                recovered_rbc_ml=recovered_rbc_ml,
+                haematocrit_pct=haematocrit_pct, haemolysis_pct=haemolysis_pct,
+                residual_glycerol_pct=residual_glycerol_pct, actor=washer,
+                notes=notes)
+            event = rb.validate_event(rb.RareUnitEvent(
+                event_id, unit.frozen_unit_id,
+                rb.RareUnitEventKind.DEGLYCEROLISATION, wash_method.value,
+                thawed_at, residual_glycerol_pct, pre_volume_ml, post_volume_ml,
+                washer, notes.strip()))
+            self._require_new("thaw_wash_checks", check.check_id,
+                              "duplicate_thaw_wash_check")
+            self._require_new("rare_unit_events", event.event_id,
+                              "duplicate_rare_unit_event")
+            status = (rb.FrozenUnitStatus.THAWED if check.passed
+                      else rb.FrozenUnitStatus.DISCARDED)
+            self._insert("thaw_wash_checks", check)
+            self._insert("rare_unit_events", event)
+            self._update("frozen_rare_units", unit.frozen_unit_id, {
+                "status": status.value, "thawed_at": format_datetime(thawed_at),
+                "post_thaw_expires_at": format_datetime(check.expires_at)})
+            action = "frozen_rare_unit.thawed" if check.passed else \
+                "frozen_rare_unit.thaw_failed"
+            self._audit_event(
+                washer, action, unit.frozen_unit_id,
+                f"{wash_method.value} recovery {check.recovery_pct}% "
+                f"passed={check.passed} "
+                f"reasons {','.join(check.reason_codes) or 'none'} "
+                f"expires {check.expires_at.isoformat()}")
+            updated = self.get_frozen_unit(unit.frozen_unit_id)
+        return ThawResult(unit=updated, check=check, event=event)
+
+    def list_events(self, frozen_unit_id: str, *, limit: int = 100,
+                    offset: int = 0) -> tuple[rb.RareUnitEvent, ...]:
+        self.get_frozen_unit(frozen_unit_id)
+        return self._page("rare_unit_events",
+                          {"frozen_unit_id": frozen_unit_id.strip()},
+                          "occurred_at, event_id", rb.RareUnitEvent,
+                          limit=limit, offset=offset)
+
+    def list_checks(self, frozen_unit_id: str, *, limit: int = 100,
+                    offset: int = 0) -> tuple[rb.ThawWashCheck, ...]:
+        self.get_frozen_unit(frozen_unit_id)
+        return self._page("thaw_wash_checks",
+                          {"frozen_unit_id": frozen_unit_id.strip()},
+                          "checked_at, check_id", rb.ThawWashCheck,
+                          limit=limit, offset=offset)

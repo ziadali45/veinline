@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 from datetime import date, datetime, timezone
+from fractions import Fraction
 
 from conftest import ACTOR, TODAY, make_donor, refused
 from veinline import rare_blood as rb
@@ -82,3 +83,95 @@ def test_search_profile_ranks_and_filters(store: Store) -> None:
     refused("unknown_rare_antigen",
             lambda: rare.search_profile(("Xga",), on=TODAY))
     refused("bad_page", lambda: rare.search_profile(("Jra",), on=TODAY, limit=0))
+
+
+def frozen_unit(**overrides: object) -> rb.FrozenRareUnit:
+    unit = rb.FrozenRareUnit(
+        "FRZ-1", "D-1", rb.RarePhenotypeCode.JR_A_NEGATIVE, BloodGroup.O_NEG,
+        ("Jra", "K"), "SRC-1", 280, rb.GlycerolMethod.HIGH_GLYCEROL, Fraction(40),
+        "FREEZER-1", Fraction(-80), rb.FrozenUnitStatus.FROZEN, FROZEN_AT,
+        date(2036, 12, 20), None, None, ACTOR)
+    return replace(unit, **overrides)  # type: ignore[arg-type]
+
+
+def freeze(store: Store, **overrides: object) -> rb.FrozenRareUnit:
+    return RareBloodStore(store).freeze_unit(
+        frozen_unit(**overrides), event_id="EV-1", pre_volume_ml=280,
+        post_volume_ml=300, actor=ACTOR)
+
+
+def thaw(store: Store, **overrides: object) -> object:
+    fields: dict[str, object] = {
+        "check_id": "CHK-1", "event_id": "EV-2",
+        "wash_method": rb.WashMethod.AUTOMATED_CLOSED, "thawed_at": THAW_AT,
+        "pre_freeze_rbc_ml": 210, "recovered_rbc_ml": 182,
+        "haematocrit_pct": Fraction(45), "haemolysis_pct": Fraction(1, 2),
+        "residual_glycerol_pct": Fraction(1, 4), "pre_volume_ml": 300,
+        "post_volume_ml": 260, "actor": ACTOR}
+    fields.update(overrides)
+    return RareBloodStore(store).thaw_unit("FRZ-1", **fields)  # type: ignore[arg-type]
+
+
+def test_freeze_then_thaw_pass_releases_unit(store: Store) -> None:
+    seed_rare_donor(store)
+    stored = freeze(store)
+    rare = RareBloodStore(store)
+    assert rare.get_frozen_unit("FRZ-1") == stored
+    assert [unit.frozen_unit_id for unit in rare.list_frozen_units(
+        status=rb.FrozenUnitStatus.FROZEN)] == ["FRZ-1"]
+    found = rare.search_profile(("Jra",), patient_group=BloodGroup.A_POS, on=TODAY)
+    assert [unit.frozen_unit_id for unit in found.frozen_units] == ["FRZ-1"]
+    result = thaw(store)
+    assert result.check.recovery_pct == Fraction(260, 3)  # type: ignore[attr-defined]
+    assert result.unit.status is rb.FrozenUnitStatus.THAWED  # type: ignore[attr-defined]
+    assert result.unit.post_thaw_expires_at == datetime(  # type: ignore[attr-defined]
+        2027, 1, 19, tzinfo=timezone.utc)
+    assert [event.kind for event in rare.list_events("FRZ-1")] == [
+        rb.RareUnitEventKind.GLYCEROLISATION,
+        rb.RareUnitEventKind.DEGLYCEROLISATION]
+    assert [check.check_id for check in rare.list_checks("FRZ-1")] == ["CHK-1"]
+    refused("frozen_unit_not_frozen", lambda: thaw(
+        store, check_id="CHK-2", event_id="EV-3"))
+    actions = [row["action"] for row in store.query(
+        "SELECT action FROM audit_log WHERE entity_id = 'FRZ-1' ORDER BY audit_id")]
+    assert actions == ["frozen_rare_unit.frozen", "frozen_rare_unit.thawed"]
+
+
+def test_thaw_failure_discards_unit(store: Store) -> None:
+    seed_rare_donor(store)
+    freeze(store)
+    result = thaw(store, recovered_rbc_ml=100, haemolysis_pct=Fraction(2))
+    assert not result.check.passed  # type: ignore[attr-defined]
+    assert result.unit.status is rb.FrozenUnitStatus.DISCARDED  # type: ignore[attr-defined]
+    assert RareBloodStore(store).search_profile(
+        ("Jra",), on=TODAY).frozen_units == ()
+
+
+def test_freeze_guards(store: Store) -> None:
+    seed_rare_donor(store)
+    rare = RareBloodStore(store)
+    refused("phenotype_mismatch", lambda: freeze(
+        store, phenotype_code=rb.RarePhenotypeCode.BOMBAY,
+        negative_antigens=("H", "A", "B")))
+    refused("blood_group_mismatch",
+            lambda: freeze(store, blood_group=BloodGroup.A_NEG))
+    refused("unit_profile_exceeds_registration", lambda: freeze(
+        store, negative_antigens=("Jra", "Vel")))
+    refused("freeze_status_not_frozen", lambda: freeze(
+        store, status=rb.FrozenUnitStatus.DISCARDED))
+    freeze(store)
+    refused("duplicate_frozen_rare_unit", lambda: rare.freeze_unit(
+        frozen_unit(source_unit_id="SRC-2"), event_id="EV-9", pre_volume_ml=280,
+        post_volume_ml=300, actor=ACTOR))
+    refused("duplicate_source_unit", lambda: rare.freeze_unit(
+        frozen_unit(frozen_unit_id="FRZ-2"), event_id="EV-9", pre_volume_ml=280,
+        post_volume_ml=300, actor=ACTOR))
+    refused("frozen_rare_unit_not_found", lambda: rare.get_frozen_unit("FRZ-404"))
+    refused("thaw_before_glycerolisation",
+            lambda: thaw(store, thawed_at=FROZEN_AT))
+
+
+def test_thaw_expired_frozen_unit_refused(store: Store) -> None:
+    seed_rare_donor(store)
+    freeze(store, frozen_expires_on=date(2027, 1, 4))
+    refused("frozen_unit_expired", lambda: thaw(store))
