@@ -400,11 +400,13 @@ def validate_frozen_unit(unit: FrozenRareUnit) -> FrozenRareUnit:
 
 def _require_thaw_state(unit: FrozenRareUnit) -> None:
     """Status and thaw timestamps must tell the same story."""
-    if unit.status in (FrozenUnitStatus.FROZEN, FrozenUnitStatus.SHIPPED):
+    if unit.status is FrozenUnitStatus.FROZEN:
         if unit.thawed_at is not None or unit.post_thaw_expires_at is not None:
-            reject(f"a {unit.status.value} unit cannot carry thaw timestamps",
+            reject("a frozen unit cannot carry thaw timestamps",
                    "thaw_timestamps_on_frozen_unit")
         return
+    if unit.status is FrozenUnitStatus.SHIPPED:
+        return  # shipped frozen or after thaw; either story is coherent
     if unit.status is FrozenUnitStatus.THAWED:
         if unit.thawed_at is None or unit.post_thaw_expires_at is None:
             reject("a thawed unit needs thaw and post-thaw expiry timestamps",
