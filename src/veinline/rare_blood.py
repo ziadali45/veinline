@@ -20,7 +20,6 @@ from fractions import Fraction
 
 from veinline.blood import BloodGroup
 from veinline.failures import reject
-from veinline.lab_qc import parse_exact_fraction  # noqa: F401 - re-exported
 from veinline.timeutil import require_aware
 from veinline.validation import (
     ParseableEnum,
