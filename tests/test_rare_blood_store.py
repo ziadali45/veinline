@@ -247,3 +247,39 @@ def test_request_match_guards(store: Store) -> None:
     refused("matched_unit_mismatch", lambda: rare.advance_request(
         "REQ-3", rb.RequestStatus.MATCHED, actor=ACTOR,
         matched_frozen_unit_id="FRZ-1"))
+
+
+def test_registry_summary_exact_rates(store: Store) -> None:
+    rare = RareBloodStore(store)
+    empty = rare.registry_summary(on=TODAY)
+    assert empty.registered_donors == 0 and empty.thaw_pass_rate is None
+    assert empty.mean_recovery_pct is None and not empty.action_needed
+    assert len(empty.by_phenotype) == len(rb.RARE_PHENOTYPES)
+    seed_rare_donor(store)
+    seed_rare_donor(store, "D-2", BloodGroup.A_NEG, consent_international=False)
+    freeze(store)
+    thaw(store)
+    summary = rare.registry_summary(on=TODAY)
+    assert (summary.registered_donors, summary.active_donors) == (2, 2)
+    assert summary.international_consent_donors == 1
+    jr = next(item for item in summary.by_phenotype
+              if item.code is rb.RarePhenotypeCode.JR_A_NEGATIVE)
+    assert (jr.donors, jr.frozen_units) == (2, 0)  # unit thawed, not frozen
+    assert (summary.frozen_units, summary.thawed_units) == (0, 1)
+    assert summary.thaw_checks == 1
+    assert summary.thaw_pass_rate == Fraction(1)
+    assert summary.mean_recovery_pct == Fraction(260, 3)
+    assert summary.open_requests == 0 and not summary.action_needed
+
+
+def test_registry_summary_flags_expired_and_overdue(store: Store) -> None:
+    seed_rare_donor(store)
+    freeze(store, frozen_expires_on=date(2026, 12, 23))
+    rare = RareBloodStore(store)
+    rare.create_request(rare_request(
+        needed_by=datetime(2026, 12, 23, 10, tzinfo=timezone.utc)), actor=ACTOR)
+    summary = rare.registry_summary(on=TODAY)
+    assert summary.expired_frozen_units == 1
+    assert summary.open_requests == 1 and summary.overdue_open_requests == 1
+    assert summary.action_needed
+    assert summary.frozen_units == 1
