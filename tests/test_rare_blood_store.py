@@ -175,3 +175,75 @@ def test_thaw_expired_frozen_unit_refused(store: Store) -> None:
     seed_rare_donor(store)
     freeze(store, frozen_expires_on=date(2027, 1, 4))
     refused("frozen_unit_expired", lambda: thaw(store))
+
+
+def rare_request(**overrides: object) -> rb.InternationalRareRequest:
+    request = rb.InternationalRareRequest(
+        "REQ-1", rb.RarePhenotypeCode.JR_A_NEGATIVE, ("Jra", "K"),
+        BloodGroup.A_POS, 1, "GB", "London centre", "PAT-7",
+        rb.RequestUrgency.URGENT, rb.RequestStatus.SUBMITTED, FROZEN_AT,
+        datetime(2026, 12, 23, 10, tzinfo=timezone.utc), None, None, ACTOR)
+    return replace(request, **overrides)  # type: ignore[arg-type]
+
+
+def test_international_request_workflow(store: Store) -> None:
+    seed_rare_donor(store)
+    freeze(store)
+    rare = RareBloodStore(store)
+    created = rare.create_request(rare_request(), actor=ACTOR)
+    assert created.status is rb.RequestStatus.SUBMITTED
+    assessed = rare.request_assessment(created, on=TODAY)
+    assert assessed.recommendation == "frozen_stock"
+    assert assessed.frozen_available == 1 and assessed.active_donors == 1
+    refused("rare_request_transition_forbidden", lambda: rare.advance_request(
+        "REQ-1", rb.RequestStatus.SHIPPED, actor=ACTOR))
+    searching = rare.advance_request("REQ-1", rb.RequestStatus.SEARCHING,
+                                     actor=ACTOR)
+    assert searching.status is rb.RequestStatus.SEARCHING
+    matched = rare.advance_request(
+        "REQ-1", rb.RequestStatus.MATCHED, actor=ACTOR,
+        matched_frozen_unit_id="FRZ-1", matched_donor_id="D-1")
+    assert matched.matched_frozen_unit_id == "FRZ-1"
+    shipped = rare.advance_request("REQ-1", rb.RequestStatus.SHIPPED, actor=ACTOR)
+    assert shipped.status is rb.RequestStatus.SHIPPED
+    assert rare.get_frozen_unit("FRZ-1").status is rb.FrozenUnitStatus.SHIPPED
+    fulfilled = rare.advance_request("REQ-1", rb.RequestStatus.FULFILLED,
+                                     actor=ACTOR)
+    assert fulfilled.status is rb.RequestStatus.FULFILLED
+    assert rare.get_request("REQ-1") == fulfilled
+    assert [item.request_id for item in rare.list_requests(
+        status=rb.RequestStatus.FULFILLED)] == ["REQ-1"]
+    refused("duplicate_rare_request",
+            lambda: rare.create_request(rare_request(), actor=ACTOR))
+    refused("request_must_start_submitted", lambda: rare.create_request(
+        rare_request(request_id="REQ-2", status=rb.RequestStatus.SEARCHING),
+        actor=ACTOR))
+    refused("rare_request_not_found", lambda: rare.get_request("REQ-404"))
+
+
+def test_request_match_guards(store: Store) -> None:
+    seed_rare_donor(store)
+    freeze(store)
+    rare = RareBloodStore(store)
+    rare.create_request(rare_request(), actor=ACTOR)
+    rare.advance_request("REQ-1", rb.RequestStatus.SEARCHING, actor=ACTOR)
+    refused("matched_donor_mismatch", lambda: rare.advance_request(
+        "REQ-1", rb.RequestStatus.MATCHED, actor=ACTOR, matched_donor_id="D-404"))
+    refused("frozen_rare_unit_not_found", lambda: rare.advance_request(
+        "REQ-1", rb.RequestStatus.MATCHED, actor=ACTOR,
+        matched_frozen_unit_id="FRZ-404"))
+    rare.advance_request("REQ-1", rb.RequestStatus.MATCHED, actor=ACTOR,
+                         matched_frozen_unit_id="FRZ-1")
+    rare.create_request(rare_request(request_id="REQ-2"), actor=ACTOR)
+    rare.advance_request("REQ-2", rb.RequestStatus.SEARCHING, actor=ACTOR)
+    refused("frozen_unit_already_matched", lambda: rare.advance_request(
+        "REQ-2", rb.RequestStatus.MATCHED, actor=ACTOR,
+        matched_frozen_unit_id="FRZ-1"))
+    # A Bombay request cannot match a Jr(a-) unit.
+    rare.create_request(rare_request(
+        request_id="REQ-3", phenotype_code=rb.RarePhenotypeCode.BOMBAY,
+        required_antigens=("H", "A", "B")), actor=ACTOR)
+    rare.advance_request("REQ-3", rb.RequestStatus.SEARCHING, actor=ACTOR)
+    refused("matched_unit_mismatch", lambda: rare.advance_request(
+        "REQ-3", rb.RequestStatus.MATCHED, actor=ACTOR,
+        matched_frozen_unit_id="FRZ-1"))
