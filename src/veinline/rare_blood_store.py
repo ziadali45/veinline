@@ -55,6 +55,38 @@ class ThawResult:
     event: rb.RareUnitEvent
 
 
+@dataclass(frozen=True)
+class PhenotypeCount:
+    code: rb.RarePhenotypeCode
+    donors: int
+    frozen_units: int
+
+
+@dataclass(frozen=True)
+class RegistrySummary:
+    """Rare programme totals; thaw rates exact, None when unmeasured."""
+
+    registered_donors: int
+    active_donors: int
+    international_consent_donors: int
+    by_phenotype: tuple[PhenotypeCount, ...]
+    frozen_units: int
+    thawed_units: int
+    shipped_units: int
+    discarded_units: int
+    expired_frozen_units: int
+    open_requests: int
+    overdue_open_requests: int
+    fulfilled_requests: int
+    thaw_checks: int
+    thaw_pass_rate: Fraction | None
+    mean_recovery_pct: Fraction | None
+
+    @property
+    def action_needed(self) -> bool:
+        return bool(self.expired_frozen_units or self.overdue_open_requests)
+
+
 class RareBloodStore(Repository):
     """Registry, frozen inventory, thaw checks, and requests."""
 
@@ -425,3 +457,52 @@ class RareBloodStore(Repository):
                   "matched_unit_unavailable")
         self._update("frozen_rare_units", unit.frozen_unit_id,
                      {"status": rb.FrozenUnitStatus.SHIPPED.value})
+
+    def registry_summary(self, *, on: date | None = None) -> RegistrySummary:
+        """Programme totals with exact thaw quality rates."""
+        day = on or utc_now().date()
+        registrations = self._query_records(
+            rb.RareDonorRegistration,
+            "SELECT * FROM rare_donor_registrations ORDER BY donor_id")
+        units = self._all_frozen_units()
+        checks = self._query_records(
+            rb.ThawWashCheck, "SELECT * FROM thaw_wash_checks ORDER BY check_id")
+        requests = self._query_records(
+            rb.InternationalRareRequest,
+            "SELECT * FROM international_rare_requests ORDER BY request_id")
+        by_phenotype = tuple(PhenotypeCount(
+            code=definition.code,
+            donors=sum(entry.phenotype_code is definition.code
+                       for entry in registrations),
+            frozen_units=sum(unit.phenotype_code is definition.code
+                             and unit.status is rb.FrozenUnitStatus.FROZEN
+                             for unit in units))
+            for definition in rb.RARE_PHENOTYPES)
+        passed = sum(check.passed for check in checks)
+        return RegistrySummary(
+            registered_donors=len(registrations),
+            active_donors=sum(hit.active for hit in self._donor_hits((), day)),
+            international_consent_donors=sum(
+                entry.consent_international for entry in registrations),
+            by_phenotype=by_phenotype,
+            frozen_units=sum(unit.status is rb.FrozenUnitStatus.FROZEN
+                             for unit in units),
+            thawed_units=sum(unit.status is rb.FrozenUnitStatus.THAWED
+                             for unit in units),
+            shipped_units=sum(unit.status is rb.FrozenUnitStatus.SHIPPED
+                              for unit in units),
+            discarded_units=sum(unit.status is rb.FrozenUnitStatus.DISCARDED
+                                for unit in units),
+            expired_frozen_units=sum(unit.is_expired(day) for unit in units),
+            open_requests=sum(request.status.is_open for request in requests),
+            overdue_open_requests=sum(
+                request.status.is_open and request.needed_by.date() < day
+                for request in requests),
+            fulfilled_requests=sum(
+                request.status is rb.RequestStatus.FULFILLED
+                for request in requests),
+            thaw_checks=len(checks),
+            thaw_pass_rate=(Fraction(passed, len(checks)) if checks else None),
+            mean_recovery_pct=(
+                sum((check.recovery_pct for check in checks), Fraction(0))
+                / len(checks) if checks else None))
