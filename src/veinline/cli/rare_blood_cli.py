@@ -105,6 +105,43 @@ def register(sub: cli.SubParsers) -> None:
     search.add_argument("--include-inactive", action="store_true",
                         help="include paused/withdrawn/deferred donors")
     cli.add_page_arguments(search)
+    freeze = commands.add_parser("freeze", help="glycerolise and freeze a unit")
+    freeze.add_argument("--id", required=True, help="frozen unit identifier")
+    freeze.add_argument("--donor", required=True, help="registered rare donor")
+    freeze.add_argument("--phenotype", required=True, help="rare phenotype code")
+    freeze.add_argument("--source-unit", required=True,
+                        help="originating component label")
+    freeze.add_argument("--volume-ml", type=int, required=True)
+    freeze.add_argument("--negative", action="append", default=[],
+                        help="antigen tested negative; repeat per antigen")
+    freeze.add_argument("--method", default="high_glycerol",
+                        help="high_glycerol or low_glycerol")
+    freeze.add_argument("--glycerol-pct", default=None, help="exact percent")
+    freeze.add_argument("--location", required=True, help="freezer location")
+    freeze.add_argument("--storage-celsius", default=None, help="exact Celsius")
+    freeze.add_argument("--event-id", required=True,
+                        help="glycerolisation event identifier")
+    freeze.add_argument("--pre-volume-ml", type=int, default=None)
+    freeze.add_argument("--post-volume-ml", type=int, default=None)
+    freeze.add_argument("--expires-on", default=None,
+                        help="frozen expiry date; default ten years")
+    cli.add_mutation_arguments(freeze)
+    thaw = commands.add_parser("thaw", help="deglycerolise and quality-check")
+    thaw.add_argument("frozen_unit_id")
+    thaw.add_argument("--id", required=True, help="quality check identifier")
+    thaw.add_argument("--event-id", required=True,
+                      help="deglycerolisation event identifier")
+    thaw.add_argument("--method", default="automated_closed",
+                      help="automated_closed or manual_open")
+    thaw.add_argument("--pre-freeze-rbc-ml", type=int, required=True)
+    thaw.add_argument("--recovered-rbc-ml", type=int, required=True)
+    thaw.add_argument("--haematocrit-pct", required=True, help="exact percent")
+    thaw.add_argument("--haemolysis-pct", required=True, help="exact percent")
+    thaw.add_argument("--residual-glycerol-pct", required=True,
+                      help="exact percent")
+    thaw.add_argument("--pre-volume-ml", type=int, required=True)
+    thaw.add_argument("--post-volume-ml", type=int, required=True)
+    cli.add_mutation_arguments(thaw)
 
 
 def _register(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -162,5 +199,76 @@ def _search(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     return 0 if result.found else 1
 
 
+
+def _check_payload(check: rb.ThawWashCheck) -> dict[str, object]:
+    payload = render_values(check)
+    for field in ("recovery_pct", "haematocrit_pct", "haemolysis_pct",
+                  "residual_glycerol_pct"):
+        payload[field] = cli.fraction_payload(getattr(check, field), decimal=True)
+    return payload
+
+
+def _freeze(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    code = rb.RarePhenotypeCode.parse(args.phenotype)
+    method = rb.GlycerolMethod.parse(args.method)
+    glycerolised_at = cli.at_moment(args)
+    expires = parse_date_or_none(args.expires_on, "expires-on") or \
+        rb.derive_frozen_expiry(glycerolised_at)
+    donor = store.get_donor(args.donor)
+    unit = rb.FrozenRareUnit(
+        frozen_unit_id=args.id, donor_id=args.donor, phenotype_code=code,
+        blood_group=donor.blood_group,
+        negative_antigens=tuple(args.negative)
+        or rb.definition_for(code).negative_antigens,
+        source_unit_id=args.source_unit, volume_ml=args.volume_ml,
+        glycerol_method=method,
+        glycerol_pct=_exact(args.glycerol_pct, "glycerol_pct")
+        or method.nominal_pct,
+        storage_location=args.location,
+        storage_celsius=_exact(args.storage_celsius, "storage_celsius")
+        or (Fraction(-80) if method is rb.GlycerolMethod.HIGH_GLYCEROL
+            else Fraction(-150)),
+        status=rb.FrozenUnitStatus.FROZEN, glycerolised_at=glycerolised_at,
+        frozen_expires_on=expires, thawed_at=None, post_thaw_expires_at=None,
+        actor=args.actor, notes=args.notes)
+    stored = RareBloodStore(store).freeze_unit(
+        unit, event_id=args.event_id,
+        pre_volume_ml=args.pre_volume_ml or args.volume_ml,
+        post_volume_ml=args.post_volume_ml or args.volume_ml, actor=args.actor)
+    text = (f"{stored.frozen_unit_id}\t{stored.definition.label}"
+            f"\t{stored.blood_group.value}\tfrozen at {stored.storage_location}"
+            f"\texpires {stored.frozen_expires_on.isoformat()}")
+    return cli.emit(args, {"frozen_unit": _unit_payload(stored)}, text, out)
+
+
+def _thaw(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    result = RareBloodStore(store).thaw_unit(
+        args.frozen_unit_id, check_id=args.id, event_id=args.event_id,
+        wash_method=rb.WashMethod.parse(args.method),
+        thawed_at=cli.at_moment(args),
+        pre_freeze_rbc_ml=args.pre_freeze_rbc_ml,
+        recovered_rbc_ml=args.recovered_rbc_ml,
+        haematocrit_pct=_required_exact(args.haematocrit_pct, "haematocrit_pct"),
+        haemolysis_pct=_required_exact(args.haemolysis_pct, "haemolysis_pct"),
+        residual_glycerol_pct=_required_exact(
+            args.residual_glycerol_pct, "residual_glycerol_pct"),
+        pre_volume_ml=args.pre_volume_ml, post_volume_ml=args.post_volume_ml,
+        actor=args.actor, notes=args.notes)
+    payload: dict[str, object] = {
+        "frozen_unit": _unit_payload(result.unit),
+        "check": _check_payload(result.check),
+        "event": render_values(result.event),
+        "passed": result.check.passed,
+    }
+    verdict = "passed" if result.check.passed else \
+        "failed " + ",".join(result.check.reason_codes)
+    text = (f"{result.unit.frozen_unit_id}\t{result.unit.status.value}"
+            f"\trecovery {result.check.recovery_pct}%\t{verdict}"
+            f"\texpires {result.check.expires_at.isoformat()}")
+    cli.emit(args, payload, text, out)
+    return 0 if result.check.passed else 1
+
+
 AREA = cli.DbArea("rare-blood", register, cli.area_run(
-    {"register": _register, "search": _search}, "rare-blood_command"))
+    {"register": _register, "search": _search, "freeze": _freeze,
+     "thaw": _thaw}, "rare-blood_command"))
