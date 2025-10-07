@@ -73,3 +73,52 @@ def test_register_unusable_input_and_read_verbs(db_with_donor: Path) -> None:
     assert is_mutation(["request-advance"], "rare-blood")
     assert not is_mutation(["search"], "rare-blood")
     assert not is_mutation(["summary"], "rare-blood")
+
+
+FREEZE = ("--actor", ACTOR, "rare-blood", "freeze", "--id", "FRZ-1",
+          "--donor", "D-1", "--phenotype", "jr_a_negative",
+          "--source-unit", "SRC-1", "--volume-ml", "280",
+          "--negative", "Jra", "--negative", "K", "--location", "FREEZER-1",
+          "--event-id", "EV-1", "--at", "2026-12-20T10:00")
+THAW = ("--actor", ACTOR, "rare-blood", "thaw", "FRZ-1", "--id", "CHK-1",
+        "--event-id", "EV-2", "--pre-freeze-rbc-ml", "210",
+        "--recovered-rbc-ml", "182", "--haematocrit-pct", "45",
+        "--haemolysis-pct", "0.5", "--residual-glycerol-pct", "0.25",
+        "--pre-volume-ml", "300", "--post-volume-ml", "260",
+        "--at", "2027-01-05T09:00")
+
+
+def test_freeze_search_thaw_pass(db_with_donor: Path) -> None:
+    cli_json(db_with_donor, 0, *REGISTER)
+    frozen = cli_json(db_with_donor, 0, *FREEZE)
+    unit = frozen["frozen_unit"]
+    assert isinstance(unit, dict) and unit["status"] == "frozen"
+    assert unit["frozen_expires_on"] == "2036-12-20"
+    assert unit["glycerol_pct"]["fraction"] == "40"  # type: ignore[index]
+    found = cli_json(db_with_donor, 0, "rare-blood", "search",
+                     "--antigen", "Jra", "--on", "2026-12-24")
+    assert found["frozen_unit_count"] == 1 and found["donor_count"] == 1
+    thawed = cli_json(db_with_donor, 0, *THAW)
+    assert thawed["passed"] is True
+    check = thawed["check"]
+    assert isinstance(check, dict)
+    assert check["recovery_pct"]["fraction"] == "260/3"  # type: ignore[index]
+    assert check["expires_at"] == "2027-01-19T09:00:00+00:00"
+    assert thawed["frozen_unit"]["status"] == "thawed"  # type: ignore[index]
+
+
+def test_thaw_failure_exit_one_and_unusable(db_with_donor: Path) -> None:
+    cli_json(db_with_donor, 0, *REGISTER)
+    cli_text(db_with_donor, 0, *FREEZE)
+    failed = cli_json(db_with_donor, 1, *THAW[:-2], "--recovered-rbc-ml", "100",
+                      "--at", "2027-01-05T09:00")
+    # argparse keeps the last repeated flag: recovery 100/210 fails.
+    assert failed["passed"] is False
+    assert failed["check"]["reason_codes"] == ["recovery_below_80"]  # type: ignore[index]
+    assert failed["frozen_unit"]["status"] == "discarded"  # type: ignore[index]
+    again = cli_json(db_with_donor, 1, *THAW)
+    assert again["error"] == "frozen_unit_not_frozen"
+    assert_blank_actor(db_with_donor, "rare-blood", "freeze", "--id", "FRZ-2",
+                       "--donor", "D-1", "--phenotype", "jr_a_negative",
+                       "--source-unit", "SRC-2", "--volume-ml", "280",
+                       "--location", "FREEZER-1", "--event-id", "EV-9")
