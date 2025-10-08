@@ -122,3 +122,47 @@ def test_thaw_failure_exit_one_and_unusable(db_with_donor: Path) -> None:
                        "--donor", "D-1", "--phenotype", "jr_a_negative",
                        "--source-unit", "SRC-2", "--volume-ml", "280",
                        "--location", "FREEZER-1", "--event-id", "EV-9")
+
+
+REQUEST = ("--actor", ACTOR, "rare-blood", "request", "--id", "REQ-1",
+           "--phenotype", "jr_a_negative", "--antigen", "Jra",
+           "--antigen", "K", "--blood-group", "A+", "--units", "1",
+           "--country", "GB", "--centre", "London centre",
+           "--patient-ref", "PAT-7", "--urgency", "urgent",
+           "--needed-by", "2026-12-23T10:00", "--at", "2026-12-20T10:00")
+
+
+def test_request_advance_and_summary(db_with_donor: Path) -> None:
+    cli_json(db_with_donor, 0, *REGISTER)
+    cli_json(db_with_donor, 0, *FREEZE)
+    created = cli_json(db_with_donor, 0, *REQUEST)
+    assert created["can_fulfil_locally"] is True
+    assert created["assessment"]["recommendation"] == "frozen_stock"  # type: ignore[index]
+    assert created["lead_time_hours"]["fraction"] == "72"  # type: ignore[index]
+    for target, extra in (("searching", ()), ("matched", ("--matched-unit", "FRZ-1")),
+                          ("shipped", ()), ("fulfilled", ())):
+        moved = cli_json(db_with_donor, 0, "--actor", ACTOR, "rare-blood",
+                         "request-advance", "REQ-1", "--to", target, *extra,
+                         "--at", "2026-12-21T09:00")
+        assert moved["request"]["status"] == target  # type: ignore[index]
+    summary = cli_json(db_with_donor, 0, "rare-blood", "summary",
+                       "--on", "2026-12-24")
+    assert summary["registered_donors"] == 1 and summary["shipped_units"] == 1
+    assert summary["fulfilled_requests"] == 1 and summary["action_needed"] is False
+    definitions = summary["definitions"]
+    assert isinstance(definitions, list) and len(definitions) == 12
+    text = cli_text(db_with_donor, 0, "rare-blood", "summary", "--on", "2026-12-24")
+    assert "Jr(a-)\tdonors 1" in text
+
+
+def test_request_shortfall_and_summary_action(db_with_donor: Path) -> None:
+    short = cli_json(db_with_donor, 1, *REQUEST[:-2], "--units", "3",
+                     "--at", "2026-12-20T10:00")
+    assert short["can_fulfil_locally"] is False
+    assert short["assessment"]["recommendation"] == "international_escalation"  # type: ignore[index]
+    assert short["assessment"]["shortfall"] == 3  # type: ignore[index]
+    summary = cli_json(db_with_donor, 1, "rare-blood", "summary",
+                       "--on", "2026-12-24")
+    assert summary["overdue_open_requests"] == 1
+    assert summary["action_needed"] is True
+    assert summary["thaw_pass_rate"] is None
