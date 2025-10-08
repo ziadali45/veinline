@@ -18,10 +18,10 @@ from veinline.blood import BloodGroup
 from veinline.cli import common as cli
 from veinline.failures import reject
 from veinline.lab_qc import parse_exact_fraction
-from veinline.rare_blood_store import RareBloodStore, RareDonorHit
+from veinline.rare_blood_store import RareBloodStore, RareDonorHit, RegistrySummary
 from veinline.records import render_values
 from veinline.store import Store
-from veinline.timeutil import parse_date_or_none, utc_now
+from veinline.timeutil import parse_date_or_none, parse_datetime, utc_now
 
 
 def _definition_payload(definition: rb.RarePhenotypeDefinition) -> dict[str, object]:
@@ -105,6 +105,11 @@ def register(sub: cli.SubParsers) -> None:
     search.add_argument("--include-inactive", action="store_true",
                         help="include paused/withdrawn/deferred donors")
     cli.add_page_arguments(search)
+    _add_freeze_thaw(commands)
+    _add_request_summary(commands)
+
+
+def _add_freeze_thaw(commands: cli.SubParsers) -> None:
     freeze = commands.add_parser("freeze", help="glycerolise and freeze a unit")
     freeze.add_argument("--id", required=True, help="frozen unit identifier")
     freeze.add_argument("--donor", required=True, help="registered rare donor")
@@ -142,6 +147,36 @@ def register(sub: cli.SubParsers) -> None:
     thaw.add_argument("--pre-volume-ml", type=int, required=True)
     thaw.add_argument("--post-volume-ml", type=int, required=True)
     cli.add_mutation_arguments(thaw)
+
+
+def _add_request_summary(commands: cli.SubParsers) -> None:
+    request = commands.add_parser("request", help="record an international request")
+    request.add_argument("--id", required=True, help="request identifier")
+    request.add_argument("--phenotype", required=True, help="rare phenotype code")
+    request.add_argument("--antigen", action="append", default=[],
+                         help="required antigen-negative; repeat per antigen")
+    request.add_argument("--blood-group", required=True, help="patient group")
+    request.add_argument("--units", type=int, required=True)
+    request.add_argument("--country", required=True,
+                         help="requesting two-letter country code")
+    request.add_argument("--centre", required=True, help="requesting centre")
+    request.add_argument("--patient-ref", required=True,
+                         help="opaque patient reference, never a name")
+    request.add_argument("--urgency", default="routine",
+                         help="routine, urgent, or emergency")
+    request.add_argument("--needed-by", required=True, help=cli.DATETIME_HELP)
+    cli.add_mutation_arguments(request)
+    advance = commands.add_parser("request-advance",
+                                  help="move a request along its workflow")
+    advance.add_argument("request_id")
+    advance.add_argument("--to", required=True,
+                         help="searching, matched, shipped, fulfilled, "
+                              "cancelled, or unfulfilled")
+    advance.add_argument("--matched-unit", default=None)
+    advance.add_argument("--matched-donor", default=None)
+    cli.add_mutation_arguments(advance)
+    summary = commands.add_parser("summary", help="registry and stock summary")
+    summary.add_argument("--on", default=None, help="as-of date, YYYY-MM-DD")
 
 
 def _register(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -269,6 +304,94 @@ def _thaw(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     return 0 if result.check.passed else 1
 
 
+
+def _request_payload(request: rb.InternationalRareRequest,
+                     assessed: rb.FulfilmentAssessment) -> dict[str, object]:
+    return {
+        "request": render_values(request),
+        "definition": _definition_payload(request.definition),
+        "assessment": render_values(assessed),
+        "can_fulfil_locally": assessed.can_fulfil_locally,
+        "lead_time_hours": cli.fraction_payload(
+            request.lead_time_hours(request.requested_at), decimal=True),
+        "within_target": request.within_target(),
+    }
+
+
+def _request(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    code = rb.RarePhenotypeCode.parse(args.phenotype)
+    rare = RareBloodStore(store)
+    created = rare.create_request(rb.InternationalRareRequest(
+        request_id=args.id, phenotype_code=code,
+        required_antigens=tuple(args.antigen)
+        or rb.definition_for(code).negative_antigens,
+        blood_group=BloodGroup.parse(args.blood_group), units_needed=args.units,
+        requesting_country=args.country, requesting_centre=args.centre,
+        patient_ref=args.patient_ref,
+        urgency=rb.RequestUrgency.parse(args.urgency),
+        status=rb.RequestStatus.SUBMITTED, requested_at=cli.at_moment(args),
+        needed_by=parse_datetime(args.needed_by, "needed-by"),
+        matched_frozen_unit_id=None, matched_donor_id=None, actor=args.actor,
+        notes=args.notes), actor=args.actor)
+    assessed = rare.request_assessment(created, on=created.requested_at.date())
+    text = (f"{created.request_id}\t{created.definition.label}"
+            f"\t{created.blood_group.value} x{created.units_needed}"
+            f"\t{created.status.value}\t{assessed.recommendation}"
+            f"\tshortfall {assessed.shortfall}")
+    cli.emit(args, _request_payload(created, assessed), text, out)
+    return 0 if assessed.can_fulfil_locally else 1
+
+
+def _advance(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    rare = RareBloodStore(store)
+    moved = rare.advance_request(
+        args.request_id, rb.RequestStatus.parse(args.to), actor=args.actor,
+        matched_frozen_unit_id=args.matched_unit,
+        matched_donor_id=args.matched_donor, at=cli.at_moment(args))
+    assessed = rare.request_assessment(moved, on=utc_now().date())
+    text = (f"{moved.request_id}\t{moved.definition.label}\t{moved.status.value}"
+            f"\tunit {moved.matched_frozen_unit_id or '-'}"
+            f"\tdonor {moved.matched_donor_id or '-'}")
+    return cli.emit(args, _request_payload(moved, assessed), text, out)
+
+
+def _summary_payload(summary: RegistrySummary) -> dict[str, object]:
+    payload = render_values(summary)
+    payload["by_phenotype"] = [
+        {**render_values(item),
+         "label": rb.definition_for(item.code).label,
+         "frequency": cli.fraction_payload(
+             rb.definition_for(item.code).frequency, decimal=True)}
+        for item in summary.by_phenotype]
+    payload["thaw_pass_rate"] = cli.fraction_payload(
+        summary.thaw_pass_rate, decimal=True)
+    payload["mean_recovery_pct"] = cli.fraction_payload(
+        summary.mean_recovery_pct, decimal=True)
+    payload["action_needed"] = summary.action_needed
+    payload["definitions"] = [_definition_payload(definition)
+                              for definition in rb.RARE_PHENOTYPES]
+    return payload
+
+
+def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    summary = RareBloodStore(store).registry_summary(
+        on=parse_date_or_none(args.on, "on"))
+    lines = [f"donors {summary.registered_donors}\tactive {summary.active_donors}"
+             f"\tfrozen {summary.frozen_units}\tthawed {summary.thawed_units}"
+             f"\topen requests {summary.open_requests}"]
+    lines += [f"{rb.definition_for(item.code).label}\tdonors {item.donors}"
+              f"\tfrozen {item.frozen_units}"
+              f"\tfrequency {rb.definition_for(item.code).frequency}"
+              for item in summary.by_phenotype if item.donors or item.frozen_units]
+    if summary.thaw_checks:
+        lines.append(f"thaw checks {summary.thaw_checks}"
+                     f"\tpass rate {summary.thaw_pass_rate}"
+                     f"\tmean recovery {summary.mean_recovery_pct}%")
+    cli.emit(args, _summary_payload(summary), "\n".join(lines), out)
+    return 1 if summary.action_needed else 0
+
+
 AREA = cli.DbArea("rare-blood", register, cli.area_run(
     {"register": _register, "search": _search, "freeze": _freeze,
-     "thaw": _thaw}, "rare-blood_command"))
+     "thaw": _thaw, "request": _request, "request-advance": _advance,
+     "summary": _summary}, "rare-blood_command"))
