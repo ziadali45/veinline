@@ -100,6 +100,7 @@ written to the audit trail), and `--version`.
 | `haemoglobin` | Hb variants, Mentzer screening, sickle-negative labelling |
 | `inventory-opt` | Par levels, reorder point, policy simulation, shelf age |
 | `retention` | Donor lifecycle, cohort curves, lapse risk, reactivation |
+| `rare-blood` | Rare phenotypes, registry search, frozen units, requests |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -206,6 +207,11 @@ guides live in `docs/`:
 - `docs/retention.md` — donor lifecycle states, exact cohort
   retention curves, four-factor lapse risk score, return after
   deferral, lifetime value, and reactivation campaign targeting.
+- `docs/rare-blood.md` — rare phenotype catalogue with exact
+  frequencies (Rh-null, Bombay, Jr(a-)), rare-donor registry search
+  by antigen profile, glycerolised frozen inventory,
+  deglycerolisation thaw/wash quality checks with exact recovery,
+  and the international request workflow.
 
 ## Configuration
 
