@@ -10,6 +10,7 @@ a stored ``active`` flag beside a current deferral.
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from fractions import Fraction
@@ -18,7 +19,7 @@ from veinline import rare_blood as rb
 from veinline.blood import BloodGroup, ComponentType, compatible
 from veinline.failures import block, reject
 from veinline.phenotype_store import is_recruitable
-from veinline.records import from_row
+from veinline.records import RecordT, from_row
 from veinline.repository import Repository
 from veinline.timeutil import format_datetime, utc_now
 
@@ -28,7 +29,7 @@ class RareDonorHit:
     """One registry donor beside the facts a search ranks by."""
 
     registration: rb.RareDonorRegistration
-    blood_group: BloodGroup
+    blood_group: BloodGroup  # donor group
     active: bool  # contactable and recruitable on the search date
     extra_negatives: int
 
@@ -37,7 +38,7 @@ class RareDonorHit:
 class RareSearchResult:
     """Donors and frozen units matching one antigen profile."""
 
-    required_antigens: tuple[str, ...]
+    required_antigens: tuple[str, ...]  # profile searched
     donors: tuple[RareDonorHit, ...]
     frozen_units: tuple[rb.FrozenRareUnit, ...]
 
@@ -67,7 +68,7 @@ class RegistrySummary:
     """Rare programme totals; thaw rates exact, None when unmeasured."""
 
     registered_donors: int
-    active_donors: int
+    active_donors: int  # contactable and recruitable
     international_consent_donors: int
     by_phenotype: tuple[PhenotypeCount, ...]
     frozen_units: int
@@ -90,23 +91,28 @@ class RegistrySummary:
 class RareBloodStore(Repository):
     """Registry, frozen inventory, thaw checks, and requests."""
 
+    def _list_page(self, table: str, filters: dict[str, object], order: str,
+                   record_type: type[RecordT], *, limit: int, offset: int) -> tuple[RecordT, ...]:
+        """One paged listing; the paging spelling lives here once."""
+        return self._page(table, filters, order, record_type,
+                          limit=limit, offset=offset)
+
     def register_donor(self, entry: rb.RareDonorRegistration, *, actor: str,
                        today: date | None = None) -> rb.RareDonorRegistration:
         """Register one donor; the donor record must already exist."""
         with self._write(actor) as recorder:
             self._store.get_donor(entry.donor_id.strip())
-            stored = rb.validate_registration(
+            registered = rb.validate_registration(
                 replace(entry, actor=recorder), today=today or utc_now().date())
-            self._require_new("rare_donor_registrations", stored.donor_id,
+            self._require_new("rare_donor_registrations", registered.donor_id,
                               "duplicate_rare_donor_registration")
-            self._insert("rare_donor_registrations", stored)
-            self._audit_event(
-                recorder, "rare_donor.registered", stored.donor_id,
-                f"{stored.definition.label} {stored.country_code} "
-                f"negative {','.join(stored.negative_antigens)} "
-                f"status {stored.status.value} "
-                f"international={stored.consent_international}")
-        return stored
+            self._insert("rare_donor_registrations", registered)
+            self._audit_event(recorder, "rare_donor.registered", registered.donor_id,
+                f"{registered.definition.label} {registered.country_code} "
+                f"negative {','.join(registered.negative_antigens)} "
+                f"status {registered.status.value} "
+                f"international={registered.consent_international}")
+        return registered
 
     def get_registration(self, donor_id: str) -> rb.RareDonorRegistration:
         return self._get("rare_donor_registrations", donor_id.strip(),
@@ -121,10 +127,10 @@ class RareBloodStore(Repository):
     def list_registrations(self, *, phenotype_code: rb.RarePhenotypeCode | None = None,
                            status: rb.RegistryStatus | None = None, limit: int = 100,
                            offset: int = 0) -> tuple[rb.RareDonorRegistration, ...]:
-        return self._page("rare_donor_registrations",
-                          {"phenotype_code": phenotype_code, "status": status},
-                          "phenotype_code, donor_id", rb.RareDonorRegistration,
-                          limit=limit, offset=offset)
+        return self._list_page(
+            "rare_donor_registrations",
+            {"phenotype_code": phenotype_code, "status": status},
+            "phenotype_code, donor_id", rb.RareDonorRegistration, limit=limit, offset=offset)
 
     def get_frozen_unit(self, frozen_unit_id: str) -> rb.FrozenRareUnit:
         return self._get("frozen_rare_units", frozen_unit_id.strip(),
@@ -133,10 +139,9 @@ class RareBloodStore(Repository):
     def list_frozen_units(self, *, phenotype_code: rb.RarePhenotypeCode | None = None,
                           status: rb.FrozenUnitStatus | None = None, limit: int = 100,
                           offset: int = 0) -> tuple[rb.FrozenRareUnit, ...]:
-        return self._page("frozen_rare_units",
-                          {"phenotype_code": phenotype_code, "status": status},
-                          "frozen_expires_on, frozen_unit_id", rb.FrozenRareUnit,
-                          limit=limit, offset=offset)
+        return self._list_page(
+            "frozen_rare_units", {"phenotype_code": phenotype_code, "status": status},
+            "frozen_expires_on, frozen_unit_id", rb.FrozenRareUnit, limit=limit, offset=offset)
 
     def search_profile(self, required_antigens: tuple[str, ...] = (), *,
                        phenotype_code: rb.RarePhenotypeCode | None = None,
@@ -218,44 +223,43 @@ class RareBloodStore(Repository):
         with self._write(actor, at=unit.glycerolised_at) as freezer:
             donor = self._store.get_donor(unit.donor_id.strip())
             entry = self.get_registration(unit.donor_id)
-            stored = rb.validate_frozen_unit(replace(unit, actor=freezer))
-            if stored.status is not rb.FrozenUnitStatus.FROZEN:
+            frozen = rb.validate_frozen_unit(replace(unit, actor=freezer))
+            if frozen.status is not rb.FrozenUnitStatus.FROZEN:
                 block("only a frozen-status unit can enter frozen inventory",
                       "freeze_status_not_frozen")
-            if stored.phenotype_code is not entry.phenotype_code:
-                block(f"unit phenotype {stored.phenotype_code.value} does not "
+            if frozen.phenotype_code is not entry.phenotype_code:
+                block(f"unit phenotype {frozen.phenotype_code.value} does not "
                       f"match registration {entry.phenotype_code.value}",
                       "phenotype_mismatch")
-            if stored.blood_group is not donor.blood_group:
-                block(f"unit group {stored.blood_group.value} does not match "
+            if frozen.blood_group is not donor.blood_group:
+                block(f"unit group {frozen.blood_group.value} does not match "
                       f"donor group {donor.blood_group.value}",
                       "blood_group_mismatch")
-            if not set(stored.negative_antigens) <= set(entry.negative_antigens):
+            if not set(frozen.negative_antigens) <= set(entry.negative_antigens):
                 block("unit profile claims negatives the registry never typed",
                       "unit_profile_exceeds_registration")
-            self._require_new("frozen_rare_units", stored.frozen_unit_id,
+            self._require_new("frozen_rare_units", frozen.frozen_unit_id,
                               "duplicate_frozen_rare_unit")
             if self._exists("SELECT 1 FROM frozen_rare_units"
-                            " WHERE source_unit_id = ?", (stored.source_unit_id,)):
-                block(f"source unit {stored.source_unit_id} is already frozen",
+                            " WHERE source_unit_id = ?", (frozen.source_unit_id,)):
+                block(f"source unit {frozen.source_unit_id} is already frozen",
                       "duplicate_source_unit")
             event = rb.validate_event(rb.RareUnitEvent(
-                event_id, stored.frozen_unit_id,
+                event_id, frozen.frozen_unit_id,
                 rb.RareUnitEventKind.GLYCEROLISATION,
-                stored.glycerol_method.value, stored.glycerolised_at,
-                stored.glycerol_pct, pre_volume_ml, post_volume_ml, freezer,
-                stored.notes))
+                frozen.glycerol_method.value, frozen.glycerolised_at,
+                frozen.glycerol_pct, pre_volume_ml, post_volume_ml, freezer,
+                frozen.notes))
             self._require_new("rare_unit_events", event.event_id,
                               "duplicate_rare_unit_event")
-            self._insert("frozen_rare_units", stored)
+            self._insert("frozen_rare_units", frozen)
             self._insert("rare_unit_events", event)
-            self._audit_event(
-                freezer, "frozen_rare_unit.frozen", stored.frozen_unit_id,
-                f"{stored.definition.label} {stored.blood_group.value} "
-                f"{stored.glycerol_method.value} {stored.glycerol_pct}% "
-                f"at {stored.storage_location} expires "
-                f"{stored.frozen_expires_on.isoformat()}")
-        return stored
+            self._audit_event(freezer, "frozen_rare_unit.frozen", frozen.frozen_unit_id,
+                f"{frozen.definition.label} {frozen.blood_group.value} "
+                f"{frozen.glycerol_method.value} {frozen.glycerol_pct}% "
+                f"at {frozen.storage_location} expires "
+                f"{frozen.frozen_expires_on.isoformat()}")
+        return frozen
 
     def thaw_unit(self, frozen_unit_id: str, *, check_id: str, event_id: str,
                   wash_method: rb.WashMethod, thawed_at: datetime,
@@ -308,8 +312,7 @@ class RareBloodStore(Repository):
                 "post_thaw_expires_at": format_datetime(check.expires_at)})
             action = "frozen_rare_unit.thawed" if check.passed else \
                 "frozen_rare_unit.thaw_failed"
-            self._audit_event(
-                washer, action, unit.frozen_unit_id,
+            self._audit_event(washer, action, unit.frozen_unit_id,
                 f"{wash_method.value} recovery {check.recovery_pct}% "
                 f"passed={check.passed} "
                 f"reasons {','.join(check.reason_codes) or 'none'} "
@@ -320,37 +323,34 @@ class RareBloodStore(Repository):
     def list_events(self, frozen_unit_id: str, *, limit: int = 100,
                     offset: int = 0) -> tuple[rb.RareUnitEvent, ...]:
         self.get_frozen_unit(frozen_unit_id)
-        return self._page("rare_unit_events",
-                          {"frozen_unit_id": frozen_unit_id.strip()},
-                          "occurred_at, event_id", rb.RareUnitEvent,
-                          limit=limit, offset=offset)
+        return self._list_page(
+            "rare_unit_events", {"frozen_unit_id": frozen_unit_id.strip()},
+            "occurred_at, event_id", rb.RareUnitEvent, limit=limit, offset=offset)
 
     def list_checks(self, frozen_unit_id: str, *, limit: int = 100,
                     offset: int = 0) -> tuple[rb.ThawWashCheck, ...]:
         self.get_frozen_unit(frozen_unit_id)
-        return self._page("thaw_wash_checks",
-                          {"frozen_unit_id": frozen_unit_id.strip()},
-                          "checked_at, check_id", rb.ThawWashCheck,
-                          limit=limit, offset=offset)
+        return self._list_page(
+            "thaw_wash_checks", {"frozen_unit_id": frozen_unit_id.strip()},
+            "checked_at, check_id", rb.ThawWashCheck, limit=limit, offset=offset)
 
     def create_request(self, request: rb.InternationalRareRequest, *,
                        actor: str) -> rb.InternationalRareRequest:
         """Record one international request in its submitted state."""
         with self._write(actor, at=request.requested_at) as recorder:
-            stored = rb.validate_request(replace(request, actor=recorder))
-            if stored.status is not rb.RequestStatus.SUBMITTED:
+            created = rb.validate_request(replace(request, actor=recorder))
+            if created.status is not rb.RequestStatus.SUBMITTED:
                 block("a new international request starts submitted",
                       "request_must_start_submitted")
-            self._require_new("international_rare_requests", stored.request_id,
+            self._require_new("international_rare_requests", created.request_id,
                               "duplicate_rare_request")
-            self._insert("international_rare_requests", stored)
-            self._audit_event(
-                recorder, "rare_request.submitted", stored.request_id,
-                f"{stored.definition.label} {stored.blood_group.value} "
-                f"x{stored.units_needed} for {stored.requesting_country} "
-                f"{stored.urgency.value} needed by "
-                f"{stored.needed_by.isoformat()}")
-        return stored
+            self._insert("international_rare_requests", created)
+            self._audit_event(recorder, "rare_request.submitted", created.request_id,
+                f"{created.definition.label} {created.blood_group.value} "
+                f"x{created.units_needed} for {created.requesting_country} "
+                f"{created.urgency.value} needed by "
+                f"{created.needed_by.isoformat()}")
+        return created
 
     def get_request(self, request_id: str) -> rb.InternationalRareRequest:
         return self._get("international_rare_requests", request_id.strip(),
@@ -360,10 +360,10 @@ class RareBloodStore(Repository):
                       phenotype_code: rb.RarePhenotypeCode | None = None,
                       limit: int = 100,
                       offset: int = 0) -> tuple[rb.InternationalRareRequest, ...]:
-        return self._page("international_rare_requests",
-                          {"status": status, "phenotype_code": phenotype_code},
-                          "needed_by, request_id", rb.InternationalRareRequest,
-                          limit=limit, offset=offset)
+        return self._list_page(
+            "international_rare_requests",
+            {"status": status, "phenotype_code": phenotype_code},
+            "needed_by, request_id", rb.InternationalRareRequest, limit=limit, offset=offset)
 
     def request_assessment(self, request: rb.InternationalRareRequest, *,
                            on: date | None = None) -> rb.FulfilmentAssessment:
@@ -407,8 +407,7 @@ class RareBloodStore(Repository):
                 "status": moved.status.value, "actor": mover,
                 "matched_frozen_unit_id": moved.matched_frozen_unit_id,
                 "matched_donor_id": moved.matched_donor_id})
-            self._audit_event(
-                mover, f"rare_request.{target.value}", moved.request_id,
+            self._audit_event(mover, f"rare_request.{target.value}", moved.request_id,
                 f"{current.status.value} -> {target.value} "
                 f"unit {moved.matched_frozen_unit_id or '-'} "
                 f"donor {moved.matched_donor_id or '-'}")
@@ -470,14 +469,15 @@ class RareBloodStore(Repository):
         requests = self._query_records(
             rb.InternationalRareRequest,
             "SELECT * FROM international_rare_requests ORDER BY request_id")
-        by_phenotype = tuple(PhenotypeCount(
-            code=definition.code,
-            donors=sum(entry.phenotype_code is definition.code
-                       for entry in registrations),
-            frozen_units=sum(unit.phenotype_code is definition.code
-                             and unit.status is rb.FrozenUnitStatus.FROZEN
-                             for unit in units))
+        donor_counts = Counter(entry.phenotype_code for entry in registrations)
+        frozen_counts = Counter(unit.phenotype_code for unit in units
+                                if unit.status is rb.FrozenUnitStatus.FROZEN)
+        by_phenotype = tuple(
+            PhenotypeCount(code=definition.code,
+                           donors=donor_counts[definition.code],
+                           frozen_units=frozen_counts[definition.code])
             for definition in rb.RARE_PHENOTYPES)
+        status_counts = Counter(unit.status for unit in units)
         passed = sum(check.passed for check in checks)
         return RegistrySummary(
             registered_donors=len(registrations),
@@ -485,14 +485,10 @@ class RareBloodStore(Repository):
             international_consent_donors=sum(
                 entry.consent_international for entry in registrations),
             by_phenotype=by_phenotype,
-            frozen_units=sum(unit.status is rb.FrozenUnitStatus.FROZEN
-                             for unit in units),
-            thawed_units=sum(unit.status is rb.FrozenUnitStatus.THAWED
-                             for unit in units),
-            shipped_units=sum(unit.status is rb.FrozenUnitStatus.SHIPPED
-                              for unit in units),
-            discarded_units=sum(unit.status is rb.FrozenUnitStatus.DISCARDED
-                                for unit in units),
+            frozen_units=status_counts[rb.FrozenUnitStatus.FROZEN],
+            thawed_units=status_counts[rb.FrozenUnitStatus.THAWED],
+            shipped_units=status_counts[rb.FrozenUnitStatus.SHIPPED],
+            discarded_units=status_counts[rb.FrozenUnitStatus.DISCARDED],
             expired_frozen_units=sum(unit.is_expired(day) for unit in units),
             open_requests=sum(request.status.is_open for request in requests),
             overdue_open_requests=sum(
