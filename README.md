@@ -265,7 +265,11 @@ Exit codes are stable and safe to script against:
   par, a policy simulation with a stockout, or a shelf age
   profile holding expired units, a retention at-risk list naming
   donors at or above the lapse-score floor, or a reactivation run
-  with nobody targetable.
+  with nobody targetable, a rare-blood search with no matching
+  donor or frozen unit, a thaw/wash quality check that failed, an
+  international rare-blood request local stock cannot cover, or a
+  rare-blood summary with expired frozen stock or an overdue open
+  request.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database, or a failed
   health check. The error line
