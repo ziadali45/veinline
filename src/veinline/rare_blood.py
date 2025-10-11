@@ -14,9 +14,10 @@ untyped antigen never matches a search.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from fractions import Fraction
+from typing import TypeVar
 
 from veinline.blood import BloodGroup
 from veinline.failures import reject
@@ -163,6 +164,24 @@ def definition_for(code: RarePhenotypeCode) -> RarePhenotypeDefinition:
     return _DEFINITIONS[code]
 
 
+class PhenotypeClaim:
+    """Mixin for records claiming a catalogue phenotype."""
+
+    phenotype_code: RarePhenotypeCode
+
+    @property
+    def definition(self) -> RarePhenotypeDefinition:
+        return definition_for(self.phenotype_code)
+
+
+RecordT = TypeVar("RecordT")
+
+
+def _cleaned(record: RecordT, **fields: object) -> RecordT:
+    """cleaned_record with the shared actor cleaner spelled once."""
+    return cleaned_record(record, actor=(require_text, "actor"), **fields)
+
+
 def normalise_rare_antigens(names: tuple[str, ...]) -> tuple[str, ...]:
     """Validate an antigen profile, returned in reporting order."""
     cleaned = tuple(name.strip() for name in names)
@@ -207,7 +226,7 @@ class RegistryStatus(ParseableEnum):
 
 
 @dataclass(frozen=True)
-class RareDonorRegistration:
+class RareDonorRegistration(PhenotypeClaim):
     """One donor on the rare registry, with contact consent state.
 
     Consent is explicit and split: ``consent_contact`` allows recall
@@ -216,8 +235,8 @@ class RareDonorRegistration:
     countries' rare-donor panels. Withdrawal clears both.
     """
 
-    donor_id: str
-    phenotype_code: RarePhenotypeCode
+    donor_id: str  # registered donor on the registry
+    phenotype_code: RarePhenotypeCode  # phenotype claimed
     negative_antigens: tuple[str, ...]
     country_code: str
     centre: str
@@ -226,11 +245,7 @@ class RareDonorRegistration:
     consent_international: bool
     registered_on: date
     actor: str
-    notes: str = ""
-
-    @property
-    def definition(self) -> RarePhenotypeDefinition:
-        return definition_for(self.phenotype_code)
+    notes: str = ""  # registry notes
 
     @property
     def contactable(self) -> bool:
@@ -264,10 +279,10 @@ def validate_registration(entry: RareDonorRegistration, *,
             entry.consent_contact or entry.consent_international):
         reject("a withdrawn registry entry cannot keep consent flags",
                "withdrawn_with_consent")
-    return cleaned_record(
+    return _cleaned(
         entry, donor_id=require_identifier, centre=require_text,
         country_code=validate_country_code(entry.country_code),
-        negative_antigens=negatives, actor=(require_text, "actor"))
+        negative_antigens=negatives)
 
 
 def extra_negative_count(negatives: tuple[str, ...],
@@ -341,13 +356,13 @@ def derive_frozen_expiry(glycerolised_at: datetime) -> date:
 
 
 @dataclass(frozen=True)
-class FrozenRareUnit:
+class FrozenRareUnit(PhenotypeClaim):
     """One glycerolised rare unit; source label may be another centre's."""
 
-    frozen_unit_id: str
-    donor_id: str
-    phenotype_code: RarePhenotypeCode
-    blood_group: BloodGroup
+    frozen_unit_id: str  # frozen inventory label
+    donor_id: str  # donor the unit came from
+    phenotype_code: RarePhenotypeCode  # phenotype the unit answers
+    blood_group: BloodGroup  # donor group, store-checked
     negative_antigens: tuple[str, ...]
     source_unit_id: str
     volume_ml: int
@@ -361,11 +376,7 @@ class FrozenRareUnit:
     thawed_at: datetime | None
     post_thaw_expires_at: datetime | None
     actor: str
-    notes: str = ""
-
-    @property
-    def definition(self) -> RarePhenotypeDefinition:
-        return definition_for(self.phenotype_code)
+    notes: str = ""  # frozen unit notes
 
     def is_expired(self, on: date) -> bool:
         return self.status is FrozenUnitStatus.FROZEN and on > self.frozen_expires_on
@@ -391,10 +402,10 @@ def validate_frozen_unit(unit: FrozenRareUnit) -> FrozenRareUnit:
                f"the ten-year window ending {latest.isoformat()}",
                "implausible_frozen_expiry")
     _require_thaw_state(unit)
-    return cleaned_record(
+    return _cleaned(
         unit, frozen_unit_id=require_identifier, donor_id=require_identifier,
         source_unit_id=require_identifier, storage_location=require_text,
-        negative_antigens=negatives, actor=(require_text, "actor"))
+        negative_antigens=negatives)
 
 
 def _require_thaw_state(unit: FrozenRareUnit) -> None:
@@ -432,7 +443,7 @@ class RareUnitEvent:
     """One (de)glycerolisation; glycerol_pct is added or residual."""
 
     event_id: str
-    frozen_unit_id: str
+    frozen_unit_id: str  # unit the event moved
     kind: RareUnitEventKind
     method: str
     occurred_at: datetime
@@ -440,7 +451,7 @@ class RareUnitEvent:
     pre_volume_ml: int
     post_volume_ml: int
     actor: str
-    notes: str = ""
+    notes: str = ""  # event notes
 
 
 def validate_event(event: RareUnitEvent) -> RareUnitEvent:
@@ -455,9 +466,8 @@ def validate_event(event: RareUnitEvent) -> RareUnitEvent:
     for field in ("pre_volume_ml", "post_volume_ml"):
         require_int_range(getattr(event, field), field,
                           minimum=VOLUME_ML_BAND[0], maximum=VOLUME_ML_BAND[1] + 100)
-    return cleaned_record(event, event_id=require_identifier,
-                          frozen_unit_id=require_identifier,
-                          actor=(require_text, "actor"))
+    return _cleaned(event, event_id=require_identifier,
+                          frozen_unit_id=require_identifier)
 
 
 # Thaw/wash release limits. Recovery is recovered red-cell volume
@@ -474,8 +484,8 @@ PCT_BAND = (Fraction(0), Fraction(100))
 class ThawWashAssessment:
     """Quality verdict for one thaw/wash, with exact recovery."""
 
-    recovery_pct: Fraction
-    passed: bool
+    recovery_pct: Fraction  # exact recovered share
+    passed: bool  # every limit met
     reason_codes: tuple[str, ...]
     expires_at: datetime
 
@@ -522,20 +532,31 @@ class ThawWashCheck:
     """One recorded thaw/wash quality check for a frozen unit."""
 
     check_id: str
-    frozen_unit_id: str
+    frozen_unit_id: str  # unit quality-checked
     checked_at: datetime
     wash_method: WashMethod
     pre_freeze_rbc_ml: int
     recovered_rbc_ml: int
-    recovery_pct: Fraction
+    recovery_pct: Fraction  # stored exact recovery
     haematocrit_pct: Fraction
     haemolysis_pct: Fraction
     residual_glycerol_pct: Fraction
-    passed: bool
+    passed: bool  # stored verdict, recomputed on validate
     reason_codes: tuple[str, ...]
     expires_at: datetime
     actor: str
-    notes: str = ""
+    notes: str = ""  # wash check notes
+
+
+def _assess_check(check: ThawWashCheck) -> ThawWashAssessment:
+    """Re-judge a check from its measured inputs, one spelling."""
+    return assess_thaw_wash(
+        wash_method=check.wash_method, thawed_at=check.checked_at,
+        pre_freeze_rbc_ml=check.pre_freeze_rbc_ml,
+        recovered_rbc_ml=check.recovered_rbc_ml,
+        haematocrit_pct=check.haematocrit_pct,
+        haemolysis_pct=check.haemolysis_pct,
+        residual_glycerol_pct=check.residual_glycerol_pct)
 
 
 def validate_thaw_check(check: ThawWashCheck) -> ThawWashCheck:
@@ -545,22 +566,15 @@ def validate_thaw_check(check: ThawWashCheck) -> ThawWashCheck:
     recomputed from the measured inputs, so a hand-written row or
     a caller bug cannot release a unit the assessment failed.
     """
-    assessed = assess_thaw_wash(
-        wash_method=check.wash_method, thawed_at=check.checked_at,
-        pre_freeze_rbc_ml=check.pre_freeze_rbc_ml,
-        recovered_rbc_ml=check.recovered_rbc_ml,
-        haematocrit_pct=check.haematocrit_pct,
-        haemolysis_pct=check.haemolysis_pct,
-        residual_glycerol_pct=check.residual_glycerol_pct)
+    assessed = _assess_check(check)
     stored = (check.recovery_pct, check.passed, check.reason_codes, check.expires_at)
     earned = (assessed.recovery_pct, assessed.passed, assessed.reason_codes,
               assessed.expires_at)
     if stored != earned:
         reject("thaw check verdict does not match its measured inputs",
                "thaw_check_verdict_mismatch")
-    return cleaned_record(check, check_id=require_identifier,
-                          frozen_unit_id=require_identifier,
-                          actor=(require_text, "actor"))
+    return _cleaned(check, check_id=require_identifier,
+                    frozen_unit_id=require_identifier)
 
 
 def build_thaw_check(check_id: str, frozen_unit_id: str, *, wash_method: WashMethod,
@@ -569,19 +583,17 @@ def build_thaw_check(check_id: str, frozen_unit_id: str, *, wash_method: WashMet
                      haemolysis_pct: Fraction, residual_glycerol_pct: Fraction,
                      actor: str, notes: str = "") -> ThawWashCheck:
     """Assess and package one thaw/wash check in a single step."""
-    assessed = assess_thaw_wash(
-        wash_method=wash_method, thawed_at=thawed_at,
-        pre_freeze_rbc_ml=pre_freeze_rbc_ml, recovered_rbc_ml=recovered_rbc_ml,
-        haematocrit_pct=haematocrit_pct, haemolysis_pct=haemolysis_pct,
-        residual_glycerol_pct=residual_glycerol_pct)
-    return validate_thaw_check(ThawWashCheck(
+    draft = ThawWashCheck(
         check_id=check_id, frozen_unit_id=frozen_unit_id, checked_at=thawed_at,
         wash_method=wash_method, pre_freeze_rbc_ml=pre_freeze_rbc_ml,
-        recovered_rbc_ml=recovered_rbc_ml, recovery_pct=assessed.recovery_pct,
+        recovered_rbc_ml=recovered_rbc_ml, recovery_pct=Fraction(0),
         haematocrit_pct=haematocrit_pct, haemolysis_pct=haemolysis_pct,
-        residual_glycerol_pct=residual_glycerol_pct, passed=assessed.passed,
-        reason_codes=assessed.reason_codes, expires_at=assessed.expires_at,
-        actor=actor, notes=notes))
+        residual_glycerol_pct=residual_glycerol_pct, passed=False,
+        reason_codes=(), expires_at=thawed_at, actor=actor, notes=notes)
+    assessed = _assess_check(draft)
+    return validate_thaw_check(replace(
+        draft, recovery_pct=assessed.recovery_pct, passed=assessed.passed,
+        reason_codes=assessed.reason_codes, expires_at=assessed.expires_at))
 
 
 class RequestUrgency(ParseableEnum):
@@ -637,7 +649,7 @@ def request_transition_refusal(current: RequestStatus,
 
 
 @dataclass(frozen=True)
-class InternationalRareRequest:
+class InternationalRareRequest(PhenotypeClaim):
     """One cross-border request for rare units.
 
     ``patient_ref`` is the requesting centre's opaque reference,
@@ -647,10 +659,10 @@ class InternationalRareRequest:
     """
 
     request_id: str
-    phenotype_code: RarePhenotypeCode
-    required_antigens: tuple[str, ...]
-    blood_group: BloodGroup
-    units_needed: int
+    phenotype_code: RarePhenotypeCode  # phenotype requested
+    required_antigens: tuple[str, ...]  # patient needs these negative
+    blood_group: BloodGroup  # patient group
+    units_needed: int  # units the centre asked for
     requesting_country: str
     requesting_centre: str
     patient_ref: str
@@ -661,11 +673,7 @@ class InternationalRareRequest:
     matched_frozen_unit_id: str | None
     matched_donor_id: str | None
     actor: str
-    notes: str = ""
-
-    @property
-    def definition(self) -> RarePhenotypeDefinition:
-        return definition_for(self.phenotype_code)
+    notes: str = ""  # request notes
 
     def lead_time_hours(self, at: datetime) -> Fraction:
         """Exact hours from ``at`` to the deadline; negative is overdue."""
@@ -696,7 +704,7 @@ def validate_request(request: InternationalRareRequest) -> InternationalRareRequ
             not request.matched_frozen_unit_id):
         reject(f"a {request.status.value} request needs a shipped frozen unit",
                "shipped_without_unit")
-    return cleaned_record(
+    return _cleaned(
         request, request_id=require_identifier,
         requesting_centre=require_text, patient_ref=require_identifier,
         requesting_country=validate_country_code(
@@ -705,8 +713,7 @@ def validate_request(request: InternationalRareRequest) -> InternationalRareRequ
         matched_frozen_unit_id=require_optional_identifier(
             request.matched_frozen_unit_id, "matched_frozen_unit_id"),
         matched_donor_id=require_optional_identifier(
-            request.matched_donor_id, "matched_donor_id"),
-        actor=(require_text, "actor"))
+            request.matched_donor_id, "matched_donor_id"))
 
 
 @dataclass(frozen=True)
@@ -719,9 +726,9 @@ class FulfilmentAssessment:
     deferral checks already narrow before this count is taken.
     """
 
-    units_needed: int
+    units_needed: int  # cover target
     frozen_available: int
-    active_donors: int
+    active_donors: int  # recallable registry donors
     frozen_cover: int
     donor_cover: int
     shortfall: int

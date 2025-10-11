@@ -38,10 +38,10 @@ def _definition_payload(definition: rb.RarePhenotypeDefinition) -> dict[str, obj
 
 
 def _registration_payload(entry: rb.RareDonorRegistration) -> dict[str, object]:
-    payload = render_values(entry)
-    payload["definition"] = _definition_payload(entry.definition)
-    payload["contactable"] = entry.contactable
-    return payload
+    entry_payload = render_values(entry)
+    entry_payload["definition"] = _definition_payload(entry.definition)
+    entry_payload["contactable"] = entry.contactable
+    return entry_payload
 
 
 def _hit_payload(hit: RareDonorHit) -> dict[str, object]:
@@ -51,12 +51,12 @@ def _hit_payload(hit: RareDonorHit) -> dict[str, object]:
 
 
 def _unit_payload(unit: rb.FrozenRareUnit) -> dict[str, object]:
-    payload = render_values(unit)
-    payload["glycerol_pct"] = cli.fraction_payload(unit.glycerol_pct, decimal=True)
-    payload["storage_celsius"] = cli.fraction_payload(
+    unit_payload = render_values(unit)
+    unit_payload["glycerol_pct"] = cli.fraction_payload(unit.glycerol_pct, decimal=True)
+    unit_payload["storage_celsius"] = cli.fraction_payload(
         unit.storage_celsius, decimal=True)
-    payload["definition"] = _definition_payload(unit.definition)
-    return payload
+    unit_payload["definition"] = _definition_payload(unit.definition)
+    return unit_payload
 
 
 def _exact(text: str | None, field: str) -> Fraction | None:
@@ -64,15 +64,25 @@ def _exact(text: str | None, field: str) -> Fraction | None:
 
 
 def _required_exact(text: str | None, field: str) -> Fraction:
-    value = _exact(text, field)
-    if value is None:
+    required_value = _exact(text, field)
+    if required_value is None:
         reject(f"--{field.replace('_', '-')} is required", f"missing_{field}")
-    return value
+    return required_value
+
+
+def _phenotype_code(args: argparse.Namespace) -> rb.RarePhenotypeCode:
+    return rb.RarePhenotypeCode.parse(args.phenotype)
+
+
+def _profile_or_definition(names: list[str],
+                           code: rb.RarePhenotypeCode) -> tuple[str, ...]:
+    """Explicit profile, or the phenotype's defining negatives."""
+    return tuple(names) or rb.definition_for(code).negative_antigens
 
 
 def _add_profile_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--antigen", action="append", default=[],
-                        help="required antigen-negative; repeat per antigen")
+                        help="antigen that must be negative; repeatable")
     parser.add_argument("--phenotype", default=None,
                         help="rare phenotype code, e.g. rh_null, bombay, "
                              "jr_a_negative, vel_negative")
@@ -86,7 +96,7 @@ def register(sub: cli.SubParsers) -> None:
     entry.add_argument("--phenotype", required=True,
                        help="rare phenotype code, e.g. jr_a_negative")
     entry.add_argument("--negative", action="append", default=[],
-                       help="antigen tested negative; repeat per antigen")
+                       help="tested-negative antigen; repeatable")
     entry.add_argument("--country", required=True, help="two-letter country code")
     entry.add_argument("--centre", required=True, help="registering centre")
     entry.add_argument("--status", default="active",
@@ -118,7 +128,7 @@ def _add_freeze_thaw(commands: cli.SubParsers) -> None:
                         help="originating component label")
     freeze.add_argument("--volume-ml", type=int, required=True)
     freeze.add_argument("--negative", action="append", default=[],
-                        help="antigen tested negative; repeat per antigen")
+                        help="tested-negative antigen; repeatable")
     freeze.add_argument("--method", default="high_glycerol",
                         help="high_glycerol or low_glycerol")
     freeze.add_argument("--glycerol-pct", default=None, help="exact percent")
@@ -154,7 +164,7 @@ def _add_request_summary(commands: cli.SubParsers) -> None:
     request.add_argument("--id", required=True, help="request identifier")
     request.add_argument("--phenotype", required=True, help="rare phenotype code")
     request.add_argument("--antigen", action="append", default=[],
-                         help="required antigen-negative; repeat per antigen")
+                         help="antigen that must be negative; repeatable")
     request.add_argument("--blood-group", required=True, help="patient group")
     request.add_argument("--units", type=int, required=True)
     request.add_argument("--country", required=True,
@@ -180,8 +190,8 @@ def _add_request_summary(commands: cli.SubParsers) -> None:
 
 
 def _register(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    code = rb.RarePhenotypeCode.parse(args.phenotype)
-    negatives = tuple(args.negative) or rb.definition_for(code).negative_antigens
+    code = _phenotype_code(args)
+    negatives = _profile_or_definition(args.negative, code)
     entry = rb.RareDonorRegistration(
         donor_id=args.donor, phenotype_code=code, negative_antigens=negatives,
         country_code=args.country, centre=args.centre,
@@ -236,15 +246,15 @@ def _search(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 
 
 def _check_payload(check: rb.ThawWashCheck) -> dict[str, object]:
-    payload = render_values(check)
+    check_payload = render_values(check)
     for field in ("recovery_pct", "haematocrit_pct", "haemolysis_pct",
                   "residual_glycerol_pct"):
-        payload[field] = cli.fraction_payload(getattr(check, field), decimal=True)
-    return payload
+        check_payload[field] = cli.fraction_payload(getattr(check, field), decimal=True)
+    return check_payload
 
 
 def _freeze(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    code = rb.RarePhenotypeCode.parse(args.phenotype)
+    code = _phenotype_code(args)
     method = rb.GlycerolMethod.parse(args.method)
     glycerolised_at = cli.at_moment(args)
     expires = parse_date_or_none(args.expires_on, "expires-on") or \
@@ -253,8 +263,7 @@ def _freeze(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     unit = rb.FrozenRareUnit(
         frozen_unit_id=args.id, donor_id=args.donor, phenotype_code=code,
         blood_group=donor.blood_group,
-        negative_antigens=tuple(args.negative)
-        or rb.definition_for(code).negative_antigens,
+        negative_antigens=_profile_or_definition(args.negative, code),
         source_unit_id=args.source_unit, volume_ml=args.volume_ml,
         glycerol_method=method,
         glycerol_pct=_exact(args.glycerol_pct, "glycerol_pct")
@@ -319,12 +328,11 @@ def _request_payload(request: rb.InternationalRareRequest,
 
 
 def _request(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    code = rb.RarePhenotypeCode.parse(args.phenotype)
-    rare = RareBloodStore(store)
-    created = rare.create_request(rb.InternationalRareRequest(
+    code = _phenotype_code(args)
+    programme = RareBloodStore(store)
+    created = programme.create_request(rb.InternationalRareRequest(
         request_id=args.id, phenotype_code=code,
-        required_antigens=tuple(args.antigen)
-        or rb.definition_for(code).negative_antigens,
+        required_antigens=_profile_or_definition(args.antigen, code),
         blood_group=BloodGroup.parse(args.blood_group), units_needed=args.units,
         requesting_country=args.country, requesting_centre=args.centre,
         patient_ref=args.patient_ref,
@@ -333,7 +341,7 @@ def _request(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         needed_by=parse_datetime(args.needed_by, "needed-by"),
         matched_frozen_unit_id=None, matched_donor_id=None, actor=args.actor,
         notes=args.notes), actor=args.actor)
-    assessed = rare.request_assessment(created, on=created.requested_at.date())
+    assessed = programme.request_assessment(created, on=created.requested_at.date())
     text = (f"{created.request_id}\t{created.definition.label}"
             f"\t{created.blood_group.value} x{created.units_needed}"
             f"\t{created.status.value}\t{assessed.recommendation}"
@@ -343,12 +351,12 @@ def _request(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 
 
 def _advance(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    rare = RareBloodStore(store)
-    moved = rare.advance_request(
+    programme = RareBloodStore(store)
+    moved = programme.advance_request(
         args.request_id, rb.RequestStatus.parse(args.to), actor=args.actor,
         matched_frozen_unit_id=args.matched_unit,
         matched_donor_id=args.matched_donor, at=cli.at_moment(args))
-    assessed = rare.request_assessment(moved, on=utc_now().date())
+    assessed = programme.request_assessment(moved, on=utc_now().date())
     text = (f"{moved.request_id}\t{moved.definition.label}\t{moved.status.value}"
             f"\tunit {moved.matched_frozen_unit_id or '-'}"
             f"\tdonor {moved.matched_donor_id or '-'}")
@@ -356,21 +364,21 @@ def _advance(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 
 
 def _summary_payload(summary: RegistrySummary) -> dict[str, object]:
-    payload = render_values(summary)
-    payload["by_phenotype"] = [
+    summary_payload = render_values(summary)
+    summary_payload["by_phenotype"] = [
         {**render_values(item),
          "label": rb.definition_for(item.code).label,
          "frequency": cli.fraction_payload(
              rb.definition_for(item.code).frequency, decimal=True)}
         for item in summary.by_phenotype]
-    payload["thaw_pass_rate"] = cli.fraction_payload(
+    summary_payload["thaw_pass_rate"] = cli.fraction_payload(
         summary.thaw_pass_rate, decimal=True)
-    payload["mean_recovery_pct"] = cli.fraction_payload(
+    summary_payload["mean_recovery_pct"] = cli.fraction_payload(
         summary.mean_recovery_pct, decimal=True)
-    payload["action_needed"] = summary.action_needed
-    payload["definitions"] = [_definition_payload(definition)
+    summary_payload["action_needed"] = summary.action_needed
+    summary_payload["definitions"] = [_definition_payload(definition)
                               for definition in rb.RARE_PHENOTYPES]
-    return payload
+    return summary_payload
 
 
 def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:
