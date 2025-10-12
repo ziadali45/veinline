@@ -4,6 +4,8 @@ from dataclasses import replace
 from datetime import date, datetime, timezone
 from fractions import Fraction
 
+import pytest
+
 from conftest import ACTOR, TODAY, make_donor, refused
 from veinline import rare_blood as rb
 from veinline.blood import BloodGroup
@@ -30,10 +32,27 @@ def seed_rare_donor(store: Store, donor_id: str = "D-1",
         registration(donor_id, **overrides), actor=ACTOR, today=TODAY)
 
 
-def test_register_donor_audited_and_duplicate_refused(store: Store) -> None:
+@pytest.fixture()
+def rare(store: Store) -> RareBloodStore:
+    return RareBloodStore(store)
+
+
+@pytest.fixture()
+def seeded(store: Store) -> Store:
+    seed_rare_donor(store)
+    return store
+
+
+@pytest.fixture()
+def frozen_seeded(seeded: Store) -> Store:
+    freeze(seeded)
+    return seeded
+
+
+def test_register_donor_audited_and_duplicate_refused(
+        store: Store, rare: RareBloodStore) -> None:
     stored = seed_rare_donor(store)
     assert stored.actor == ACTOR and stored.negative_antigens == ("K", "Fya", "Jra")
-    rare = RareBloodStore(store)
     assert rare.get_registration("D-1") == stored
     assert rare.find_registration("D-1") == stored
     assert rare.find_registration("D-404") is None
@@ -53,13 +72,12 @@ def test_register_donor_audited_and_duplicate_refused(store: Store) -> None:
     assert rare.list_registrations(status=rb.RegistryStatus.PAUSED) == ()
 
 
-def test_search_profile_ranks_and_filters(store: Store) -> None:
+def test_search_profile_ranks_and_filters(store: Store, rare: RareBloodStore) -> None:
     seed_rare_donor(store, "D-1", BloodGroup.O_NEG)
     seed_rare_donor(store, "D-2", BloodGroup.A_NEG,
                     negative_antigens=("Jra", "K"))
     seed_rare_donor(store, "D-3", BloodGroup.O_NEG,
                     status=rb.RegistryStatus.PAUSED)
-    rare = RareBloodStore(store)
     result = rare.search_profile(("Jra", "K"), on=TODAY)
     assert [hit.registration.donor_id for hit in result.donors] == ["D-1", "D-2"]
     assert result.donors[0].extra_negatives == 1 and result.found
@@ -86,12 +104,12 @@ def test_search_profile_ranks_and_filters(store: Store) -> None:
 
 
 def frozen_unit(**overrides: object) -> rb.FrozenRareUnit:
-    unit = rb.FrozenRareUnit(
+    unit_base = rb.FrozenRareUnit(
         "FRZ-1", "D-1", rb.RarePhenotypeCode.JR_A_NEGATIVE, BloodGroup.O_NEG,
         ("Jra", "K"), "SRC-1", 280, rb.GlycerolMethod.HIGH_GLYCEROL, Fraction(40),
         "FREEZER-1", Fraction(-80), rb.FrozenUnitStatus.FROZEN, FROZEN_AT,
         date(2036, 12, 20), None, None, ACTOR)
-    return replace(unit, **overrides)  # type: ignore[arg-type]
+    return replace(unit_base, **overrides)  # type: ignore[arg-type]
 
 
 def freeze(store: Store, **overrides: object) -> rb.FrozenRareUnit:
@@ -112,16 +130,14 @@ def thaw(store: Store, **overrides: object) -> object:
     return RareBloodStore(store).thaw_unit("FRZ-1", **fields)  # type: ignore[arg-type]
 
 
-def test_freeze_then_thaw_pass_releases_unit(store: Store) -> None:
-    seed_rare_donor(store)
-    stored = freeze(store)
-    rare = RareBloodStore(store)
+def test_freeze_then_thaw_pass_releases_unit(seeded: Store, rare: RareBloodStore) -> None:
+    stored = freeze(seeded)
     assert rare.get_frozen_unit("FRZ-1") == stored
     assert [unit.frozen_unit_id for unit in rare.list_frozen_units(
         status=rb.FrozenUnitStatus.FROZEN)] == ["FRZ-1"]
     found = rare.search_profile(("Jra",), patient_group=BloodGroup.A_POS, on=TODAY)
     assert [unit.frozen_unit_id for unit in found.frozen_units] == ["FRZ-1"]
-    result = thaw(store)
+    result = thaw(seeded)
     assert result.check.recovery_pct == Fraction(260, 3)  # type: ignore[attr-defined]
     assert result.unit.status is rb.FrozenUnitStatus.THAWED  # type: ignore[attr-defined]
     assert result.unit.post_thaw_expires_at == datetime(  # type: ignore[attr-defined]
@@ -131,35 +147,31 @@ def test_freeze_then_thaw_pass_releases_unit(store: Store) -> None:
         rb.RareUnitEventKind.DEGLYCEROLISATION]
     assert [check.check_id for check in rare.list_checks("FRZ-1")] == ["CHK-1"]
     refused("frozen_unit_not_frozen", lambda: thaw(
-        store, check_id="CHK-2", event_id="EV-3"))
-    actions = [row["action"] for row in store.query(
+        seeded, check_id="CHK-2", event_id="EV-3"))
+    actions = [row["action"] for row in seeded.query(
         "SELECT action FROM audit_log WHERE entity_id = 'FRZ-1' ORDER BY audit_id")]
     assert actions == ["frozen_rare_unit.frozen", "frozen_rare_unit.thawed"]
 
 
-def test_thaw_failure_discards_unit(store: Store) -> None:
-    seed_rare_donor(store)
-    freeze(store)
-    result = thaw(store, recovered_rbc_ml=100, haemolysis_pct=Fraction(2))
+def test_thaw_failure_discards_unit(frozen_seeded: Store, rare: RareBloodStore) -> None:
+    result = thaw(frozen_seeded, recovered_rbc_ml=100, haemolysis_pct=Fraction(2))
     assert not result.check.passed  # type: ignore[attr-defined]
     assert result.unit.status is rb.FrozenUnitStatus.DISCARDED  # type: ignore[attr-defined]
-    assert RareBloodStore(store).search_profile(
+    assert rare.search_profile(
         ("Jra",), on=TODAY).frozen_units == ()
 
 
-def test_freeze_guards(store: Store) -> None:
-    seed_rare_donor(store)
-    rare = RareBloodStore(store)
+def test_freeze_guards(seeded: Store, rare: RareBloodStore) -> None:
     refused("phenotype_mismatch", lambda: freeze(
-        store, phenotype_code=rb.RarePhenotypeCode.BOMBAY,
+        seeded, phenotype_code=rb.RarePhenotypeCode.BOMBAY,
         negative_antigens=("H", "A", "B")))
     refused("blood_group_mismatch",
-            lambda: freeze(store, blood_group=BloodGroup.A_NEG))
+            lambda: freeze(seeded, blood_group=BloodGroup.A_NEG))
     refused("unit_profile_exceeds_registration", lambda: freeze(
-        store, negative_antigens=("Jra", "Vel")))
+        seeded, negative_antigens=("Jra", "Vel")))
     refused("freeze_status_not_frozen", lambda: freeze(
-        store, status=rb.FrozenUnitStatus.DISCARDED))
-    freeze(store)
+        seeded, status=rb.FrozenUnitStatus.DISCARDED))
+    freeze(seeded)
     refused("duplicate_frozen_rare_unit", lambda: rare.freeze_unit(
         frozen_unit(source_unit_id="SRC-2"), event_id="EV-9", pre_volume_ml=280,
         post_volume_ml=300, actor=ACTOR))
@@ -168,28 +180,25 @@ def test_freeze_guards(store: Store) -> None:
         post_volume_ml=300, actor=ACTOR))
     refused("frozen_rare_unit_not_found", lambda: rare.get_frozen_unit("FRZ-404"))
     refused("thaw_before_glycerolisation",
-            lambda: thaw(store, thawed_at=FROZEN_AT))
+            lambda: thaw(seeded, thawed_at=FROZEN_AT))
 
 
-def test_thaw_expired_frozen_unit_refused(store: Store) -> None:
-    seed_rare_donor(store)
-    freeze(store, frozen_expires_on=date(2027, 1, 4))
-    refused("frozen_unit_expired", lambda: thaw(store))
+def test_thaw_expired_frozen_unit_refused(seeded: Store) -> None:
+    freeze(seeded, frozen_expires_on=date(2027, 1, 4))
+    refused("frozen_unit_expired", lambda: thaw(seeded))
 
 
 def rare_request(**overrides: object) -> rb.InternationalRareRequest:
-    request = rb.InternationalRareRequest(
+    stored_request = rb.InternationalRareRequest(
         "REQ-1", rb.RarePhenotypeCode.JR_A_NEGATIVE, ("Jra", "K"),
         BloodGroup.A_POS, 1, "GB", "London centre", "PAT-7",
         rb.RequestUrgency.URGENT, rb.RequestStatus.SUBMITTED, FROZEN_AT,
         datetime(2026, 12, 23, 10, tzinfo=timezone.utc), None, None, ACTOR)
-    return replace(request, **overrides)  # type: ignore[arg-type]
+    return replace(stored_request, **overrides)  # type: ignore[arg-type]
 
 
-def test_international_request_workflow(store: Store) -> None:
-    seed_rare_donor(store)
-    freeze(store)
-    rare = RareBloodStore(store)
+def test_international_request_workflow(
+        frozen_seeded: Store, rare: RareBloodStore) -> None:
     created = rare.create_request(rare_request(), actor=ACTOR)
     assert created.status is rb.RequestStatus.SUBMITTED
     assessed = rare.request_assessment(created, on=TODAY)
@@ -221,10 +230,7 @@ def test_international_request_workflow(store: Store) -> None:
     refused("rare_request_not_found", lambda: rare.get_request("REQ-404"))
 
 
-def test_request_match_guards(store: Store) -> None:
-    seed_rare_donor(store)
-    freeze(store)
-    rare = RareBloodStore(store)
+def test_request_match_guards(frozen_seeded: Store, rare: RareBloodStore) -> None:
     rare.create_request(rare_request(), actor=ACTOR)
     rare.advance_request("REQ-1", rb.RequestStatus.SEARCHING, actor=ACTOR)
     refused("matched_donor_mismatch", lambda: rare.advance_request(
@@ -249,8 +255,7 @@ def test_request_match_guards(store: Store) -> None:
         matched_frozen_unit_id="FRZ-1"))
 
 
-def test_registry_summary_exact_rates(store: Store) -> None:
-    rare = RareBloodStore(store)
+def test_registry_summary_exact_rates(store: Store, rare: RareBloodStore) -> None:
     empty = rare.registry_summary(on=TODAY)
     assert empty.registered_donors == 0 and empty.thaw_pass_rate is None
     assert empty.mean_recovery_pct is None and not empty.action_needed
@@ -272,10 +277,9 @@ def test_registry_summary_exact_rates(store: Store) -> None:
     assert summary.open_requests == 0 and not summary.action_needed
 
 
-def test_registry_summary_flags_expired_and_overdue(store: Store) -> None:
-    seed_rare_donor(store)
-    freeze(store, frozen_expires_on=date(2026, 12, 23))
-    rare = RareBloodStore(store)
+def test_registry_summary_flags_expired_and_overdue(
+        seeded: Store, rare: RareBloodStore) -> None:
+    freeze(seeded, frozen_expires_on=date(2026, 12, 23))
     rare.create_request(rare_request(
         needed_by=datetime(2026, 12, 23, 10, tzinfo=timezone.utc)), actor=ACTOR)
     summary = rare.registry_summary(on=TODAY)

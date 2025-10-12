@@ -2,14 +2,23 @@
 
 from pathlib import Path
 
+import pytest
+
 from conftest import ACTOR, assert_blank_actor, cli_json, cli_text
 from veinline.roles import is_mutation
 
+ON = ("--on", "2026-12-24")
 REGISTER = ("--actor", ACTOR, "rare-blood", "register", "--donor", "D-1",
             "--phenotype", "jr_a_negative", "--negative", "Jra",
             "--negative", "K", "--country", "EG", "--centre", "Cairo centre",
             "--consent-contact", "--consent-international",
             "--registered-on", "2026-12-20")
+
+
+@pytest.fixture()
+def db_with_rare_donor(db_with_donor: Path) -> Path:
+    cli_json(db_with_donor, 0, *REGISTER)
+    return db_with_donor
 
 
 def test_register_then_search_match(db_with_donor: Path) -> None:
@@ -25,28 +34,27 @@ def test_register_then_search_match(db_with_donor: Path) -> None:
     assert definition["one_in"]["fraction"] == "100000"  # type: ignore[index]
     found = cli_json(db_with_donor, 0, "rare-blood", "search",
                      "--antigen", "Jra", "--blood-group", "A+",
-                     "--on", "2026-12-24")
+                     *ON)
     assert found["found"] is True and found["donor_count"] == 1
     assert found["frozen_unit_count"] == 0
     by_phenotype = cli_json(db_with_donor, 0, "rare-blood", "search",
-                            "--phenotype", "jr_a_negative", "--on", "2026-12-24")
+                            "--phenotype", "jr_a_negative", *ON)
     assert by_phenotype["required_antigens"] == ["Jra"]
     text = cli_text(db_with_donor, 0, "rare-blood", "search", "--antigen", "K",
-                    "--on", "2026-12-24")
+                    *ON)
     assert "D-1\tO-\tJr(a-)\tactive" in text
 
 
-def test_search_no_match_exit_one_with_payload(db_with_donor: Path) -> None:
-    cli_json(db_with_donor, 0, *REGISTER)
-    missing = cli_json(db_with_donor, 1, "rare-blood", "search",
-                       "--phenotype", "rh_null", "--on", "2026-12-24")
+def test_search_no_match_exit_one_with_payload(db_with_rare_donor: Path) -> None:
+    missing = cli_json(db_with_rare_donor, 1, "rare-blood", "search",
+                       "--phenotype", "rh_null", *ON)
     assert missing["found"] is False
     assert missing["donors"] == [] and missing["frozen_units"] == []
     definition = missing["definition"]
     assert isinstance(definition, dict)
     assert definition["frequency"]["fraction"] == "1/6000000"  # type: ignore[index]
-    text = cli_text(db_with_donor, 1, "rare-blood", "search",
-                    "--antigen", "Vel", "--on", "2026-12-24")
+    text = cli_text(db_with_rare_donor, 1, "rare-blood", "search",
+                    "--antigen", "Vel", *ON)
     assert text == "no matching rare donors or units\n"
 
 
@@ -88,17 +96,16 @@ THAW = ("--actor", ACTOR, "rare-blood", "thaw", "FRZ-1", "--id", "CHK-1",
         "--at", "2027-01-05T09:00")
 
 
-def test_freeze_search_thaw_pass(db_with_donor: Path) -> None:
-    cli_json(db_with_donor, 0, *REGISTER)
-    frozen = cli_json(db_with_donor, 0, *FREEZE)
+def test_freeze_search_thaw_pass(db_with_rare_donor: Path) -> None:
+    frozen = cli_json(db_with_rare_donor, 0, *FREEZE)
     unit = frozen["frozen_unit"]
     assert isinstance(unit, dict) and unit["status"] == "frozen"
     assert unit["frozen_expires_on"] == "2036-12-20"
     assert unit["glycerol_pct"]["fraction"] == "40"  # type: ignore[index]
-    found = cli_json(db_with_donor, 0, "rare-blood", "search",
-                     "--antigen", "Jra", "--on", "2026-12-24")
+    found = cli_json(db_with_rare_donor, 0, "rare-blood", "search",
+                     "--antigen", "Jra", *ON)
     assert found["frozen_unit_count"] == 1 and found["donor_count"] == 1
-    thawed = cli_json(db_with_donor, 0, *THAW)
+    thawed = cli_json(db_with_rare_donor, 0, *THAW)
     assert thawed["passed"] is True
     check = thawed["check"]
     assert isinstance(check, dict)
@@ -107,18 +114,17 @@ def test_freeze_search_thaw_pass(db_with_donor: Path) -> None:
     assert thawed["frozen_unit"]["status"] == "thawed"  # type: ignore[index]
 
 
-def test_thaw_failure_exit_one_and_unusable(db_with_donor: Path) -> None:
-    cli_json(db_with_donor, 0, *REGISTER)
-    cli_text(db_with_donor, 0, *FREEZE)
-    failed = cli_json(db_with_donor, 1, *THAW[:-2], "--recovered-rbc-ml", "100",
+def test_thaw_failure_exit_one_and_unusable(db_with_rare_donor: Path) -> None:
+    cli_text(db_with_rare_donor, 0, *FREEZE)
+    failed = cli_json(db_with_rare_donor, 1, *THAW[:-2], "--recovered-rbc-ml", "100",
                       "--at", "2027-01-05T09:00")
     # argparse keeps the last repeated flag: recovery 100/210 fails.
     assert failed["passed"] is False
     assert failed["check"]["reason_codes"] == ["recovery_below_80"]  # type: ignore[index]
     assert failed["frozen_unit"]["status"] == "discarded"  # type: ignore[index]
-    again = cli_json(db_with_donor, 1, *THAW)
+    again = cli_json(db_with_rare_donor, 1, *THAW)
     assert again["error"] == "frozen_unit_not_frozen"
-    assert_blank_actor(db_with_donor, "rare-blood", "freeze", "--id", "FRZ-2",
+    assert_blank_actor(db_with_rare_donor, "rare-blood", "freeze", "--id", "FRZ-2",
                        "--donor", "D-1", "--phenotype", "jr_a_negative",
                        "--source-unit", "SRC-2", "--volume-ml", "280",
                        "--location", "FREEZER-1", "--event-id", "EV-9")
@@ -132,26 +138,25 @@ REQUEST = ("--actor", ACTOR, "rare-blood", "request", "--id", "REQ-1",
            "--needed-by", "2026-12-23T10:00", "--at", "2026-12-20T10:00")
 
 
-def test_request_advance_and_summary(db_with_donor: Path) -> None:
-    cli_json(db_with_donor, 0, *REGISTER)
-    cli_json(db_with_donor, 0, *FREEZE)
-    created = cli_json(db_with_donor, 0, *REQUEST)
+def test_request_advance_and_summary(db_with_rare_donor: Path) -> None:
+    cli_json(db_with_rare_donor, 0, *FREEZE)
+    created = cli_json(db_with_rare_donor, 0, *REQUEST)
     assert created["can_fulfil_locally"] is True
     assert created["assessment"]["recommendation"] == "frozen_stock"  # type: ignore[index]
     assert created["lead_time_hours"]["fraction"] == "72"  # type: ignore[index]
     for target, extra in (("searching", ()), ("matched", ("--matched-unit", "FRZ-1")),
                           ("shipped", ()), ("fulfilled", ())):
-        moved = cli_json(db_with_donor, 0, "--actor", ACTOR, "rare-blood",
+        moved = cli_json(db_with_rare_donor, 0, "--actor", ACTOR, "rare-blood",
                          "request-advance", "REQ-1", "--to", target, *extra,
                          "--at", "2026-12-21T09:00")
         assert moved["request"]["status"] == target  # type: ignore[index]
-    summary = cli_json(db_with_donor, 0, "rare-blood", "summary",
-                       "--on", "2026-12-24")
+    summary = cli_json(db_with_rare_donor, 0, "rare-blood", "summary",
+                       *ON)
     assert summary["registered_donors"] == 1 and summary["shipped_units"] == 1
     assert summary["fulfilled_requests"] == 1 and summary["action_needed"] is False
     definitions = summary["definitions"]
     assert isinstance(definitions, list) and len(definitions) == 12
-    text = cli_text(db_with_donor, 0, "rare-blood", "summary", "--on", "2026-12-24")
+    text = cli_text(db_with_rare_donor, 0, "rare-blood", "summary", *ON)
     assert "Jr(a-)\tdonors 1" in text
 
 
@@ -162,7 +167,7 @@ def test_request_shortfall_and_summary_action(db_with_donor: Path) -> None:
     assert short["assessment"]["recommendation"] == "international_escalation"  # type: ignore[index]
     assert short["assessment"]["shortfall"] == 3  # type: ignore[index]
     summary = cli_json(db_with_donor, 1, "rare-blood", "summary",
-                       "--on", "2026-12-24")
+                       *ON)
     assert summary["overdue_open_requests"] == 1
     assert summary["action_needed"] is True
     assert summary["thaw_pass_rate"] is None
