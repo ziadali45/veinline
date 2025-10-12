@@ -63,15 +63,11 @@ def test_antigen_profile_normalisation_and_matching() -> None:
 
 
 def _registration(**overrides: object) -> rb.RareDonorRegistration:
-    fields: dict[str, object] = {
-        "donor_id": " D-9 ", "phenotype_code": rb.RarePhenotypeCode.JR_A_NEGATIVE,
-        "negative_antigens": ("K", "Jra"), "country_code": " eg ",
-        "centre": " Cairo centre ", "status": rb.RegistryStatus.ACTIVE,
-        "consent_contact": True, "consent_international": True,
-        "registered_on": date(2026, 12, 20), "actor": " nurse-1 ",
-        "notes": " panel donor "}
-    fields.update(overrides)
-    return rb.RareDonorRegistration(**fields)  # type: ignore[arg-type]
+    base = rb.RareDonorRegistration(
+        " D-9 ", rb.RarePhenotypeCode.JR_A_NEGATIVE, ("K", "Jra"), " eg ",
+        " Cairo centre ", rb.RegistryStatus.ACTIVE, True, True,
+        date(2026, 12, 20), " nurse-1 ", notes=" panel donor ")
+    return replace(base, **overrides)  # type: ignore[arg-type]
 
 
 def test_registration_normalises_and_contactable() -> None:
@@ -109,12 +105,12 @@ _THAW_AT = datetime(2027, 1, 5, tzinfo=timezone.utc)
 
 
 def _frozen(**overrides: object) -> rb.FrozenRareUnit:
-    unit = rb.FrozenRareUnit(
+    frozen_base = rb.FrozenRareUnit(
         "FRZ-1", "D-9", rb.RarePhenotypeCode.JR_A_NEGATIVE, rb.BloodGroup.O_NEG,
         ("Jra", "K"), "SRC-1", 280, rb.GlycerolMethod.HIGH_GLYCEROL, Fraction(40),
         "FREEZER-1", Fraction(-80), rb.FrozenUnitStatus.FROZEN, _FROZEN_AT,
         date(2036, 12, 20), None, None, "tech-1")
-    return replace(unit, **overrides)  # type: ignore[arg-type]
+    return replace(frozen_base, **overrides)  # type: ignore[arg-type]
 
 
 def test_frozen_unit_validation_and_expiry() -> None:
@@ -166,14 +162,15 @@ def test_rare_unit_event_validation() -> None:
             lambda: rb.validate_event(replace(event, pre_volume_ml=10)))
 
 
+_ASSESS_DEFAULTS: dict[str, object] = {
+    "wash_method": rb.WashMethod.AUTOMATED_CLOSED, "thawed_at": _THAW_AT,
+    "pre_freeze_rbc_ml": 210, "recovered_rbc_ml": 182,
+    "haematocrit_pct": Fraction(45), "haemolysis_pct": Fraction(1, 2),
+    "residual_glycerol_pct": Fraction(1, 4)}
+
+
 def _assess(**overrides: object) -> rb.ThawWashAssessment:
-    fields: dict[str, object] = {
-        "wash_method": rb.WashMethod.AUTOMATED_CLOSED, "thawed_at": _THAW_AT,
-        "pre_freeze_rbc_ml": 210, "recovered_rbc_ml": 182,
-        "haematocrit_pct": Fraction(45), "haemolysis_pct": Fraction(1, 2),
-        "residual_glycerol_pct": Fraction(1, 4)}
-    fields.update(overrides)
-    return rb.assess_thaw_wash(**fields)  # type: ignore[arg-type]
+    return rb.assess_thaw_wash(**{**_ASSESS_DEFAULTS, **overrides})  # type: ignore[arg-type]
 
 
 def test_thaw_wash_exact_recovery_and_expiry() -> None:
@@ -232,12 +229,12 @@ def test_build_and_validate_thaw_check() -> None:
 
 
 def _request(**overrides: object) -> rb.InternationalRareRequest:
-    request = rb.InternationalRareRequest(
+    request_base = rb.InternationalRareRequest(
         "REQ-1", rb.RarePhenotypeCode.BOMBAY, ("K", "H", "A", "B"),
         rb.BloodGroup.O_NEG, 2, "gb", "London centre", "PAT-7",
         rb.RequestUrgency.URGENT, rb.RequestStatus.SUBMITTED, _FROZEN_AT,
         datetime(2026, 12, 23, 10, tzinfo=timezone.utc), None, None, "coord-1")
-    return replace(request, **overrides)  # type: ignore[arg-type]
+    return replace(request_base, **overrides)  # type: ignore[arg-type]
 
 
 def test_request_validation_lead_time_and_target() -> None:
