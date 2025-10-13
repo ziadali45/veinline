@@ -130,6 +130,8 @@ READ_VERBS = frozenset({
     # Exchange reads: ``plans``/``sessions``/``summary`` above cover
     # three; plan/session mutate (area-scoped below).
     "check-unit",
+    # Rare-blood reads: ``search`` and ``summary`` above already cover
+    # both; register/freeze/thaw/request/request-advance mutate.
 })
 
 # Read verbs whose spelling is a mutation in another area: ``qc``

@@ -55,6 +55,7 @@ from veinline.cli import (
     phenotype_cli,
     qc_cli,
     quality_cli,
+    rare_blood_cli,
     reaction_cli,
     reactions_cli,
     recipient_cli,
@@ -108,6 +109,7 @@ AREAS: tuple[Area, ...] = (
     inventory_opt_cli.AREA,
     routes_cli.AREA,
     exchange_cli.AREA,
+    rare_blood_cli.AREA,
 )
 
 
