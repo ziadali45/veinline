@@ -102,6 +102,7 @@ written to the audit trail), and `--version`.
 | `inventory-opt` | Par levels, reorder point, policy simulation, shelf age |
 | `retention` | Donor lifecycle, cohort curves, lapse risk, reactivation |
 | `exchange`  | Red-cell exchange plans, HbS targets, iron balance, sessions |
+| `rare-blood` | Rare phenotypes, registry search, frozen units, requests |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -215,6 +216,11 @@ guides live in `docs/`:
   patients: Nadler blood volume, exact fraction of cells remaining,
   HbS and haematocrit targets, sickle-negative phenotype-matched
   donor units, iron balance, and session target assessment.
+- `docs/rare-blood.md` — rare phenotype catalogue with exact
+  frequencies (Rh-null, Bombay, Jr(a-)), rare-donor registry search
+  by antigen profile, glycerolised frozen inventory,
+  deglycerolisation thaw/wash quality checks with exact recovery,
+  and the international request workflow.
 
 ## Configuration
 
@@ -272,7 +278,11 @@ Exit codes are stable and safe to script against:
   infeasible (capacity, delivery window, cold-chain leg, or shift)
   or a route summary naming infeasible plans, or a red-cell
   exchange session or summary whose measured HbS or haematocrit
-  missed the plan target.
+  missed the plan target, a rare-blood search with no matching
+  donor or frozen unit, a thaw/wash quality check that failed, an
+  international rare-blood request local stock cannot cover, or a
+  rare-blood summary with expired frozen stock or an overdue open
+  request.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database, or a failed
   health check. The error line
