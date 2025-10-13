@@ -112,6 +112,9 @@ def test_freeze_search_thaw_pass(db_with_rare_donor: Path) -> None:
     assert check["recovery_pct"]["fraction"] == "260/3"  # type: ignore[index]
     assert check["expires_at"] == "2027-01-19T09:00:00+00:00"
     assert thawed["frozen_unit"]["status"] == "thawed"  # type: ignore[index]
+    summary_text = cli_text(db_with_rare_donor, 0, "rare-blood", "summary",
+                            "--on", "2027-01-06")
+    assert "thaw checks 1\tpass rate 1\tmean recovery 260/3%" in summary_text
 
 
 def test_thaw_failure_exit_one_and_unusable(db_with_rare_donor: Path) -> None:

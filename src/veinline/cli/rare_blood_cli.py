@@ -16,7 +16,6 @@ from typing import TextIO
 from veinline import rare_blood as rb
 from veinline.blood import BloodGroup
 from veinline.cli import common as cli
-from veinline.failures import reject
 from veinline.lab_qc import parse_exact_fraction
 from veinline.rare_blood_store import RareBloodStore, RareDonorHit, RegistrySummary
 from veinline.records import render_values
@@ -61,13 +60,6 @@ def _unit_payload(unit: rb.FrozenRareUnit) -> dict[str, object]:
 
 def _exact(text: str | None, field: str) -> Fraction | None:
     return parse_exact_fraction(text, field) if text is not None else None
-
-
-def _required_exact(text: str | None, field: str) -> Fraction:
-    required_value = _exact(text, field)
-    if required_value is None:
-        reject(f"--{field.replace('_', '-')} is required", f"missing_{field}")
-    return required_value
 
 
 def _phenotype_code(args: argparse.Namespace) -> rb.RarePhenotypeCode:
@@ -292,9 +284,9 @@ def _thaw(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         thawed_at=cli.at_moment(args),
         pre_freeze_rbc_ml=args.pre_freeze_rbc_ml,
         recovered_rbc_ml=args.recovered_rbc_ml,
-        haematocrit_pct=_required_exact(args.haematocrit_pct, "haematocrit_pct"),
-        haemolysis_pct=_required_exact(args.haemolysis_pct, "haemolysis_pct"),
-        residual_glycerol_pct=_required_exact(
+        haematocrit_pct=parse_exact_fraction(args.haematocrit_pct, "haematocrit_pct"),
+        haemolysis_pct=parse_exact_fraction(args.haemolysis_pct, "haemolysis_pct"),
+        residual_glycerol_pct=parse_exact_fraction(
             args.residual_glycerol_pct, "residual_glycerol_pct"),
         pre_volume_ml=args.pre_volume_ml, post_volume_ml=args.post_volume_ml,
         actor=args.actor, notes=args.notes)

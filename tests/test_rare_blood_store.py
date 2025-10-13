@@ -287,3 +287,19 @@ def test_registry_summary_flags_expired_and_overdue(
     assert summary.open_requests == 1 and summary.overdue_open_requests == 1
     assert summary.action_needed
     assert summary.frozen_units == 1
+
+
+def test_match_and_ship_unavailable_unit_refused(
+        frozen_seeded: Store, rare: RareBloodStore) -> None:
+    rare.create_request(rare_request(), actor=ACTOR)
+    rare.advance_request("REQ-1", rb.RequestStatus.SEARCHING, actor=ACTOR)
+    rare.advance_request("REQ-1", rb.RequestStatus.MATCHED, actor=ACTOR,
+                         matched_frozen_unit_id="FRZ-1")
+    thaw(frozen_seeded, recovered_rbc_ml=100)  # fails QC, unit discarded
+    refused("matched_unit_unavailable", lambda: rare.advance_request(
+        "REQ-1", rb.RequestStatus.SHIPPED, actor=ACTOR))
+    rare.create_request(rare_request(request_id="REQ-2"), actor=ACTOR)
+    rare.advance_request("REQ-2", rb.RequestStatus.SEARCHING, actor=ACTOR)
+    refused("matched_unit_unavailable", lambda: rare.advance_request(
+        "REQ-2", rb.RequestStatus.MATCHED, actor=ACTOR,
+        matched_frozen_unit_id="FRZ-1"))

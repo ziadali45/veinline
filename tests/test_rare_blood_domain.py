@@ -299,3 +299,10 @@ def test_fulfilment_cover_order(frozen: int, donors: int,
     assert assessed.can_fulfil_locally is (cover[2] == 0)
     refused("frozen_available_out_of_range", lambda: rb.assess_fulfilment(
         _request(), frozen_available=-1, active_donors=0))
+
+
+def test_shipped_unit_may_carry_thaw_timestamps() -> None:
+    shipped = rb.validate_frozen_unit(_frozen(
+        status=rb.FrozenUnitStatus.SHIPPED, thawed_at=_THAW_AT,
+        post_thaw_expires_at=datetime(2027, 1, 19, tzinfo=timezone.utc)))
+    assert shipped.status is rb.FrozenUnitStatus.SHIPPED
