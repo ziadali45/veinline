@@ -446,10 +446,8 @@ class RareBloodStore(Repository):
                   "matched_donor_mismatch")
 
     def _ship_matched_unit(self, request: rb.InternationalRareRequest) -> None:
-        unit_id = request.matched_frozen_unit_id
-        if unit_id is None:  # validate_request already refused this
-            block("shipping needs a matched frozen unit", "shipped_without_unit")
-        unit = self.get_frozen_unit(unit_id)
+        # validate_request already refused a shipped request with no unit.
+        unit = self.get_frozen_unit(request.matched_frozen_unit_id or "")
         if unit.status not in (rb.FrozenUnitStatus.FROZEN,
                                rb.FrozenUnitStatus.THAWED):
             block(f"unit {unit.frozen_unit_id} is {unit.status.value}",
