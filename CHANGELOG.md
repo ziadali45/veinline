@@ -5,6 +5,17 @@ Keep a Changelog and versions follow Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-25
+
+### Added
+
+- Route optimisation (migration v43): exact grid distances,
+  nearest-neighbour + 2-opt, cold-chain budgets, exact cost.
+- Red cell exchange (migration v44): Nadler volume, FCR, donor
+  volume, HbS projection, iron balance.
+- Rare blood programme (migration v45): phenotype catalogue,
+  frozen inventory, thaw/wash QC, international requests.
+
 ## [0.13.0] - 2026-12-25
 
 ### Added

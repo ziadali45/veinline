@@ -74,6 +74,7 @@ written to the audit trail), and `--version`.
 | `billing`   | Price lists, hospital contracts, invoices, statements, overdue |
 | `recruitment` | Donor campaigns, invitations, contact preferences, progress |
 | `logistics` | Mobile session vehicles, crew, equipment checklist, route plans |
+| `routes` | Distribution route optimisation: exact grid sequencing, cold-chain legs |
 | `consumables` | Reagent lots, FEFO issue to sessions, waste, par-level low stock |
 | `equipment` | Asset register, calibration/maintenance checks, overdue chase |
 | `qc` | Laboratory QC lots, Westgard runs, status, Levey-Jennings chart |
@@ -100,6 +101,8 @@ written to the audit trail), and `--version`.
 | `haemoglobin` | Hb variants, Mentzer screening, sickle-negative labelling |
 | `inventory-opt` | Par levels, reorder point, policy simulation, shelf age |
 | `retention` | Donor lifecycle, cohort curves, lapse risk, reactivation |
+| `exchange`  | Red-cell exchange plans, HbS targets, iron balance, sessions |
+| `rare-blood` | Rare phenotypes, registry search, frozen units, requests |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -134,6 +137,9 @@ guides live in `docs/`:
   selection, invitations, contact preferences, funnel progress.
 - `docs/logistics.md` — mobile session vehicles, crew assignment,
   equipment checklist loading, route stops, departure readiness.
+- `docs/routes.md` — distribution route optimisation: exact
+  grid-Manhattan sequencing (nearest-neighbour + 2-opt), delivery
+  windows, vehicle capacity, cold-chain leg budgets, minor-unit cost.
 - `docs/consumables-and-equipment.md` — reagent lots, FEFO issue,
   waste/adjustments, par levels, calibration and maintenance.
 - `docs/lab-qc.md` — QC material lots, Westgard multirules, release
@@ -206,6 +212,15 @@ guides live in `docs/`:
 - `docs/retention.md` — donor lifecycle states, exact cohort
   retention curves, four-factor lapse risk score, return after
   deferral, lifetime value, and reactivation campaign targeting.
+- `docs/exchange.md` — red-cell exchange planning for sickle-cell
+  patients: Nadler blood volume, exact fraction of cells remaining,
+  HbS and haematocrit targets, sickle-negative phenotype-matched
+  donor units, iron balance, and session target assessment.
+- `docs/rare-blood.md` — rare phenotype catalogue with exact
+  frequencies (Rh-null, Bombay, Jr(a-)), rare-donor registry search
+  by antigen profile, glycerolised frozen inventory,
+  deglycerolisation thaw/wash quality checks with exact recovery,
+  and the international request workflow.
 
 ## Configuration
 
@@ -259,7 +274,15 @@ Exit codes are stable and safe to script against:
   par, a policy simulation with a stockout, or a shelf age
   profile holding expired units, a retention at-risk list naming
   donors at or above the lapse-score floor, or a reactivation run
-  with nobody targetable.
+  with nobody targetable, a distribution route plan that is
+  infeasible (capacity, delivery window, cold-chain leg, or shift)
+  or a route summary naming infeasible plans, or a red-cell
+  exchange session or summary whose measured HbS or haematocrit
+  missed the plan target, a rare-blood search with no matching
+  donor or frozen unit, a thaw/wash quality check that failed, an
+  international rare-blood request local stock cannot cover, or a
+  rare-blood summary with expired frozen stock or an overdue open
+  request.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database, or a failed
   health check. The error line
