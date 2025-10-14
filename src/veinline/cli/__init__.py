@@ -35,6 +35,7 @@ from veinline.cli import (
     donation_cli,
     donor_cli,
     eqa_cli,
+    exchange_cli,
     ferritin_cli,
     genotype_cli,
     haemoglobin_cli,
@@ -54,12 +55,14 @@ from veinline.cli import (
     phenotype_cli,
     qc_cli,
     quality_cli,
+    rare_blood_cli,
     reaction_cli,
     reactions_cli,
     recipient_cli,
     recruitment_cli,
     reporting_cli,
     retention_cli,
+    routes_cli,
     screening_algo_cli,
     screening_cli,
     session_cli,
@@ -104,6 +107,9 @@ AREAS: tuple[Area, ...] = (
     screening_algo_cli.AREA,
     haemoglobin_cli.AREA,
     inventory_opt_cli.AREA,
+    routes_cli.AREA,
+    exchange_cli.AREA,
+    rare_blood_cli.AREA,
 )
 
 
