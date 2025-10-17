@@ -13,10 +13,12 @@ is judged on each shift's start date through the competency ledger.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 from fractions import Fraction
 
+from veinline.competency import StaffMember, StandingStatus
 from veinline.failures import reject
 from veinline.timeutil import require_all_aware
 from veinline.validation import cleaned_record, require_identifier, require_int_range, require_text
@@ -420,3 +422,192 @@ def _is_available(bundle: RosterBundle, staff_id: str, shift: RosterShift) -> bo
             merged.append([start, end])
     return any(start <= shift.starts_at and shift.ends_at <= end
                for start, end in merged)
+
+
+def _coverage_violations(
+    bundle: RosterBundle, rows: tuple[RequirementCoverage, ...],
+) -> list[Violation]:
+    found = []
+    for row in rows:
+        if row.assigned_count < row.required_count:
+            found.append(Violation(
+                "understaffed",
+                f"shift {row.shift_id} needs {row.required_count} x {row.competency_id},"
+                f" {row.assigned_count} assigned",
+                shift_id=row.shift_id, competency_id=row.competency_id))
+        elif row.assigned_count > row.required_count:
+            found.append(Violation(
+                "overstaffed",
+                f"shift {row.shift_id} needs {row.required_count} x {row.competency_id},"
+                f" {row.assigned_count} assigned",
+                shift_id=row.shift_id, competency_id=row.competency_id))
+    counts: dict[tuple[str, str, str], int] = {}
+    for item in bundle.assignments:
+        slot = (item.shift_id, item.staff_id, item.competency_id)
+        counts[slot] = counts.get(slot, 0) + 1
+    for (shift_id, staff_id, skill), count in sorted(counts.items()):
+        if count > 1:
+            found.append(Violation(
+                "duplicate_assignment",
+                f"{staff_id} is assigned {count} times to {skill} on {shift_id}",
+                staff_id, shift_id, skill))
+    required = {(item.shift_id, item.competency_id) for item in bundle.requirements}
+    for shift_id, staff_id, skill in sorted(_distinct_slots(bundle)):
+        if (shift_id, skill) not in required:
+            found.append(Violation(
+                "unrequired_competency",
+                f"shift {shift_id} does not require {skill}",
+                staff_id, shift_id, skill))
+    return found
+
+
+def _person_violations(
+    bundle: RosterBundle, staff: Mapping[str, StaffMember],
+    standings: Mapping[tuple[str, str, str], StandingStatus],
+) -> list[Violation]:
+    shifts = _shift_map(bundle)
+    found = []
+    checked_pairs: set[tuple[str, str]] = set()
+    for shift_id, staff_id, skill in sorted(_distinct_slots(bundle)):
+        member = staff.get(staff_id)
+        if member is None:
+            found.append(Violation("unknown_staff", f"staff {staff_id} is not registered",
+                                   staff_id, shift_id, skill))
+            continue
+        if (staff_id, shift_id) not in checked_pairs:
+            checked_pairs.add((staff_id, shift_id))
+            if not member.active:
+                found.append(Violation("staff_inactive", f"{staff_id} is inactive",
+                                       staff_id, shift_id))
+            if not _is_available(bundle, staff_id, shifts[shift_id]):
+                found.append(Violation(
+                    "unavailable",
+                    f"{staff_id} declared no availability covering {shift_id}",
+                    staff_id, shift_id))
+        status = standings.get((staff_id, skill, shift_id), StandingStatus.UNTRAINED)
+        if not status.is_current:
+            found.append(Violation(
+                f"competency_{status.value}",
+                f"{staff_id} is {status.value} in {skill} on"
+                f" {shifts[shift_id].starts_at.date().isoformat()}",
+                staff_id, shift_id, skill))
+    return found
+
+
+def _weekly_minutes(shifts: tuple[RosterShift, ...]) -> dict[tuple[int, int], int]:
+    """Minutes per ISO week, splitting shifts at midnight exactly."""
+    totals: dict[tuple[int, int], int] = {}
+    for shift in shifts:
+        cursor = shift.starts_at
+        while cursor < shift.ends_at:
+            midnight = datetime.combine(cursor.date() + timedelta(days=1),
+                                        time.min, tzinfo=timezone.utc)
+            segment_end = min(shift.ends_at, midnight)
+            iso = cursor.date().isocalendar()
+            key = (iso.year, iso.week)
+            totals[key] = totals.get(key, 0) + int(
+                (segment_end - cursor).total_seconds()) // 60
+            cursor = segment_end
+    return totals
+
+
+def _long_runs(days: set[date], limit: int) -> list[tuple[date, date, int]]:
+    runs: list[tuple[date, date, int]] = []
+    ordered = sorted(days)
+    for day in ordered:
+        if runs and day == runs[-1][1] + timedelta(days=1):
+            runs[-1] = (runs[-1][0], day, runs[-1][2] + 1)
+        else:
+            runs.append((day, day, 1))
+    return [run for run in runs if run[2] > limit]
+
+
+def _limit_violations(
+    staff_id: str, shifts: tuple[RosterShift, ...], rules: WorkingTimeRules,
+) -> list[Violation]:
+    found = []
+    for (year, week), minutes in sorted(_weekly_minutes(shifts).items()):
+        if minutes > rules.max_weekly_minutes:
+            found.append(Violation(
+                "weekly_hours_exceeded",
+                f"{staff_id} works {minutes} minutes in ISO week {year}-W{week:02d},"
+                f" over {rules.max_weekly_minutes}", staff_id))
+    nights = [day for shift in shifts if (day := night_date(shift)) is not None]
+    per_week: dict[tuple[int, int], int] = {}
+    for day in nights:
+        iso = day.isocalendar()
+        per_week[(iso.year, iso.week)] = per_week.get((iso.year, iso.week), 0) + 1
+    for (year, week), count in sorted(per_week.items()):
+        if count > rules.max_night_shifts_per_week:
+            found.append(Violation(
+                "night_shifts_exceeded",
+                f"{staff_id} works {count} night shifts in ISO week"
+                f" {year}-W{week:02d}, over {rules.max_night_shifts_per_week}",
+                staff_id))
+    for code, days, limit, label in (
+            ("consecutive_nights_exceeded", set(nights),
+             rules.max_consecutive_nights, "night shifts"),
+            ("consecutive_days_exceeded",
+             {shift.starts_at.date() for shift in shifts},
+             rules.max_consecutive_days, "working days")):
+        for first, last, length in _long_runs(days, limit):
+            found.append(Violation(
+                code,
+                f"{staff_id} works {length} consecutive {label}"
+                f" {first.isoformat()} to {last.isoformat()}, over {limit}",
+                staff_id))
+    return found
+
+
+def _working_time_violations(bundle: RosterBundle) -> list[Violation]:
+    rules = bundle.roster.rules
+    found = []
+    for staff_id, shifts in sorted(_staff_shifts(bundle).items()):
+        latest: RosterShift | None = None
+        for shift in shifts:
+            minutes = shift_minutes(shift)
+            if minutes > rules.max_shift_minutes:
+                found.append(Violation(
+                    "shift_too_long",
+                    f"{staff_id} works {minutes} minutes on {shift.shift_id},"
+                    f" over the {rules.max_shift_minutes} minute limit",
+                    staff_id, shift.shift_id))
+            if latest is not None and shift.starts_at < latest.ends_at:
+                found.append(Violation(
+                    "overlapping_shifts",
+                    f"{staff_id} is on {latest.shift_id} and {shift.shift_id} at once",
+                    staff_id, shift.shift_id))
+            elif latest is not None:
+                rest = int((shift.starts_at - latest.ends_at).total_seconds()) // 60
+                if rest < rules.min_rest_minutes:
+                    found.append(Violation(
+                        "insufficient_rest",
+                        f"{staff_id} rests {rest} minutes between {latest.shift_id}"
+                        f" and {shift.shift_id}, under {rules.min_rest_minutes}",
+                        staff_id, shift.shift_id))
+            if latest is None or shift.ends_at > latest.ends_at:
+                latest = shift
+        found.extend(_limit_violations(staff_id, shifts, rules))
+    return found
+
+def evaluate_roster(
+    bundle: RosterBundle, staff: Mapping[str, StaffMember],
+    standings: Mapping[tuple[str, str, str], StandingStatus],
+) -> RosterEvaluation:
+    """Judge a validated bundle whole; every breach is named once.
+
+    ``standings`` keys are (staff, competency, shift) with the
+    competency status on that shift's start date; a missing entry
+    reads as untrained, never as competent by silence.
+    """
+    rows = requirement_coverage(bundle)
+    violations = tuple(_coverage_violations(bundle, rows)
+                       + _person_violations(bundle, staff, standings)
+                       + _working_time_violations(bundle))
+    required = sum(row.required_count for row in rows)
+    filled = sum(row.filled_count for row in rows)
+    loads = staff_loads(bundle)
+    return RosterEvaluation(
+        not violations, violations, Fraction(filled, required), required, filled,
+        sum(row.assigned_count for row in rows), rows, shift_coverage(rows),
+        loads, fairness_of(loads))
