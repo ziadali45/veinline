@@ -141,8 +141,11 @@ def validate_bundle(bundle: RosterBundle) -> RosterBundle:
     describe a roster at all — no shifts, a shift with no skill
     requirement, references to shifts the bundle never declared.
     """
+    # Actor and created_at are stamped by the store from the audited
+    # mutation, so a bundle may carry placeholders for both.
     roster = cleaned_record(bundle.roster, roster_id=require_identifier, name=require_text,
-                            actor=require_text, rules=validate_rules(bundle.roster.rules))
+                            actor=bundle.roster.actor.strip(),
+                            rules=validate_rules(bundle.roster.rules))
     require_all_aware(roster.created_at, message="roster created_at must carry a timezone")
     if roster.ends_on < roster.starts_on:
         reject("roster ends_on must not precede starts_on", "roster_period_inverted")
