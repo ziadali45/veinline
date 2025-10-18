@@ -158,7 +158,10 @@ MUTATION_VERBS_BY_AREA = {"pbm": frozenset({"screen", "plan", "salvage", "episod
                           "routes": frozenset({"plan", "optimise"}),
                           # Exchange plan/session record audited plans
                           # and sessions; plans/sessions/summary read.
-                          "exchange": frozenset({"plan", "session"})}
+                          "exchange": frozenset({"plan", "session"}),
+                          # Rostering plan records an audited roster;
+                          # check/summary above only read.
+                          "rostering": frozenset({"plan"})}
 
 
 def minimum_role(area: str) -> Role:
