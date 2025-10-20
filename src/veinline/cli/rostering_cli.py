@@ -74,7 +74,7 @@ def parse_assignment_spec(
     roster_id: str, index: int, spec: str,
 ) -> RosterAssignment:
     shift_id, staff_id, competency_id = _parts(spec, 3, ASSIGN_HELP, "bad_assignment_spec")
-    return RosterAssignment(f"{roster_id}-A{index:03d}", roster_id, shift_id,
+    return RosterAssignment(roster_id, shift_id, f"{roster_id}-A{index:03d}",
                             staff_id, competency_id)
 
 

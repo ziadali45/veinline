@@ -11,34 +11,24 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from datetime import datetime
 
+from veinline import rostering
 from veinline.competency import StaffMember, StandingStatus, standing_for
 from veinline.competency_store import CompetencyStore
 from veinline.repository import Repository
-from veinline.rostering import (
-    Roster,
-    RosterAssignment,
-    RosterBundle,
-    RosterEvaluation,
-    RosterShift,
-    ShiftRequirement,
-    StaffAvailability,
-    evaluate_roster,
-    validate_bundle,
-)
 from veinline.timeutil import utc_now
 
 
 @dataclass(frozen=True)
 class RosterAssessment:
-    bundle: RosterBundle
-    evaluation: RosterEvaluation
+    bundle: rostering.RosterBundle
+    evaluation: rostering.RosterEvaluation
 
 
 class RosteringStore(Repository):
     """Rosters over a shared store; one transaction per plan."""
 
     def plan_roster(
-        self, bundle: RosterBundle, *, actor: str, at: datetime | None = None,
+        self, bundle: rostering.RosterBundle, *, actor: str, at: datetime | None = None,
     ) -> RosterAssessment:
         """Record a roster whole; the verdict may still be infeasible.
 
@@ -46,7 +36,7 @@ class RosteringStore(Repository):
         exit 1) because a roster naming nobody real cannot be judged;
         everything judgeable records, violations included.
         """
-        checked = validate_bundle(bundle)
+        checked = rostering.validate_bundle(bundle)
         moment = at or utc_now()
         roster = replace(checked.roster, actor=actor.strip(), created_at=moment)
         checked = replace(checked, roster=roster)
@@ -54,7 +44,7 @@ class RosteringStore(Repository):
             self._require_new("rosters", roster.roster_id, "duplicate_roster")
             staff = self._resolve_staff(checked)
             self._resolve_competencies(checked)
-            evaluation = evaluate_roster(checked, staff, self._standings(checked, staff))
+            evaluation = rostering.evaluate_roster(checked, staff, self._standings(checked, staff))
             self._insert("rosters", roster)
             for table, rows in (("roster_shifts", checked.shifts),
                                 ("roster_requirements", checked.requirements),
@@ -71,21 +61,19 @@ class RosteringStore(Repository):
                         f" coverage {evaluation.coverage}, {verdict}")
         return RosterAssessment(checked, evaluation)
 
-    def _resolve_staff(self, bundle: RosterBundle) -> dict[str, StaffMember]:
-        competency = CompetencyStore(self._store)
+    def _resolve_staff(self, bundle: rostering.RosterBundle) -> dict[str, StaffMember]:
         ids = sorted({item.staff_id for item in bundle.availability}
                      | {item.staff_id for item in bundle.assignments})
-        return {staff_id: competency.get_staff(staff_id) for staff_id in ids}
+        return {staff_id: CompetencyStore(self._store).get_staff(staff_id) for staff_id in ids}
 
-    def _resolve_competencies(self, bundle: RosterBundle) -> None:
-        competency = CompetencyStore(self._store)
+    def _resolve_competencies(self, bundle: rostering.RosterBundle) -> None:
         ids = sorted({item.competency_id for item in bundle.requirements}
                      | {item.competency_id for item in bundle.assignments})
         for competency_id in ids:
-            competency.get_definition(competency_id)
+            CompetencyStore(self._store).get_definition(competency_id)
 
     def _standings(
-        self, bundle: RosterBundle, staff: dict[str, StaffMember],
+        self, bundle: rostering.RosterBundle, staff: dict[str, StaffMember],
     ) -> dict[tuple[str, str, str], StandingStatus]:
         """Competency status per assignment on its shift's start date."""
         competency = CompetencyStore(self._store)
@@ -105,35 +93,35 @@ class RosteringStore(Repository):
                 shifts[item.shift_id].starts_at.date()).status
         return standings
 
-    def get_roster(self, roster_id: str) -> Roster:
-        return self._get("rosters", roster_id.strip(), "roster_not_found", Roster)
+    def get_roster(self, roster_id: str) -> rostering.Roster:
+        return self._get("rosters", roster_id.strip(), "roster_not_found", rostering.Roster)
 
     def list_rosters(
         self, *, limit: int = 100, offset: int = 0,
-    ) -> tuple[Roster, ...]:
-        return self._page("rosters", {}, "starts_on, roster_id", Roster,
+    ) -> tuple[rostering.Roster, ...]:
+        return self._page("rosters", {}, "starts_on, roster_id", rostering.Roster,
                           limit=limit, offset=offset)
 
-    def load_bundle(self, roster_id: str) -> RosterBundle:
+    def load_bundle(self, roster_id: str) -> rostering.RosterBundle:
         roster = self.get_roster(roster_id)
         scope: dict[str, object] = {"roster_id": roster.roster_id}
-        return RosterBundle(
+        return rostering.RosterBundle(
             roster,
             self._page("roster_shifts", scope, "starts_at, shift_id",
-                       RosterShift, limit=1000),
+                       rostering.RosterShift, limit=1000),
             self._page("roster_requirements", scope, "shift_id, competency_id",
-                       ShiftRequirement, limit=1000),
+                       rostering.ShiftRequirement, limit=1000),
             self._page("roster_availability", scope, "staff_id, starts_at",
-                       StaffAvailability, limit=1000),
+                       rostering.StaffAvailability, limit=1000),
             self._page("roster_assignments", scope, "assignment_id",
-                       RosterAssignment, limit=1000))
+                       rostering.RosterAssignment, limit=1000))
 
     def check_roster(self, roster_id: str) -> RosterAssessment:
         """Re-judge one stored roster against today's ledger."""
         bundle = self.load_bundle(roster_id)
         staff = self._resolve_staff(bundle)
         return RosterAssessment(
-            bundle, evaluate_roster(bundle, staff, self._standings(bundle, staff)))
+            bundle, rostering.evaluate_roster(bundle, staff, self._standings(bundle, staff)))
 
     def summary(
         self, roster_id: str | None = None,
