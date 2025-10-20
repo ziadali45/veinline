@@ -62,6 +62,7 @@ from veinline.cli import (
     recruitment_cli,
     reporting_cli,
     retention_cli,
+    rostering_cli,
     routes_cli,
     screening_algo_cli,
     screening_cli,
@@ -110,6 +111,7 @@ AREAS: tuple[Area, ...] = (
     routes_cli.AREA,
     exchange_cli.AREA,
     rare_blood_cli.AREA,
+    rostering_cli.AREA,
 )
 
 
