@@ -5,8 +5,10 @@ from __future__ import annotations
 from datetime import date, timedelta
 from fractions import Fraction
 
+import pytest
+
 from conftest import ACTOR, refused
-from rostering_helpers import make_bundle, moment
+from rostering_helpers import make_bundle, make_short_bundle, moment
 from veinline.competency import (
     AssessmentMethod,
     AssessmentOutcome,
@@ -36,9 +38,20 @@ def seed_competency(store: Store, *, validity_months: int = 12,
         AssessmentOutcome.COMPETENT, "observed bench runs"), actor=ACTOR)
 
 
-def test_plan_records_bundle_actor_and_audit(store: Store) -> None:
+@pytest.fixture()
+def rostering(store: Store) -> RosteringStore:
+    return RosteringStore(store)
+
+
+@pytest.fixture()
+def seeded_store(store: Store) -> Store:
     seed_competency(store)
-    rostering = RosteringStore(store)
+    return store
+
+
+def test_plan_records_bundle_actor_and_audit(
+        seeded_store: Store, rostering: RosteringStore) -> None:
+    store = seeded_store
     assessment = rostering.plan_roster(make_bundle(), actor="planner-1", at=moment(24, 9, 30))
     assert assessment.evaluation.feasible
     assert assessment.evaluation.coverage == Fraction(1)
@@ -54,11 +67,9 @@ def test_plan_records_bundle_actor_and_audit(store: Store) -> None:
     assert [item.roster_id for item in rostering.list_rosters()] == ["ROS-1"]
 
 
-def test_infeasible_plan_still_records_with_violations(store: Store) -> None:
-    seed_competency(store)
-    rostering = RosteringStore(store)
-    short = make_bundle(requirements=(
-        ShiftRequirement("ROS-1", "DAY-1", "COMP-TEST", 2),))
+def test_infeasible_plan_still_records_with_violations(
+        seeded_store: Store, rostering: RosteringStore) -> None:
+    short = make_short_bundle()
     assessment = rostering.plan_roster(short, actor=ACTOR, at=moment(24, 9, 30))
     assert not assessment.evaluation.feasible
     assert assessment.evaluation.coverage == Fraction(1, 2)
@@ -69,9 +80,9 @@ def test_infeasible_plan_still_records_with_violations(store: Store) -> None:
     assert rostering.summary("ROS-1")[0].bundle.roster.roster_id == "ROS-1"
 
 
-def test_expired_competency_is_judged_on_the_shift_date(store: Store) -> None:
+def test_expired_competency_is_judged_on_the_shift_date(
+        store: Store, rostering: RosteringStore) -> None:
     seed_competency(store, validity_months=1, assessed_on=date(2026, 11, 15))
-    rostering = RosteringStore(store)
     assessment = rostering.plan_roster(make_bundle(), actor=ACTOR, at=moment(24, 9, 30))
     assert [item.code for item in assessment.evaluation.violations] == [
         "competency_expired"]
@@ -81,11 +92,10 @@ def test_expired_competency_is_judged_on_the_shift_date(store: Store) -> None:
     assert rostering.check_roster("ROS-1").evaluation.feasible
 
 
-def test_unknown_references_and_duplicates_record_nothing(store: Store) -> None:
-    seed_competency(store)
-    rostering = RosteringStore(store)
+def test_unknown_references_and_duplicates_record_nothing(
+        seeded_store: Store, rostering: RosteringStore) -> None:
     ghost = make_bundle(assignments=(
-        RosterAssignment("ROS-1-A001", "ROS-1", "DAY-1", "STF-9", "COMP-TEST"),))
+        RosterAssignment("ROS-1", "DAY-1", "ROS-1-A001", "STF-9", "COMP-TEST"),))
     refused("staff_not_found", lambda: rostering.plan_roster(
         ghost, actor=ACTOR, at=moment(24, 9, 30)))
     unknown_skill = make_bundle(requirements=(
