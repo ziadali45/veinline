@@ -17,6 +17,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 from fractions import Fraction
+from typing import TypeVar
 
 from veinline.competency import StaffMember, StandingStatus
 from veinline.failures import reject
@@ -69,40 +70,44 @@ class Roster:
 
 
 @dataclass(frozen=True)
-class RosterShift:
+class _RosterScoped:
+    """A row belonging to one roster; the roster id leads."""
+
     roster_id: str
+
+
+@dataclass(frozen=True)
+class _ShiftScoped(_RosterScoped):
     shift_id: str
+
+
+@dataclass(frozen=True)
+class RosterShift(_ShiftScoped):
     starts_at: datetime
     ends_at: datetime
 
 
 @dataclass(frozen=True)
-class ShiftRequirement:
+class ShiftRequirement(_ShiftScoped):
     """How many holders of one competency one shift needs."""
-
-    roster_id: str
-    shift_id: str
     competency_id: str
     required_count: int
 
 
 @dataclass(frozen=True)
-class StaffAvailability:
+class StaffAvailability(_RosterScoped):
     """One window a staff member declared themselves available in."""
 
-    roster_id: str
     staff_id: str
     starts_at: datetime
     ends_at: datetime
 
 
 @dataclass(frozen=True)
-class RosterAssignment:
+class RosterAssignment(_ShiftScoped):
     """One planner decision: this person fills this skill slot."""
 
     assignment_id: str
-    roster_id: str
-    shift_id: str
     staff_id: str
     competency_id: str
 
@@ -178,52 +183,58 @@ def validate_bundle(bundle: RosterBundle) -> RosterBundle:
 
 
 def _validate_shift(roster: Roster, shift: RosterShift) -> RosterShift:
-    cleaned = cleaned_record(shift, roster_id=require_identifier, shift_id=require_identifier)
-    if cleaned.roster_id != roster.roster_id:
-        reject(f"shift {cleaned.shift_id} belongs to another roster", "roster_mismatch")
-    minutes = shift_minutes(cleaned)
+    checked_shift = cleaned_record(shift, roster_id=require_identifier,
+                                   shift_id=require_identifier)
+    if checked_shift.roster_id != roster.roster_id:
+        reject(f"shift {checked_shift.shift_id} belongs to another roster", "roster_mismatch")
+    minutes = shift_minutes(checked_shift)
     if minutes > MAX_SHIFT_MINUTES:
-        reject(f"shift {cleaned.shift_id} runs {minutes} minutes; a shift is at most a day",
-               "shift_too_long_input")
-    if not roster.starts_on <= cleaned.starts_at.date() <= roster.ends_on:
-        reject(f"shift {cleaned.shift_id} starts outside the roster period",
+        reject(f"shift {checked_shift.shift_id} runs {minutes} minutes;"
+               " a shift is at most a day", "shift_too_long_input")
+    if not roster.starts_on <= checked_shift.starts_at.date() <= roster.ends_on:
+        reject(f"shift {checked_shift.shift_id} starts outside the roster period",
                "shift_outside_roster")
-    if cleaned.ends_at.date() > roster.ends_on + timedelta(days=1):
-        reject(f"shift {cleaned.shift_id} ends after the roster period", "shift_outside_roster")
+    if checked_shift.ends_at.date() > roster.ends_on + timedelta(days=1):
+        reject(f"shift {checked_shift.shift_id} ends after the roster period",
+               "shift_outside_roster")
+    return checked_shift
+
+
+ScopedT = TypeVar("ScopedT", bound=_RosterScoped)
+
+
+def _scoped(roster: Roster, item: ScopedT, known: set[str], noun: str,
+            **cleaners: object) -> ScopedT:
+    """Clean a shift-scoped row and refuse foreign or unknown shifts."""
+    cleaned = cleaned_record(item, roster_id=require_identifier, **cleaners)
+    if cleaned.roster_id != roster.roster_id or cleaned.shift_id not in known:  # type: ignore[attr-defined]
+        reject(f"{noun} names unknown shift {cleaned.shift_id}", "unknown_shift")  # type: ignore[attr-defined]
     return cleaned
 
 
 def _validate_requirement(
     roster: Roster, item: ShiftRequirement, known: set[str],
 ) -> ShiftRequirement:
-    cleaned = cleaned_record(item, roster_id=require_identifier, shift_id=require_identifier,
-                             competency_id=require_identifier)
-    if cleaned.roster_id != roster.roster_id or cleaned.shift_id not in known:
-        reject(f"requirement names unknown shift {cleaned.shift_id}", "unknown_shift")
-    require_int_range(cleaned.required_count, "required_count", minimum=1, maximum=50)
-    return cleaned
+    requirement = _scoped(roster, item, known, "requirement",
+                          shift_id=require_identifier, competency_id=require_identifier)
+    require_int_range(requirement.required_count, "required_count", minimum=1, maximum=50)
+    return requirement
 
 
 def _validate_availability(roster: Roster, item: StaffAvailability) -> StaffAvailability:
-    cleaned = cleaned_record(item, roster_id=require_identifier, staff_id=require_identifier)
-    if cleaned.roster_id != roster.roster_id:
+    window = cleaned_record(item, roster_id=require_identifier, staff_id=require_identifier)
+    if window.roster_id != roster.roster_id:
         reject("availability belongs to another roster", "roster_mismatch")
-    _whole_minutes(cleaned.starts_at, cleaned.ends_at, f"availability for {cleaned.staff_id}")
-    return cleaned
+    _whole_minutes(window.starts_at, window.ends_at, f"availability for {window.staff_id}")
+    return window
 
 
 def _validate_assignment(
     roster: Roster, item: RosterAssignment, known: set[str],
 ) -> RosterAssignment:
-    cleaned = cleaned_record(
-        item, assignment_id=require_identifier, roster_id=require_identifier,
-        shift_id=require_identifier, staff_id=require_identifier,
-        competency_id=require_identifier)
-    if cleaned.roster_id != roster.roster_id or cleaned.shift_id not in known:
-        reject(f"assignment names unknown shift {cleaned.shift_id}", "unknown_shift")
-    return cleaned
-
-
+    return _scoped(roster, item, known, "assignment",
+                   assignment_id=require_identifier, shift_id=require_identifier,
+                   staff_id=require_identifier, competency_id=require_identifier)
 
 
 NIGHT_SHIFT_MINUTES = 60
@@ -241,9 +252,8 @@ class Violation:
 
 
 @dataclass(frozen=True)
-class RequirementCoverage:
+class ShiftCoverage:
     shift_id: str
-    competency_id: str
     required_count: int
     assigned_count: int
     filled_count: int
@@ -251,12 +261,8 @@ class RequirementCoverage:
 
 
 @dataclass(frozen=True)
-class ShiftCoverage:
-    shift_id: str
-    required_count: int
-    assigned_count: int
-    filled_count: int
-    coverage: Fraction
+class RequirementCoverage(ShiftCoverage):
+    competency_id: str
 
 
 @dataclass(frozen=True)
@@ -356,8 +362,8 @@ def requirement_coverage(bundle: RosterBundle) -> tuple[RequirementCoverage, ...
                         if shift == item.shift_id and skill == item.competency_id})
         filled = min(assigned, item.required_count)
         rows.append(RequirementCoverage(
-            item.shift_id, item.competency_id, item.required_count, assigned, filled,
-            Fraction(filled, item.required_count)))
+            item.shift_id, item.required_count, assigned, filled,
+            Fraction(filled, item.required_count), item.competency_id))
     return tuple(rows)
 
 
@@ -365,11 +371,11 @@ def shift_coverage(
     rows: tuple[RequirementCoverage, ...],
 ) -> tuple[ShiftCoverage, ...]:
     totals: dict[str, list[int]] = {}
-    for row in rows:
-        bucket = totals.setdefault(row.shift_id, [0, 0, 0])
-        bucket[0] += row.required_count
-        bucket[1] += row.assigned_count
-        bucket[2] += row.filled_count
+    for coverage_row in rows:
+        bucket = totals.setdefault(coverage_row.shift_id, [0, 0, 0])
+        bucket[0] += coverage_row.required_count
+        bucket[1] += coverage_row.assigned_count
+        bucket[2] += coverage_row.filled_count
     return tuple(ShiftCoverage(shift_id, counts[0], counts[1], counts[2],
                                 Fraction(counts[2], counts[0]))
                  for shift_id, counts in sorted(totals.items()))
@@ -427,74 +433,71 @@ def _is_available(bundle: RosterBundle, staff_id: str, shift: RosterShift) -> bo
                for start, end in merged)
 
 
+def _record(found: list[Violation], code: str, message: str,
+            where: tuple[str, str, str] = ("", "", "")) -> None:
+    """Append a violation located at (staff, shift, competency)."""
+    found.append(Violation(code, message, *where))
+
+
 def _coverage_violations(
-    bundle: RosterBundle, rows: tuple[RequirementCoverage, ...],
-) -> list[Violation]:
-    found = []
+    found: list[Violation], bundle: RosterBundle,
+    rows: tuple[RequirementCoverage, ...],
+) -> None:
     for row in rows:
-        if row.assigned_count < row.required_count:
-            found.append(Violation(
-                "understaffed",
-                f"shift {row.shift_id} needs {row.required_count} x {row.competency_id},"
-                f" {row.assigned_count} assigned",
-                shift_id=row.shift_id, competency_id=row.competency_id))
-        elif row.assigned_count > row.required_count:
-            found.append(Violation(
-                "overstaffed",
-                f"shift {row.shift_id} needs {row.required_count} x {row.competency_id},"
-                f" {row.assigned_count} assigned",
-                shift_id=row.shift_id, competency_id=row.competency_id))
+        if row.assigned_count != row.required_count:
+            code = "understaffed" if row.assigned_count < row.required_count else "overstaffed"
+            _record(found, code,
+                    f"shift {row.shift_id} needs {row.required_count} x {row.competency_id},"
+                    f" {row.assigned_count} assigned",
+                    ("", row.shift_id, row.competency_id))
     counts: dict[tuple[str, str, str], int] = {}
     for item in bundle.assignments:
         slot = (item.shift_id, item.staff_id, item.competency_id)
         counts[slot] = counts.get(slot, 0) + 1
     for (shift_id, staff_id, skill), count in sorted(counts.items()):
+        where = (staff_id, shift_id, skill)
         if count > 1:
-            found.append(Violation(
-                "duplicate_assignment",
-                f"{staff_id} is assigned {count} times to {skill} on {shift_id}",
-                staff_id, shift_id, skill))
+            _record(found, "duplicate_assignment",
+                    f"{staff_id} is assigned {count} times to {skill} on {shift_id}",
+                    where)
     required = {(item.shift_id, item.competency_id) for item in bundle.requirements}
     for shift_id, staff_id, skill in sorted(_distinct_slots(bundle)):
+        where = (staff_id, shift_id, skill)
         if (shift_id, skill) not in required:
-            found.append(Violation(
-                "unrequired_competency",
+            _record(found, "unrequired_competency",
                 f"shift {shift_id} does not require {skill}",
-                staff_id, shift_id, skill))
-    return found
+                where)
 
 
 def _person_violations(
-    bundle: RosterBundle, staff: Mapping[str, StaffMember],
+    found: list[Violation], bundle: RosterBundle,
+    staff: Mapping[str, StaffMember],
     standings: Mapping[tuple[str, str, str], StandingStatus],
-) -> list[Violation]:
+) -> None:
     shifts = _shift_map(bundle)
-    found = []
     checked_pairs: set[tuple[str, str]] = set()
     for shift_id, staff_id, skill in sorted(_distinct_slots(bundle)):
+        where = (staff_id, shift_id, skill)
         member = staff.get(staff_id)
         if member is None:
-            found.append(Violation("unknown_staff", f"staff {staff_id} is not registered",
-                                   staff_id, shift_id, skill))
+            _record(found, "unknown_staff", f"staff {staff_id} is not registered",
+                                   where)
             continue
         if (staff_id, shift_id) not in checked_pairs:
             checked_pairs.add((staff_id, shift_id))
             if not member.active:
-                found.append(Violation("staff_inactive", f"{staff_id} is inactive",
-                                       staff_id, shift_id))
+                _record(found, "staff_inactive", f"{staff_id} is inactive",
+                                       (staff_id, shift_id, ""))
             if not _is_available(bundle, staff_id, shifts[shift_id]):
-                found.append(Violation(
-                    "unavailable",
+                _record(found, "unavailable",
                     f"{staff_id} declared no availability covering {shift_id}",
-                    staff_id, shift_id))
+                    (staff_id, shift_id, ""))
         status = standings.get((staff_id, skill, shift_id), StandingStatus.UNTRAINED)
         if not status.is_current:
-            found.append(Violation(
-                f"competency_{status.value}",
+            _record(found, f"competency_{status.value}",
                 f"{staff_id} is {status.value} in {skill} on"
                 f" {shifts[shift_id].starts_at.date().isoformat()}",
-                staff_id, shift_id, skill))
-    return found
+                where)
 
 
 def _weekly_minutes(shifts: tuple[RosterShift, ...]) -> dict[tuple[int, int], int]:
@@ -526,15 +529,14 @@ def _long_runs(days: set[date], limit: int) -> list[tuple[date, date, int]]:
 
 
 def _limit_violations(
-    staff_id: str, shifts: tuple[RosterShift, ...], rules: WorkingTimeRules,
-) -> list[Violation]:
-    found = []
+    found: list[Violation], staff_id: str,
+    shifts: tuple[RosterShift, ...], rules: WorkingTimeRules,
+) -> None:
     for (year, week), minutes in sorted(_weekly_minutes(shifts).items()):
         if minutes > rules.max_weekly_minutes:
-            found.append(Violation(
-                "weekly_hours_exceeded",
+            _record(found, "weekly_hours_exceeded",
                 f"{staff_id} works {minutes} minutes in ISO week {year}-W{week:02d},"
-                f" over {rules.max_weekly_minutes}", staff_id))
+                f" over {rules.max_weekly_minutes}", (staff_id, "", ""))
     nights = [day for shift in shifts if (day := night_date(shift)) is not None]
     per_week: dict[tuple[int, int], int] = {}
     for day in nights:
@@ -542,11 +544,10 @@ def _limit_violations(
         per_week[(iso.year, iso.week)] = per_week.get((iso.year, iso.week), 0) + 1
     for (year, week), count in sorted(per_week.items()):
         if count > rules.max_night_shifts_per_week:
-            found.append(Violation(
-                "night_shifts_exceeded",
+            _record(found, "night_shifts_exceeded",
                 f"{staff_id} works {count} night shifts in ISO week"
                 f" {year}-W{week:02d}, over {rules.max_night_shifts_per_week}",
-                staff_id))
+                (staff_id, "", ""))
     for code, days, limit, label in (
             ("consecutive_nights_exceeded", set(nights),
              rules.max_consecutive_nights, "night shifts"),
@@ -554,44 +555,38 @@ def _limit_violations(
              {shift.starts_at.date() for shift in shifts},
              rules.max_consecutive_days, "working days")):
         for first, last, length in _long_runs(days, limit):
-            found.append(Violation(
-                code,
+            _record(found, code,
                 f"{staff_id} works {length} consecutive {label}"
                 f" {first.isoformat()} to {last.isoformat()}, over {limit}",
-                staff_id))
-    return found
+                (staff_id, "", ""))
 
 
-def _working_time_violations(bundle: RosterBundle) -> list[Violation]:
+def _working_time_violations(found: list[Violation], bundle: RosterBundle) -> None:
     rules = bundle.roster.rules
-    found = []
     for staff_id, shifts in sorted(_staff_shifts(bundle).items()):
         latest: RosterShift | None = None
         for shift in shifts:
+            shift_where = (staff_id, shift.shift_id, "")
             minutes = shift_minutes(shift)
             if minutes > rules.max_shift_minutes:
-                found.append(Violation(
-                    "shift_too_long",
+                _record(found, "shift_too_long",
                     f"{staff_id} works {minutes} minutes on {shift.shift_id},"
                     f" over the {rules.max_shift_minutes} minute limit",
-                    staff_id, shift.shift_id))
+                    shift_where)
             if latest is not None and shift.starts_at < latest.ends_at:
-                found.append(Violation(
-                    "overlapping_shifts",
+                _record(found, "overlapping_shifts",
                     f"{staff_id} is on {latest.shift_id} and {shift.shift_id} at once",
-                    staff_id, shift.shift_id))
+                    shift_where)
             elif latest is not None:
                 rest = int((shift.starts_at - latest.ends_at).total_seconds()) // 60
                 if rest < rules.min_rest_minutes:
-                    found.append(Violation(
-                        "insufficient_rest",
+                    _record(found, "insufficient_rest",
                         f"{staff_id} rests {rest} minutes between {latest.shift_id}"
                         f" and {shift.shift_id}, under {rules.min_rest_minutes}",
-                        staff_id, shift.shift_id))
+                        shift_where)
             if latest is None or shift.ends_at > latest.ends_at:
                 latest = shift
-        found.extend(_limit_violations(staff_id, shifts, rules))
-    return found
+        _limit_violations(found, staff_id, shifts, rules)
 
 def evaluate_roster(
     bundle: RosterBundle, staff: Mapping[str, StaffMember],
@@ -604,9 +599,11 @@ def evaluate_roster(
     reads as untrained, never as competent by silence.
     """
     rows = requirement_coverage(bundle)
-    violations = tuple(_coverage_violations(bundle, rows)
-                       + _person_violations(bundle, staff, standings)
-                       + _working_time_violations(bundle))
+    collected: list[Violation] = []
+    _coverage_violations(collected, bundle, rows)
+    _person_violations(collected, bundle, staff, standings)
+    _working_time_violations(collected, bundle)
+    violations = tuple(collected)
     required = sum(row.required_count for row in rows)
     filled = sum(row.filled_count for row in rows)
     loads = staff_loads(bundle)

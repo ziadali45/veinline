@@ -14,6 +14,7 @@ from rostering_helpers import (
     make_bundle,
     make_roster,
     make_shift,
+    make_short_bundle,
     make_staff_map,
     moment,
 )
@@ -32,6 +33,10 @@ from veinline.rostering import (
     validate_bundle,
     validate_rules,
 )
+
+
+def verdict_of(bundle: RosterBundle):  # type: ignore[no-untyped-def]
+    return evaluate_roster(bundle, make_staff_map(), competent_standings(bundle))
 
 
 def codes(bundle: RosterBundle, staff: dict | None = None,
@@ -53,8 +58,8 @@ def series(count: int, start_hour: int, end_hour: int, *,
             end += timedelta(days=1)
         shifts.append(make_shift(shift_id, start, end))
         requirements.append(ShiftRequirement("ROS-1", shift_id, "COMP-TEST", 1))
-        assignments.append(RosterAssignment(f"ROS-1-A{index + 1:03d}", "ROS-1",
-                                            shift_id, "STF-1", "COMP-TEST"))
+        assignments.append(RosterAssignment("ROS-1", shift_id, f"ROS-1-A{index + 1:03d}",
+                                            "STF-1", "COMP-TEST"))
     roster = make_roster(rules=rules or WorkingTimeRules())
     wide = StaffAvailability("ROS-1", "STF-1", moment(28, 0), moment(31, 0)
                              + timedelta(days=7))
@@ -65,7 +70,7 @@ def series(count: int, start_hour: int, end_hour: int, *,
 
 def test_feasible_roster_exact_coverage_and_load() -> None:
     bundle = validate_bundle(make_bundle())
-    verdict = evaluate_roster(bundle, make_staff_map(), competent_standings(bundle))
+    verdict = verdict_of(bundle)
     assert verdict.feasible and verdict.violations == ()
     assert verdict.coverage == Fraction(1) and verdict.filled_slots == 1
     assert verdict.staff_loads[0].minutes == 720
@@ -138,12 +143,11 @@ def test_night_window_arithmetic_is_exact() -> None:
 
 
 def test_coverage_violations_cap_filled_slots() -> None:
-    short = make_bundle(requirements=(
-        ShiftRequirement("ROS-1", "DAY-1", "COMP-TEST", 2),))
+    short = make_short_bundle()
     verdict = evaluate_roster(short, make_staff_map(), competent_standings(short))
     assert verdict.coverage == Fraction(1, 2)
     assert [item.code for item in verdict.violations] == ["understaffed"]
-    extra = RosterAssignment("ROS-1-A002", "ROS-1", "DAY-1", "STF-2", "COMP-TEST")
+    extra = RosterAssignment("ROS-1", "DAY-1", "ROS-1-A002", "STF-2", "COMP-TEST")
     over = make_bundle(assignments=(*make_bundle().assignments, extra),
                        availability=(*make_bundle().availability,
                                      StaffAvailability("ROS-1", "STF-2", moment(28, 0),
@@ -156,7 +160,7 @@ def test_coverage_violations_cap_filled_slots() -> None:
     assert codes(repeated) == ["duplicate_assignment"]
     unrequired = make_bundle(assignments=(
         *make_bundle().assignments,
-        RosterAssignment("ROS-1-A009", "ROS-1", "DAY-1", "STF-1", "COMP-QC")))
+        RosterAssignment("ROS-1", "DAY-1", "ROS-1-A009", "STF-1", "COMP-QC")))
     assert codes(unrequired) == ["unrequired_competency"]
 
 
@@ -212,8 +216,8 @@ def test_weekly_hours_split_at_the_iso_week_boundary() -> None:
         roster=roster, shifts=(shift,),
         requirements=(ShiftRequirement("ROS-1", "N-1", "COMP-TEST", 1),),
         availability=(StaffAvailability("ROS-1", "STF-1", moment(27, 0), moment(29, 0)),),
-        assignments=(RosterAssignment("ROS-1-A001", "ROS-1", "N-1", "STF-1", "COMP-TEST"),))
-    verdict = evaluate_roster(bundle, make_staff_map(), competent_standings(bundle))
+        assignments=(RosterAssignment("ROS-1", "N-1", "ROS-1-A001", "STF-1", "COMP-TEST"),))
+    verdict = verdict_of(bundle)
     assert [item.code for item in verdict.violations] == ["weekly_hours_exceeded"]
     assert "420 minutes" in verdict.violations[0].message
     assert codes(series(4, 7, 19)) == []
@@ -222,7 +226,7 @@ def test_weekly_hours_split_at_the_iso_week_boundary() -> None:
 def test_night_and_consecutive_limits() -> None:
     nights = series(4, 19, 7)
     assert codes(nights) == ["night_shifts_exceeded", "consecutive_nights_exceeded"]
-    verdict = evaluate_roster(nights, make_staff_map(), competent_standings(nights))
+    verdict = verdict_of(nights)
     assert verdict.staff_loads[0].night_shifts == 4
     assert verdict.staff_loads[0].night_minutes == 4 * 420
     week = series(7, 7, 15, rules=WorkingTimeRules(max_weekly_minutes=10080))
