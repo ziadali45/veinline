@@ -131,6 +131,11 @@ _PRICE_LIST_REF = _ref("price_list_id", "price_lists", "price_list_id")
 _INVOICE_REF = _ref("invoice_id", "invoices", "invoice_id")
 _CAMPAIGN_REF = _ref("campaign_id", "campaigns", "campaign_id")
 _LOCATION_REF = _ref("location_id", "storage_locations", "location_id")
+_ROSTER_REF = _ref("roster_id", "rosters", "roster_id")
+_STAFF_REF = _ref("staff_id", "staff_members", "staff_id")
+_COMPETENCY_REF = _ref("competency_id", "competency_definitions", "competency_id")
+_SHIFT_FK = ("FOREIGN KEY (roster_id, shift_id)"
+             " REFERENCES roster_shifts (roster_id, shift_id)")
 
 MIGRATIONS: tuple[tuple[int, str], ...] = (
     (
@@ -2160,6 +2165,78 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
                    "status, needed_by, request_id"),
             _index("rare_requests_phenotype_idx", "international_rare_requests",
                    "phenotype_code, status, requested_at"),
+        ),
+    ),
+    (
+        46,
+        _migration(
+            # Workforce rostering: one recorded plan per period with
+            # its working-time limits frozen beside it, shifts with
+            # per-competency headcount requirements, declared staff
+            # availability, and assignments. Infeasible rosters record
+            # whole; verdicts derive from these rows plus the live
+            # competency ledger, so nothing caches a stale standing.
+            _table(
+                "rosters",
+                _pk("roster_id"),
+                _texts("name starts_on ends_on"),
+                _ints("max_weekly_minutes min_rest_minutes max_shift_minutes"),
+                _ints("max_night_shifts_per_week max_consecutive_nights"),
+                _int("max_consecutive_days"),
+                _ACTOR,
+                _texts("created_at"),
+                _NOTES,
+                "CHECK (ends_on >= starts_on)",
+                "CHECK (max_weekly_minutes BETWEEN 60 AND 10080)",
+                "CHECK (min_rest_minutes BETWEEN 0 AND 2880)",
+                "CHECK (max_shift_minutes BETWEEN 30 AND 1440)",
+                "CHECK (max_night_shifts_per_week BETWEEN 0 AND 7)",
+                "CHECK (max_consecutive_nights BETWEEN 0 AND 14)",
+                "CHECK (max_consecutive_days BETWEEN 1 AND 14)",
+            ),
+            _index("rosters_period_idx", "rosters", "starts_on, roster_id"),
+            _table(
+                "roster_shifts",
+                _ROSTER_REF,
+                _texts("shift_id starts_at ends_at"),
+                _composite_pk("roster_id", "shift_id"),
+                "CHECK (ends_at > starts_at)",
+            ),
+            _index("roster_shifts_start_idx", "roster_shifts",
+                   "roster_id, starts_at, shift_id"),
+            _table(
+                "roster_requirements",
+                _texts("roster_id shift_id"),
+                _COMPETENCY_REF,
+                "required_count INTEGER NOT NULL"
+                " CHECK (required_count BETWEEN 1 AND 50)",
+                _composite_pk("roster_id", "shift_id", "competency_id"),
+                _SHIFT_FK,
+            ),
+            _index("roster_requirements_skill_idx", "roster_requirements",
+                   "competency_id, roster_id, shift_id"),
+            _table(
+                "roster_availability",
+                _ROSTER_REF,
+                _STAFF_REF,
+                _texts("starts_at ends_at"),
+                _composite_pk("roster_id", "staff_id", "starts_at", "ends_at"),
+                "CHECK (ends_at > starts_at)",
+            ),
+            _index("roster_availability_staff_idx", "roster_availability",
+                   "staff_id, roster_id, starts_at"),
+            _table(
+                "roster_assignments",
+                _pk("assignment_id"),
+                _texts("roster_id shift_id"),
+                _STAFF_REF,
+                _COMPETENCY_REF,
+                _SHIFT_FK,
+            ),
+            _index("roster_assignments_roster_idx", "roster_assignments",
+                   "roster_id, shift_id, staff_id"),
+            _index("roster_assignments_staff_idx", "roster_assignments",
+                   "staff_id, roster_id, shift_id"),
         ),
     ),
 )
