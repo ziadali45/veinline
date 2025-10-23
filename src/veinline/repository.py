@@ -129,6 +129,7 @@ _KEY_COLUMNS = {
     "rare_donor_registrations": "donor_id", "frozen_rare_units": "frozen_unit_id",
     "rare_unit_events": "event_id", "thaw_wash_checks": "check_id",
     "international_rare_requests": "request_id",
+    "donor_safety_events": "event_id", "donor_safety_followups": "followup_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and
