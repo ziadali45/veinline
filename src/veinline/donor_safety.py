@@ -649,9 +649,10 @@ def assess_trend(periods: tuple[PeriodRate, ...]) -> TrendAssessment:
     count = len(usable)
     mean_x = Fraction(sum(index for index, _ in usable), count)
     mean_y: Fraction = sum((rate for _, rate in usable if rate is not None), Fraction(0)) / count
-    spread = sum((Fraction(index) - mean_x) ** 2 for index, _ in usable)
-    slope: Fraction = sum((Fraction(index) - mean_x) * (rate - mean_y)
-                for index, rate in usable if rate is not None) / spread
+    spread = sum(((Fraction(index) - mean_x) ** 2 for index, _ in usable), Fraction(0))
+    covariance = sum(((Fraction(index) - mean_x) * (rate - mean_y)
+                      for index, rate in usable if rate is not None), Fraction(0))
+    slope = covariance / spread
     if mean_y == 0:
         verdict = "stable" if slope == 0 else "rising"
         return TrendAssessment(periods, slope, mean_y, None, verdict)
