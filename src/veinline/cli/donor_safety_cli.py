@@ -10,16 +10,17 @@ exits 2. Rates travel as exact fractions beside a rounded decimal.
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, time, timedelta, timezone
 from typing import TextIO
 
 from veinline import donor_safety as ds
 from veinline.cli import common as cli
-from veinline.donor_safety_store import DonorSafetyStore
+from veinline.donor_safety_store import DonorSafetyStore, DonorSafetySummary
 from veinline.failures import reject
 from veinline.reactions import AlternativeCause
 from veinline.records import render_values
 from veinline.store import Store
-from veinline.timeutil import parse_datetime, utc_now
+from veinline.timeutil import parse_date, parse_datetime, utc_now
 
 
 def _event_payload(event: ds.DonorSafetyEvent) -> dict[str, object]:
@@ -92,6 +93,12 @@ def register(sub: cli.SubParsers) -> None:
     events.add_argument("--type", default=None)
     events.add_argument("--site", default=None)
     cli.add_page_arguments(events)
+    summary = commands.add_parser("summary", help="period rates and chase return")
+    summary.add_argument("--from", dest="from_date", required=True,
+                         help="first date, YYYY-MM-DD (inclusive)")
+    summary.add_argument("--to", dest="to_date", required=True,
+                         help="last date, YYYY-MM-DD (inclusive)")
+    cli.add_at_argument(summary)
 
 
 def _report(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -168,6 +175,99 @@ def _events(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     return 1 if any(event.is_severe for event in listed) else 0
 
 
+
+def _cell_payload(cell: ds.RateCell) -> dict[str, object]:
+    return {"key": cell.key, "events": cell.events,
+            "severe_events": cell.severe_events, "donations": cell.donations,
+            "rate_per_10000": cli.fraction_payload(cell.rate, decimal=True)}
+
+
+def _period_payload(period: ds.PeriodRate) -> dict[str, object]:
+    return {"label": period.label, "events": period.events,
+            "donations": period.donations,
+            "rate_per_10000": cli.fraction_payload(period.rate, decimal=True)}
+
+
+def _summary_payload(summary: DonorSafetySummary) -> dict[str, object]:
+    completion = summary.completion
+    trend = summary.trend
+    comparison = summary.comparison
+    return {
+        "start": summary.start.isoformat(), "end": summary.end.isoformat(),
+        "as_of": summary.as_of.isoformat(), "donations": summary.donations,
+        "total_events": summary.total_events,
+        "severe_events": summary.severe_events,
+        "unlinked_events": summary.unlinked_events,
+        "overall_rate_per_10000": cli.fraction_payload(summary.overall_rate,
+                                                       decimal=True),
+        "by_type": [_cell_payload(cell) for cell in summary.by_type],
+        "by_site": [_cell_payload(cell) for cell in summary.by_site],
+        "by_experience": [_cell_payload(cell) for cell in summary.by_experience],
+        "risk_factors": [
+            {"factor": cell.factor, "events": cell.events,
+             "severe_events": cell.severe_events,
+             "share_of_events": cli.fraction_payload(cell.share_of_events,
+                                                     decimal=True),
+             "share_of_severe": cli.fraction_payload(cell.share_of_severe,
+                                                     decimal=True)}
+            for cell in summary.risk_factors],
+        "follow_up": {
+            "due_events": completion.due_events,
+            "completed": completion.completed,
+            "completed_on_time": completion.completed_on_time,
+            "overdue": completion.overdue,
+            "completion": cli.fraction_payload(completion.completion, decimal=True),
+            "on_time": cli.fraction_payload(completion.on_time, decimal=True),
+            "mean_days_to_complete": cli.fraction_payload(
+                completion.mean_days_to_complete, decimal=True)},
+        "overdue_event_ids": list(summary.overdue_event_ids),
+        "severe_event_ids": list(summary.severe_event_ids),
+        "alert_types": list(summary.alert_types),
+        "trend": {"verdict": trend.verdict,
+                  "periods": [_period_payload(p) for p in trend.periods],
+                  "slope_per_period": cli.fraction_payload(
+                      trend.slope_per_period, decimal=True),
+                  "mean_rate_per_10000": cli.fraction_payload(
+                      trend.mean_rate, decimal=True),
+                  "relative_slope": cli.fraction_payload(
+                      trend.relative_slope, decimal=True)},
+        "comparison": {"current": _period_payload(comparison.current),
+                       "prior": _period_payload(comparison.prior),
+                       "ratio": cli.fraction_payload(comparison.ratio,
+                                                     decimal=True),
+                       "difference_per_10000": cli.fraction_payload(
+                           comparison.difference_per_10000, decimal=True),
+                       "signal": comparison.signal},
+        "needs_action": summary.needs_action,
+    }
+
+
+def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    first = parse_date(args.from_date, "from")
+    last = parse_date(args.to_date, "to")
+    if last < first:
+        reject("--to cannot be before --from", "summary_period_empty")
+    start = datetime.combine(first, time.min, tzinfo=timezone.utc)
+    end = datetime.combine(last + timedelta(days=1), time.min, tzinfo=timezone.utc)
+    summary = DonorSafetyStore(store).summary(start, end, now=cli.at_moment(args))
+    rate = summary.overall_rate
+    rate_text = f"{rate} per 10,000" if rate is not None else "no denominator"
+    lines = [f"donor safety {first.isoformat()}..{last.isoformat()}:"
+             f" {summary.total_events} events ({summary.severe_events} severe)"
+             f" over {summary.donations} donations, {rate_text}"]
+    lines += [f"  {cell.key}: {cell.events} events, {cell.rate} per 10,000"
+              for cell in summary.by_type if cell.events]
+    completion = summary.completion
+    lines.append(f"  follow-up: {completion.completed}/{completion.due_events}"
+                 f" completed, {completion.overdue} overdue;"
+                 f" trend {summary.trend.verdict}")
+    if summary.alert_types:
+        lines.append(f"  alert types: {', '.join(summary.alert_types)}")
+    cli.emit(args, {"summary": _summary_payload(summary)}, "\n".join(lines), out)
+    return 1 if summary.needs_action else 0
+
+
 AREA = cli.DbArea("donor-safety", register, cli.area_run(
-    {"report": _report, "followup": _followup, "events": _events},
+    {"report": _report, "followup": _followup, "events": _events,
+     "summary": _summary},
     "donor-safety_command"))
