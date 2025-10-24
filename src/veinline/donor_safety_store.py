@@ -13,13 +13,15 @@ numerator and denominator can never drift apart in definition.
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
+from fractions import Fraction
 
 from veinline import donor_safety as ds
 from veinline.donation_store import DonationStore
 from veinline.donations import DonationType
-from veinline.failures import block
+from veinline.failures import block, reject
+from veinline.records import from_rows
 from veinline.repository import Repository
 from veinline.session_store import SessionStore
 from veinline.store import Store
@@ -36,7 +38,97 @@ _EARLIEST_BEFORE_COLLECTION = timedelta(days=1)
 _LATEST_AFTER_COLLECTION = timedelta(days=45)
 
 
-class DonorSafetyStore(Repository):
+
+@dataclass(frozen=True)
+class DonorSafetySummary:
+    """One period's surveillance return, exact rates throughout."""
+
+    start: datetime
+    end: datetime
+    as_of: datetime
+    donations: int
+    total_events: int
+    severe_events: int
+    unlinked_events: int
+    overall_rate: Fraction | None
+    by_type: tuple[ds.RateCell, ...]
+    by_site: tuple[ds.RateCell, ...]
+    by_experience: tuple[ds.RateCell, ...]
+    risk_factors: tuple[ds.RiskFactorCell, ...]
+    completion: ds.FollowUpCompletion
+    overdue_event_ids: tuple[str, ...]
+    severe_event_ids: tuple[str, ...]
+    alert_types: tuple[str, ...]
+    trend: ds.TrendAssessment
+    comparison: ds.PeriodComparison
+
+    @property
+    def needs_action(self) -> bool:
+        """Severe events or an overdue chase: the exit-1 condition."""
+        return bool(self.severe_event_ids or self.overdue_event_ids)
+
+
+def _month_bounds(start: datetime, end: datetime) -> list[tuple[str, datetime, datetime]]:
+    """Calendar-month slices intersecting ``[start, end)``, labelled."""
+    bounds = []
+    cursor = start.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    while cursor < end:
+        following = (cursor + timedelta(days=32)).replace(day=1)
+        bounds.append((cursor.strftime("%Y-%m"), max(cursor, start), min(following, end)))
+        cursor = following
+    return bounds
+
+
+class _SummaryQueries:
+    """Period counting shared by the summary; see ``DonorSafetyStore``."""
+
+    _store: Store
+
+    def _denominators(self, start: datetime, end: datetime,
+                      ) -> tuple[int, dict[str, int], dict[str, int]]:
+        """Donations in period, split by session site and experience.
+
+        Experience uses the same prior-donation test as the event
+        snapshot; a donation with no session counts under
+        ``unassigned`` rather than vanishing from the denominator.
+        """
+        rows = self._store.query(
+            "SELECT COALESCE(s.site_name, 'unassigned') AS site,"
+            " CASE WHEN EXISTS (SELECT 1 FROM donations prior"
+            "  WHERE prior.donor_id = d.donor_id"
+            "  AND (prior.collected_at < d.collected_at"
+            "   OR (prior.collected_at = d.collected_at"
+            "    AND prior.donation_id < d.donation_id)))"
+            " THEN 'repeat' ELSE 'first_time' END AS experience,"
+            " COUNT(*) AS n FROM donations d"
+            " LEFT JOIN collection_sessions s ON s.session_id = d.session_id"
+            " WHERE d.collected_at >= ? AND d.collected_at < ?"
+            " GROUP BY site, experience",
+            (format_datetime(start), format_datetime(end)))
+        by_site: dict[str, int] = {}
+        by_experience: dict[str, int] = {}
+        for row in rows:
+            by_site[str(row["site"])] = by_site.get(str(row["site"]), 0) + int(row["n"])
+            key = str(row["experience"])
+            by_experience[key] = by_experience.get(key, 0) + int(row["n"])
+        return sum(by_site.values()), by_site, by_experience
+
+    def _events_between(self, start: datetime,
+                        end: datetime) -> tuple[ds.DonorSafetyEvent, ...]:
+        rows = self._store.query(
+            "SELECT * FROM donor_safety_events"
+            " WHERE occurred_at >= ? AND occurred_at < ?"
+            " ORDER BY occurred_at, event_id",
+            (format_datetime(start), format_datetime(end)))
+        return from_rows(ds.DonorSafetyEvent, rows)
+
+    def _period_counts(self, start: datetime, end: datetime) -> tuple[int, int]:
+        donations, _, _ = self._denominators(start, end)
+        return len(self._events_between(start, end)), donations
+
+
+
+class DonorSafetyStore(Repository, _SummaryQueries):
     """Donor safety events and follow-ups over a shared store."""
 
     def __init__(self, store: Store) -> None:
@@ -169,3 +261,42 @@ class DonorSafetyStore(Repository):
                 overdue.append((event, state))
         overdue.sort(key=lambda pair: (pair[1].due_at, pair[0].event_id))
         return tuple(overdue[:limit])
+
+    def summary(self, start: datetime, end: datetime, *,
+                now: datetime | None = None) -> DonorSafetySummary:
+        """The period return: exact rates, chase state, trend, signal.
+
+        Events count by occurrence in ``[start, end)``; donations by
+        collection in the same window. The trend fits calendar-month
+        rates inside the window and the comparison sets the window
+        against the equal-length window before it.
+        """
+        moment = now or utc_now()
+        if end <= start:
+            reject("summary end must be after its start", "summary_period_empty")
+        donations, site_denominators, experience_denominators = \
+            self._denominators(start, end)
+        events = self._events_between(start, end)
+        by_type = ds.rates_by_type(events, donations)
+        pairs = tuple((event, self.state_for(event, now=moment)) for event in events)
+        monthly = tuple(
+            ds.period_rate(label, *self._period_counts(month_start, month_end))
+            for label, month_start, month_end in _month_bounds(start, end))
+        span = end - start
+        prior_events, prior_donations = self._period_counts(start - span, start)
+        comparison = ds.compare_periods(
+            ds.period_rate("current", len(events), donations),
+            ds.period_rate("prior", prior_events, prior_donations))
+        severe_ids = tuple(event.event_id for event in events if event.is_severe)
+        return DonorSafetySummary(
+            start=start, end=end, as_of=moment, donations=donations,
+            total_events=len(events), severe_events=len(severe_ids),
+            unlinked_events=sum(1 for e in events if e.donation_id is None),
+            overall_rate=ds.rate_per_10000(len(events), donations), by_type=by_type,
+            by_site=ds.rates_by_site(events, site_denominators),
+            by_experience=ds.rates_by_experience(events, experience_denominators),
+            risk_factors=ds.risk_factor_cells(events),
+            completion=ds.follow_up_completion(pairs, now=moment),
+            overdue_event_ids=tuple(e.event_id for e, state in pairs if state.overdue),
+            severe_event_ids=severe_ids, alert_types=ds.alert_types(by_type),
+            trend=ds.assess_trend(monthly), comparison=comparison)
