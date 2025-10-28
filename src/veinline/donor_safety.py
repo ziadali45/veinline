@@ -23,6 +23,7 @@ from veinline.timeutil import require_aware
 from veinline.validation import (
     ParseableEnum,
     cleaned_record,
+    normalise_codes,
     require_identifier,
     require_optional_identifier,
     require_text,
@@ -128,19 +129,6 @@ _STRONG_EVIDENCE: dict[DonorEventType, tuple[str, ...]] = {
     DonorEventType.ARTERIAL_PUNCTURE: ("observed_on_site",),
     DonorEventType.HAEMATOMA: ("observed_on_site",),
 }
-
-
-def normalise_codes(codes: tuple[str, ...], allowed: frozenset[str],
-                    noun: str) -> tuple[str, ...]:
-    """Validate and de-duplicate codes against a closed set, in order."""
-    seen: list[str] = []
-    for code in codes:
-        cleaned = code.strip().lower().replace("-", "_")
-        if cleaned not in allowed:
-            reject(f"unknown {noun} {code!r}", f"unknown_{noun.replace(' ', '_')}")
-        if cleaned not in seen:
-            seen.append(cleaned)
-    return tuple(seen)
 
 
 def normalise_evidence(codes: tuple[str, ...]) -> tuple[str, ...]:

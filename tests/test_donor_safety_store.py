@@ -166,8 +166,7 @@ def seed_summary_world(store: Store) -> DonorSafetyStore:
 
 
 def test_summary_exact_denominators_and_rates(store: Store) -> None:
-    safety = seed_summary_world(store)
-    summary = safety.summary(DEC_1, JAN_1, now=COLLECTED + timedelta(days=10))
+    summary = seed_summary_world(store).summary(DEC_1, JAN_1, now=COLLECTED + timedelta(days=10))
     assert summary.donations == 4
     assert (summary.total_events, summary.severe_events) == (2, 1)
     assert summary.overall_rate == Fraction(5000)

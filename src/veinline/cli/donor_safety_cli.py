@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime, time, timedelta, timezone
+from fractions import Fraction
 from typing import TextIO
 
 from veinline import donor_safety as ds
@@ -34,8 +35,7 @@ def _event_payload(event: ds.DonorSafetyEvent) -> dict[str, object]:
         "severity_reasons": list(assessed.severity_reasons),
         "imputability_reasons": list(assessed.imputability_reasons),
         "timing_compatible": assessed.timing_compatible,
-        "alert_per_10000": cli.fraction_payload(definition.alert_per_10000,
-                                                decimal=True),
+        "alert_per_10000": cli.decimal_fraction_payload(definition.alert_per_10000),
     })
     return payload
 
@@ -176,68 +176,56 @@ def _events(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 
 
 
+def _exact_payload(record: object, fraction_fields: tuple[str, ...],
+                   rename: dict[str, str] | None = None) -> dict[str, object]:
+    """Render a record, swapping exact fractions for fraction payloads."""
+    payload = render_values(record)
+    for field in fraction_fields:
+        value = getattr(record, field)
+        assert value is None or isinstance(value, Fraction)
+        payload[(rename or {}).get(field, field)] = \
+            cli.decimal_fraction_payload(value)
+        if rename and field in rename:
+            del payload[field]
+    return payload
+
+
 def _cell_payload(cell: ds.RateCell) -> dict[str, object]:
-    return {"key": cell.key, "events": cell.events,
-            "severe_events": cell.severe_events, "donations": cell.donations,
-            "rate_per_10000": cli.fraction_payload(cell.rate, decimal=True)}
+    return _exact_payload(cell, ("rate",), {"rate": "rate_per_10000"})
 
 
 def _period_payload(period: ds.PeriodRate) -> dict[str, object]:
-    return {"label": period.label, "events": period.events,
-            "donations": period.donations,
-            "rate_per_10000": cli.fraction_payload(period.rate, decimal=True)}
+    return _exact_payload(period, ("rate",), {"rate": "rate_per_10000"})
 
 
 def _summary_payload(summary: DonorSafetySummary) -> dict[str, object]:
-    completion = summary.completion
-    trend = summary.trend
-    comparison = summary.comparison
+    trend = _exact_payload(summary.trend,
+                           ("slope_per_period", "mean_rate", "relative_slope"),
+                           {"mean_rate": "mean_rate_per_10000"})
+    trend["periods"] = [_period_payload(p) for p in summary.trend.periods]
+    comparison = _exact_payload(summary.comparison,
+                                ("ratio", "difference_per_10000"))
+    comparison["current"] = _period_payload(summary.comparison.current)
+    comparison["prior"] = _period_payload(summary.comparison.prior)
     return {
         "start": summary.start.isoformat(), "end": summary.end.isoformat(),
         "as_of": summary.as_of.isoformat(), "donations": summary.donations,
         "total_events": summary.total_events,
         "severe_events": summary.severe_events,
         "unlinked_events": summary.unlinked_events,
-        "overall_rate_per_10000": cli.fraction_payload(summary.overall_rate,
-                                                       decimal=True),
+        "overall_rate_per_10000": cli.decimal_fraction_payload(summary.overall_rate),
         "by_type": [_cell_payload(cell) for cell in summary.by_type],
         "by_site": [_cell_payload(cell) for cell in summary.by_site],
         "by_experience": [_cell_payload(cell) for cell in summary.by_experience],
-        "risk_factors": [
-            {"factor": cell.factor, "events": cell.events,
-             "severe_events": cell.severe_events,
-             "share_of_events": cli.fraction_payload(cell.share_of_events,
-                                                     decimal=True),
-             "share_of_severe": cli.fraction_payload(cell.share_of_severe,
-                                                     decimal=True)}
-            for cell in summary.risk_factors],
-        "follow_up": {
-            "due_events": completion.due_events,
-            "completed": completion.completed,
-            "completed_on_time": completion.completed_on_time,
-            "overdue": completion.overdue,
-            "completion": cli.fraction_payload(completion.completion, decimal=True),
-            "on_time": cli.fraction_payload(completion.on_time, decimal=True),
-            "mean_days_to_complete": cli.fraction_payload(
-                completion.mean_days_to_complete, decimal=True)},
+        "risk_factors": [_exact_payload(cell, ("share_of_events", "share_of_severe"))
+                         for cell in summary.risk_factors],
+        "follow_up": _exact_payload(
+            summary.completion,
+            ("completion", "on_time", "mean_days_to_complete")),
         "overdue_event_ids": list(summary.overdue_event_ids),
         "severe_event_ids": list(summary.severe_event_ids),
         "alert_types": list(summary.alert_types),
-        "trend": {"verdict": trend.verdict,
-                  "periods": [_period_payload(p) for p in trend.periods],
-                  "slope_per_period": cli.fraction_payload(
-                      trend.slope_per_period, decimal=True),
-                  "mean_rate_per_10000": cli.fraction_payload(
-                      trend.mean_rate, decimal=True),
-                  "relative_slope": cli.fraction_payload(
-                      trend.relative_slope, decimal=True)},
-        "comparison": {"current": _period_payload(comparison.current),
-                       "prior": _period_payload(comparison.prior),
-                       "ratio": cli.fraction_payload(comparison.ratio,
-                                                     decimal=True),
-                       "difference_per_10000": cli.fraction_payload(
-                           comparison.difference_per_10000, decimal=True),
-                       "signal": comparison.signal},
+        "trend": trend, "comparison": comparison,
         "needs_action": summary.needs_action,
     }
 
