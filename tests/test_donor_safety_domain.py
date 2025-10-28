@@ -1,16 +1,14 @@
 """Donor-safety domain: taxonomy, exact grading, rates, trend."""
 
 from dataclasses import replace
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from fractions import Fraction
 
 import pytest
 
-from conftest import refused
+from conftest import NOW, refused
 from veinline import donor_safety as ds
 from veinline.reactions import AlternativeCause, ImputabilityLevel
-
-NOW = datetime(2026, 12, 24, 9, 30, tzinfo=timezone.utc)
 
 
 def make_event(event_id: str = "EV-1", *, event_type: ds.DonorEventType =
@@ -116,22 +114,23 @@ def test_unknown_and_inapplicable_codes_refused() -> None:
 
 def test_validate_event_exactness() -> None:
     event = make_event(risk_factors=("first_time_donation", "young_donor"))
-    checked = ds.validate_event(event, now=NOW + timedelta(days=1))
+    later = NOW + timedelta(days=1)
+    checked = ds.validate_event(event, now=later)
     assert checked.follow_up_due_at == NOW + timedelta(days=2)
     refused("severity_evidence_mismatch", lambda: ds.validate_event(
         replace(event, severity=ds.DonorSeverityGrade.GRADE_3),
-        now=NOW + timedelta(days=1)))
+        now=later))
     refused("imputability_evidence_mismatch", lambda: ds.validate_event(
         replace(event, imputability=ImputabilityLevel.DEFINITE),
-        now=NOW + timedelta(days=1)))
+        now=later))
     refused("follow_up_due_mismatch", lambda: ds.validate_event(
         replace(event, follow_up_due_at=NOW + timedelta(days=9)),
-        now=NOW + timedelta(days=1)))
+        now=later))
     refused("first_time_factor_on_repeat", lambda: ds.validate_event(
         replace(event, experience=ds.DonorExperience.REPEAT),
-        now=NOW + timedelta(days=1)))
+        now=later))
     refused("negative_onset_minutes", lambda: ds.validate_event(
-        replace(event, onset_minutes=-1), now=NOW + timedelta(days=1)))
+        replace(event, onset_minutes=-1), now=later))
     refused("future_reported_at", lambda: ds.validate_event(event, now=NOW))
 
 

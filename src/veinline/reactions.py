@@ -11,6 +11,7 @@ from veinline.failures import reject
 from veinline.timeutil import require_aware
 from veinline.validation import (
     ParseableEnum,
+    normalise_codes,
     parse_enum,
     require_identifier,
     require_optional_identifier,
@@ -152,21 +153,8 @@ EVIDENCE_CODES = frozenset({
 })
 
 
-def _normalise_codes(codes: tuple[str, ...], allowed: frozenset[str],
-                     noun: str) -> tuple[str, ...]:
-    """Validate and de-duplicate codes against a closed set, in order."""
-    seen: list[str] = []
-    for code in codes:
-        cleaned = code.strip().lower().replace("-", "_")
-        if cleaned not in allowed:
-            reject(f"unknown {noun} {code!r}", f"unknown_{noun.replace(' ', '_')}")
-        if cleaned not in seen:
-            seen.append(cleaned)
-    return tuple(seen)
-
-
 def normalise_evidence(codes: tuple[str, ...]) -> tuple[str, ...]:
-    return _normalise_codes(codes, EVIDENCE_CODES, "evidence")
+    return normalise_codes(codes, EVIDENCE_CODES, "evidence")
 
 
 @dataclass(frozen=True)
@@ -441,7 +429,7 @@ def required_workup(kind: TransfusionReactionType) -> tuple[str, ...]:
 
 
 def normalise_tests(codes: tuple[str, ...]) -> tuple[str, ...]:
-    return _normalise_codes(codes, WORKUP_TESTS, "workup test")
+    return normalise_codes(codes, WORKUP_TESTS, "workup test")
 
 
 @dataclass(frozen=True)
