@@ -19,6 +19,10 @@ def seed_donation(db: Path) -> None:
              "--session", "S-1")
 
 
+def event_of(payload: dict[str, object]) -> dict[str, object]:
+    return cast(dict[str, object], payload["event"])
+
+
 def report(db: Path, expect: int, *extra: str) -> dict[str, object]:
     return cli_json(db, expect, "--actor", ACTOR, "donor-safety", "report",
                     "--id", "EV-1", "--donor", "D-1", "--donation", "DON-1",
@@ -32,7 +36,7 @@ def report(db: Path, expect: int, *extra: str) -> dict[str, object]:
 def test_report_mild_derives_snapshot(db_with_donor: Path) -> None:
     seed_donation(db_with_donor)
     payload = report(db_with_donor, 0)
-    event = cast(dict[str, object], payload["event"])
+    event = event_of(payload)
     assert event["severity"] == "grade_1"
     assert event["imputability"] == "probable"
     assert event["site_name"] == "Cairo centre"
@@ -55,7 +59,7 @@ def test_report_severe_exits_one_with_payload(db_with_donor: Path) -> None:
         "--evidence", "persistent_deficit",
         "--evidence", "nerve_conduction_abnormal",
         "--risk-factor", "needle_repositioning")
-    event = cast(dict[str, object], payload["event"])
+    event = event_of(payload)
     assert event["severity"] == "grade_3"
     assert event["imputability"] == "definite"
     assert event["severe"] is True
@@ -128,7 +132,7 @@ def test_unlinked_report_and_input_errors(db: Path) -> None:
         "--reported-at", "2026-12-20T12:00", "--onset-minutes", "60",
         "--symptoms", "bruise at venepuncture site",
         "--evidence", "observed_on_site")
-    event = cast(dict[str, object], payload["event"])
+    event = event_of(payload)
     assert event["site_name"] == "Mobile unit 4"
     missing_experience = cli_json(
         db, 2, "--actor", ACTOR, "donor-safety", "report", "--id", "EV-2",
