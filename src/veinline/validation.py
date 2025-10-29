@@ -194,3 +194,22 @@ def parse_weight_grams(text: str, *, minimum: int, maximum: int, outside: str) -
         reject(f"weight {text!r}kg is not a whole number of grams", "bad_weight")
     return require_int_range(int(grams), "weight_grams", minimum=minimum, maximum=maximum,
                              message=f"weight {text}kg outside {outside}")
+
+
+def normalise_codes(codes: tuple[str, ...], allowed: frozenset[str],
+                    noun: str) -> tuple[str, ...]:
+    """Validate and de-duplicate codes against a closed set, in order.
+
+    Closed code sets (evidence, risk factors, workup tests) share
+    this: an unknown code is a recording error with a stable
+    ``unknown_<noun>`` code, never silently dropped, and dashes or
+    spaces in a cited code read as underscores.
+    """
+    seen: list[str] = []
+    for code in codes:
+        cleaned = code.strip().lower().replace("-", "_")
+        if cleaned not in allowed:
+            reject(f"unknown {noun} {code!r}", f"unknown_{noun.replace(' ', '_')}")
+        if cleaned not in seen:
+            seen.append(cleaned)
+    return tuple(seen)

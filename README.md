@@ -104,6 +104,7 @@ written to the audit trail), and `--version`.
 | `exchange`  | Red-cell exchange plans, HbS targets, iron balance, sessions |
 | `rare-blood` | Rare phenotypes, registry search, frozen units, requests |
 | `rostering` | Workforce shifts, skill requirements, availability, working time |
+| `donor-safety` | Donor adverse events, follow-up chase, exact rates |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -226,6 +227,11 @@ guides live in `docs/`:
   by antigen profile, glycerolised frozen inventory,
   deglycerolisation thaw/wash quality checks with exact recovery,
   and the international request workflow.
+- `docs/donor-safety.md` — donor adverse-event surveillance:
+  taxonomy (vasovagal, haematoma, nerve injury, arterial puncture,
+  citrate toxicity), evidence-derived severity/imputability,
+  follow-up chase completion, and exact rates per 10,000 donations
+  by type, site, and first-time/repeat donor with trend detection.
 
 ## Configuration
 
@@ -288,7 +294,11 @@ Exit codes are stable and safe to script against:
   international rare-blood request local stock cannot cover, or a
   rare-blood summary with expired frozen stock or an overdue open
   request, or a roster that is infeasible (understaffed, unavailable,
-  competency lapsed, or a working-time limit breached).
+  competency lapsed, or a working-time limit breached), or a
+  donor adverse event that is severe, a follow-up
+  finding the donor worsened or referred or still overdue, an
+  events list containing a severe event, or a donor-safety summary
+  holding severe events or an overdue chase.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database, or a failed
   health check. The error line
