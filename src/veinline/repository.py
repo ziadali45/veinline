@@ -134,6 +134,7 @@ _KEY_COLUMNS = {
     # pairs/triples; the roster column is the allowlist key for paging.
     "roster_shifts": "roster_id", "roster_requirements": "roster_id",
     "roster_availability": "roster_id", "roster_assignments": "assignment_id",
+    "donor_safety_events": "event_id", "donor_safety_followups": "followup_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and

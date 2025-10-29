@@ -2239,4 +2239,48 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
                    "staff_id, roster_id, shift_id"),
         ),
     ),
+    (
+        47,
+        _migration(
+            # Donor adverse-event surveillance: graded events with
+            # site/experience snapshots for exact per-10,000 rates,
+            # and their follow-up attempts. Evidence and risk
+            # factors are JSON text from closed code sets.
+            _table(
+                "donor_safety_events",
+                _pk("event_id"),
+                _DONOR_REF,
+                _OPTIONAL_DONATION,
+                _texts("event_type severity imputability alternative_cause"),
+                _texts("site_name experience occurred_at reported_at"),
+                "onset_minutes INTEGER NOT NULL CHECK (onset_minutes >= 0)",
+                _texts("symptoms treatment"),
+                _text_default("evidence", "[]"),
+                _text_default("risk_factors", "[]"),
+                _texts("follow_up_due_at"),
+                _ACTOR,
+                _NOTES,
+            ),
+            _index("donor_safety_events_donor_idx", "donor_safety_events",
+                   "donor_id, occurred_at, event_id"),
+            _index("donor_safety_events_type_idx", "donor_safety_events",
+                   "event_type, occurred_at, event_id"),
+            _index("donor_safety_events_site_idx", "donor_safety_events",
+                   "site_name, occurred_at, event_id"),
+            _index("donor_safety_events_due_idx", "donor_safety_events",
+                   "follow_up_due_at, event_id"),
+            _table(
+                "donor_safety_followups",
+                _pk("followup_id"),
+                _ref("event_id", "donor_safety_events", "event_id"),
+                _texts("attempted_at method outcome"),
+                _flag("symptoms_resolved"),
+                _optional_text("next_due_at"),
+                _ACTOR,
+                _NOTES,
+            ),
+            _index("donor_safety_followups_event_idx", "donor_safety_followups",
+                   "event_id, attempted_at, followup_id"),
+        ),
+    ),
 )
