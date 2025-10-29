@@ -34,6 +34,7 @@ from veinline.cli import (
     dispatch_cli,
     donation_cli,
     donor_cli,
+    donor_safety_cli,
     eqa_cli,
     exchange_cli,
     ferritin_cli,
@@ -112,6 +113,7 @@ AREAS: tuple[Area, ...] = (
     exchange_cli.AREA,
     rare_blood_cli.AREA,
     rostering_cli.AREA,
+    donor_safety_cli.AREA,
 )
 
 
