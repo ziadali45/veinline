@@ -13,11 +13,18 @@ from datetime import date, timedelta
 from fractions import Fraction
 
 from veinline.failures import reject
-from veinline.forecasting import MAX_HORIZON_DAYS, DemandPoint, checked_points
+from veinline.forecasting import (
+    MAX_HORIZON_DAYS,
+    DemandPoint,
+    checked_points,
+    exponential_smoothing,
+    moving_average,
+)
 from veinline.inventory_opt import ceil_sqrt
-from veinline.validation import require_int_range, require_text
+from veinline.validation import ParseableEnum, require_int_range, require_text
 
 MAX_PERIOD_DAYS = 31
+MAX_SMAPE = Fraction(2)
 # Two-sided confidence levels, tabulated z; others refuse, never interpolate.
 CONFIDENCE_Z: dict[Fraction, Fraction] = {
     Fraction(80, 100): Fraction(12816, 10000), Fraction(90, 100): Fraction(16449, 10000),
@@ -185,3 +192,146 @@ def forecast_points(fit: HoltWintersFit, horizon_days: int, *,
             day, step, base, point, max(Fraction(0), point - half), point + half,
             half, found.name if found else "", factor, additive))
     return tuple(points)
+
+
+@dataclass(frozen=True)
+class Accuracy:
+    """Exact backtest accuracy; MAPE skips zero-demand days."""
+
+    days: int
+    mae: Fraction
+    mse: Fraction
+    mape: Fraction | None
+    mape_days: int
+    smape: Fraction  # 0..2; a 0-vs-0 day contributes 0
+    bias: Fraction  # mean(predicted - actual); positive over-forecasts
+    total_actual: int
+    total_predicted: Fraction
+
+
+def accuracy(actual: Sequence[int], predicted: Sequence[Fraction]) -> Accuracy:
+    """MAE/MSE/MAPE/sMAPE/bias of ``predicted`` against ``actual``."""
+    if not actual or len(actual) != len(predicted):
+        reject("accuracy needs equal non-empty actual/predicted series", "bad_accuracy_series")
+    errors = []
+    for units, forecast in zip(actual, predicted, strict=True):
+        if isinstance(units, bool) or not isinstance(units, int) or units < 0:
+            reject("actual demand must be whole units >= 0", "bad_actual_units")
+        if not isinstance(forecast, Fraction) or forecast < 0:
+            reject("predicted demand must be a non-negative fraction", "bad_prediction")
+        errors.append(forecast - units)
+    count = len(actual)
+    mape_terms = [abs(e) / a for a, e in zip(actual, errors, strict=True) if a > 0]
+    smape = sum((2 * abs(e) / (a + p) if a + p else Fraction(0)
+                 for a, p, e in zip(actual, predicted, errors, strict=True)),
+                Fraction(0)) / count
+    return Accuracy(count, sum((abs(e) for e in errors), Fraction(0)) / count,
+                    sum((e * e for e in errors), Fraction(0)) / count,
+                    sum(mape_terms, Fraction(0)) / len(mape_terms) if mape_terms else None,
+                    len(mape_terms), smape, sum(errors, Fraction(0)) / count,
+                    sum(actual), sum(predicted, Fraction(0)))
+
+
+def poor_accuracy(score: Accuracy, threshold: Fraction = Fraction(1, 2)) -> bool:
+    """True when sMAPE exceeds ``threshold`` (default 50%)."""
+    if not isinstance(threshold, Fraction) or not 0 <= threshold <= MAX_SMAPE:
+        reject("poor-accuracy threshold must be a fraction in [0, 2]", "bad_smape_threshold")
+    return score.smape > threshold
+
+
+class CandidateKind(ParseableEnum):
+    HOLT_WINTERS = "holt_winters"
+    SEASONAL_NAIVE = "seasonal_naive"
+    MOVING_AVERAGE = "moving_average"
+    EXPONENTIAL = "exponential"
+
+
+@dataclass(frozen=True)
+class ModelCandidate:
+    """One selectable model; params carry period/weights for all kinds."""
+
+    name: str
+    kind: CandidateKind
+    params: SmoothingParams = SmoothingParams()
+
+    def __post_init__(self) -> None:
+        require_text(self.name, "candidate_name")
+
+
+def default_candidates(period: int = 7) -> tuple[ModelCandidate, ...]:
+    """The standing candidate set model selection ranks."""
+    def hw(name: str, alpha: Fraction, beta: Fraction, gamma: Fraction) -> ModelCandidate:
+        return ModelCandidate(name, CandidateKind.HOLT_WINTERS,
+                              SmoothingParams(alpha, beta, gamma, period))
+    plain = SmoothingParams(period=period)
+    return (hw("holt-winters", Fraction(3, 10), Fraction(1, 10), Fraction(3, 10)),
+            hw("holt-winters-responsive", Fraction(1, 2), Fraction(1, 5), Fraction(1, 2)),
+            hw("holt-winters-stable", Fraction(1, 10), Fraction(1, 20), Fraction(1, 10)),
+            ModelCandidate("seasonal-naive", CandidateKind.SEASONAL_NAIVE, plain),
+            ModelCandidate("moving-average", CandidateKind.MOVING_AVERAGE, plain),
+            ModelCandidate("exponential", CandidateKind.EXPONENTIAL, plain))
+
+
+@dataclass(frozen=True)
+class BacktestResult:
+    candidate: ModelCandidate
+    holdout_days: int
+    score: Accuracy
+    days: tuple[date, ...]
+    actuals: tuple[int, ...]
+    predictions: tuple[Fraction, ...]
+
+
+@dataclass(frozen=True)
+class ModelSelection:
+    chosen: BacktestResult
+    ranked: tuple[BacktestResult, ...]
+
+
+def _predict_one(candidate: ModelCandidate, train: tuple[DemandPoint, ...]) -> Fraction:
+    period = candidate.params.period
+    if candidate.kind is CandidateKind.HOLT_WINTERS:
+        return forecast_points(fit_holt_winters(train, candidate.params), 1)[0].point
+    if candidate.kind is CandidateKind.SEASONAL_NAIVE:
+        return Fraction(train[-period].units)
+    if candidate.kind is CandidateKind.MOVING_AVERAGE:
+        return moving_average(train, period)
+    return exponential_smoothing(train, candidate.params.alpha)
+
+
+def backtest(points: Sequence[DemandPoint], candidate: ModelCandidate,
+             holdout_days: int = 7) -> BacktestResult:
+    """Expanding-window one-step backtest over the last holdout days.
+
+    Each holdout day is forecast from only the days before it, so no
+    candidate ever sees the day it is judged on.
+    """
+    series = checked_points(points)
+    holdout = require_int_range(holdout_days, "holdout_days", minimum=1, maximum=90)
+    minimum = (2 if candidate.kind is CandidateKind.HOLT_WINTERS else 1)
+    needed = minimum * candidate.params.period + holdout
+    if len(series) < needed:
+        reject(f"backtest of {candidate.name} needs {needed} days, got {len(series)}",
+               "insufficient_history")
+    predictions = tuple(_predict_one(candidate, series[:index])
+                        for index in range(len(series) - holdout, len(series)))
+    actuals = tuple(point.units for point in series[-holdout:])
+    days = tuple(point.day for point in series[-holdout:])
+    return BacktestResult(candidate, holdout, accuracy(actuals, predictions),
+                          days, actuals, predictions)
+
+
+def select_model(points: Sequence[DemandPoint],
+                 candidates: Sequence[ModelCandidate] | None = None,
+                 holdout_days: int = 7) -> ModelSelection:
+    """Rank candidates by backtest: sMAPE, MAPE, |bias|, then name."""
+    pool = default_candidates() if candidates is None else tuple(candidates)
+    if not pool:
+        reject("model selection needs at least one candidate", "no_candidates")
+    if len({candidate.name for candidate in pool}) != len(pool):
+        reject("candidate names must be unique", "duplicate_candidate")
+    ranked = tuple(sorted(
+        (backtest(points, candidate, holdout_days) for candidate in pool),
+        key=lambda r: (r.score.smape, r.score.mape is None, r.score.mape or Fraction(0),
+                       abs(r.score.bias), r.candidate.name)))
+    return ModelSelection(ranked[0], ranked)
