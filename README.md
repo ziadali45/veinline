@@ -100,6 +100,7 @@ written to the audit trail), and `--version`.
 | `screening-algo` | Infectious panel, repeat-reactive rule, NAT pools, yield |
 | `haemoglobin` | Hb variants, Mentzer screening, sickle-negative labelling |
 | `inventory-opt` | Par levels, reorder point, policy simulation, shelf age |
+| `forecast-adv` | Holt-Winters forecasting, backtest selection, prediction |
 | `retention` | Donor lifecycle, cohort curves, lapse risk, reactivation |
 | `exchange`  | Red-cell exchange plans, HbS targets, iron balance, sessions |
 | `rare-blood` | Rare phenotypes, registry search, frozen units, requests |
@@ -209,6 +210,10 @@ guides live in `docs/`:
 - `docs/inventory-opt.md` — exact par levels and reorder points,
   substitution-aware cover, FEFO policy simulation, shelf age and
   freshness index.
+- `docs/forecast-adv.md` — additive Holt-Winters forecasting with
+  exact seasonal indices, expanding-window backtesting (MAPE/sMAPE/
+  bias), model selection, residual-variance intervals, and
+  holiday/event adjustments.
 - `docs/retention.md` — donor lifecycle states, exact cohort
   retention curves, four-factor lapse risk score, return after
   deferral, lifetime value, and reactivation campaign targeting.
