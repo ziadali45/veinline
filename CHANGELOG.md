@@ -5,6 +5,17 @@ Keep a Changelog and versions follow Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.15.0] - 2024-12-25
+
+### Added
+
+- Workforce rostering (migration v46): working-time rules,
+  feasibility violations, coverage and fairness.
+- Donor safety surveillance (migration v47): adverse-event
+  taxonomy, severity/imputability, exact rates per 10,000.
+- Advanced forecasting (migration v48): Holt-Winters exact state,
+  backtesting, model selection, forecast intervals.
+
 ## [0.14.0] - 2024-12-25
 
 ### Added
