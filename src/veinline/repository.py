@@ -126,6 +126,7 @@ _KEY_COLUMNS = {
     # Stops are keyed by (plan, sequence); plan is the allowlist key.
     "route_plan_stops": "plan_id",
     "exchange_plans": "plan_id", "exchange_sessions": "session_id",
+    "forecast_adv_models": "model_id", "forecast_adv_candidates": "model_id",
     "rare_donor_registrations": "donor_id", "frozen_rare_units": "frozen_unit_id",
     "rare_unit_events": "event_id", "thaw_wash_checks": "check_id",
     "international_rare_requests": "request_id",
