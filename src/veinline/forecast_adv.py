@@ -14,8 +14,8 @@ from fractions import Fraction
 
 from veinline.failures import reject
 from veinline.forecasting import (
-    MAX_HORIZON_DAYS,
     DemandPoint,
+    checked_horizon,
     checked_points,
     exponential_smoothing,
     moving_average,
@@ -25,6 +25,7 @@ from veinline.validation import ParseableEnum, require_int_range, require_text
 
 MAX_PERIOD_DAYS = 31
 MAX_SMAPE = Fraction(2)
+DEFAULT_CONFIDENCE = Fraction(95, 100)
 # Two-sided confidence levels, tabulated z; others refuse, never interpolate.
 CONFIDENCE_Z: dict[Fraction, Fraction] = {
     Fraction(80, 100): Fraction(12816, 10000), Fraction(90, 100): Fraction(16449, 10000),
@@ -108,14 +109,14 @@ class ForecastPoint:
 
 def seasonal_indices(points: Sequence[DemandPoint], period: int) -> tuple[Fraction, ...]:
     """Additive seasonal indices by position, normalised to sum zero."""
-    series = checked_points(points)
+    demand = checked_points(points)
     span = require_int_range(period, "period", minimum=2, maximum=MAX_PERIOD_DAYS)
-    if len(series) < span:
+    if len(demand) < span:
         reject(f"seasonal indices need at least {span} days", "insufficient_history")
-    overall = Fraction(sum(p.units for p in series), len(series))
+    overall = Fraction(sum(p.units for p in demand), len(demand))
     raw = []
     for position in range(span):
-        cell = [p.units for index, p in enumerate(series) if index % span == position]
+        cell = [p.units for index, p in enumerate(demand) if index % span == position]
         raw.append(Fraction(sum(cell), len(cell)) - overall)
     tilt = sum(raw, Fraction(0)) / span
     return tuple(index - tilt for index in raw)
@@ -124,32 +125,32 @@ def seasonal_indices(points: Sequence[DemandPoint], period: int) -> tuple[Fracti
 def fit_holt_winters(points: Sequence[DemandPoint],
                      params: SmoothingParams = SmoothingParams()) -> HoltWintersFit:
     """Fit additive Holt-Winters; needs two full seasons to start."""
-    series = checked_points(points)
+    observed = checked_points(points)
     period = params.period
-    if len(series) < 2 * period:
+    if len(observed) < 2 * period:
         reject(f"Holt-Winters needs {2 * period} days for period {period}",
                "insufficient_history")
-    first = [p.units for p in series[:period]]
-    second = [p.units for p in series[period:2 * period]]
+    first = [p.units for p in observed[:period]]
+    second = [p.units for p in observed[period:2 * period]]
     level = Fraction(sum(first), period)
     trend = (Fraction(sum(second), period) - level) / period
     seasonal = [Fraction(units) - level for units in first]
     residuals: list[Fraction] = []
-    for index in range(period, len(series)):
+    for index in range(period, len(observed)):
         slot = index % period
         expected = level + trend + seasonal[slot]
-        residuals.append(series[index].units - expected)
-        new_level = (params.alpha * (series[index].units - seasonal[slot])
+        residuals.append(observed[index].units - expected)
+        new_level = (params.alpha * (observed[index].units - seasonal[slot])
                      + (1 - params.alpha) * (level + trend))
-        new_seasonal = (params.gamma * (series[index].units - level - trend)
+        new_seasonal = (params.gamma * (observed[index].units - level - trend)
                         + (1 - params.gamma) * seasonal[slot])
         trend = params.beta * (new_level - level) + (1 - params.beta) * trend
         level, seasonal[slot] = new_level, new_seasonal
     mean = sum(residuals, Fraction(0)) / len(residuals)
     variance = sum((r * r for r in residuals), Fraction(0)) / len(residuals) - mean * mean
-    rotated = tuple(seasonal[(len(series) + offset) % period] for offset in range(period))
+    rotated = tuple(seasonal[(len(observed) + offset) % period] for offset in range(period))
     return HoltWintersFit(params, level, trend, rotated, tuple(residuals), mean,
-                          variance, len(series), series[-1].day)
+                          variance, len(observed), observed[-1].day)
 
 
 def confidence_z(confidence: Fraction) -> Fraction:
@@ -162,13 +163,12 @@ def confidence_z(confidence: Fraction) -> Fraction:
 
 
 def forecast_points(fit: HoltWintersFit, horizon_days: int, *,
-                    confidence: Fraction = Fraction(95, 100),
+                    confidence: Fraction = DEFAULT_CONFIDENCE,
                     events: Sequence[EventAdjustment] = ()) -> tuple[ForecastPoint, ...]:
     """Horizon forecasts; half-width at step h is the exact ceiling
     of ``z * sqrt(residual_variance * h)`` whole units, scaled by any
     event factor; lower bound floors at zero, stray events refuse."""
-    horizon = require_int_range(horizon_days, "horizon_days", minimum=1,
-                                maximum=MAX_HORIZON_DAYS)
+    horizon = checked_horizon(horizon_days)
     z = confidence_z(confidence)
     by_day: dict[date, EventAdjustment] = {}
     for event in events:
@@ -180,7 +180,7 @@ def forecast_points(fit: HoltWintersFit, horizon_days: int, *,
     if stray:
         reject(f"event day {stray[0]} is outside the forecast horizon",
                "event_outside_horizon")
-    points = []
+    forecasts = []
     for step, day in enumerate(days, start=1):
         base = fit.level + step * fit.trend + fit.seasonal[(step - 1) % fit.params.period]
         found = by_day.get(day)
@@ -188,23 +188,33 @@ def forecast_points(fit: HoltWintersFit, horizon_days: int, *,
         additive = found.additive if found else Fraction(0)
         point = max(Fraction(0), base * factor + additive)
         half = ceil_sqrt(z * z * fit.residual_variance * step) * factor
-        points.append(ForecastPoint(
+        forecasts.append(ForecastPoint(
             day, step, base, point, max(Fraction(0), point - half), point + half,
             half, found.name if found else "", factor, additive))
-    return tuple(points)
+    return tuple(forecasts)
 
 
-@dataclass(frozen=True)
-class Accuracy:
+@dataclass(frozen=True, kw_only=True)
+class ScoreFields:
+    """Accuracy rates a backtest, model run, and candidate all carry.
+
+    ``smape`` is 0..2 (a 0-forecast of a 0 day contributes 0);
+    ``bias`` is mean(predicted - actual), positive over-forecasting.
+    """
+
+    mae: Fraction
+    smape: Fraction
+    bias: Fraction
+    mape: Fraction | None
+
+
+@dataclass(frozen=True, kw_only=True)
+class Accuracy(ScoreFields):
     """Exact backtest accuracy; MAPE skips zero-demand days."""
 
     days: int
-    mae: Fraction
     mse: Fraction
-    mape: Fraction | None
     mape_days: int
-    smape: Fraction  # 0..2; a 0-vs-0 day contributes 0
-    bias: Fraction  # mean(predicted - actual); positive over-forecasts
     total_actual: int
     total_predicted: Fraction
 
@@ -225,11 +235,13 @@ def accuracy(actual: Sequence[int], predicted: Sequence[Fraction]) -> Accuracy:
     smape = sum((2 * abs(e) / (a + p) if a + p else Fraction(0)
                  for a, p, e in zip(actual, predicted, errors, strict=True)),
                 Fraction(0)) / count
-    return Accuracy(count, sum((abs(e) for e in errors), Fraction(0)) / count,
-                    sum((e * e for e in errors), Fraction(0)) / count,
-                    sum(mape_terms, Fraction(0)) / len(mape_terms) if mape_terms else None,
-                    len(mape_terms), smape, sum(errors, Fraction(0)) / count,
-                    sum(actual), sum(predicted, Fraction(0)))
+    return Accuracy(days=count, mse=sum((e * e for e in errors), Fraction(0)) / count,
+                    mape_days=len(mape_terms), total_actual=sum(actual),
+                    total_predicted=sum(predicted, Fraction(0)),
+                    mae=sum((abs(e) for e in errors), Fraction(0)) / count,
+                    smape=smape, bias=sum(errors, Fraction(0)) / count,
+                    mape=(sum(mape_terms, Fraction(0)) / len(mape_terms)
+                          if mape_terms else None))
 
 
 def poor_accuracy(score: Accuracy, threshold: Fraction = Fraction(1, 2)) -> bool:
@@ -306,17 +318,17 @@ def backtest(points: Sequence[DemandPoint], candidate: ModelCandidate,
     Each holdout day is forecast from only the days before it, so no
     candidate ever sees the day it is judged on.
     """
-    series = checked_points(points)
+    history = checked_points(points)
     holdout = require_int_range(holdout_days, "holdout_days", minimum=1, maximum=90)
     minimum = (2 if candidate.kind is CandidateKind.HOLT_WINTERS else 1)
     needed = minimum * candidate.params.period + holdout
-    if len(series) < needed:
-        reject(f"backtest of {candidate.name} needs {needed} days, got {len(series)}",
+    if len(history) < needed:
+        reject(f"backtest of {candidate.name} needs {needed} days, got {len(history)}",
                "insufficient_history")
-    predictions = tuple(_predict_one(candidate, series[:index])
-                        for index in range(len(series) - holdout, len(series)))
-    actuals = tuple(point.units for point in series[-holdout:])
-    days = tuple(point.day for point in series[-holdout:])
+    predictions = tuple(_predict_one(candidate, history[:index])
+                        for index in range(len(history) - holdout, len(history)))
+    actuals = tuple(point.units for point in history[-holdout:])
+    days = tuple(point.day for point in history[-holdout:])
     return BacktestResult(candidate, holdout, accuracy(actuals, predictions),
                           days, actuals, predictions)
 

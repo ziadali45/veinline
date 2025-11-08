@@ -7,6 +7,7 @@ from conftest import refused
 from veinline.forecast_adv import (
     CandidateKind,
     EventAdjustment,
+    HoltWintersFit,
     ModelCandidate,
     SmoothingParams,
     accuracy,
@@ -28,6 +29,11 @@ def series(units: list[int]) -> tuple[DemandPoint, ...]:
     return tuple(DemandPoint(START + timedelta(days=i), u) for i, u in enumerate(units))
 
 
+def fitted_example() -> HoltWintersFit:
+    params = SmoothingParams(Fraction(1, 2), Fraction(1, 2), Fraction(1, 2), period=2)
+    return fit_holt_winters(series([10, 20, 12, 22, 14, 24]), params)
+
+
 def test_seasonal_indices_exact_and_zero_sum() -> None:
     indices = seasonal_indices(series([10, 20, 12, 22, 14, 24]), 2)
     assert indices == (Fraction(-5), Fraction(5))
@@ -40,8 +46,7 @@ def test_seasonal_indices_exact_and_zero_sum() -> None:
 
 
 def test_holt_winters_exact_state_and_residuals() -> None:
-    params = SmoothingParams(Fraction(1, 2), Fraction(1, 2), Fraction(1, 2), period=2)
-    fit = fit_holt_winters(series([10, 20, 12, 22, 14, 24]), params)
+    fit = fitted_example()
     assert fit.level == Fraction(2491, 128) and fit.trend == Fraction(265, 256)
     assert fit.seasonal == (Fraction(-143, 32), Fraction(581, 128))
     assert fit.residuals == (Fraction(1), Fraction(-3, 4), Fraction(1, 16),
@@ -52,8 +57,7 @@ def test_holt_winters_exact_state_and_residuals() -> None:
 
 
 def test_forecast_points_exact_interval_and_events() -> None:
-    params = SmoothingParams(Fraction(1, 2), Fraction(1, 2), Fraction(1, 2), period=2)
-    fit = fit_holt_winters(series([10, 20, 12, 22, 14, 24]), params)
+    fit = fitted_example()
     points = forecast_points(fit, 2)
     assert [p.day for p in points] == [date(2026, 12, 7), date(2026, 12, 8)]
     assert points[0].base == points[0].point == Fraction(4103, 256)

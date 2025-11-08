@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import argparse
 from datetime import date
-from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 from typing import TextIO
 
@@ -27,24 +26,6 @@ from veinline.store import Store
 _fraction = cli.decimal_fraction_payload
 
 
-def _exact(text: str, field: str) -> Fraction:
-    """Parse ``3/10`` or ``0.3`` exactly; refuse anything else."""
-    try:
-        return Fraction(text.strip())
-    except (ValueError, ZeroDivisionError):
-        reject(f"{field} {text!r} is not an exact fraction", f"bad_{field}")
-
-
-def _percent(text: str, field: str) -> Fraction:
-    try:
-        percent = Decimal(text.strip())
-    except InvalidOperation:
-        percent = Decimal("NaN")
-    if not percent.is_finite():
-        reject(f"{field} {text!r} is not a percent", f"bad_{field}")
-    return Fraction(percent) / 100
-
-
 def _event(text: str) -> EventAdjustment:
     """``2026-12-25:holiday=1/2`` (name optional) as an adjustment."""
     left, separator, factor = text.partition("=")
@@ -56,7 +37,7 @@ def _event(text: str) -> EventAdjustment:
     if not separator:
         reject(f"event {text!r} needs DATE[:NAME]=FACTOR", "bad_event")
     return EventAdjustment(day, name.strip() if colon else "adjustment",
-                           _exact(factor, "event_factor"))
+                           cli.exact_fraction(factor, "event_factor"))
 
 
 def _cell_arguments(parser: argparse.ArgumentParser) -> None:
@@ -133,42 +114,37 @@ def _emit_model(args: argparse.Namespace, result: adv_store.ModelAssessment,
     return 1 if record.poor else 0
 
 
-def _fit(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    params = SmoothingParams(_exact(args.alpha, "alpha"), _exact(args.beta, "beta"),
-                             _exact(args.gamma, "gamma"), args.period)
-    result = adv_store.ForecastAdvStore(store).fit_model(
-        args.id, ComponentType.parse(args.component_type),
-        BloodGroup.parse(args.blood_group), at=cli.at_moment(args),
-        history_days=args.history_days, params=params,
-        holdout_days=args.holdout_days,
-        poor_threshold=_percent(args.max_smape, "max_smape"),
-        select=args.select, notes=args.notes, actor=args.actor)
-    return _emit_model(args, result, out)
-
-
-def _backtest(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    result = adv_store.ForecastAdvStore(store).backtest_model(
-        args.id, ComponentType.parse(args.component_type),
-        BloodGroup.parse(args.blood_group), at=cli.at_moment(args),
-        history_days=args.history_days, period=args.period,
-        holdout_days=args.holdout_days,
-        poor_threshold=_percent(args.max_smape, "max_smape"),
-        notes=args.notes, actor=args.actor)
+def _run(args: argparse.Namespace, store: Store, out: TextIO, *, backtest: bool) -> int:
+    adv = adv_store.ForecastAdvStore(store)
+    cell = (args.id, ComponentType.parse(args.component_type),
+            BloodGroup.parse(args.blood_group))
+    shared = {"at": cli.at_moment(args), "history_days": args.history_days,
+              "holdout_days": args.holdout_days,
+              "poor_threshold": cli.percent_fraction(args.max_smape, "max_smape"),
+              "notes": args.notes, "actor": args.actor}
+    if backtest:
+        result = adv.record_model(*cell, kind="backtest",
+                                  params=SmoothingParams(period=args.period), **shared)
+    else:
+        params = SmoothingParams(cli.exact_fraction(args.alpha, "alpha"),
+                                 cli.exact_fraction(args.beta, "beta"),
+                                 cli.exact_fraction(args.gamma, "gamma"), args.period)
+        result = adv.record_model(*cell, params=params, select=args.select, **shared)
     return _emit_model(args, result, out)
 
 
 def _predict(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     result = adv_store.ForecastAdvStore(store).predict(
         args.model_id, args.horizon_days,
-        confidence=_percent(args.confidence, "confidence"),
+        confidence=cli.percent_fraction(args.confidence, "confidence"),
         events=tuple(_event(text) for text in args.event))
-    record = result.record
+    run = result.record
     payload: dict[str, object] = {
-        "model_id": record.model_id, "selected_model": record.selected_model,
-        "component_type": record.component_type.value,
-        "blood_group": record.blood_group.value,
-        "history_end": record.history_end.isoformat(),
-        "smape": _fraction(record.smape), "poor": record.poor,
+        "model_id": run.model_id, "selected_model": run.selected_model,
+        "component_type": run.component_type.value,
+        "blood_group": run.blood_group.value,
+        "history_end": run.history_end.isoformat(),
+        "smape": _fraction(run.smape), "poor": run.poor,
         "points": [{"day": p.day.isoformat(), "step": p.step,
                     "base": _fraction(p.base), "point": _fraction(p.point),
                     "lower": _fraction(p.lower), "upper": _fraction(p.upper),
@@ -181,12 +157,13 @@ def _predict(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     lines = [f"{p.day.isoformat()}\tpoint {p.point}\t[{p.lower}, {p.upper}]"
              + (f"\t{p.event_name} x{p.event_factor}" if p.event_name else "")
              for p in result.points]
-    if record.poor:
-        lines.append(f"poor_accuracy\tsmape {record.smape}")
+    if run.poor:
+        lines.append(f"poor_accuracy\tsmape {run.smape}")
     cli.emit(args, payload, "\n".join(lines), out)
-    return 1 if record.poor else 0
+    return 1 if run.poor else 0
 
 
 AREA = cli.DbArea("forecast-adv", register, cli.area_run(
-    {"fit": _fit, "backtest": _backtest, "predict": _predict},
+    {"fit": lambda a, s, o: _run(a, s, o, backtest=False),
+     "backtest": lambda a, s, o: _run(a, s, o, backtest=True), "predict": _predict},
     "forecast-adv_command"))

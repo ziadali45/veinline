@@ -16,7 +16,14 @@ from fractions import Fraction
 from typing import TYPE_CHECKING, TextIO
 
 from veinline.blood import BloodGroup, ComponentType
-from veinline.cli.common import DbArea, SubParsers, command_group, emit, moment_or_now
+from veinline.cli.common import (
+    DbArea,
+    SubParsers,
+    command_group,
+    emit,
+    exact_fraction,
+    moment_or_now,
+)
 from veinline.cli.common import fraction_payload as _fraction
 from veinline.failures import reject
 from veinline.forecasting import ForecastMethod
@@ -125,18 +132,11 @@ def _wastage(args: argparse.Namespace, reports: ReportingStore, out: TextIO) -> 
     return emit(args, payload, "\n".join(lines) or "no resolved units in period", out)
 
 
-def _alpha(text: str) -> Fraction:
-    try:
-        return Fraction(text.strip())
-    except (ValueError, ZeroDivisionError):
-        return reject(f"alpha {text!r} is not an exact fraction such as 3/10", "bad_alpha")
-
-
 def _cover_rows(args: argparse.Namespace, reports: ReportingStore) -> tuple[CoverRow, ...]:
     return reports.cover_report(
         now=moment_or_now(args.now, "now"), history_days=args.history_days,
         horizon_days=args.horizon_days, method=ForecastMethod.parse(args.method),
-        window=args.window, alpha=_alpha(args.alpha), lead_days=args.lead_days,
+        window=args.window, alpha=exact_fraction(args.alpha, "alpha"), lead_days=args.lead_days,
         cover_days=args.cover_days)
 
 
@@ -144,7 +144,7 @@ def _cover_payload(args: argparse.Namespace, rows: tuple[CoverRow, ...]) -> dict
     return {
         "method": ForecastMethod.parse(args.method).value, "history_days": args.history_days,
         "horizon_days": args.horizon_days, "window": args.window,
-        "alpha": _fraction(_alpha(args.alpha)),
+        "alpha": _fraction(exact_fraction(args.alpha, "alpha")),
         "lead_days": args.lead_days, "cover_days": args.cover_days,
         "flagged_cells": sum(row.flagged for row in rows),
         "cells": [{**{key: value for key, value in render_values(row).items()

@@ -15,7 +15,9 @@ from datetime import date, datetime
 from fractions import Fraction
 
 from veinline.blood import BloodGroup, ComponentType
+from veinline.failures import reject
 from veinline.forecast_adv import (
+    DEFAULT_CONFIDENCE,
     Accuracy,
     BacktestResult,
     CandidateKind,
@@ -23,6 +25,7 @@ from veinline.forecast_adv import (
     ForecastPoint,
     HoltWintersFit,
     ModelCandidate,
+    ScoreFields,
     SmoothingParams,
     backtest,
     default_candidates,
@@ -41,7 +44,7 @@ DEFAULT_POOR_THRESHOLD = Fraction(1, 2)
 
 
 @dataclass(frozen=True, kw_only=True)
-class ModelRecord:
+class ModelRecord(ScoreFields):
     """One recorded model run; fractions exact text in the schema."""
 
     model_id: str
@@ -59,10 +62,6 @@ class ModelRecord:
     seasonal_indices: tuple[str, ...]
     residual_mean: Fraction
     residual_variance: Fraction
-    mae: Fraction
-    smape: Fraction
-    bias: Fraction
-    mape: Fraction | None
     mape_days: int
     poor_threshold: Fraction
     poor: bool
@@ -75,15 +74,11 @@ class ModelRecord:
 
 
 @dataclass(frozen=True, kw_only=True)
-class CandidateRecord:
+class CandidateRecord(ScoreFields):
     model_id: str
     rank: int
     candidate_name: str
     candidate_kind: CandidateKind
-    mae: Fraction
-    smape: Fraction
-    bias: Fraction
-    mape: Fraction | None
 
 
 @dataclass(frozen=True)
@@ -129,39 +124,22 @@ def _state(candidate: ModelCandidate, points: tuple[DemandPoint, ...],
 class ForecastAdvStore(Repository):
     """Model runs, candidate scores, and stored-state prediction."""
 
-    def fit_model(self, model_id: str, component_type: ComponentType,
-                  blood_group: BloodGroup, *, at: datetime,
-                  history_days: int = DEFAULT_HISTORY_DAYS,
-                  params: SmoothingParams | None = None,
-                  holdout_days: int = DEFAULT_HOLDOUT_DAYS,
-                  poor_threshold: Fraction = DEFAULT_POOR_THRESHOLD,
-                  select: bool = False, notes: str = "",
-                  actor: str) -> ModelAssessment:
-        """Fit (or, with ``select``, choose by backtest) and record."""
-        return self._record("fit", model_id, component_type, blood_group, at=at,
-                            history_days=history_days,
-                            params=params or SmoothingParams(),
-                            holdout_days=holdout_days, poor_threshold=poor_threshold,
-                            select=select, notes=notes, actor=actor)
+    def record_model(self, model_id: str, component_type: ComponentType,
+                     blood_group: BloodGroup, *, at: datetime, kind: str = "fit",
+                     history_days: int = DEFAULT_HISTORY_DAYS,
+                     params: SmoothingParams | None = None, select: bool = False,
+                     holdout_days: int = DEFAULT_HOLDOUT_DAYS,
+                     poor_threshold: Fraction = DEFAULT_POOR_THRESHOLD,
+                     notes: str = "", actor: str) -> ModelAssessment:
+        """Record a fit run, or a backtest run ranking every candidate.
 
-    def backtest_model(self, model_id: str, component_type: ComponentType,
-                       blood_group: BloodGroup, *, at: datetime,
-                       history_days: int = DEFAULT_HISTORY_DAYS, period: int = 7,
-                       holdout_days: int = DEFAULT_HOLDOUT_DAYS,
-                       poor_threshold: Fraction = DEFAULT_POOR_THRESHOLD,
-                       notes: str = "", actor: str) -> ModelAssessment:
-        """Rank every candidate by backtest and record the winner."""
-        return self._record("backtest", model_id, component_type, blood_group, at=at,
-                            history_days=history_days,
-                            params=SmoothingParams(period=period),
-                            holdout_days=holdout_days, poor_threshold=poor_threshold,
-                            select=True, notes=notes, actor=actor)
-
-    def _record(self, kind: str, model_id: str, component_type: ComponentType,
-                blood_group: BloodGroup, *, at: datetime, history_days: int,
-                params: SmoothingParams, holdout_days: int,
-                poor_threshold: Fraction, select: bool, notes: str,
-                actor: str) -> ModelAssessment:
+        ``kind="backtest"`` forces model selection; ``select=True``
+        on a fit chooses by backtest under a fit run.
+        """
+        if kind not in ("fit", "backtest"):
+            reject(f"model run kind {kind!r} is not fit or backtest", "bad_model_kind")
+        params = params or SmoothingParams()
+        select = select or kind == "backtest"
         with self._write(actor, at) as recorder:
             self._require_new("forecast_adv_models", model_id, "duplicate_model")
             series = ReportingStore(self._store).demand_series(
@@ -223,13 +201,11 @@ class ForecastAdvStore(Repository):
 
     def list_candidates(self, model_id: str) -> tuple[CandidateRecord, ...]:
         self.get_model(model_id)
-        return self._query_records(
-            CandidateRecord,
-            "SELECT * FROM forecast_adv_candidates WHERE model_id = ? ORDER BY rank",
-            (model_id,))
+        return self._page("forecast_adv_candidates", {"model_id": model_id},
+                          "rank", CandidateRecord, limit=100, offset=0)
 
     def predict(self, model_id: str, horizon_days: int = 7, *,
-                confidence: Fraction = Fraction(95, 100),
+                confidence: Fraction = DEFAULT_CONFIDENCE,
                 events: tuple[EventAdjustment, ...] = ()) -> PredictionAssessment:
         """Forecast from the stored state of ``model_id``; a pure read."""
         record = self.get_model(model_id)
