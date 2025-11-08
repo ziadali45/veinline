@@ -100,9 +100,12 @@ written to the audit trail), and `--version`.
 | `screening-algo` | Infectious panel, repeat-reactive rule, NAT pools, yield |
 | `haemoglobin` | Hb variants, Mentzer screening, sickle-negative labelling |
 | `inventory-opt` | Par levels, reorder point, policy simulation, shelf age |
+| `forecast-adv` | Holt-Winters forecasting, backtest selection, prediction |
 | `retention` | Donor lifecycle, cohort curves, lapse risk, reactivation |
 | `exchange`  | Red-cell exchange plans, HbS targets, iron balance, sessions |
 | `rare-blood` | Rare phenotypes, registry search, frozen units, requests |
+| `rostering` | Workforce shifts, skill requirements, availability, working time |
+| `donor-safety` | Donor adverse events, follow-up chase, exact rates |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -209,6 +212,10 @@ guides live in `docs/`:
 - `docs/inventory-opt.md` — exact par levels and reorder points,
   substitution-aware cover, FEFO policy simulation, shelf age and
   freshness index.
+- `docs/forecast-adv.md` — additive Holt-Winters forecasting with
+  exact seasonal indices, expanding-window backtesting (MAPE/sMAPE/
+  bias), model selection, residual-variance intervals, and
+  holiday/event adjustments.
 - `docs/retention.md` — donor lifecycle states, exact cohort
   retention curves, four-factor lapse risk score, return after
   deferral, lifetime value, and reactivation campaign targeting.
@@ -216,11 +223,20 @@ guides live in `docs/`:
   patients: Nadler blood volume, exact fraction of cells remaining,
   HbS and haematocrit targets, sickle-negative phenotype-matched
   donor units, iron balance, and session target assessment.
+- `docs/rostering.md` — workforce rostering: shifts with
+  per-competency requirements, declared availability, exact
+  working-time rules (weekly minutes, rest, night limits), named
+  feasibility violations, exact coverage and fairness variance.
 - `docs/rare-blood.md` — rare phenotype catalogue with exact
   frequencies (Rh-null, Bombay, Jr(a-)), rare-donor registry search
   by antigen profile, glycerolised frozen inventory,
   deglycerolisation thaw/wash quality checks with exact recovery,
   and the international request workflow.
+- `docs/donor-safety.md` — donor adverse-event surveillance:
+  taxonomy (vasovagal, haematoma, nerve injury, arterial puncture,
+  citrate toxicity), evidence-derived severity/imputability,
+  follow-up chase completion, and exact rates per 10,000 donations
+  by type, site, and first-time/repeat donor with trend detection.
 
 ## Configuration
 
@@ -282,7 +298,13 @@ Exit codes are stable and safe to script against:
   donor or frozen unit, a thaw/wash quality check that failed, an
   international rare-blood request local stock cannot cover, or a
   rare-blood summary with expired frozen stock or an overdue open
-  request.
+  request, or a roster that is infeasible (understaffed, unavailable,
+  competency lapsed, or a working-time limit breached), or a
+  donor adverse event that is severe, a follow-up
+  finding the donor worsened or referred or still overdue, an
+  events list containing a severe event, a donor-safety summary
+  holding severe events or an overdue chase, or a forecast model
+  whose backtest accuracy is poor.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database, or a failed
   health check. The error line

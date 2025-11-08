@@ -124,11 +124,16 @@ def daily_forecast(points: Sequence[DemandPoint], method: ForecastMethod, *,
     return moving_average(points, min(window, len(points)))
 
 
+def checked_horizon(horizon_days: int) -> int:
+    """Validate a forecast horizon in days."""
+    return require_int_range(horizon_days, "horizon_days", minimum=1,
+                             maximum=MAX_HORIZON_DAYS)
+
+
 def horizon_demand(daily: Fraction, horizon_days: int) -> int:
     """Whole units needed over the horizon: ceiling of exact demand."""
     checked_daily(daily)
-    span = require_int_range(horizon_days, "horizon_days", minimum=1, maximum=MAX_HORIZON_DAYS)
-    return ceil(daily * span)
+    return ceil(daily * checked_horizon(horizon_days))
 
 
 def days_of_cover(available: int, daily: Fraction) -> Fraction | None:

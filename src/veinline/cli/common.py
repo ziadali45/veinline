@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, TextIO, TypeAlias, TypeVar
 
 import structlog
 
+from veinline.failures import reject
 from veinline.records import RecordT, render_values
 from veinline.timeutil import parse_date_or_none, parse_datetime, utc_now
 from veinline.validation import ParseableEnum
@@ -120,9 +121,7 @@ def fraction_payload(value: Fraction | None, *, decimal: bool = False) -> dict[s
     payload: dict[str, object] = {"fraction": str(value), "numerator": value.numerator,
                                   "denominator": value.denominator}
     if decimal:
-        with localcontext() as context:
-            context.prec = 28
-            magnitude = Decimal(value.numerator) / Decimal(value.denominator)
+        magnitude = Decimal(value.numerator) / Decimal(value.denominator)
         payload["decimal"] = rounded_decimal_text(magnitude)
     return payload
 
@@ -130,6 +129,23 @@ def fraction_payload(value: Fraction | None, *, decimal: bool = False) -> dict[s
 def decimal_fraction_payload(value: Fraction | None) -> dict[str, object] | None:
     """Exact fraction payload with its rounded decimal alongside."""
     return fraction_payload(value, decimal=True)
+
+
+def _parsed_fraction(text: str, field: str, noun: str) -> Fraction:
+    try:
+        return Fraction(text.strip())
+    except (ValueError, ZeroDivisionError):
+        reject(f"{field} {text!r} is not {noun}", f"bad_{field}")
+
+
+def exact_fraction(text: str, field: str) -> Fraction:
+    """Parse ``3/10`` or ``0.3`` exactly; refuse anything else."""
+    return _parsed_fraction(text, field, "an exact fraction")
+
+
+def percent_fraction(text: str, field: str) -> Fraction:
+    """Parse a percent exactly: ``97.5`` is 39/40, never a float."""
+    return _parsed_fraction(text, field, "a percent") / 100
 
 
 def iso_or_none(value: date | datetime | None) -> str | None:

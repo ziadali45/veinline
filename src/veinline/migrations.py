@@ -131,6 +131,11 @@ _PRICE_LIST_REF = _ref("price_list_id", "price_lists", "price_list_id")
 _INVOICE_REF = _ref("invoice_id", "invoices", "invoice_id")
 _CAMPAIGN_REF = _ref("campaign_id", "campaigns", "campaign_id")
 _LOCATION_REF = _ref("location_id", "storage_locations", "location_id")
+_ROSTER_REF = _ref("roster_id", "rosters", "roster_id")
+_STAFF_REF = _ref("staff_id", "staff_members", "staff_id")
+_COMPETENCY_REF = _ref("competency_id", "competency_definitions", "competency_id")
+_SHIFT_FK = ("FOREIGN KEY (roster_id, shift_id)"
+             " REFERENCES roster_shifts (roster_id, shift_id)")
 
 MIGRATIONS: tuple[tuple[int, str], ...] = (
     (
@@ -2160,6 +2165,162 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
                    "status, needed_by, request_id"),
             _index("rare_requests_phenotype_idx", "international_rare_requests",
                    "phenotype_code, status, requested_at"),
+        ),
+    ),
+    (
+        46,
+        _migration(
+            # Workforce rostering: one recorded plan per period with
+            # its working-time limits frozen beside it, shifts with
+            # per-competency headcount requirements, declared staff
+            # availability, and assignments. Infeasible rosters record
+            # whole; verdicts derive from these rows plus the live
+            # competency ledger, so nothing caches a stale standing.
+            _table(
+                "rosters",
+                _pk("roster_id"),
+                _texts("name starts_on ends_on"),
+                _ints("max_weekly_minutes min_rest_minutes max_shift_minutes"),
+                _ints("max_night_shifts_per_week max_consecutive_nights"),
+                _int("max_consecutive_days"),
+                _ACTOR,
+                _texts("created_at"),
+                _NOTES,
+                "CHECK (ends_on >= starts_on)",
+                "CHECK (max_weekly_minutes BETWEEN 60 AND 10080)",
+                "CHECK (min_rest_minutes BETWEEN 0 AND 2880)",
+                "CHECK (max_shift_minutes BETWEEN 30 AND 1440)",
+                "CHECK (max_night_shifts_per_week BETWEEN 0 AND 7)",
+                "CHECK (max_consecutive_nights BETWEEN 0 AND 14)",
+                "CHECK (max_consecutive_days BETWEEN 1 AND 14)",
+            ),
+            _index("rosters_period_idx", "rosters", "starts_on, roster_id"),
+            _table(
+                "roster_shifts",
+                _ROSTER_REF,
+                _texts("shift_id starts_at ends_at"),
+                _composite_pk("roster_id", "shift_id"),
+                "CHECK (ends_at > starts_at)",
+            ),
+            _index("roster_shifts_start_idx", "roster_shifts",
+                   "roster_id, starts_at, shift_id"),
+            _table(
+                "roster_requirements",
+                _texts("roster_id shift_id"),
+                _COMPETENCY_REF,
+                "required_count INTEGER NOT NULL"
+                " CHECK (required_count BETWEEN 1 AND 50)",
+                _composite_pk("roster_id", "shift_id", "competency_id"),
+                _SHIFT_FK,
+            ),
+            _index("roster_requirements_skill_idx", "roster_requirements",
+                   "competency_id, roster_id, shift_id"),
+            _table(
+                "roster_availability",
+                _ROSTER_REF,
+                _STAFF_REF,
+                _texts("starts_at ends_at"),
+                _composite_pk("roster_id", "staff_id", "starts_at", "ends_at"),
+                "CHECK (ends_at > starts_at)",
+            ),
+            _index("roster_availability_staff_idx", "roster_availability",
+                   "staff_id, roster_id, starts_at"),
+            _table(
+                "roster_assignments",
+                _pk("assignment_id"),
+                _texts("roster_id shift_id"),
+                _STAFF_REF,
+                _COMPETENCY_REF,
+                _SHIFT_FK,
+            ),
+            _index("roster_assignments_roster_idx", "roster_assignments",
+                   "roster_id, shift_id, staff_id"),
+            _index("roster_assignments_staff_idx", "roster_assignments",
+                   "staff_id, roster_id, shift_id"),
+        ),
+    ),
+    (
+        47,
+        _migration(
+            # Donor adverse-event surveillance: graded events with
+            # site/experience snapshots for exact per-10,000 rates,
+            # and their follow-up attempts. Evidence and risk
+            # factors are JSON text from closed code sets.
+            _table(
+                "donor_safety_events",
+                _pk("event_id"),
+                _DONOR_REF,
+                _OPTIONAL_DONATION,
+                _texts("event_type severity imputability alternative_cause"),
+                _texts("site_name experience occurred_at reported_at"),
+                "onset_minutes INTEGER NOT NULL CHECK (onset_minutes >= 0)",
+                _texts("symptoms treatment"),
+                _text_default("evidence", "[]"),
+                _text_default("risk_factors", "[]"),
+                _texts("follow_up_due_at"),
+                _ACTOR,
+                _NOTES,
+            ),
+            _index("donor_safety_events_donor_idx", "donor_safety_events",
+                   "donor_id, occurred_at, event_id"),
+            _index("donor_safety_events_type_idx", "donor_safety_events",
+                   "event_type, occurred_at, event_id"),
+            _index("donor_safety_events_site_idx", "donor_safety_events",
+                   "site_name, occurred_at, event_id"),
+            _index("donor_safety_events_due_idx", "donor_safety_events",
+                   "follow_up_due_at, event_id"),
+            _table(
+                "donor_safety_followups",
+                _pk("followup_id"),
+                _ref("event_id", "donor_safety_events", "event_id"),
+                _texts("attempted_at method outcome"),
+                _flag("symptoms_resolved"),
+                _optional_text("next_due_at"),
+                _ACTOR,
+                _NOTES,
+            ),
+            _index("donor_safety_followups_event_idx", "donor_safety_followups",
+                   "event_id, attempted_at, followup_id"),
+        ),
+    ),
+    (
+        48,
+        _migration(
+            # Advanced forecasting: fitted Holt-Winters model runs
+            # (exact fractions as text, seasonal indices JSON text)
+            # with their backtest accuracy, and the candidate scores
+            # model selection ranked for each run.
+            _table(
+                "forecast_adv_models",
+                _pk("model_id"),
+                _texts("kind component_type blood_group"),
+                _ints("history_days period holdout_days"),
+                _texts("alpha beta gamma level trend"),
+                _text_default("seasonal_indices", "[]"),
+                _texts("residual_mean residual_variance mae smape bias"),
+                _optional_text("mape"),
+                _int("mape_days"),
+                _text("poor_threshold"),
+                _flag("poor"),
+                _texts("selected_model history_start history_end recorded_at"),
+                _ACTOR,
+                _NOTES,
+                "CHECK (history_days >= 4 AND period BETWEEN 2 AND 31)",
+                "CHECK (holdout_days BETWEEN 1 AND 90 AND mape_days >= 0)",
+                "CHECK (poor IN (0, 1))",
+            ),
+            _index("forecast_adv_models_cell_idx", "forecast_adv_models",
+                   "component_type, blood_group, recorded_at, model_id"),
+            _table(
+                "forecast_adv_candidates",
+                _ref("model_id", "forecast_adv_models", "model_id"),
+                _int("rank"),
+                _texts("candidate_name candidate_kind mae smape bias"),
+                _optional_text("mape"),
+                _composite_pk("model_id", "rank"),
+                "UNIQUE (model_id, candidate_name)",
+                "CHECK (rank >= 1)",
+            ),
         ),
     ),
 )
