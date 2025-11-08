@@ -11,6 +11,7 @@ from veinline.store import Store
 from wastage_helpers import make_location, seed_issued_unit
 
 RC, O_NEG = ComponentType.RED_CELLS, BloodGroup.O_NEG
+SPIKE_DEMAND = [0] * 20 + [10]  # quiet history, one spike day
 
 
 def seed_demand(store: Store, daily: list[int], *, end_day: int = 23) -> None:
@@ -28,7 +29,7 @@ def seed_demand(store: Store, daily: list[int], *, end_day: int = 23) -> None:
 
 def test_fit_zero_history_exact_and_predict(store: Store) -> None:
     adv = ForecastAdvStore(store)
-    result = adv.fit_model("M-1", RC, O_NEG, at=NOW, history_days=21,
+    result = adv.record_model("M-1", RC, O_NEG, at=NOW, history_days=21,
                            actor=ACTOR, notes="  baseline ")
     record = result.record
     assert store.schema_version >= 46
@@ -44,40 +45,41 @@ def test_fit_zero_history_exact_and_predict(store: Store) -> None:
                        " WHERE action LIKE 'forecast_adv%'")
     assert [(r["action"], r["entity_type"], r["actor"]) for r in rows] == [
         ("forecast_adv.fit", "forecast_adv", ACTOR)]
-    refused("duplicate_model", lambda: adv.fit_model(
+    refused("duplicate_model", lambda: adv.record_model(
         "M-1", RC, O_NEG, at=NOW, history_days=21, actor=ACTOR))
     refused("model_not_found", lambda: adv.predict("M-9"))
 
 
 def test_backtest_selection_records_candidates(store: Store) -> None:
     seed_demand(store, [1, 1, 1, 1, 1, 3, 3] * 3)
-    adv = ForecastAdvStore(store)
-    result = adv.backtest_model("BT-1", RC, O_NEG, at=NOW, history_days=21,
+    forecasts = ForecastAdvStore(store)
+    result = forecasts.record_model("BT-1", RC, O_NEG, at=NOW, kind="backtest",
+                                history_days=21,
                                 actor=ACTOR)
     assert result.record.kind == "backtest"
     assert result.record.smape == 0 and not result.record.poor
-    candidates = adv.list_candidates("BT-1")
+    candidates = forecasts.list_candidates("BT-1")
     assert len(candidates) == 6 and candidates[0].rank == 1
     assert candidates[0].candidate_name == result.record.selected_model
     assert [c.smape for c in candidates] == sorted(c.smape for c in candidates)
-    assert [m.model_id for m in adv.list_models(component_type=RC)] == ["BT-1"]
-    assert adv.list_models(blood_group=BloodGroup.A_POS) == ()
+    assert [m.model_id for m in forecasts.list_models(component_type=RC)] == ["BT-1"]
+    assert forecasts.list_models(blood_group=BloodGroup.A_POS) == ()
     event = EventAdjustment(NOW.date(), "holiday", Fraction(1, 2))
-    points = adv.predict("BT-1", 7, events=(event,)).points
+    points = forecasts.predict("BT-1", 7, events=(event,)).points
     assert points[0].event_name == "holiday"
     assert points[0].point == points[0].base / 2
 
 
 def test_poor_accuracy_flag_and_short_history(store: Store) -> None:
-    seed_demand(store, [0] * 20 + [10])
-    adv = ForecastAdvStore(store)
-    result = adv.fit_model("M-POOR", RC, O_NEG, at=NOW, history_days=21,
+    seed_demand(store, SPIKE_DEMAND)
+    runs = ForecastAdvStore(store)
+    result = runs.record_model("M-POOR", RC, O_NEG, at=NOW, history_days=21,
                            poor_threshold=Fraction(1, 4), actor=ACTOR)
     assert result.record.smape == Fraction(2, 7) and result.record.poor
-    refused("insufficient_history", lambda: adv.fit_model(
+    refused("insufficient_history", lambda: runs.record_model(
         "M-SHORT", RC, O_NEG, at=NOW, history_days=14, actor=ACTOR))
-    refused("blank_actor", lambda: adv.fit_model(
+    refused("blank_actor", lambda: runs.record_model(
         "M-X", RC, O_NEG, at=NOW, history_days=21, actor=" "))
     later = NOW + timedelta(days=1)
-    assert adv.fit_model("M-2", RC, O_NEG, at=later, history_days=21,
+    assert runs.record_model("M-2", RC, O_NEG, at=later, history_days=21,
                          select=True, actor=ACTOR).record.kind == "fit"
