@@ -3,7 +3,7 @@
 from pathlib import Path
 
 from conftest import ACTOR, assert_blank_actor, cli_json, cli_text
-from test_forecast_adv_store import seed_demand
+from test_forecast_adv_store import SPIKE_DEMAND, seed_demand
 from test_operator_cli import seed_cli_registry
 from veinline.store import Store
 
@@ -34,7 +34,7 @@ def test_fit_predict_zero_history(db: Path) -> None:
 
 def test_backtest_and_poor_accuracy_exit_1(db: Path) -> None:
     with Store(db) as store:
-        seed_demand(store, [0] * 20 + [10])
+        seed_demand(store, SPIKE_DEMAND)
     poor = cli_json(db, 1, "--actor", ACTOR, *FIT, "--max-smape", "25")
     assert poor["poor"] is True
     accuracy = poor["accuracy"]
@@ -52,10 +52,9 @@ def test_backtest_and_poor_accuracy_exit_1(db: Path) -> None:
 
 def test_unusable_input_and_roles(db: Path) -> None:
     assert_blank_actor(db, *FIT)
-    bad_alpha = cli_json(db, 2, "--actor", ACTOR, *FIT, "--alpha", "high")
-    assert bad_alpha["error"] == "bad_alpha"
-    bad_weight = cli_json(db, 2, "--actor", ACTOR, *FIT, "--alpha", "3/2")
-    assert bad_weight["error"] == "bad_alpha"
+    for spelling in ("high", "3/2"):
+        bad = cli_json(db, 2, "--actor", ACTOR, *FIT, "--alpha", spelling)
+        assert bad["error"] == "bad_alpha"
     cli_json(db, 0, "--actor", ACTOR, *FIT)
     bad_conf = cli_json(db, 2, "forecast-adv", "predict", "M-1",
                         "--confidence", "96")
