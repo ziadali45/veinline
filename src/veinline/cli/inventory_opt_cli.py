@@ -10,30 +10,16 @@ Fractions are exact; unusable input exits 2.
 from __future__ import annotations
 
 import argparse
-from decimal import Decimal, InvalidOperation
-from fractions import Fraction
 from typing import TextIO
 
 from veinline import inventory_opt_store as opt_store
 from veinline.blood import BloodGroup, ComponentType
 from veinline.cli import common as cli
-from veinline.failures import reject
 from veinline.inventory_opt import AgeBucket
 from veinline.records import render_values
 from veinline.store import Store
 
 _fraction = cli.decimal_fraction_payload
-
-
-def _service_level(text: str) -> Fraction:
-    """Parse a service-level percent exactly: ``97.5`` is 39/40."""
-    try:
-        percent = Decimal(text.strip())
-    except InvalidOperation:
-        percent = Decimal("NaN")
-    if not percent.is_finite():
-        reject(f"service level {text!r} is not a percent", "bad_service_level")
-    return Fraction(percent) / 100
 
 
 def register(sub: cli.SubParsers) -> None:
@@ -94,7 +80,8 @@ def _par(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         args.id, ComponentType.parse(args.component_type),
         BloodGroup.parse(args.blood_group), at=cli.at_moment(args),
         history_days=args.history_days, lead_days=args.lead_days,
-        review_days=args.review_days, service_level=_service_level(args.service_level),
+        review_days=args.review_days,
+        service_level=cli.percent_fraction(args.service_level, "service_level"),
         notes=args.notes, actor=args.actor)
     record = result.record
     text = (f"{record.policy_id}\t{record.component_type.value}/{record.blood_group.value}"

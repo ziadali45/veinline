@@ -121,6 +121,8 @@ READ_VERBS = frozenset({
     # --complete-test checks the operator role in its handler.
     "workup",
     # Inventory-opt reads; par/simulate record audited policies/runs.
+    # Forecast-adv predict (above) only replays a stored run;
+    # fit/backtest record audited model runs and mutate.
     # Routes summary is the ``summary`` read above; plan/optimise
     # record audited plans (area-scoped mutations below).
     "age",
@@ -132,6 +134,9 @@ READ_VERBS = frozenset({
     "check-unit",
     # Rare-blood reads: ``search`` and ``summary`` above already cover
     # both; register/freeze/thaw/request/request-advance mutate.
+    # Donor-safety reads: ``summary`` above already covers the rates
+    # return; report/followup mutate, ``events`` only lists.
+    "events",
 })
 
 # Read verbs whose spelling is a mutation in another area: ``qc``
@@ -158,7 +163,10 @@ MUTATION_VERBS_BY_AREA = {"pbm": frozenset({"screen", "plan", "salvage", "episod
                           "routes": frozenset({"plan", "optimise"}),
                           # Exchange plan/session record audited plans
                           # and sessions; plans/sessions/summary read.
-                          "exchange": frozenset({"plan", "session"})}
+                          "exchange": frozenset({"plan", "session"}),
+                          # Rostering plan records an audited roster;
+                          # check/summary above only read.
+                          "rostering": frozenset({"plan"})}
 
 
 def minimum_role(area: str) -> Role:

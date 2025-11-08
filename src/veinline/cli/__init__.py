@@ -34,9 +34,11 @@ from veinline.cli import (
     dispatch_cli,
     donation_cli,
     donor_cli,
+    donor_safety_cli,
     eqa_cli,
     exchange_cli,
     ferritin_cli,
+    forecast_adv_cli,
     genotype_cli,
     haemoglobin_cli,
     haemovigilance_cli,
@@ -62,6 +64,7 @@ from veinline.cli import (
     recruitment_cli,
     reporting_cli,
     retention_cli,
+    rostering_cli,
     routes_cli,
     screening_algo_cli,
     screening_cli,
@@ -107,9 +110,12 @@ AREAS: tuple[Area, ...] = (
     screening_algo_cli.AREA,
     haemoglobin_cli.AREA,
     inventory_opt_cli.AREA,
+    forecast_adv_cli.AREA,
     routes_cli.AREA,
     exchange_cli.AREA,
     rare_blood_cli.AREA,
+    rostering_cli.AREA,
+    donor_safety_cli.AREA,
 )
 
 
