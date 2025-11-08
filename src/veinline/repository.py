@@ -126,9 +126,16 @@ _KEY_COLUMNS = {
     # Stops are keyed by (plan, sequence); plan is the allowlist key.
     "route_plan_stops": "plan_id",
     "exchange_plans": "plan_id", "exchange_sessions": "session_id",
+    "forecast_adv_models": "model_id", "forecast_adv_candidates": "model_id",
     "rare_donor_registrations": "donor_id", "frozen_rare_units": "frozen_unit_id",
     "rare_unit_events": "event_id", "thaw_wash_checks": "check_id",
     "international_rare_requests": "request_id",
+    "rosters": "roster_id",
+    # Shifts, requirements, and availability are keyed by composite
+    # pairs/triples; the roster column is the allowlist key for paging.
+    "roster_shifts": "roster_id", "roster_requirements": "roster_id",
+    "roster_availability": "roster_id", "roster_assignments": "assignment_id",
+    "donor_safety_events": "event_id", "donor_safety_followups": "followup_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and
