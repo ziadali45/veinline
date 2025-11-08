@@ -121,6 +121,8 @@ READ_VERBS = frozenset({
     # --complete-test checks the operator role in its handler.
     "workup",
     # Inventory-opt reads; par/simulate record audited policies/runs.
+    # Forecast-adv predict (above) only replays a stored run;
+    # fit/backtest record audited model runs and mutate.
     # Routes summary is the ``summary`` read above; plan/optimise
     # record audited plans (area-scoped mutations below).
     "age",

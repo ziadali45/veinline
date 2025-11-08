@@ -2283,4 +2283,44 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
                    "event_id, attempted_at, followup_id"),
         ),
     ),
+    (
+        48,
+        _migration(
+            # Advanced forecasting: fitted Holt-Winters model runs
+            # (exact fractions as text, seasonal indices JSON text)
+            # with their backtest accuracy, and the candidate scores
+            # model selection ranked for each run.
+            _table(
+                "forecast_adv_models",
+                _pk("model_id"),
+                _texts("kind component_type blood_group"),
+                _ints("history_days period holdout_days"),
+                _texts("alpha beta gamma level trend"),
+                _text_default("seasonal_indices", "[]"),
+                _texts("residual_mean residual_variance mae smape bias"),
+                _optional_text("mape"),
+                _int("mape_days"),
+                _text("poor_threshold"),
+                _flag("poor"),
+                _texts("selected_model history_start history_end recorded_at"),
+                _ACTOR,
+                _NOTES,
+                "CHECK (history_days >= 4 AND period BETWEEN 2 AND 31)",
+                "CHECK (holdout_days BETWEEN 1 AND 90 AND mape_days >= 0)",
+                "CHECK (poor IN (0, 1))",
+            ),
+            _index("forecast_adv_models_cell_idx", "forecast_adv_models",
+                   "component_type, blood_group, recorded_at, model_id"),
+            _table(
+                "forecast_adv_candidates",
+                _ref("model_id", "forecast_adv_models", "model_id"),
+                _int("rank"),
+                _texts("candidate_name candidate_kind mae smape bias"),
+                _optional_text("mape"),
+                _composite_pk("model_id", "rank"),
+                "UNIQUE (model_id, candidate_name)",
+                "CHECK (rank >= 1)",
+            ),
+        ),
+    ),
 )
