@@ -32,8 +32,8 @@ def test_interval_not_met_names_earliest_date() -> None:
         make_donor(), DonationType.WHOLE_BLOOD, on=ON,
         last_relevant_on=date(2026, 12, 1))
     assert not result.eligible and result.reason_codes == ("interval_not_met",)
-    assert result.earliest_on == date(2027, 2, 24)  # 84 days after 1 Dec
-    assert result.reassess_on == date(2027, 2, 24)
+    assert result.earliest_on == date(2027, 2, 23)  # 84 days after 1 Dec
+    assert result.reassess_on == date(2027, 2, 23)
 
 
 def test_interval_met_exactly_on_earliest_date() -> None:
