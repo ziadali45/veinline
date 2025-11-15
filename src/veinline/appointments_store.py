@@ -13,13 +13,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
+from fractions import Fraction
 
 from veinline import appointments as appt
 from veinline.donations import DonationType
 from veinline.failures import block, reject
 from veinline.repository import Repository, chosen, page_records
 from veinline.retention import DistanceBand
-from veinline.timeutil import require_aware
+from veinline.timeutil import format_datetime, require_aware
 from veinline.validation import ParseableEnum
 
 # Donation types whose last collection starts the booking interval
@@ -63,6 +64,34 @@ class BookingResult:
     @property
     def confirmed(self) -> bool:
         return self.decision.outcome is appt.BookingOutcomeKind.CONFIRMED
+
+
+@dataclass(frozen=True)
+class CancelResult:
+    cancelled: appt.Appointment
+    promoted: tuple[appt.Appointment, ...] = ()
+
+
+@dataclass(frozen=True)
+class AppointmentSummary:
+    """One plan's exact position: capacity, load, expectation, queue."""
+
+    plan: appt.SessionPlan
+    as_of: datetime
+    capacities: tuple[appt.CapacityBreakdown, ...]
+    counts: dict[str, int]
+    confirmed_weight: Fraction
+    remaining_places: Fraction
+    expected_attendance: Fraction
+    expected_no_shows: Fraction
+    utilisation: Fraction | None
+    waitlist: tuple[appt.Appointment, ...]
+    reminders_due: int
+
+    @property
+    def needs_action(self) -> bool:
+        """Expected attendance above real places: overbooking bit."""
+        return self.expected_attendance > appt.capacity_places(self.plan)
 
 
 class AppointmentStore(Repository):
@@ -243,3 +272,107 @@ class AppointmentStore(Repository):
         for reminder in reminders:
             self._insert("appointment_reminders", reminder)
         return reminders
+
+    def cancel(self, appointment_id: str, *, actor: str) -> CancelResult:
+        """Cancel a booking and promote the waitlist into freed places.
+
+        Promotion rescans from the head of the queue after each
+        promotion, rechecking interval eligibility at promotion time;
+        a donor who no longer fits or is no longer eligible keeps
+        their place and does not block later donors who do fit.
+        """
+        with self._write(actor) as changer:
+            current = self.get_appointment(appointment_id)
+            appt.ensure_appointment_transition(current.status,
+                                               appt.AppointmentStatus.CANCELLED)
+            self._update("donor_appointments", appointment_id,
+                         {"status": appt.AppointmentStatus.CANCELLED.value})
+            self._execute(
+                "UPDATE appointment_reminders SET status = ?"
+                " WHERE appointment_id = ? AND status = ?",
+                (ReminderStatus.CANCELLED.value, appointment_id,
+                 ReminderStatus.SCHEDULED.value))
+            self._audit_event(changer, "appointment.cancelled", appointment_id,
+                              f"{current.donor_id} was {current.status.value}")
+            promoted = (self._promote(current.plan_id, changer)
+                        if current.status is appt.AppointmentStatus.BOOKED else ())
+        return CancelResult(self.get_appointment(appointment_id), promoted)
+
+    def _promote(self, plan_id: str, actor: str) -> tuple[appt.Appointment, ...]:
+        plan = self.get_plan(plan_id)
+        promoted: list[appt.Appointment] = []
+        while True:
+            appointments = self.plan_appointments(plan_id)
+            chosen_one: appt.Appointment | None = None
+            for candidate in appt.waitlist_order(appointments):
+                donor = self._store.get_donor(candidate.donor_id)
+                eligibility = appt.check_booking_eligibility(
+                    donor, candidate.kind, on=candidate.starts_at.date(),
+                    last_relevant_on=self._last_relevant_on(
+                        candidate.donor_id, candidate.kind, candidate.starts_at.date()),
+                    platelet_donations_last_year=self._platelets_last_year(
+                        candidate.donor_id, candidate.starts_at.date()))
+                decision = appt.decide_booking(plan, appointments, candidate,
+                                               eligibility, allow_waitlist=False)
+                if decision.outcome is appt.BookingOutcomeKind.CONFIRMED:
+                    chosen_one = candidate
+                    break
+            if chosen_one is None:
+                return tuple(promoted)
+            self._update("donor_appointments", chosen_one.appointment_id,
+                         {"status": appt.AppointmentStatus.BOOKED.value})
+            self._audit_event(actor, "appointment.promoted", chosen_one.appointment_id,
+                              f"{chosen_one.donor_id} from waitlist")
+            promoted.append(self.get_appointment(chosen_one.appointment_id))
+
+    def mark_outcome(self, appointment_id: str, target: appt.AppointmentStatus,
+                     *, actor: str) -> appt.Appointment:
+        """Record attended/no-show; feeds future no-show history."""
+        if target not in (appt.AppointmentStatus.ATTENDED,
+                          appt.AppointmentStatus.NO_SHOW):
+            reject(f"outcome must be attended or no_show, not {target.value}",
+                   "bad_appointment_outcome")
+        with self._write(actor) as recorder:
+            current = self.get_appointment(appointment_id)
+            appt.ensure_appointment_transition(current.status, target)
+            self._update("donor_appointments", appointment_id, {"status": target.value})
+            self._audit_event(recorder, f"appointment.{target.value}", appointment_id,
+                              current.donor_id)
+        return self.get_appointment(appointment_id)
+
+    def list_reminders(self, appointment_id: str | None = None,
+                       status: ReminderStatus | None = None,
+                       due_before: datetime | None = None, *, limit: int = 100,
+                       offset: int = 0) -> tuple[AppointmentReminder, ...]:
+        candidates: list[tuple[str, object]] = [
+            ("appointment_id = ?", appointment_id),
+            ("status = ?", status.value if status else None),
+            ("remind_at <= ?", format_datetime(due_before) if due_before else None),
+        ]
+        return page_records(self._store, "appointment_reminders", chosen(candidates),
+                            "remind_at, reminder_id", (limit, offset),
+                            record_type=AppointmentReminder)
+
+    def summary(self, plan_id: str, *, as_of: datetime) -> AppointmentSummary:
+        require_aware(as_of)
+        plan = self.get_plan(plan_id)
+        appointments = self.plan_appointments(plan_id)
+        counts: dict[str, int] = {}
+        for item in appointments:
+            counts[item.status.value] = counts.get(item.status.value, 0) + 1
+        weight = appt.confirmed_weight(appointments)
+        places = appt.capacity_places(plan)
+        due = self._count(
+            "SELECT COUNT(*) FROM appointment_reminders r"
+            " JOIN donor_appointments a ON a.appointment_id = r.appointment_id"
+            " WHERE a.plan_id = ? AND r.status = ? AND r.remind_at <= ?",
+            (plan_id, ReminderStatus.SCHEDULED.value, format_datetime(as_of)))
+        return AppointmentSummary(
+            plan=plan, as_of=as_of,
+            capacities=tuple(appt.session_capacity(plan, kind) for kind in DonationType),
+            counts=counts, confirmed_weight=weight,
+            remaining_places=appt.remaining_places(plan, appointments),
+            expected_attendance=appt.expected_attendance(appointments),
+            expected_no_shows=appt.expected_no_shows(appointments),
+            utilisation=weight / places if places else None,
+            waitlist=appt.waitlist_order(appointments), reminders_due=due)
