@@ -63,13 +63,13 @@ def test_place_weights_are_exact_fractions() -> None:
 
 
 def test_slot_grid_and_per_slot_capacity() -> None:
-    plan = make_plan()
-    starts = slot_starts(plan)
+    slotted = make_plan()
+    starts = slot_starts(slotted)
     assert len(starts) == 32
     assert starts[0] == datetime(2027, 1, 11, 9, 0, tzinfo=UTC)
     assert starts[-1] == datetime(2027, 1, 11, 16, 45, tzinfo=UTC)
     # Screeners clear 2*15//10=3 intakes per slot, below 10 chairs.
-    assert slot_capacity(plan) == 3
+    assert slot_capacity(slotted) == 3
     assert slot_capacity(make_plan(screeners=30)) == 10
 
 
@@ -98,3 +98,38 @@ def test_validate_normalises_text_fields() -> None:
 ])
 def test_validate_refuses_unusable_plans(changes: dict[str, object], code: str) -> None:
     refused(code, lambda: validate_session_plan(make_plan(**changes)))  # type: ignore[arg-type]
+
+
+def test_capacity_for_plasma_and_double_red_cell_kinds() -> None:
+    plasma = session_capacity(make_plan(), DonationType.PLASMA_APHERESIS)
+    # Chairs 10*480//60=80, nurses 4*480//25=76, screeners 96.
+    assert (plasma.chair_places, plasma.nurse_places, plasma.capacity) == (80, 76, 76)
+    assert plasma.binding_resource == "nurses"
+    double = session_capacity(make_plan(), DonationType.DOUBLE_RED_CELLS)
+    assert double.capacity == 76 and double.screener_places == 96
+
+
+def test_capacity_bound_by_screeners_when_intake_is_thin() -> None:
+    thin = make_plan(chairs=30, nurses=30, screeners=1, medical_officers=4,
+                     slot_minutes=30)
+    breakdown = session_capacity(thin, DonationType.WHOLE_BLOOD)
+    assert breakdown.screener_places == 48
+    assert breakdown.capacity == 48 and breakdown.binding_resource == "screeners"
+    assert slot_capacity(thin) == 3  # one screener, 30-minute slots
+
+
+def test_slot_grid_keeps_partial_final_slot_start() -> None:
+    short = make_plan(ends_at=make_plan().starts_at + timedelta(minutes=50))
+    starts = slot_starts(short)
+    assert [moment.minute for moment in starts] == [0, 15, 30, 45]
+    assert short.window_minutes == 50
+
+
+def test_overbook_places_floor_for_odd_capacities() -> None:
+    odd = make_plan(chairs=1, nurses=1, screeners=4, medical_officers=1,
+                    ends_at=make_plan().starts_at + timedelta(hours=2),
+                    overbook_percent=50)
+    assert capacity_places(odd) == 2  # chair-bound: 120//45
+    assert overbook_places(odd) == 1
+    assert booking_limit_places(odd) == 3
+    assert overbook_places(make_plan(overbook_percent=1)) == 0  # floor(96/100)

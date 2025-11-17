@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from appointments_helpers import BOOKED_AT, make_plan
+from appointments_helpers import BOOKED_AT, PLAN_START, make_plan
 from conftest import ACTOR, make_donor, refused, seed_donation
 from veinline.appointments import AppointmentStatus, BookingOutcomeKind, ReminderChannel
 from veinline.appointments_store import AppointmentStore
@@ -13,16 +13,16 @@ from veinline.donations import DonationType
 from veinline.retention import DistanceBand
 from veinline.store import Store
 
-START = datetime(2027, 1, 11, 9, 0, tzinfo=timezone.utc)
+START = PLAN_START
 
 
 def _tiny_plan(store: Store) -> AppointmentStore:
     """One-place plan 09:00-10:00 so full/waitlist paths are reachable."""
-    appointments = AppointmentStore(store)
-    appointments.create_plan(make_plan(
+    tiny = AppointmentStore(store)
+    tiny.create_plan(make_plan(
         ends_at=START + timedelta(hours=1), chairs=1, nurses=1, screeners=4,
         medical_officers=1, overbook_percent=0), actor=ACTOR)
-    return appointments
+    return tiny
 
 
 def _book(appointments: AppointmentStore, appointment_id: str, donor_id: str,
@@ -47,8 +47,7 @@ def test_create_plan_refuses_site_overlap_and_duplicates(store: Store) -> None:
     refused("plan_not_found", lambda: appointments.get_plan("PLAN-X"))
 
 
-def test_book_confirms_with_score_snapshot_reminders_and_audit(
-        store_with_donor: Store) -> None:
+def test_book_confirms_with_score_snapshot_reminders_and_audit(store_with_donor: Store) -> None:
     appointments = _tiny_plan(store_with_donor)
     result = _book(appointments, "APT-1", "D-1")
     assert result.confirmed and result.appointment is not None
@@ -63,24 +62,23 @@ def test_book_confirms_with_score_snapshot_reminders_and_audit(
     assert [(row["action"], row["actor"]) for row in rows] == [("appointment.booked", ACTOR)]
 
 
-def test_book_full_refuses_or_waitlists_without_writing_refusal(
-        store_with_donor: Store) -> None:
-    appointments = _tiny_plan(store_with_donor)
+def test_book_full_refuses_or_waitlists_without_writing_refusal(store_with_donor: Store) -> None:
+    tiny = _tiny_plan(store_with_donor)
     store_with_donor.add_donor(make_donor("D-2"), actor=ACTOR)
     store_with_donor.add_donor(make_donor("D-3"), actor=ACTOR)
-    assert _book(appointments, "APT-1", "D-1").confirmed
+    assert _book(tiny, "APT-1", "D-1").confirmed
     later = START + timedelta(minutes=15)
-    refused_result = _book(appointments, "APT-2", "D-2", starts_at=later)
+    refused_result = _book(tiny, "APT-2", "D-2", starts_at=later)
     assert refused_result.decision.outcome is BookingOutcomeKind.REFUSED
     assert "session_full" in refused_result.decision.reason_codes
     assert refused_result.appointment is None
-    waiting = _book(appointments, "APT-2", "D-2", starts_at=later, allow_waitlist=True)
+    waiting = _book(tiny, "APT-2", "D-2", starts_at=later, allow_waitlist=True)
     assert waiting.decision.outcome is BookingOutcomeKind.WAITLISTED
     assert waiting.waitlist_position == 1
     assert waiting.appointment is not None
     assert waiting.appointment.status is AppointmentStatus.WAITLISTED
     refused("duplicate_active_appointment",
-            lambda: _book(appointments, "APT-3", "D-2", starts_at=later))
+            lambda: _book(tiny, "APT-3", "D-2", starts_at=later))
 
 
 def test_book_ineligible_interval_writes_nothing(store_with_donor: Store) -> None:
@@ -97,10 +95,10 @@ def test_book_ineligible_interval_writes_nothing(store_with_donor: Store) -> Non
 
 
 def test_book_refuses_off_grid_and_past_window_starts(store_with_donor: Store) -> None:
-    appointments = _tiny_plan(store_with_donor)
+    off_grid = _tiny_plan(store_with_donor)
     refused("start_not_on_slot_grid", lambda: _book(
-        appointments, "APT-1", "D-1", starts_at=START + timedelta(minutes=7)))
+        off_grid, "APT-1", "D-1", starts_at=START + timedelta(minutes=7)))
     refused("appointment_ends_after_session", lambda: _book(
-        appointments, "APT-1", "D-1", starts_at=START + timedelta(minutes=45)))
-    refused("donor_not_found", lambda: _book(appointments, "APT-1", "D-X"))
-    refused("blank_actor", lambda: _book(appointments, "APT-1", "D-1", actor="  "))
+        off_grid, "APT-1", "D-1", starts_at=START + timedelta(minutes=45)))
+    refused("donor_not_found", lambda: _book(off_grid, "APT-1", "D-X"))
+    refused("blank_actor", lambda: _book(off_grid, "APT-1", "D-1", actor="  "))

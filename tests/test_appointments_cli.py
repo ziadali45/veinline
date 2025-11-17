@@ -15,6 +15,12 @@ SESSION = ("appointments", "session", "--id", "PLAN-1", "--site", "Cairo centre"
            "--overbook-percent", "0")
 
 
+def _seed_session(db: Path) -> dict[str, Any]:
+    plan = cli_json(db, 0, "--actor", ACTOR, *SESSION)["plan"]
+    assert isinstance(plan, dict)
+    return plan
+
+
 def _book(db: Path, expect: int, appointment_id: str, donor_id: str,
           *extra: str) -> dict[str, Any]:
     payload = cli_json(db, expect, "--actor", ACTOR, "appointments", "book",
@@ -26,77 +32,73 @@ def _book(db: Path, expect: int, appointment_id: str, donor_id: str,
 
 
 def test_session_book_full_waitlist_summary_flow(db_with_donor: Path) -> None:
-    db = db_with_donor
-    assert register_donor(db, "D-2")[0] == 0
-    plan = cli_json(db, 0, "--actor", ACTOR, *SESSION)["plan"]
-    assert isinstance(plan, dict)
+    assert register_donor(db_with_donor, "D-2")[0] == 0
+    plan = _seed_session(db_with_donor)
     assert plan["capacity_places"] == 1 and plan["booking_limit_places"] == 1
     assert plan["slot_count"] == 4 and plan["slot_capacity"] == 1
-    first = cli_json(db, 0, "--actor", ACTOR, "appointments", "book", "--id", "APT-1",
+    first = cli_json(db_with_donor, 0, "--actor", ACTOR, "appointments", "book", "--id", "APT-1",
                      "--plan", "PLAN-1", "--donor", "D-1",
                      "--starts-at", "2027-01-11T09:00",
                      "--booked-at", "2027-01-04T09:00")["booking"]
     assert isinstance(first, dict) and first["outcome"] == "confirmed"
-    refused = _book(db, 1, "APT-2", "D-2")
+    refused = _book(db_with_donor, 1, "APT-2", "D-2")
     assert refused["outcome"] == "refused" and refused["appointment"] is None
     assert "session_full" in refused["reason_codes"]
-    waiting = _book(db, 1, "APT-2", "D-2", "--waitlist")
+    waiting = _book(db_with_donor, 1, "APT-2", "D-2", "--waitlist")
     assert waiting["outcome"] == "waitlisted" and waiting["waitlist_position"] == 1
-    summary = cli_json(db, 0, "appointments", "summary", "--plan", "PLAN-1",
+    summary = cli_json(db_with_donor, 0, "appointments", "summary", "--plan", "PLAN-1",
                        "--at", "2027-01-04T09:00")["summary"]
     assert isinstance(summary, dict)
     assert summary["counts"] == {"booked": 1, "waitlisted": 1}
     assert summary["expected_attendance"]["fraction"] == "67/100"
     assert summary["remaining_places"]["fraction"] == "0"
-    waitlist = cli_json(db, 0, "appointments", "waitlist", "--plan", "PLAN-1")
+    waitlist = cli_json(db_with_donor, 0, "appointments", "waitlist", "--plan", "PLAN-1")
     assert waitlist["count"] == 1
-    reminders = cli_json(db, 1, "appointments", "reminders",
+    reminders = cli_json(db_with_donor, 1, "appointments", "reminders",
                          "--appointment", "APT-1", "--at", "2027-01-04T09:00")
     assert reminders["count"] == 3
 
 
 def test_cancel_promotes_and_outcome_exits(db_with_donor: Path) -> None:
-    db = db_with_donor
-    assert register_donor(db, "D-2")[0] == 0
-    cli_json(db, 0, "--actor", ACTOR, *SESSION)
-    _book(db, 0, "APT-1", "D-1")
-    _book(db, 1, "APT-2", "D-2", "--waitlist")
-    cancelled = cli_json(db, 0, "--actor", ACTOR, "appointments", "cancel", "APT-1")
+    second = register_donor(db_with_donor, "D-2")
+    assert second[0] == 0
+    assert _seed_session(db_with_donor)["plan_id"] == "PLAN-1"
+    _book(db_with_donor, 0, "APT-1", "D-1")
+    _book(db_with_donor, 1, "APT-2", "D-2", "--waitlist")
+    cancelled = cli_json(db_with_donor, 0, "--actor", ACTOR, "appointments", "cancel", "APT-1")
     promoted = cancelled["promoted"]
     assert isinstance(promoted, list) and promoted[0]["appointment_id"] == "APT-2"
-    outcome = cli_json(db, 1, "--actor", ACTOR, "appointments", "outcome", "APT-2",
+    outcome = cli_json(db_with_donor, 1, "--actor", ACTOR, "appointments", "outcome", "APT-2",
                        "--result", "no_show")["appointment"]
     assert isinstance(outcome, dict) and outcome["status"] == "no_show"
-    listed = cli_json(db, 0, "appointments", "list", "--status", "no_show")
+    listed = cli_json(db_with_donor, 0, "appointments", "list", "--status", "no_show")
     assert listed["count"] == 1
-    text = cli_text(db, 0, "appointments", "summary", "--plan", "PLAN-1",
+    text = cli_text(db_with_donor, 0, "appointments", "summary", "--plan", "PLAN-1",
                     "--at", "2027-01-04T09:00")
     assert "expected attendance" in text
 
 
-def test_ineligible_booking_payload_and_exit_1(db: Path) -> None:
-    assert register_donor(db, "D-1")[0] == 0
-    cli_json(db, 0, "--actor", ACTOR, "donation", "collect", "--id", "DON-1",
+def test_ineligible_booking_payload_and_exit_1(db_with_donor: Path) -> None:
+    cli_json(db_with_donor, 0, "--actor", ACTOR, "donation", "collect", "--id", "DON-1",
              "--donor", "D-1", "--type", "whole_blood", "--volume-ml", "450",
              "--haemoglobin", "140", "--collected-at", "2026-12-20T09:30")
-    cli_json(db, 0, "--actor", ACTOR, *SESSION)
-    booking = _book(db, 1, "APT-1", "D-1", "--waitlist")
+    assert _seed_session(db_with_donor)["capacity_places"] == 1
+    booking = _book(db_with_donor, 1, "APT-1", "D-1", "--waitlist")
     assert booking["outcome"] == "refused"
     assert booking["reason_codes"] == ["interval_not_met"]
     assert booking["eligibility"]["earliest_on"] == "2027-03-14"
 
 
 def test_unusable_input_exits_2(db_with_donor: Path) -> None:
-    db = db_with_donor
-    assert_blank_actor(db, *SESSION)
-    cli_json(db, 0, "--actor", ACTOR, *SESSION)
-    assert_blank_actor(db, "appointments", "book", "--id", "APT-1", "--plan", "PLAN-1",
+    assert_blank_actor(db_with_donor, *SESSION)
+    _seed_session(db_with_donor)
+    assert_blank_actor(db_with_donor, "appointments", "book", "--id", "APT-1", "--plan", "PLAN-1",
                        "--donor", "D-1", "--starts-at", "2027-01-11T09:00")
-    bad_kind = cli_json(db, 2, "--actor", ACTOR, "appointments", "book", "--id", "APT-1",
+    bad_kind = cli_json(db_with_donor, 2, "--actor", ACTOR, "appointments", "book", "--id", "APT-1",
                         "--plan", "PLAN-1", "--donor", "D-1", "--kind", "serum",
                         "--starts-at", "2027-01-11T09:00")
     assert bad_kind["error"] == "unknown_donation_type"
-    missing_plan = cli_json(db, 1, "appointments", "summary", "--plan", "PLAN-X")
+    missing_plan = cli_json(db_with_donor, 1, "appointments", "summary", "--plan", "PLAN-X")
     assert missing_plan["error"] == "plan_not_found"
 
 
