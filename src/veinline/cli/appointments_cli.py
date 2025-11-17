@@ -14,7 +14,12 @@ import argparse
 from typing import TextIO
 
 from veinline import appointments as appt
-from veinline.appointments_store import AppointmentStore, BookingResult
+from veinline.appointments_store import (
+    AppointmentStore,
+    AppointmentSummary,
+    BookingResult,
+    ReminderStatus,
+)
 from veinline.cli import common as cli
 from veinline.donations import DonationType
 from veinline.records import render_values
@@ -110,6 +115,22 @@ def register(sub: cli.SubParsers) -> None:
     listing.add_argument("--donor", default=None)
     listing.add_argument("--status", default=None)
     cli.add_page_arguments(listing)
+    summary = commands.add_parser("summary", help="exact plan position")
+    summary.add_argument("--plan", required=True)
+    cli.add_at_argument(summary)
+    waitlist = commands.add_parser("waitlist", help="waitlist in promotion order")
+    waitlist.add_argument("--plan", required=True)
+    reminders = commands.add_parser("reminders", help="scheduled reminders")
+    reminders.add_argument("--appointment", default=None)
+    reminders.add_argument("--status", default=None)
+    cli.add_datetime_argument(reminders, "--due-before")
+    cli.add_at_argument(reminders)
+    cli.add_page_arguments(reminders)
+    cancel = commands.add_parser("cancel", help="cancel and promote the waitlist")
+    cancel.add_argument("appointment_id")
+    outcome = commands.add_parser("outcome", help="record attended or no-show")
+    outcome.add_argument("appointment_id")
+    outcome.add_argument("--result", required=True, help="attended or no_show")
 
 
 def _session(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -171,5 +192,92 @@ def _list(args: argparse.Namespace, store: Store, out: TextIO) -> int:
                             "no appointments", out=out)
 
 
+def _summary_payload(summary: AppointmentSummary) -> dict[str, object]:
+    return {
+        "plan": _plan_payload(summary.plan),
+        "as_of": summary.as_of.isoformat(),
+        "counts": summary.counts,
+        "confirmed_weight": cli.decimal_fraction_payload(summary.confirmed_weight),
+        "remaining_places": cli.decimal_fraction_payload(summary.remaining_places),
+        "expected_attendance": cli.decimal_fraction_payload(summary.expected_attendance),
+        "expected_no_shows": cli.decimal_fraction_payload(summary.expected_no_shows),
+        "utilisation": cli.decimal_fraction_payload(summary.utilisation),
+        "waitlist": [{"position": position, **_appointment_payload(item)}
+                     for position, item in enumerate(summary.waitlist, start=1)],
+        "reminders_due": summary.reminders_due,
+        "needs_action": summary.needs_action,
+    }
+
+
+def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    summary = AppointmentStore(store).summary(args.plan, as_of=cli.at_moment(args))
+    plan = summary.plan
+    lines = [f"{plan.plan_id}: {appt.capacity_places(plan)} places,"
+             f" limit {appt.booking_limit_places(plan)},"
+             f" confirmed weight {summary.confirmed_weight},"
+             f" remaining {summary.remaining_places}",
+             f"  expected attendance {summary.expected_attendance},"
+             f" expected no-shows {summary.expected_no_shows},"
+             f" utilisation {summary.utilisation}",
+             f"  counts {summary.counts}, waitlist {len(summary.waitlist)},"
+             f" reminders due {summary.reminders_due}"]
+    lines += [f"  {kind.kind.value}: capacity {kind.capacity}"
+              f" (binding {kind.binding_resource})" for kind in summary.capacities]
+    cli.emit(args, {"summary": _summary_payload(summary)}, "\n".join(lines), out)
+    return 1 if summary.needs_action else 0
+
+
+def _waitlist(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    appointments = AppointmentStore(store)
+    appointments.get_plan(args.plan)
+    waiting = appt.waitlist_order(appointments.plan_appointments(args.plan))
+    entries = [{"position": position, **_appointment_payload(item)}
+               for position, item in enumerate(waiting, start=1)]
+    lines = [f"{position}. {item.appointment_id} {item.donor_id}"
+             f" {item.starts_at.isoformat()} score={item.no_show_score}"
+             for position, item in enumerate(waiting, start=1)]
+    return cli.emit_scoped_listing(args, "waitlist", entries, lines,
+                                   "waitlist is empty", out=out, plan_id=args.plan)
+
+
+def _reminders(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    status = ReminderStatus.parse(args.status) if args.status else None
+    due_before = parse_datetime(args.due_before, "due_before") if args.due_before else None
+    listed = AppointmentStore(store).list_reminders(
+        appointment_id=args.appointment, status=status, due_before=due_before,
+        **cli.page_kwargs(args))
+    entries = [render_values(reminder) for reminder in listed]
+    lines = [f"{reminder.reminder_id} {reminder.remind_at.isoformat()}"
+             f" {reminder.kind.value} via {reminder.channel.value}"
+             f" {reminder.status.value}" for reminder in listed]
+    cli.emit_listing(args, "reminders", entries, lines, "no reminders", out=out)
+    moment = cli.at_moment(args)
+    due = any(reminder.status is ReminderStatus.SCHEDULED
+              and reminder.remind_at <= moment for reminder in listed)
+    return 1 if due else 0
+
+
+def _cancel(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    result = AppointmentStore(store).cancel(args.appointment_id, actor=args.actor)
+    payload: dict[str, object] = {
+        "cancelled": _appointment_payload(result.cancelled),
+        "promoted": [_appointment_payload(item) for item in result.promoted],
+    }
+    promoted = ", ".join(item.appointment_id for item in result.promoted) or "none"
+    text = f"{result.cancelled.appointment_id}: cancelled; promoted {promoted}"
+    return cli.emit(args, payload, text, out)
+
+
+def _outcome(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    target = appt.AppointmentStatus.parse(args.result)
+    stored = AppointmentStore(store).mark_outcome(args.appointment_id, target,
+                                                  actor=args.actor)
+    text = f"{stored.appointment_id}: {stored.status.value} ({stored.donor_id})"
+    cli.emit(args, {"appointment": _appointment_payload(stored)}, text, out)
+    return 1 if stored.status is appt.AppointmentStatus.NO_SHOW else 0
+
+
 AREA = cli.DbArea("appointments", register, cli.area_run(
-    {"session": _session, "book": _book, "list": _list}, "appointments_command"))
+    {"session": _session, "book": _book, "list": _list, "summary": _summary,
+     "waitlist": _waitlist, "reminders": _reminders, "cancel": _cancel,
+     "outcome": _outcome}, "appointments_command"))
