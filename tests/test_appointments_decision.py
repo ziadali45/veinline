@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from fractions import Fraction
 
-from appointments_helpers import BOOKED_AT, make_appointment, make_plan
+from appointments_helpers import BOOKED_AT, PLAN_START, make_appointment, make_plan
 from veinline.appointments import (
     AppointmentStatus,
     BookingEligibility,
@@ -23,7 +23,7 @@ from veinline.appointments import (
 )
 from veinline.donations import DonationType
 
-START = datetime(2027, 1, 11, 9, 0, tzinfo=timezone.utc)
+START = PLAN_START
 ELIGIBLE = BookingEligibility(eligible=True)
 
 
@@ -124,3 +124,45 @@ def test_reminders_at_or_before_booking_are_dropped() -> None:
     booked_late = START - timedelta(hours=2)
     schedule = reminder_schedule(booked_late, START, ReminderChannel.PHONE, 80)
     assert [slot.kind for slot in schedule] == [ReminderKind.CONFIRMATION]
+
+
+def test_concurrency_ignores_cancelled_and_waitlisted_bookings() -> None:
+    plan = make_plan(chairs=1, nurses=1, screeners=4, medical_officers=1)
+    inactive = (make_appointment(appointment_id="APT-X",
+                                 status=AppointmentStatus.CANCELLED),
+                make_appointment(appointment_id="APT-Y",
+                                 status=AppointmentStatus.WAITLISTED))
+    state = check_concurrency(plan, inactive, make_appointment())
+    assert state.fits and state.chair_peak == 0 and state.slot_starts == 0
+
+
+def test_decide_booking_reports_every_capacity_reason() -> None:
+    plan = make_plan(chairs=1, nurses=1, screeners=4, medical_officers=1,
+                     ends_at=START + timedelta(hours=1), overbook_percent=0)
+    existing = (make_appointment(appointment_id="APT-A"),)
+    candidate = make_appointment(appointment_id="APT-B", donor_id="D-2")
+    decision = decide_booking(plan, existing, candidate, ELIGIBLE,
+                              allow_waitlist=True)
+    assert decision.outcome is BookingOutcomeKind.WAITLISTED
+    assert decision.reason_codes == ("chair_capacity_full_at_slot",
+                                     "nurse_capacity_full_at_slot",
+                                     "slot_start_capacity_full", "session_full")
+    assert decision.concurrency.chair_peak == 1
+
+
+def test_reminder_schedule_for_high_score_adds_day_before() -> None:
+    booked = START - timedelta(days=10)
+    schedule = reminder_schedule(booked, START, ReminderChannel.POST, 75)
+    kinds = [slot.kind for slot in schedule]
+    assert kinds == [ReminderKind.CONFIRMATION, ReminderKind.WEEK_BEFORE,
+                     ReminderKind.TWO_DAYS_BEFORE, ReminderKind.DAY_BEFORE,
+                     ReminderKind.DAY_OF]
+    assert all(slot.channel is ReminderChannel.POST for slot in schedule)
+    assert schedule[1].remind_at == START - timedelta(days=7)
+    assert schedule[-1].remind_at == START - timedelta(hours=3)
+
+
+def test_expected_attendance_of_empty_plan_is_zero() -> None:
+    assert expected_attendance(()) == Fraction(0)
+    assert expected_no_shows(()) == Fraction(0)
+    assert confirmed_weight(()) == Fraction(0)

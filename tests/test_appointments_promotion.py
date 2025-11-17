@@ -30,8 +30,7 @@ def _seed_queue(store: Store) -> AppointmentStore:
     return appointments
 
 
-def test_cancel_promotes_head_of_waitlist_and_cancels_reminders(
-        store_with_donor: Store) -> None:
+def test_cancel_promotes_head_of_waitlist_and_cancels_reminders(store_with_donor: Store) -> None:
     appointments = _seed_queue(store_with_donor)
     result = appointments.cancel("APT-1", actor=ACTOR)
     assert result.cancelled.status is AppointmentStatus.CANCELLED
@@ -69,10 +68,9 @@ def test_mark_outcome_feeds_prior_counts(store_with_donor: Store) -> None:
     assert rebooked.appointment.no_show_score == 69
 
 
-def test_summary_exact_load_expectation_and_due_reminders(
-        store_with_donor: Store) -> None:
-    appointments = _seed_queue(store_with_donor)
-    summary = appointments.summary("PLAN-1", as_of=BOOKED_AT)
+def test_summary_exact_load_expectation_and_due_reminders(store_with_donor: Store) -> None:
+    queued = _seed_queue(store_with_donor)
+    summary = queued.summary("PLAN-1", as_of=BOOKED_AT)
     assert summary.counts == {"booked": 1, "waitlisted": 2}
     assert summary.confirmed_weight == Fraction(1)
     assert summary.remaining_places == Fraction(0)
