@@ -14,7 +14,7 @@ the number of extra places is reproducible by hand.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from fractions import Fraction
 
@@ -216,7 +216,7 @@ class ReminderChannel(ParseableEnum):
 
 class AppointmentStatus(ParseableEnum):
     BOOKED = "booked"
-    WAITLISTED = "waitlisted"
+    WAITLISTED = "waitlisted"  # in the promotion queue
     CANCELLED = "cancelled"
     ATTENDED = "attended"
     NO_SHOW = "no_show"
@@ -273,7 +273,7 @@ class Appointment:
     first_time: bool
     no_show_score: int
     actor: str
-    notes: str = ""
+    notes: str = field(default="")  # free-text booking note
 
     @property
     def ends_at(self) -> datetime:
@@ -341,23 +341,27 @@ def check_booking_eligibility(
         reasons.append("weight_not_recorded")
     elif donor.weight_kg < limits.min_weight_kg:
         reasons.append("under_minimum_weight")
-    earliest_on: date | None = None
+    earliest: date | None = None
     if last_relevant_on is not None:
-        earliest_on = last_relevant_on + timedelta(days=kind_policy(kind).interval_days)
-        if on < earliest_on:
+        earliest = last_relevant_on + timedelta(days=kind_policy(kind).interval_days)
+        if on < earliest:
             reasons.append("interval_not_met")
-            reassess.append(earliest_on)
+            reassess.append(earliest)
     if kind is DonationType.PLATELET_APHERESIS and \
             platelet_donations_last_year >= limits.max_platelet_donations_per_year:
         reasons.append("platelet_annual_limit_reached")
     return BookingEligibility(
         eligible=not reasons, reason_codes=tuple(reasons),
         reassess_on=max(reassess) if reassess and not donor.permanently_deferred else None,
-        earliest_on=earliest_on)
+        earliest_on=earliest)
 
 
 NO_SHOW_MODERATE_SCORE, NO_SHOW_HIGH_SCORE, NO_SHOW_CRITICAL_SCORE = 25, 50, 75
 EARLY_START_HOUR, LATE_START_HOUR = 8, 17
+
+
+def _require_no_show_score(score: int) -> int:
+    return require_int_range(score, "no_show_score", minimum=0, maximum=100)
 
 
 class NoShowBand(ParseableEnum):
@@ -368,25 +372,12 @@ class NoShowBand(ParseableEnum):
 
     @classmethod
     def for_score(cls, score: int) -> NoShowBand:
-        require_int_range(score, "no_show_score", minimum=0, maximum=100)
+        _require_no_show_score(score)
         if score >= NO_SHOW_CRITICAL_SCORE:
             return cls.CRITICAL
         if score >= NO_SHOW_HIGH_SCORE:
             return cls.HIGH
         return cls.MODERATE if score >= NO_SHOW_MODERATE_SCORE else cls.LOW
-
-
-@dataclass(frozen=True)
-class NoShowFactors:
-    """Inputs to the published no-show score; nothing is inferred."""
-
-    prior_no_shows: int
-    prior_attended: int
-    first_time: bool
-    lead_days: int
-    distance_band: DistanceBand
-    reminder_channel: ReminderChannel
-    starts_at: datetime
 
 
 @dataclass(frozen=True)
@@ -413,25 +404,28 @@ def _start_hour_points(starts_at: datetime) -> int:
     return 4 if starts_at.hour >= LATE_START_HOUR else 0
 
 
-def assess_no_show(factors: NoShowFactors) -> NoShowAssessment:
+def assess_no_show(*, prior_no_shows: int, prior_attended: int, first_time: bool,
+                   lead_days: int, distance_band: DistanceBand,
+                   reminder_channel: ReminderChannel,
+                   starts_at: datetime) -> NoShowAssessment:
     """Exact integer score 0-100; every point is named in the result.
 
     History dominates: up to 40 points from the donor's own no-show
     rate (floored), then first-time status, booking lead, distance,
     reminder channel, and start timing on a 10-point base.
     """
-    require_int_range(factors.prior_no_shows, "prior_no_shows", minimum=0, maximum=10_000)
-    require_int_range(factors.prior_attended, "prior_attended", minimum=0, maximum=10_000)
-    require_int_range(factors.lead_days, "lead_days", minimum=0, maximum=366)
-    history_total = factors.prior_no_shows + factors.prior_attended
-    history = 40 * factors.prior_no_shows // history_total if history_total else 0
+    require_int_range(prior_no_shows, "prior_no_shows", minimum=0, maximum=10_000)
+    require_int_range(prior_attended, "prior_attended", minimum=0, maximum=10_000)
+    require_int_range(lead_days, "lead_days", minimum=0, maximum=366)
+    history_total = prior_no_shows + prior_attended
+    history = 40 * prior_no_shows // history_total if history_total else 0
     points = (("base", 10), ("prior_no_show_rate", history),
-              ("first_time", 15 if factors.first_time else 0),
-              ("lead_days", _lead_points(factors.lead_days)),
-              ("distance", _DISTANCE_POINTS[factors.distance_band]),
-              ("reminder_channel", factors.reminder_channel.no_show_points),
-              ("weekend", 5 if factors.starts_at.weekday() in (5, 6) else 0),
-              ("start_hour", _start_hour_points(factors.starts_at)))
+              ("first_time", 15 if first_time else 0),
+              ("lead_days", _lead_points(lead_days)),
+              ("distance", _DISTANCE_POINTS[distance_band]),
+              ("reminder_channel", reminder_channel.no_show_points),
+              ("weekend", 5 if starts_at.weekday() in (5, 6) else 0),
+              ("start_hour", _start_hour_points(starts_at)))
     score = min(100, sum(value for _, value in points))
     return NoShowAssessment(score=score, band=NoShowBand.for_score(score),
                             factor_points=points)
@@ -464,13 +458,13 @@ def reminder_schedule(booked_at: datetime, starts_at: datetime,
     """
     require_all_aware(booked_at, starts_at,
                       message="reminder times must carry a timezone")
-    require_int_range(score, "no_show_score", minimum=0, maximum=100)
+    _require_no_show_score(score)
     if channel is ReminderChannel.NONE:
         return ()
     candidates = [(ReminderKind.CONFIRMATION, booked_at),
                   (ReminderKind.WEEK_BEFORE, starts_at - timedelta(days=7)),
                   (ReminderKind.TWO_DAYS_BEFORE, starts_at - timedelta(days=2))]
-    if score >= NO_SHOW_HIGH_SCORE:
+    if NoShowBand.for_score(score) in (NoShowBand.HIGH, NoShowBand.CRITICAL):
         candidates.append((ReminderKind.DAY_BEFORE, starts_at - timedelta(days=1)))
     candidates.append((ReminderKind.DAY_OF, starts_at - timedelta(hours=3)))
     return tuple(ReminderSlot(kind, moment, channel) for kind, moment in candidates
@@ -516,14 +510,14 @@ def check_concurrency(plan: SessionPlan, booked: tuple[Appointment, ...],
         for item in confirmed)
     nurse_peak = _peak_overlap(nurse_intervals, candidate.starts_at, nurse_end)
     same_slot = sum(1 for item in confirmed if item.starts_at == candidate.starts_at)
-    reasons: list[str] = []
+    clashes: list[str] = []
     if chair_peak >= plan.effective_chairs:
-        reasons.append("chair_capacity_full_at_slot")
+        clashes.append("chair_capacity_full_at_slot")
     if nurse_peak >= plan.nurses:
-        reasons.append("nurse_capacity_full_at_slot")
+        clashes.append("nurse_capacity_full_at_slot")
     if same_slot >= slot_capacity(plan):
-        reasons.append("slot_start_capacity_full")
-    return ConcurrencyState(chair_peak, nurse_peak, same_slot, tuple(reasons))
+        clashes.append("slot_start_capacity_full")
+    return ConcurrencyState(chair_peak, nurse_peak, same_slot, tuple(clashes))
 
 
 def confirmed_weight(booked: tuple[Appointment, ...]) -> Fraction:
