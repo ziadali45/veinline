@@ -33,8 +33,7 @@ def _capacity_payload(breakdown: appt.CapacityBreakdown) -> dict[str, object]:
 
 
 def _plan_payload(plan: appt.SessionPlan) -> dict[str, object]:
-    payload = render_values(plan)
-    payload.update({
+    return {**render_values(plan),
         "window_minutes": plan.window_minutes,
         "effective_chairs": plan.effective_chairs,
         "capacity_places": appt.capacity_places(plan),
@@ -43,19 +42,20 @@ def _plan_payload(plan: appt.SessionPlan) -> dict[str, object]:
         "slot_count": len(appt.slot_starts(plan)),
         "slot_capacity": appt.slot_capacity(plan),
         "capacities": [_capacity_payload(appt.session_capacity(plan, kind))
-                       for kind in DonationType],
-    })
-    return payload
+                       for kind in DonationType]}
 
 
 def _appointment_payload(appointment: appt.Appointment) -> dict[str, object]:
-    payload = render_values(appointment)
-    payload.update({
-        "ends_at": appointment.ends_at.isoformat(),
-        "weight": cli.decimal_fraction_payload(appointment.weight),
-        "no_show_band": appt.NoShowBand.for_score(appointment.no_show_score).value,
-    })
-    return payload
+    return {**render_values(appointment),
+            "ends_at": appointment.ends_at.isoformat(),
+            "weight": cli.decimal_fraction_payload(appointment.weight),
+            "no_show_band": appt.NoShowBand.for_score(
+                appointment.no_show_score).value}
+
+
+def _waitlist_entries(queue: tuple[appt.Appointment, ...]) -> list[dict[str, object]]:
+    return [{"position": position, **_appointment_payload(item)}
+            for position, item in enumerate(queue, start=1)]
 
 
 def _booking_payload(result: BookingResult) -> dict[str, object]:
@@ -202,8 +202,7 @@ def _summary_payload(summary: AppointmentSummary) -> dict[str, object]:
         "expected_attendance": cli.decimal_fraction_payload(summary.expected_attendance),
         "expected_no_shows": cli.decimal_fraction_payload(summary.expected_no_shows),
         "utilisation": cli.decimal_fraction_payload(summary.utilisation),
-        "waitlist": [{"position": position, **_appointment_payload(item)}
-                     for position, item in enumerate(summary.waitlist, start=1)],
+        "waitlist": _waitlist_entries(summary.waitlist),
         "reminders_due": summary.reminders_due,
         "needs_action": summary.needs_action,
     }
@@ -223,16 +222,16 @@ def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:
              f" reminders due {summary.reminders_due}"]
     lines += [f"  {kind.kind.value}: capacity {kind.capacity}"
               f" (binding {kind.binding_resource})" for kind in summary.capacities]
-    cli.emit(args, {"summary": _summary_payload(summary)}, "\n".join(lines), out)
+    payload: dict[str, object] = {"summary": _summary_payload(summary)}
+    cli.emit(args, payload, "\n".join(lines), out)
     return 1 if summary.needs_action else 0
 
 
 def _waitlist(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    appointments = AppointmentStore(store)
-    appointments.get_plan(args.plan)
-    waiting = appt.waitlist_order(appointments.plan_appointments(args.plan))
-    entries = [{"position": position, **_appointment_payload(item)}
-               for position, item in enumerate(waiting, start=1)]
+    waitlist_store = AppointmentStore(store)
+    waitlist_store.get_plan(args.plan)
+    waiting = appt.waitlist_order(waitlist_store.plan_appointments(args.plan))
+    entries = _waitlist_entries(waiting)
     lines = [f"{position}. {item.appointment_id} {item.donor_id}"
              f" {item.starts_at.isoformat()} score={item.no_show_score}"
              for position, item in enumerate(waiting, start=1)]
