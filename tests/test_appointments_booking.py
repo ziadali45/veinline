@@ -162,3 +162,14 @@ def test_history_rate_floors_exactly() -> None:
     perfect = _assess(prior_no_shows=0, prior_attended=12)
     assert dict(perfect.factor_points)["prior_no_show_rate"] == 0
     assert perfect.score == 10 and perfect.band is NoShowBand.LOW
+
+
+def test_age_and_missing_weight_block_booking() -> None:
+    young = _check(make_donor(date_of_birth=date(2012, 5, 1), weight_kg=None),
+                   DonationType.WHOLE_BLOOD)
+    assert young.reason_codes == ("under_minimum_age", "weight_not_recorded")
+    old = _check(make_donor(date_of_birth=date(1950, 5, 1)),
+                 DonationType.WHOLE_BLOOD)
+    assert old.reason_codes == ("over_maximum_age",)
+    assert AppointmentStatus.BOOKED.is_active
+    assert not AppointmentStatus.ATTENDED.is_active

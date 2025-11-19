@@ -102,3 +102,14 @@ def test_book_refuses_off_grid_and_past_window_starts(store_with_donor: Store) -
         off_grid, "APT-1", "D-1", starts_at=START + timedelta(minutes=45)))
     refused("donor_not_found", lambda: _book(off_grid, "APT-1", "D-X"))
     refused("blank_actor", lambda: _book(off_grid, "APT-1", "D-1", actor="  "))
+
+
+def test_donor_cannot_double_book_across_plans(store_with_donor: Store) -> None:
+    cross = AppointmentStore(store_with_donor)
+    cross.create_plan(make_plan(), actor=ACTOR)
+    cross.create_plan(make_plan(plan_id="PLAN-2", site_name="Giza centre"), actor=ACTOR)
+    first_booking = _book(cross, "APT-1", "D-1")
+    assert first_booking.confirmed
+    refused("donor_double_booked", lambda: _book(
+        cross, "APT-2", "D-1", plan_id="PLAN-2",
+        starts_at=START + timedelta(minutes=15)))
