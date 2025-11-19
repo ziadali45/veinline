@@ -133,3 +133,9 @@ def test_overbook_places_floor_for_odd_capacities() -> None:
     assert overbook_places(odd) == 1
     assert booking_limit_places(odd) == 3
     assert overbook_places(make_plan(overbook_percent=1)) == 0  # floor(96/100)
+
+
+def test_slot_longer_than_window_is_refused() -> None:
+    cramped = make_plan(slot_minutes=60,
+                        ends_at=make_plan().starts_at + timedelta(minutes=30))
+    refused("slot_exceeds_window", lambda: validate_session_plan(cramped))
