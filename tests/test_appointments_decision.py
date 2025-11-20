@@ -17,6 +17,7 @@ from veinline.appointments import (
     decide_booking,
     expected_attendance,
     expected_no_shows,
+    remaining_places,
     reminder_schedule,
     waitlist_order,
     waitlist_position,
@@ -166,3 +167,13 @@ def test_expected_attendance_of_empty_plan_is_zero() -> None:
     assert expected_attendance(()) == Fraction(0)
     assert expected_no_shows(()) == Fraction(0)
     assert confirmed_weight(()) == Fraction(0)
+
+
+def test_remaining_places_tracks_weighted_bookings() -> None:
+    plan = make_plan(overbook_percent=0)
+    booked = (make_appointment(appointment_id="APT-W1"),
+              make_appointment(appointment_id="APT-W2",
+                               kind=DonationType.PLASMA_APHERESIS))
+    # Baseline 96 places less weights 1 and 4/3 leaves 281/3.
+    assert remaining_places(plan, booked) == Fraction(281, 3)
+    assert remaining_places(plan, ()) == Fraction(96)
