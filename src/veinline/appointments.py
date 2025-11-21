@@ -78,7 +78,7 @@ class SessionPlan:
     plan_id: str
     site_name: str
     session_date: date
-    starts_at: datetime
+    starts_at: datetime  # window opening
     ends_at: datetime
     chairs: int
     nurses: int
@@ -136,7 +136,7 @@ def validate_session_plan(plan: SessionPlan) -> SessionPlan:
 class CapacityBreakdown:
     """Exact places per resource for one kind in one session window."""
 
-    kind: DonationType
+    kind: DonationType  # kind these places are for
     window_minutes: int
     effective_chairs: int
     chair_places: int
@@ -259,7 +259,7 @@ class Appointment:
     """
 
     appointment_id: str
-    plan_id: str
+    plan_id: str  # session plan booked into
     donor_id: str
     kind: DonationType
     starts_at: datetime
