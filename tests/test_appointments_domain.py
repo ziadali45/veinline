@@ -12,6 +12,7 @@ from conftest import refused
 from veinline.appointments import (
     booking_limit_places,
     capacity_places,
+    kind_policy,
     overbook_places,
     place_weight,
     session_capacity,
@@ -139,3 +140,15 @@ def test_slot_longer_than_window_is_refused() -> None:
     cramped = make_plan(slot_minutes=60,
                         ends_at=make_plan().starts_at + timedelta(minutes=30))
     refused("slot_exceeds_window", lambda: validate_session_plan(cramped))
+
+
+def test_kind_policies_publish_minutes_and_intervals() -> None:
+    whole = kind_policy(DonationType.WHOLE_BLOOD)
+    assert (whole.chair_minutes, whole.nurse_minutes) == (45, 20)
+    assert (whole.screener_minutes, whole.interval_days) == (10, 84)
+    platelet = kind_policy(DonationType.PLATELET_APHERESIS)
+    assert (platelet.chair_minutes, platelet.interval_days) == (90, 14)
+    plasma = kind_policy(DonationType.PLASMA_APHERESIS)
+    assert (plasma.nurse_minutes, plasma.interval_days) == (25, 28)
+    double = kind_policy(DonationType.DOUBLE_RED_CELLS)
+    assert (double.chair_minutes, double.interval_days) == (60, 84)
