@@ -5,6 +5,13 @@ Keep a Changelog and versions follow Semantic Versioning.
 
 ## [Unreleased]
 
+### Added
+
+- Donor appointments (migration v49): session plans with exact
+  chair/staff capacity, slot booking with eligibility-interval
+  checks, published no-show score, overbooking limit, waitlist
+  promotion, and scheduled reminders.
+
 ## [0.15.0] - 2024-12-25
 
 ### Added
