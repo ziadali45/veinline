@@ -21,6 +21,7 @@ from veinline import __version__
 from veinline.cli import (
     accreditation_cli,
     apheresis_cli,
+    appointments_cli,
     audit_cli,
     backup_cli,
     billing_cli,
@@ -116,6 +117,7 @@ AREAS: tuple[Area, ...] = (
     rare_blood_cli.AREA,
     rostering_cli.AREA,
     donor_safety_cli.AREA,
+    appointments_cli.AREA,
 )
 
 

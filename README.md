@@ -106,6 +106,7 @@ written to the audit trail), and `--version`.
 | `rare-blood` | Rare phenotypes, registry search, frozen units, requests |
 | `rostering` | Workforce shifts, skill requirements, availability, working time |
 | `donor-safety` | Donor adverse events, follow-up chase, exact rates |
+| `appointments` | Session plans, chair/staff capacity, booking, waitlist |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -237,6 +238,10 @@ guides live in `docs/`:
   citrate toxicity), evidence-derived severity/imputability,
   follow-up chase completion, and exact rates per 10,000 donations
   by type, site, and first-time/repeat donor with trend detection.
+- `docs/appointments.md` — donor appointments and session planning:
+  exact chair/staff capacity, slot grid, eligibility-interval
+  booking rules, published no-show score, overbooking limit,
+  waitlist promotion, and the reminder schedule.
 
 ## Configuration
 
@@ -304,7 +309,10 @@ Exit codes are stable and safe to script against:
   finding the donor worsened or referred or still overdue, an
   events list containing a severe event, a donor-safety summary
   holding severe events or an overdue chase, or a forecast model
-  whose backtest accuracy is poor.
+  whose backtest accuracy is poor, an appointment booking refused
+  (session full or donor ineligible) or only waitlisted, a reminder
+  due, a no-show outcome, or an appointment summary whose expected
+  attendance exceeds real places.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database, or a failed
   health check. The error line

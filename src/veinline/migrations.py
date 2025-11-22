@@ -2323,4 +2323,63 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
             ),
         ),
     ),
+    (
+        49,
+        _migration(
+            # Donor appointments: session plans with chair/staff
+            # capacity inputs, bookings carrying their no-show factor
+            # snapshot, and the reminder rows scheduled at booking.
+            _table(
+                "appointment_session_plans",
+                _pk("plan_id"),
+                _texts("site_name session_date starts_at ends_at"),
+                _ints("chairs nurses screeners medical_officers slot_minutes"),
+                _int("overbook_percent"),
+                _ACTOR,
+                _NOTES,
+                "CHECK (chairs BETWEEN 1 AND 60 AND nurses BETWEEN 1 AND 60)",
+                "CHECK (screeners BETWEEN 1 AND 30)",
+                "CHECK (medical_officers BETWEEN 1 AND 20)",
+                "CHECK (slot_minutes BETWEEN 5 AND 60)",
+                "CHECK (overbook_percent BETWEEN 0 AND 50)",
+            ),
+            _index("appointment_plans_site_idx", "appointment_session_plans",
+                   "site_name, session_date, plan_id"),
+            _table(
+                "donor_appointments",
+                _pk("appointment_id"),
+                _ref("plan_id", "appointment_session_plans", "plan_id"),
+                _DONOR_REF,
+                _texts("kind starts_at booked_at status distance_band"),
+                _text("reminder_channel"),
+                _ints("lead_days prior_no_shows prior_attended"),
+                _flag("first_time"),
+                _int("no_show_score"),
+                _ACTOR,
+                _NOTES,
+                "CHECK (lead_days >= 0 AND prior_no_shows >= 0)",
+                "CHECK (prior_attended >= 0 AND first_time IN (0, 1))",
+                "CHECK (no_show_score BETWEEN 0 AND 100)",
+            ),
+            _index("donor_appointments_plan_idx", "donor_appointments",
+                   "plan_id, starts_at, appointment_id"),
+            _index("donor_appointments_donor_idx", "donor_appointments",
+                   "donor_id, starts_at, appointment_id"),
+            "        CREATE UNIQUE INDEX donor_appointments_active_idx\n"
+            "            ON donor_appointments (plan_id, donor_id)\n"
+            "            WHERE status IN ('booked', 'waitlisted');\n",
+            _table(
+                "appointment_reminders",
+                _pk("reminder_id"),
+                _ref("appointment_id", "donor_appointments", "appointment_id"),
+                _texts("kind channel remind_at status"),
+                _ACTOR,
+                _NOTES,
+            ),
+            _index("appointment_reminders_due_idx", "appointment_reminders",
+                   "status, remind_at, reminder_id"),
+            _index("appointment_reminders_appointment_idx", "appointment_reminders",
+                   "appointment_id, remind_at, reminder_id"),
+        ),
+    ),
 )
