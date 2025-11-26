@@ -16,10 +16,16 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from fractions import Fraction
 
-from veinline.equipment import Equipment, EquipmentKind, EquipmentStatus
+from veinline.equipment import CheckOutcome, Equipment, EquipmentKind, EquipmentStatus
 from veinline.failures import block, reject
 from veinline.timeutil import require_all_aware
-from veinline.validation import ParseableEnum, cleaned_record, require_identifier, require_text
+from veinline.validation import (
+    ParseableEnum,
+    cleaned_record,
+    require_identifier,
+    require_int_range,
+    require_text,
+)
 
 # Exact recurring intervals in days, by equipment class. Analysers
 # drift fastest and are serviced monthly; cold-chain plant is
@@ -334,3 +340,210 @@ def downtime_impact(breakdowns: tuple[Breakdown, ...], window_start: datetime,
     return DowntimeImpact(figures.downtime_minutes, by_severity, by_mode,
                           Fraction(figures.downtime_minutes, figures.capacity_minutes),
                           Fraction(figures.downtime_minutes * cost_per_hour_minor, 60))
+
+
+@dataclass(frozen=True)
+class MaintenanceCompletion:
+    """One performed scheduled task and the due date it left behind."""
+
+    completion_id: str
+    schedule_id: str
+    equipment_id: str
+    task_kind: MaintenanceTaskKind
+    completed_on: date
+    outcome: CheckOutcome
+    next_due_on: date
+    actor: str
+    notes: str = ""
+
+
+def validate_completion(completion: MaintenanceCompletion, schedule: MaintenanceSchedule,
+                        kind: EquipmentKind) -> MaintenanceCompletion:
+    """A pass re-derives the due date; a fail leaves the chase standing."""
+    if completion.schedule_id != schedule.schedule_id \
+            or completion.equipment_id != schedule.equipment_id \
+            or completion.task_kind is not schedule.task_kind:
+        reject("the completion does not name this schedule", "completion_schedule_mismatch")
+    if completion.completed_on < schedule.last_done_on:
+        reject("completed_on cannot be before the last completion",
+               "completed_before_last_done")
+    expected = (completion.completed_on + timedelta(days=interval_days(kind, completion.task_kind))
+                if completion.outcome is CheckOutcome.PASS else schedule.next_due_on)
+    if completion.next_due_on != expected:
+        reject("next_due_on must follow the outcome and class interval",
+               "next_due_not_derived")
+    return cleaned_record(completion, completion_id=require_identifier,
+                          schedule_id=require_identifier, equipment_id=require_identifier,
+                          actor=require_text)
+
+
+class StockState(ParseableEnum):
+    OK = "ok"
+    LOW = "low"
+    OUT = "out"
+
+
+@dataclass(frozen=True)
+class SparePart:
+    """A part held for one equipment class, against a reorder level."""
+
+    part_id: str
+    equipment_kind: EquipmentKind
+    part_code: str
+    description: str
+    quantity_on_hand: int
+    reorder_level: int
+    unit_cost_minor: int
+    lead_time_days: int
+    actor: str
+    notes: str = ""
+
+    @property
+    def stock_state(self) -> StockState:
+        if self.quantity_on_hand == 0:
+            return StockState.OUT
+        return StockState.LOW if self.quantity_on_hand <= self.reorder_level else StockState.OK
+
+    @property
+    def suggested_order(self) -> int:
+        """Units to reach twice the reorder level plus one, else zero."""
+        if self.stock_state is StockState.OK:
+            return 0
+        return 2 * self.reorder_level + 1 - self.quantity_on_hand
+
+    @property
+    def stock_value_minor(self) -> int:
+        return self.quantity_on_hand * self.unit_cost_minor
+
+
+def validate_spare_part(part: SparePart) -> SparePart:
+    for value, field, low, high in (
+            (part.quantity_on_hand, "quantity_on_hand", 0, 100000),
+            (part.reorder_level, "reorder_level", 0, 10000),
+            (part.unit_cost_minor, "unit_cost_minor", 0, 100000000),
+            (part.lead_time_days, "lead_time_days", 0, 365)):
+        require_int_range(value, field, minimum=low, maximum=high)
+    return cleaned_record(part, part_id=require_identifier, part_code=require_identifier,
+                          description=require_text, actor=require_text)
+
+
+@dataclass(frozen=True)
+class SparePartUse:
+    """Parts consumed answering one breakdown."""
+
+    use_id: str
+    part_id: str
+    breakdown_id: str
+    quantity: int
+    used_at: datetime
+    actor: str
+    notes: str = ""
+
+
+def validate_part_use(use: SparePartUse) -> SparePartUse:
+    require_all_aware(use.used_at)
+    require_int_range(use.quantity, "quantity", minimum=1, maximum=10000)
+    return cleaned_record(use, use_id=require_identifier, part_id=require_identifier,
+                          breakdown_id=require_identifier, actor=require_text)
+
+
+CONTRACT_EXPIRING_DAYS = 30
+
+
+class CoverageLevel(ParseableEnum):
+    PARTS_ONLY = "parts_only"
+    PARTS_AND_LABOUR = "parts_and_labour"
+    FULL = "full"
+
+
+class ContractState(ParseableEnum):
+    NOT_STARTED = "not_started"
+    ACTIVE = "active"
+    EXPIRING = "expiring"
+    EXPIRED = "expired"
+
+
+@dataclass(frozen=True)
+class ServiceContract:
+    """Cover for one asset: response promise and preventive visits."""
+
+    contract_id: str
+    equipment_id: str
+    provider: str
+    coverage_level: CoverageLevel
+    starts_on: date
+    ends_on: date
+    response_hours: int
+    preventive_visits_per_year: int
+    annual_cost_minor: int
+    actor: str
+    notes: str = ""
+
+    def state(self, on: date) -> ContractState:
+        if on < self.starts_on:
+            return ContractState.NOT_STARTED
+        if on > self.ends_on:
+            return ContractState.EXPIRED
+        return (ContractState.EXPIRING if (self.ends_on - on).days <= CONTRACT_EXPIRING_DAYS
+                else ContractState.ACTIVE)
+
+    def covers(self, on: date) -> bool:
+        return self.starts_on <= on <= self.ends_on
+
+
+def validate_contract(contract: ServiceContract) -> ServiceContract:
+    if contract.ends_on <= contract.starts_on:
+        reject("ends_on must be after starts_on", "contract_end_not_after_start")
+    for value, field, low, high in (
+            (contract.response_hours, "response_hours", 1, 720),
+            (contract.preventive_visits_per_year, "preventive_visits_per_year", 0, 52),
+            (contract.annual_cost_minor, "annual_cost_minor", 0, 1000000000)):
+        require_int_range(value, field, minimum=low, maximum=high)
+    return cleaned_record(contract, contract_id=require_identifier,
+                          equipment_id=require_identifier, provider=require_text,
+                          actor=require_text)
+
+
+@dataclass(frozen=True)
+class ContractCompliance:
+    """A contract judged: response breaches and visits delivered."""
+
+    contract: ServiceContract
+    state: ContractState
+    breakdowns: int
+    response_breaches: int
+    response_compliance: Fraction | None
+    expected_visits: Fraction
+    completed_visits: int
+    visit_compliance: Fraction | None
+    compliant: bool
+
+
+def contract_compliance(contract: ServiceContract, breakdowns: tuple[Breakdown, ...],
+                        completed_visits: int, on: date) -> ContractCompliance:
+    """Exact compliance to ``on``; unanswered breakdowns breach response.
+
+    Expected visits pro-rate the annual promise over elapsed cover
+    (capped at the contract end); visit compliance caps at 1, so
+    extra visits cannot bank credit against a later shortfall.
+    """
+    if completed_visits < 0:
+        reject("completed_visits must not be negative", "visits_out_of_range")
+    covered = [item for item in breakdowns if item.equipment_id == contract.equipment_id
+               and contract.covers(item.reported_at.date()) and item.reported_at.date() <= on]
+    limit = contract.response_hours * 60
+    breaches = 0
+    for item in covered:
+        response = item.response_minutes()
+        breaches += response is None or response > limit
+    elapsed = max(0, (min(on, contract.ends_on) - contract.starts_on).days + 1) \
+        if on >= contract.starts_on else 0
+    expected = Fraction(contract.preventive_visits_per_year * elapsed, 365)
+    visits = None if expected == 0 else min(Fraction(1), Fraction(completed_visits, 1) / expected)
+    state = contract.state(on)
+    return ContractCompliance(
+        contract, state, len(covered), breaches,
+        Fraction(len(covered) - breaches, len(covered)) if covered else None,
+        expected, completed_visits, visits,
+        state in (ContractState.ACTIVE, ContractState.EXPIRING) and breaches == 0
+        and (visits is None or visits >= 1))
