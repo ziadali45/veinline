@@ -9,8 +9,11 @@ from veinline.equipment import EquipmentKind
 from veinline.maintenance import (
     Breakdown,
     BreakdownSeverity,
+    CoverageLevel,
     FailureMode,
     MaintenanceTaskKind,
+    ServiceContract,
+    SparePart,
     build_schedule,
 )
 
@@ -38,3 +41,18 @@ def make_breakdown(breakdown_id: str = "BRK-1", *, equipment_id: str = "EQ-1",
         restored_at=(reported_at + timedelta(minutes=minutes)
                      if minutes is not None else None),
         root_cause=root_cause, actor="engineer-1")
+
+
+def make_part(part_id: str = "PART-1", *, quantity: int = 1, reorder: int = 2):
+    return SparePart(part_id=part_id, equipment_kind=EquipmentKind.ANALYSER,
+                     part_code="LAMP-9", description="analyser lamp",
+                     quantity_on_hand=quantity, reorder_level=reorder,
+                     unit_cost_minor=4500, lead_time_days=7, actor="engineer-1")
+
+
+def make_contract(contract_id: str = "CON-1", *, equipment_id: str = "EQ-1"):
+    return ServiceContract(contract_id=contract_id, equipment_id=equipment_id,
+                           provider="Acme Medical", coverage_level=CoverageLevel.FULL,
+                           starts_on=date(2026, 1, 1), ends_on=date(2026, 12, 31),
+                           response_hours=4, preventive_visits_per_year=4,
+                           annual_cost_minor=1200000, actor="engineer-1")
