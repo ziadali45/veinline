@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from consumables_helpers import make_equipment
 from veinline.equipment import EquipmentKind
-from veinline.maintenance import MaintenanceTaskKind, build_schedule
+from veinline.maintenance import (
+    Breakdown,
+    BreakdownSeverity,
+    FailureMode,
+    MaintenanceTaskKind,
+    build_schedule,
+)
 
 ON = date(2026, 12, 24)
 AT = datetime(2026, 12, 24, 10, 0, tzinfo=timezone.utc)
@@ -23,9 +29,6 @@ def make_breakdown(breakdown_id: str = "BRK-1", *, equipment_id: str = "EQ-1",
                    reported_at: datetime = AT, minutes: int | None = 90,
                    severity=None, mode=None, responded_minutes: int | None = 30,
                    root_cause: str = "worn bearing"):
-    from datetime import timedelta
-
-    from veinline.maintenance import Breakdown, BreakdownSeverity, FailureMode
     return Breakdown(
         breakdown_id=breakdown_id, equipment_id=equipment_id,
         failure_mode=mode or FailureMode.MECHANICAL,
