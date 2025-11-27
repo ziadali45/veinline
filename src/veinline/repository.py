@@ -136,6 +136,9 @@ _KEY_COLUMNS = {
     "roster_shifts": "roster_id", "roster_requirements": "roster_id",
     "roster_availability": "roster_id", "roster_assignments": "assignment_id",
     "donor_safety_events": "event_id", "donor_safety_followups": "followup_id",
+    "maintenance_schedules": "schedule_id", "maintenance_completions": "completion_id",
+    "breakdowns": "breakdown_id", "spare_parts": "part_id", "spare_part_uses": "use_id",
+    "service_contracts": "contract_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and
