@@ -9,23 +9,37 @@ past a failed check.
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from dataclasses import replace
+from datetime import date, datetime, timedelta
+from typing import TypeVar
 
 from veinline.equipment import CheckOutcome, Equipment, EquipmentStatus
 from veinline.equipment_store import EquipmentStore
 from veinline.failures import block
 from veinline.maintenance import (
+    Breakdown,
     CalibrationStanding,
+    ContractCompliance,
     MaintenanceCompletion,
     MaintenanceSchedule,
     MaintenanceTaskKind,
     ScheduleStanding,
+    ServiceContract,
+    SparePart,
+    SparePartUse,
+    breakdowns_overlap,
     build_schedule,
     calibration_report,
+    contract_compliance,
     schedule_standing,
+    validate_breakdown,
     validate_completion,
+    validate_contract,
+    validate_part_use,
+    validate_spare_part,
 )
 from veinline.repository import Repository
+from veinline.timeutil import format_datetime
 
 
 class MaintenanceStore(Repository):
@@ -134,3 +148,165 @@ class MaintenanceStore(Repository):
     def _open_breakdown(self, equipment_id: str) -> bool:
         return self._exists("SELECT 1 FROM breakdowns WHERE equipment_id = ?"
                             " AND restored_at IS NULL", (equipment_id,))
+
+    def record_breakdown(self, breakdown: Breakdown, *, actor: str) -> Breakdown:
+        """Ledger a failure; an open one quarantines its asset at once."""
+        with self._write(actor, breakdown.reported_at) as reporter:
+            equipment = self._equipment(breakdown.equipment_id)
+            if equipment.status is EquipmentStatus.RETIRED:
+                block(f"equipment {equipment.equipment_id} is retired", "equipment_retired")
+            checked = validate_breakdown(_with_actor(breakdown, reporter))
+            self._require_new("breakdowns", checked.breakdown_id, "duplicate_breakdown")
+            for existing in self.list_breakdowns(equipment_id=checked.equipment_id,
+                                                 limit=1000):
+                if breakdowns_overlap(checked, existing):
+                    block(f"{checked.equipment_id} is already down in"
+                          f" {existing.breakdown_id}", "breakdown_overlaps_existing")
+            self._insert("breakdowns", checked)
+            if checked.is_open:
+                self._update("equipment", checked.equipment_id,
+                             {"status": EquipmentStatus.MAINTENANCE.value})
+            self._audit_event(reporter, "maintenance.breakdown_recorded", checked.breakdown_id,
+                              f"{checked.equipment_id} {checked.failure_mode.value}"
+                              f" {checked.severity.value} at"
+                              f" {format_datetime(checked.reported_at)}")
+        return checked
+
+    def get_breakdown(self, breakdown_id: str) -> Breakdown:
+        return self._get("breakdowns", breakdown_id, "breakdown_not_found", Breakdown)
+
+    def list_breakdowns(self, *, equipment_id: str | None = None,
+                        limit: int = 100, offset: int = 0) -> tuple[Breakdown, ...]:
+        return self._page("breakdowns", {"equipment_id": equipment_id},
+                          "reported_at, breakdown_id", Breakdown, limit=limit, offset=offset)
+
+    def restore_breakdown(self, breakdown_id: str, restored_at: datetime, *,
+                          actor: str, root_cause: str = "",
+                          responded_at: datetime | None = None) -> Breakdown:
+        """Close a breakdown; the asset returns unless another is open."""
+        with self._write(actor, restored_at) as restorer:
+            current = self.get_breakdown(breakdown_id)
+            if not current.is_open:
+                block(f"breakdown {breakdown_id} is already restored",
+                      "breakdown_already_restored")
+            restored = validate_breakdown(_restored(current, restored_at, root_cause,
+                                                    responded_at))
+            self._update("breakdowns", breakdown_id, {
+                "restored_at": format_datetime(restored_at),
+                "responded_at": (format_datetime(restored.responded_at)
+                                 if restored.responded_at else None),
+                "root_cause": restored.root_cause})
+            if not self._open_breakdown(current.equipment_id):
+                self._update("equipment", current.equipment_id,
+                             {"status": EquipmentStatus.IN_SERVICE.value})
+            self._audit_event(restorer, "maintenance.breakdown_restored", breakdown_id,
+                              f"{current.equipment_id} down"
+                              f" {restored.downtime_minutes(restored_at)} minutes;"
+                              f" root cause: {restored.root_cause or 'not recorded'}")
+        return restored
+
+    def add_spare_part(self, part: SparePart, *, actor: str) -> SparePart:
+        with self._write(actor) as keeper:
+            checked = validate_spare_part(_with_actor(part, keeper))
+            self._require_new("spare_parts", checked.part_id, "duplicate_spare_part")
+            if self._exists("SELECT 1 FROM spare_parts WHERE equipment_kind = ?"
+                            " AND part_code = ?",
+                            (checked.equipment_kind.value, checked.part_code)):
+                block(f"part code {checked.part_code} already held for"
+                      f" {checked.equipment_kind.value}", "duplicate_part_code")
+            self._insert("spare_parts", checked)
+            self._audit_event(keeper, "maintenance.spare_part_added", checked.part_id,
+                              f"{checked.part_code} for {checked.equipment_kind.value}:"
+                              f" {checked.quantity_on_hand} on hand, reorder at"
+                              f" {checked.reorder_level}")
+        return checked
+
+    def get_spare_part(self, part_id: str) -> SparePart:
+        return self._get("spare_parts", part_id, "spare_part_not_found", SparePart)
+
+    def list_spare_parts(self, *, limit: int = 100,
+                         offset: int = 0) -> tuple[SparePart, ...]:
+        return self._page("spare_parts", {}, "equipment_kind, part_code, part_id",
+                          SparePart, limit=limit, offset=offset)
+
+    def use_spare_part(self, part_id: str, breakdown_id: str, quantity: int, *,
+                       actor: str, at: datetime, notes: str = "") -> SparePartUse:
+        """Consume stock against a breakdown of the class the part fits."""
+        with self._write(actor, at) as fitter:
+            part = self.get_spare_part(part_id)
+            breakdown = self.get_breakdown(breakdown_id)
+            equipment = self._equipment(breakdown.equipment_id)
+            if equipment.kind is not part.equipment_kind:
+                block(f"part {part.part_code} fits {part.equipment_kind.value}, not"
+                      f" {equipment.kind.value}", "part_kind_mismatch")
+            use = validate_part_use(SparePartUse(
+                use_id=self._next_derived_id("spare_part_uses", "breakdown_id",
+                                             breakdown_id, "USE"),
+                part_id=part_id, breakdown_id=breakdown_id, quantity=quantity,
+                used_at=at, actor=fitter, notes=notes))
+            if quantity > part.quantity_on_hand:
+                block(f"only {part.quantity_on_hand} of {part.part_code} on hand",
+                      "insufficient_spare_parts")
+            self._insert("spare_part_uses", use)
+            self._update("spare_parts", part_id,
+                         {"quantity_on_hand": part.quantity_on_hand - quantity})
+            self._audit_event(fitter, "maintenance.spare_part_used", part_id,
+                              f"{quantity} x {part.part_code} for {breakdown_id};"
+                              f" {part.quantity_on_hand - quantity} left")
+        return use
+
+    def add_contract(self, contract: ServiceContract, *, actor: str) -> ServiceContract:
+        """Register cover; one asset never carries overlapping contracts."""
+        with self._write(actor) as registrar:
+            equipment = self._equipment(contract.equipment_id)
+            if equipment.status is EquipmentStatus.RETIRED:
+                block(f"equipment {equipment.equipment_id} is retired", "equipment_retired")
+            checked = validate_contract(_with_actor(contract, registrar))
+            self._require_new("service_contracts", checked.contract_id, "duplicate_contract")
+            for existing in self.list_contracts(equipment_id=checked.equipment_id):
+                if checked.starts_on <= existing.ends_on \
+                        and existing.starts_on <= checked.ends_on:
+                    block(f"{checked.equipment_id} already covered by"
+                          f" {existing.contract_id} then", "contract_overlaps_existing")
+            self._insert("service_contracts", checked)
+            self._audit_event(registrar, "maintenance.contract_added", checked.contract_id,
+                              f"{checked.provider} covers {checked.equipment_id}"
+                              f" {checked.starts_on.isoformat()} to"
+                              f" {checked.ends_on.isoformat()}; response"
+                              f" {checked.response_hours}h")
+        return checked
+
+    def list_contracts(self, *, equipment_id: str | None = None,
+                       limit: int = 100, offset: int = 0) -> tuple[ServiceContract, ...]:
+        return self._page("service_contracts", {"equipment_id": equipment_id},
+                          "starts_on, contract_id", ServiceContract,
+                          limit=limit, offset=offset)
+
+    def contract_report(self, on: date) -> tuple[ContractCompliance, ...]:
+        """Every contract judged on ``on`` from breakdowns and visits."""
+        breakdowns = self.list_breakdowns(limit=1000)
+        rows = []
+        for contract in self.list_contracts(limit=1000):
+            visits = self._count(
+                "SELECT COUNT(*) FROM maintenance_completions WHERE equipment_id = ?"
+                " AND task_kind = 'preventive' AND outcome = 'pass'"
+                " AND completed_on BETWEEN ? AND ?",
+                (contract.equipment_id, contract.starts_on.isoformat(),
+                 min(on, contract.ends_on).isoformat()))
+            rows.append(contract_compliance(contract, breakdowns, visits, on))
+        return tuple(rows)
+
+
+RecordT = TypeVar("RecordT")
+
+
+def _with_actor(record: RecordT, actor: str) -> RecordT:
+    """Stamp the audited actor onto a record the caller built."""
+    return replace(record, actor=actor)  # type: ignore[type-var]
+
+
+def _restored(current: Breakdown, restored_at: datetime, root_cause: str,
+              responded_at: datetime | None) -> Breakdown:
+    return replace(current, restored_at=restored_at,
+                   root_cause=root_cause.strip() or current.root_cause,
+                   responded_at=responded_at or current.responded_at)
