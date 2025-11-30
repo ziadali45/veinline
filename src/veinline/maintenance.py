@@ -547,3 +547,38 @@ def contract_compliance(contract: ServiceContract, breakdowns: tuple[Breakdown, 
         expected, completed_visits, visits,
         state in (ContractState.ACTIVE, ContractState.EXPIRING) and breaches == 0
         and (visits is None or visits >= 1))
+
+
+@dataclass(frozen=True)
+class MaintenanceSummary:
+    """The whole maintenance position on a date, over a window."""
+
+    on: date
+    window_days: int
+    schedules: tuple[ScheduleStanding, ...]
+    calibration: tuple[CalibrationStanding, ...]
+    reliability: Reliability
+    impact: DowntimeImpact
+    contracts: tuple[ContractCompliance, ...]
+    parts: tuple[SparePart, ...]
+    open_breakdowns: int
+
+    @property
+    def overdue_schedules(self) -> int:
+        return sum(row.state.is_overdue for row in self.schedules)
+
+    @property
+    def overdue_calibrations(self) -> int:
+        return sum(row.state.is_overdue for row in self.calibration)
+
+    @property
+    def low_parts(self) -> tuple[SparePart, ...]:
+        return tuple(part for part in self.parts if part.stock_state is not StockState.OK)
+
+    @property
+    def needs_attention(self) -> bool:
+        """Exit-1 condition: anything overdue, down, short, or breached."""
+        return bool(self.overdue_schedules or self.overdue_calibrations
+                    or self.open_breakdowns or self.low_parts
+                    or any(not row.compliant and row.state is not ContractState.NOT_STARTED
+                           for row in self.contracts))
