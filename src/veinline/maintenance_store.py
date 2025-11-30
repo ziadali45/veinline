@@ -10,7 +10,7 @@ past a failed check.
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 from typing import TypeVar
 
 from veinline.equipment import CheckOutcome, Equipment, EquipmentStatus
@@ -22,6 +22,7 @@ from veinline.maintenance import (
     ContractCompliance,
     MaintenanceCompletion,
     MaintenanceSchedule,
+    MaintenanceSummary,
     MaintenanceTaskKind,
     ScheduleStanding,
     ServiceContract,
@@ -31,6 +32,8 @@ from veinline.maintenance import (
     build_schedule,
     calibration_report,
     contract_compliance,
+    downtime_impact,
+    reliability,
     schedule_standing,
     validate_breakdown,
     validate_completion,
@@ -40,6 +43,7 @@ from veinline.maintenance import (
 )
 from veinline.repository import Repository
 from veinline.timeutil import format_datetime
+from veinline.validation import require_int_range
 
 
 class MaintenanceStore(Repository):
@@ -297,6 +301,33 @@ class MaintenanceStore(Repository):
         return tuple(rows)
 
 
+    def summary(self, on: date, *, window_days: int = 90,
+                cost_per_hour_minor: int = 0) -> MaintenanceSummary:
+        """Fleet position: overdue work, reliability, stock, contracts.
+
+        The reliability window is the ``window_days`` calendar days
+        ending on ``on``; capacity is the active (non-retired) fleet
+        over that window. Breakdowns reported before the window are
+        excluded from reliability but an old still-open one still
+        flags attention through ``open_breakdowns``.
+        """
+        require_int_range(window_days, "window_days", minimum=1, maximum=3660)
+        window_end = datetime.combine(on + timedelta(days=1), time.min, tzinfo=timezone.utc)
+        window_start = window_end - timedelta(days=window_days)
+        breakdowns = self.list_breakdowns(limit=1000)
+        in_window = tuple(item for item in breakdowns
+                          if window_start <= item.reported_at < window_end)
+        fleet = EquipmentStore(self._store).list_equipment(limit=1000)
+        assets = max(1, sum(item.status is not EquipmentStatus.RETIRED for item in fleet))
+        return MaintenanceSummary(
+            on=on, window_days=window_days, schedules=self.schedule_report(on),
+            calibration=self.calibration(on),
+            reliability=reliability(in_window, window_start, window_end, assets=assets),
+            impact=downtime_impact(in_window, window_start, window_end, assets=assets,
+                                   cost_per_hour_minor=cost_per_hour_minor),
+            contracts=self.contract_report(on), parts=self.list_spare_parts(limit=1000),
+            open_breakdowns=sum(item.is_open for item in breakdowns))
+
 RecordT = TypeVar("RecordT")
 
 
@@ -310,3 +341,4 @@ def _restored(current: Breakdown, restored_at: datetime, root_cause: str,
     return replace(current, restored_at=restored_at,
                    root_cause=root_cause.strip() or current.root_cause,
                    responded_at=responded_at or current.responded_at)
+
