@@ -19,26 +19,31 @@ from veinline.cli.common import (
     add_at_argument,
     add_notes_argument,
     area_run,
+    at_moment,
     command_group,
     decimal_fraction_payload,
     emit,
     log,
     on_date,
 )
-from veinline.equipment import CheckOutcome
+from veinline.equipment import CheckOutcome, EquipmentKind
 from veinline.maintenance import (
     Breakdown,
+    BreakdownSeverity,
     CalibrationStanding,
     ContractCompliance,
+    CoverageLevel,
+    FailureMode,
     MaintenanceSummary,
     MaintenanceTaskKind,
     ScheduleStanding,
+    ServiceContract,
     SparePart,
 )
 from veinline.maintenance_store import MaintenanceStore
 from veinline.records import render_values
 from veinline.store import Store
-from veinline.timeutil import parse_date
+from veinline.timeutil import parse_date, parse_datetime, parse_datetime_or_none
 
 
 def _schedule_entry(row: ScheduleStanding) -> dict[str, object]:
@@ -190,6 +195,8 @@ def register_maintenance(sub: SubParsers) -> None:
     commands = command_group(sub, "maintenance",
                              "schedules, breakdowns, spare parts, service contracts")
     _register_schedules(commands)
+    _register_breakdowns(commands)
+    _register_parts_contracts(commands)
 
 
 def _plan(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -237,9 +244,149 @@ def _calibration(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     return 1 if overdue else 0
 
 
+def _record_breakdown(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    item = MaintenanceStore(store).record_breakdown(Breakdown(
+        breakdown_id=args.id, equipment_id=args.equipment,
+        failure_mode=FailureMode.parse(args.failure_mode),
+        severity=BreakdownSeverity.parse(args.severity),
+        reported_at=parse_datetime(args.reported_at, "reported-at"),
+        responded_at=parse_datetime_or_none(args.responded_at, "responded-at"),
+        restored_at=parse_datetime_or_none(args.restored_at, "restored-at"),
+        root_cause=args.root_cause, actor=args.actor, notes=args.notes), actor=args.actor)
+    log.info("maintenance.breakdown", breakdown_id=item.breakdown_id, actor=args.actor)
+    state = "open" if item.is_open else "restored"
+    return emit(args, {"breakdown": _breakdown_entry(item, item.restored_at or item.reported_at)},
+                f"{item.breakdown_id}\t{item.equipment_id}\t{item.failure_mode.value}"
+                f"\t{item.severity.value}\t{state}", out)
+
+
+def _restore_breakdown(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    restored_at = parse_datetime(args.restored_at, "restored-at")
+    item = MaintenanceStore(store).restore_breakdown(
+        args.breakdown_id, restored_at, actor=args.actor, root_cause=args.root_cause,
+        responded_at=parse_datetime_or_none(args.responded_at, "responded-at"))
+    return emit(args, {"breakdown": _breakdown_entry(item, restored_at)},
+                f"{item.breakdown_id}\t{item.equipment_id}\trestored"
+                f"\tdown {item.downtime_minutes(restored_at)} minutes", out)
+
+
+def _breakdown(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    on = on_date(args)
+    maintenance = MaintenanceStore(store)
+    summary = maintenance.summary(on, window_days=args.window_days,
+                                  cost_per_hour_minor=args.cost_per_hour_minor)
+    start, end = _window(on, args.window_days)
+    rows = [item for item in maintenance.list_breakdowns(equipment_id=args.equipment,
+                                                         limit=1000)
+            if start <= item.reported_at < end]
+    payload: dict[str, object] = {"on": on.isoformat(), "window_days": args.window_days,
+                                  "count": len(rows), "open_count": summary.open_breakdowns,
+                                  "breakdowns": [_breakdown_entry(item, end) for item in rows],
+                                  "reliability": _reliability_payload(summary)}
+    lines = [f"{item.breakdown_id}\t{item.equipment_id}\t{item.failure_mode.value}"
+             f"\t{item.severity.value}\tdown {item.downtime_minutes(end)} minutes"
+             f"\t{'open' if item.is_open else 'restored'}" for item in rows]
+    figures = summary.reliability
+    lines.append(f"failures {figures.failures}\tdowntime {figures.downtime_minutes} minutes"
+                 f"\tavailability {figures.availability}")
+    emit(args, payload, "\n".join(lines), out)
+    return 1 if summary.open_breakdowns else 0
+
+
+def _part_add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    part = MaintenanceStore(store).add_spare_part(SparePart(
+        part_id=args.id, equipment_kind=EquipmentKind.parse(args.equipment_kind),
+        part_code=args.part_code, description=args.description,
+        quantity_on_hand=args.quantity, reorder_level=args.reorder_level,
+        unit_cost_minor=args.unit_cost_minor, lead_time_days=args.lead_time_days,
+        actor=args.actor, notes=args.notes), actor=args.actor)
+    return emit(args, {"part": _part_entry(part)}, _part_line(part), out)
+
+
+def _part_use(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    maintenance = MaintenanceStore(store)
+    use = maintenance.use_spare_part(args.part_id, args.breakdown, args.quantity,
+                                     actor=args.actor, at=at_moment(args), notes=args.notes)
+    part = maintenance.get_spare_part(args.part_id)
+    payload: dict[str, object] = {"use": render_values(use), "part": _part_entry(part)}
+    return emit(args, payload,
+                f"{use.use_id}\t{use.quantity} x {part.part_code} for {use.breakdown_id}"
+                f"\t{part.quantity_on_hand} left", out)
+
+
+def _parts(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    parts = MaintenanceStore(store).list_spare_parts(limit=1000)
+    low = [part for part in parts if part.stock_state.value != "ok"]
+    payload: dict[str, object] = {"count": len(parts), "low_count": len(low),
+                                  "parts": [_part_entry(part) for part in parts]}
+    emit(args, payload, "\n".join(_part_line(part) for part in parts)
+         or "no spare parts held", out)
+    return 1 if low else 0
+
+
+def _contract_add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    contract = MaintenanceStore(store).add_contract(ServiceContract(
+        contract_id=args.id, equipment_id=args.equipment, provider=args.provider,
+        coverage_level=CoverageLevel.parse(args.coverage),
+        starts_on=parse_date(args.starts_on, "starts-on"),
+        ends_on=parse_date(args.ends_on, "ends-on"), response_hours=args.response_hours,
+        preventive_visits_per_year=args.visits_per_year,
+        annual_cost_minor=args.annual_cost_minor, actor=args.actor, notes=args.notes),
+        actor=args.actor)
+    return emit(args, {"contract": render_values(contract)},
+                f"{contract.contract_id}\t{contract.equipment_id}\t{contract.provider}"
+                f"\t{contract.starts_on.isoformat()} to {contract.ends_on.isoformat()}", out)
+
+
+def _contracts(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    on = on_date(args)
+    rows = MaintenanceStore(store).contract_report(on)
+    breached = [row for row in rows if not row.compliant
+                and row.state.value != "not_started"]
+    payload: dict[str, object] = {"on": on.isoformat(), "count": len(rows),
+                                  "noncompliant_count": len(breached),
+                                  "contracts": [_contract_entry(row) for row in rows]}
+    lines = [f"{row.contract.contract_id}\t{row.contract.equipment_id}"
+             f"\t{row.contract.provider}\t{row.state.value}"
+             f"\t{'compliant' if row.compliant else 'noncompliant'}"
+             f"\tbreaches {row.response_breaches}" for row in rows]
+    emit(args, payload, "\n".join(lines) or "no service contracts", out)
+    return 1 if breached else 0
+
+
+def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    on = on_date(args)
+    summary = MaintenanceStore(store).summary(
+        on, window_days=args.window_days, cost_per_hour_minor=args.cost_per_hour_minor)
+    payload: dict[str, object] = {
+        "on": on.isoformat(), "window_days": args.window_days,
+        "schedules": [_schedule_entry(row) for row in summary.schedules],
+        "overdue_schedules": summary.overdue_schedules,
+        "calibration": [_calibration_entry(row) for row in summary.calibration],
+        "overdue_calibrations": summary.overdue_calibrations,
+        "open_breakdowns": summary.open_breakdowns,
+        "reliability": _reliability_payload(summary),
+        "contracts": [_contract_entry(row) for row in summary.contracts],
+        "parts": [_part_entry(part) for part in summary.parts],
+        "low_parts": [part.part_id for part in summary.low_parts],
+        "needs_attention": summary.needs_attention}
+    figures = summary.reliability
+    text = (f"on {on.isoformat()}\toverdue schedules {summary.overdue_schedules}"
+            f"\toverdue calibrations {summary.overdue_calibrations}"
+            f"\topen breakdowns {summary.open_breakdowns}"
+            f"\tlow parts {len(summary.low_parts)}"
+            f"\tdowntime {figures.downtime_minutes} minutes"
+            f"\tavailability {figures.availability}"
+            f"\t{'needs attention' if summary.needs_attention else 'ok'}")
+    emit(args, payload, text, out)
+    return 1 if summary.needs_attention else 0
+
 
 _HANDLERS = {"plan": _plan, "complete": _complete, "schedule": _schedule,
-             "calibration": _calibration}
+             "calibration": _calibration, "breakdown-record": _record_breakdown,
+             "breakdown-restore": _restore_breakdown, "breakdown": _breakdown,
+             "part-add": _part_add, "part-use": _part_use, "parts": _parts,
+             "contract-add": _contract_add, "contracts": _contracts, "summary": _summary}
 
 AREA = DbArea("maintenance", register_maintenance,
               area_run(_HANDLERS, "maintenance_command"))

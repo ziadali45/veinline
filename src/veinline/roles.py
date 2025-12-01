@@ -137,6 +137,10 @@ READ_VERBS = frozenset({
     # Donor-safety reads: ``summary`` above already covers the rates
     # return; report/followup mutate, ``events`` only lists.
     "events",
+    # Maintenance reads: ``schedule``/``summary``/``contracts`` above cover
+    # two; plan/complete/breakdown-record/breakdown-restore/part-add/
+    # part-use/contract-add mutate.
+    "breakdown", "calibration", "parts",
 })
 
 # Read verbs whose spelling is a mutation in another area: ``qc``
