@@ -177,3 +177,36 @@ def test_summary_clean_fleet_needs_no_attention(maintenance: MaintenanceStore) -
     summary = maintenance.summary(ON)
     assert not summary.needs_attention
     assert summary.reliability.availability == 1
+
+
+def test_retired_asset_refused_everywhere(maintenance: MaintenanceStore, store: Store) -> None:
+    store.execute("UPDATE equipment SET status = 'retired' WHERE equipment_id = 'EQ-1'")
+    refused("equipment_retired", lambda: maintenance.plan_schedule(
+        "SCH-1", "EQ-1", MaintenanceTaskKind.PREVENTIVE, ON, actor=ACTOR))
+    refused("equipment_retired", lambda: maintenance.record_breakdown(
+        make_breakdown(), actor=ACTOR))
+    refused("equipment_retired", lambda: maintenance.add_contract(make_contract(), actor=ACTOR))
+    store.execute("UPDATE equipment SET status = 'in_service' WHERE equipment_id = 'EQ-1'")
+    maintenance.plan_schedule("SCH-1", "EQ-1", MaintenanceTaskKind.PREVENTIVE,
+                              date(2026, 11, 24), actor=ACTOR)
+    store.execute("UPDATE equipment SET status = 'retired' WHERE equipment_id = 'EQ-1'")
+    refused("equipment_retired", lambda: maintenance.complete_schedule(
+        "SCH-1", CheckOutcome.PASS, ON, actor=ACTOR))
+    assert maintenance.calibration(ON) == ()
+    assert maintenance.schedule_report(ON)[0].schedule.schedule_id == "SCH-1"
+
+
+def test_complete_pass_while_down_stays_in_maintenance(maintenance: MaintenanceStore,
+                                                       store: Store) -> None:
+    maintenance.plan_schedule("SCH-1", "EQ-1", MaintenanceTaskKind.PREVENTIVE,
+                              date(2026, 11, 24), actor=ACTOR)
+    maintenance.record_breakdown(make_breakdown(minutes=None, root_cause=""), actor=ACTOR)
+    maintenance.complete_schedule("SCH-1", CheckOutcome.PASS, ON, actor=ACTOR)
+    equipment = EquipmentStore(store).get_equipment("EQ-1")
+    assert equipment.status is EquipmentStatus.MAINTENANCE
+    assert equipment.maintenance_due == date(2027, 1, 23)
+    summary = maintenance.summary(ON, window_days=1)
+    assert summary.open_breakdowns == 1 and summary.needs_attention
+    later = maintenance.summary(date(2027, 6, 1), window_days=1)
+    assert later.reliability.failures == 0 and later.open_breakdowns == 1
+    assert later.needs_attention
