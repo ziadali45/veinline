@@ -16,16 +16,10 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from fractions import Fraction
 
+from veinline import validation as v
 from veinline.equipment import CheckOutcome, Equipment, EquipmentKind, EquipmentStatus
 from veinline.failures import block, reject
 from veinline.timeutil import require_all_aware
-from veinline.validation import (
-    ParseableEnum,
-    cleaned_record,
-    require_identifier,
-    require_int_range,
-    require_text,
-)
 
 # Exact recurring intervals in days, by equipment class. Analysers
 # drift fastest and are serviced monthly; cold-chain plant is
@@ -45,12 +39,12 @@ GRACE_DAYS = {EquipmentKind.CENTRIFUGE: 7, EquipmentKind.FRIDGE: 14,
               EquipmentKind.OTHER: 30}
 
 
-class MaintenanceTaskKind(ParseableEnum):
+class MaintenanceTaskKind(v.ParseableEnum):
     PREVENTIVE = "preventive"
     CALIBRATION = "calibration"
 
 
-class ScheduleState(ParseableEnum):
+class ScheduleState(v.ParseableEnum):
     SCHEDULED = "scheduled"
     DUE_SOON = "due_soon"
     DUE_TODAY = "due_today"
@@ -128,8 +122,8 @@ def validate_schedule(schedule: MaintenanceSchedule,
     if schedule.next_due_on != schedule.last_done_on + timedelta(days=expected):
         reject("next_due_on must be last_done_on plus the class interval",
                "next_due_not_derived")
-    return cleaned_record(schedule, schedule_id=require_identifier,
-                          equipment_id=require_identifier, actor=require_text)
+    return v.cleaned_record(schedule, schedule_id=v.require_identifier,
+                          equipment_id=v.require_identifier, actor=v.require_text)
 
 
 @dataclass(frozen=True)
@@ -181,7 +175,7 @@ def overdue_fraction(states: tuple[ScheduleState, ...]) -> Fraction | None:
     return Fraction(sum(state.is_overdue for state in states), len(states))
 
 
-class FailureMode(ParseableEnum):
+class FailureMode(v.ParseableEnum):
     MECHANICAL = "mechanical"
     ELECTRICAL = "electrical"
     REFRIGERATION = "refrigeration"
@@ -191,7 +185,7 @@ class FailureMode(ParseableEnum):
     OTHER = "other"
 
 
-class BreakdownSeverity(ParseableEnum):
+class BreakdownSeverity(v.ParseableEnum):
     MINOR = "minor"
     MAJOR = "major"
     CRITICAL = "critical"
@@ -253,8 +247,8 @@ def validate_breakdown(breakdown: Breakdown) -> Breakdown:
                 and not breakdown.root_cause.strip():
             reject("a restored major or critical breakdown records its root cause",
                    "root_cause_required")
-    return cleaned_record(breakdown, breakdown_id=require_identifier,
-                          equipment_id=require_identifier, actor=require_text,
+    return v.cleaned_record(breakdown, breakdown_id=v.require_identifier,
+                          equipment_id=v.require_identifier, actor=v.require_text,
                           root_cause=breakdown.root_cause.strip())
 
 
@@ -372,12 +366,12 @@ def validate_completion(completion: MaintenanceCompletion, schedule: Maintenance
     if completion.next_due_on != expected:
         reject("next_due_on must follow the outcome and class interval",
                "next_due_not_derived")
-    return cleaned_record(completion, completion_id=require_identifier,
-                          schedule_id=require_identifier, equipment_id=require_identifier,
-                          actor=require_text)
+    return v.cleaned_record(completion, completion_id=v.require_identifier,
+                          schedule_id=v.require_identifier, equipment_id=v.require_identifier,
+                          actor=v.require_text)
 
 
-class StockState(ParseableEnum):
+class StockState(v.ParseableEnum):
     OK = "ok"
     LOW = "low"
     OUT = "out"
@@ -416,15 +410,18 @@ class SparePart:
         return self.quantity_on_hand * self.unit_cost_minor
 
 
+def _require_ranges(*specs: tuple[int, str, int, int]) -> None:
+    for value, field, low, high in specs:
+        v.require_int_range(value, field, minimum=low, maximum=high)
+
+
 def validate_spare_part(part: SparePart) -> SparePart:
-    for value, field, low, high in (
-            (part.quantity_on_hand, "quantity_on_hand", 0, 100000),
-            (part.reorder_level, "reorder_level", 0, 10000),
-            (part.unit_cost_minor, "unit_cost_minor", 0, 100000000),
-            (part.lead_time_days, "lead_time_days", 0, 365)):
-        require_int_range(value, field, minimum=low, maximum=high)
-    return cleaned_record(part, part_id=require_identifier, part_code=require_identifier,
-                          description=require_text, actor=require_text)
+    _require_ranges((part.quantity_on_hand, "quantity_on_hand", 0, 100000),
+                    (part.reorder_level, "reorder_level", 0, 10000),
+                    (part.unit_cost_minor, "unit_cost_minor", 0, 100000000),
+                    (part.lead_time_days, "lead_time_days", 0, 365))
+    return v.cleaned_record(part, part_id=v.require_identifier, part_code=v.require_identifier,
+                          description=v.require_text, actor=v.require_text)
 
 
 @dataclass(frozen=True)
@@ -442,21 +439,21 @@ class SparePartUse:
 
 def validate_part_use(use: SparePartUse) -> SparePartUse:
     require_all_aware(use.used_at)
-    require_int_range(use.quantity, "quantity", minimum=1, maximum=10000)
-    return cleaned_record(use, use_id=require_identifier, part_id=require_identifier,
-                          breakdown_id=require_identifier, actor=require_text)
+    v.require_int_range(use.quantity, "quantity", minimum=1, maximum=10000)
+    return v.cleaned_record(use, use_id=v.require_identifier, part_id=v.require_identifier,
+                          breakdown_id=v.require_identifier, actor=v.require_text)
 
 
 CONTRACT_EXPIRING_DAYS = 30
 
 
-class CoverageLevel(ParseableEnum):
+class CoverageLevel(v.ParseableEnum):
     PARTS_ONLY = "parts_only"
     PARTS_AND_LABOUR = "parts_and_labour"
     FULL = "full"
 
 
-class ContractState(ParseableEnum):
+class ContractState(v.ParseableEnum):
     NOT_STARTED = "not_started"
     ACTIVE = "active"
     EXPIRING = "expiring"
@@ -494,14 +491,12 @@ class ServiceContract:
 def validate_contract(contract: ServiceContract) -> ServiceContract:
     if contract.ends_on <= contract.starts_on:
         reject("ends_on must be after starts_on", "contract_end_not_after_start")
-    for value, field, low, high in (
-            (contract.response_hours, "response_hours", 1, 720),
-            (contract.preventive_visits_per_year, "preventive_visits_per_year", 0, 52),
-            (contract.annual_cost_minor, "annual_cost_minor", 0, 1000000000)):
-        require_int_range(value, field, minimum=low, maximum=high)
-    return cleaned_record(contract, contract_id=require_identifier,
-                          equipment_id=require_identifier, provider=require_text,
-                          actor=require_text)
+    _require_ranges((contract.response_hours, "response_hours", 1, 720),
+                    (contract.preventive_visits_per_year, "preventive_visits_per_year", 0, 52),
+                    (contract.annual_cost_minor, "annual_cost_minor", 0, 1000000000))
+    return v.cleaned_record(contract, contract_id=v.require_identifier,
+                          equipment_id=v.require_identifier, provider=v.require_text,
+                          actor=v.require_text)
 
 
 @dataclass(frozen=True)
