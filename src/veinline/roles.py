@@ -140,6 +140,10 @@ READ_VERBS = frozenset({
     # Appointment reads: ``list``/``summary`` above already cover two;
     # session/book/cancel/outcome mutate, these only report.
     "waitlist", "reminders",
+    # Maintenance reads: ``schedule``/``summary``/``contracts`` above cover
+    # two; plan/complete/breakdown-record/breakdown-restore/part-add/
+    # part-use/contract-add mutate.
+    "breakdown", "calibration", "parts",
 })
 
 # Read verbs whose spelling is a mutation in another area: ``qc``
@@ -169,7 +173,10 @@ MUTATION_VERBS_BY_AREA = {"pbm": frozenset({"screen", "plan", "salvage", "episod
                           "exchange": frozenset({"plan", "session"}),
                           # Rostering plan records an audited roster;
                           # check/summary above only read.
-                          "rostering": frozenset({"plan"})}
+                          "rostering": frozenset({"plan"}),
+                          # Maintenance plan records a schedule; the
+                          # neonatal plan read above only reports.
+                          "maintenance": frozenset({"plan"})}
 
 
 def minimum_role(area: str) -> Role:
