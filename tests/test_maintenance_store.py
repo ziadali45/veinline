@@ -26,6 +26,11 @@ def maintenance(store: Store) -> MaintenanceStore:
     return MaintenanceStore(store)
 
 
+def plan_preventive(maintenance: MaintenanceStore, last_done: date = date(2026, 11, 24)) -> None:
+    maintenance.plan_schedule("SCH-1", "EQ-1", MaintenanceTaskKind.PREVENTIVE,
+                              last_done, actor=ACTOR)
+
+
 def test_plan_schedule_derives_interval_and_audits(maintenance: MaintenanceStore,
                                                    store: Store) -> None:
     schedule = maintenance.plan_schedule("SCH-1", "EQ-1", MaintenanceTaskKind.PREVENTIVE,
@@ -81,8 +86,7 @@ def test_complete_pass_advances_schedule_and_register(maintenance: MaintenanceSt
 
 def test_complete_fail_quarantines_and_keeps_due(maintenance: MaintenanceStore,
                                                  store: Store) -> None:
-    maintenance.plan_schedule("SCH-1", "EQ-1", MaintenanceTaskKind.PREVENTIVE,
-                              date(2026, 11, 24), actor=ACTOR)
+    plan_preventive(maintenance)
     done = maintenance.complete_schedule("SCH-1", CheckOutcome.FAIL, ON, actor=ACTOR)
     assert done.next_due_on == ON
     assert maintenance.get_schedule("SCH-1").next_due_on == ON
@@ -141,8 +145,7 @@ def test_spare_part_use_decrements_and_refuses_mismatch(maintenance: Maintenance
 
 
 def test_contract_overlap_refused_and_report_judges(maintenance: MaintenanceStore) -> None:
-    maintenance.plan_schedule("SCH-1", "EQ-1", MaintenanceTaskKind.PREVENTIVE,
-                              date(2026, 11, 24), actor=ACTOR)
+    plan_preventive(maintenance)
     maintenance.complete_schedule("SCH-1", CheckOutcome.PASS, ON, actor=ACTOR)
     maintenance.record_breakdown(make_breakdown(responded_minutes=60), actor=ACTOR)
     contract = maintenance.add_contract(make_contract(), actor=ACTOR)
@@ -187,8 +190,7 @@ def test_retired_asset_refused_everywhere(maintenance: MaintenanceStore, store: 
         make_breakdown(), actor=ACTOR))
     refused("equipment_retired", lambda: maintenance.add_contract(make_contract(), actor=ACTOR))
     store.execute("UPDATE equipment SET status = 'in_service' WHERE equipment_id = 'EQ-1'")
-    maintenance.plan_schedule("SCH-1", "EQ-1", MaintenanceTaskKind.PREVENTIVE,
-                              date(2026, 11, 24), actor=ACTOR)
+    plan_preventive(maintenance)
     store.execute("UPDATE equipment SET status = 'retired' WHERE equipment_id = 'EQ-1'")
     refused("equipment_retired", lambda: maintenance.complete_schedule(
         "SCH-1", CheckOutcome.PASS, ON, actor=ACTOR))
@@ -198,8 +200,7 @@ def test_retired_asset_refused_everywhere(maintenance: MaintenanceStore, store: 
 
 def test_complete_pass_while_down_stays_in_maintenance(maintenance: MaintenanceStore,
                                                        store: Store) -> None:
-    maintenance.plan_schedule("SCH-1", "EQ-1", MaintenanceTaskKind.PREVENTIVE,
-                              date(2026, 11, 24), actor=ACTOR)
+    plan_preventive(maintenance)
     maintenance.record_breakdown(make_breakdown(minutes=None, root_cause=""), actor=ACTOR)
     maintenance.complete_schedule("SCH-1", CheckOutcome.PASS, ON, actor=ACTOR)
     equipment = EquipmentStore(store).get_equipment("EQ-1")
