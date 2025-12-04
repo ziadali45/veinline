@@ -138,6 +138,9 @@ _KEY_COLUMNS = {
     "donor_safety_events": "event_id", "donor_safety_followups": "followup_id",
     "appointment_session_plans": "plan_id", "donor_appointments": "appointment_id",
     "appointment_reminders": "reminder_id",
+    "maintenance_schedules": "schedule_id", "maintenance_completions": "completion_id",
+    "breakdowns": "breakdown_id", "spare_parts": "part_id", "spare_part_uses": "use_id",
+    "service_contracts": "contract_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and
