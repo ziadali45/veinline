@@ -19,6 +19,7 @@ from datetime import datetime
 from fractions import Fraction
 
 from veinline.failures import reject
+from veinline.records import Noted, Reasoned
 from veinline.stemcell import HLA_PANEL, checked_hla_allele, parse_hla_pair
 from veinline.timeutil import require_aware
 from veinline.validation import ParseableEnum, require_identifier, require_int_range, require_text
@@ -75,7 +76,7 @@ def parse_platelet_typing(a_text: str, b_text: str) -> PlateletHlaTyping:
 
 
 @dataclass(frozen=True)
-class _TypingSnapshot:
+class _TypingSnapshot(Noted):
     """Flat allele columns shared by the patient and donor snapshots."""
 
     hla_a_one: str
@@ -83,7 +84,6 @@ class _TypingSnapshot:
     hla_b_one: str
     hla_b_two: str
     typed_at: datetime
-    notes: str = ""
 
     @property
     def typing(self) -> PlateletHlaTyping:
@@ -115,7 +115,7 @@ def validate_patient_typing(record: PatientHlaTyping) -> PatientHlaTyping:
     ref = _patient_ref(record.patient_ref)
     checked = validate_platelet_typing(record.typing)
     return PatientHlaTyping(*checked.a, *checked.b, record.typed_at,
-                            record.notes.strip(), patient_ref=ref)
+                            patient_ref=ref, notes=record.notes.strip())
 
 
 def validate_donor_typing(record: DonorHlaTyping) -> DonorHlaTyping:
@@ -123,7 +123,7 @@ def validate_donor_typing(record: DonorHlaTyping) -> DonorHlaTyping:
     donor_id = require_identifier(record.donor_id, "donor_id")
     checked = validate_platelet_typing(record.typing)
     return DonorHlaTyping(*checked.a, *checked.b, record.typed_at,
-                          record.notes.strip(), donor_id=donor_id)
+                          donor_id=donor_id, notes=record.notes.strip())
 
 
 # Every antigen the closed panel can express: the only specificities
@@ -167,7 +167,7 @@ HIGHLY_SENSITISED_PRA = Fraction(80)
 
 
 @dataclass(frozen=True)
-class AntibodyPanel:
+class AntibodyPanel(Noted):
     """One anti-HLA antibody screen: specificities and panel reactivity.
 
     ``panel_reactive`` of ``panel_total`` panel cells reacted; the PRA
@@ -181,7 +181,6 @@ class AntibodyPanel:
     panel_reactive: int
     panel_total: int
     tested_at: datetime
-    notes: str = ""
 
     @property
     def pra_percent(self) -> Fraction:
@@ -248,7 +247,7 @@ class CciTiming(ParseableEnum):
 
 
 @dataclass(frozen=True)
-class CciEpisode:
+class CciEpisode(Noted):
     """One platelet transfusion judged by its count increment.
 
     Counts are x10^9/L, body-surface area m2, and dose x10^11
@@ -265,7 +264,6 @@ class CciEpisode:
     post_count: Fraction
     bsa_m2: Fraction
     dose_e11: Fraction
-    notes: str = ""
 
     @property
     def increment(self) -> Fraction:
@@ -317,7 +315,7 @@ REFRACTORY_POOR_STREAK = 2
 
 
 @dataclass(frozen=True)
-class RefractorinessAssessment:
+class RefractorinessAssessment(Reasoned):
     """The CCI pattern for one patient, derived from every episode."""
 
     status: RefractorinessStatus
@@ -328,7 +326,6 @@ class RefractorinessAssessment:
     poor_one_hour: int
     poor_twenty_four_hour: int
     consecutive_poor_one_hour: int
-    reason_codes: tuple[str, ...]
 
     @property
     def refractory(self) -> bool:
@@ -348,7 +345,7 @@ def assess_refractoriness(episodes: tuple[CciEpisode, ...]) -> RefractorinessAss
     if not ordered:
         return RefractorinessAssessment(
             RefractorinessStatus.NO_EPISODES, 0, None, None, None, 0, 0, 0,
-            ("no_cci_episodes",))
+            reason_codes=("no_cci_episodes",))
     one_hour = [episode for episode in ordered if episode.timing is CciTiming.ONE_HOUR]
     streak = 0
     for episode in reversed(one_hour):
@@ -370,7 +367,7 @@ def assess_refractoriness(episodes: tuple[CciEpisode, ...]) -> RefractorinessAss
         status, reasons = RefractorinessStatus.ADEQUATE, ()
     return RefractorinessAssessment(
         status, len(ordered), latest.episode_id, latest.timing, latest.cci,
-        poor_1h, poor_24h, streak, reasons)
+        poor_1h, poor_24h, streak, reason_codes=reasons)
 
 
 class PlateletMatchGrade(ParseableEnum):
