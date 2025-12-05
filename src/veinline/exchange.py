@@ -33,6 +33,7 @@ from veinline.donors import Sex
 from veinline.failures import reject
 from veinline.orders import normalise_antigens
 from veinline.phenotypes import ANTIGEN_ORDER
+from veinline.records import Noted, Reasoned
 from veinline.timeutil import require_aware
 from veinline.validation import ParseableEnum, parse_weight_grams, require_int_range
 
@@ -185,16 +186,6 @@ class _UnitRef:
     unit_id: str
 
 
-@dataclass(frozen=True, kw_only=True)
-class _Noted:
-    notes: str = ""
-
-
-@dataclass(frozen=True, kw_only=True)
-class _Reasoned:
-    reason_codes: tuple[str, ...]
-
-
 @dataclass(frozen=True)
 class DonorUnitRequirement:
     """What every unit for one plan must be, besides ABO/Rh suitable."""
@@ -209,7 +200,7 @@ class DonorUnitRequirement:
 
 
 @dataclass(frozen=True)
-class ExchangePlan(_Noted, _PatientRef, _PlanRef):
+class ExchangePlan(Noted, _PatientRef, _PlanRef):
     """One planned exchange; derived volumes frozen beside the inputs.
 
     Freezing the exact fractions means a later coefficient or policy
@@ -387,7 +378,7 @@ class ExchangeOutcome(ParseableEnum):
 
 
 @dataclass(frozen=True)
-class ExchangeSession(_Noted, _PatientRef, _PlanRef, _SessionRef):
+class ExchangeSession(Noted, _PatientRef, _PlanRef, _SessionRef):
     """One performed exchange against a plan, on a named machine.
 
     ``processed_ml`` is the whole blood the machine processed and
@@ -431,7 +422,7 @@ def validate_session(session: ExchangeSession) -> ExchangeSession:
 
 
 @dataclass(frozen=True)
-class SessionAssessment(_Reasoned, _SessionRef):
+class SessionAssessment(Reasoned, _SessionRef):
     target_met: bool
     hbs_met: bool | None
     haematocrit_met: bool | None
@@ -475,7 +466,7 @@ def verdict_text(target_met: bool, reason_codes: tuple[str, ...]) -> str:
 
 
 @dataclass(frozen=True)
-class ExchangeSummary(_Reasoned, _PatientRef):
+class ExchangeSummary(Reasoned, _PatientRef):
     """A patient's exchange history: volume, units, iron, attainment."""
 
     plans: int
@@ -534,7 +525,7 @@ class CandidateUnit(_UnitRef):
 
 
 @dataclass(frozen=True)
-class UnitSuitability(_Reasoned, _PlanRef, _UnitRef):
+class UnitSuitability(Reasoned, _PlanRef, _UnitRef):
     suitable: bool
     required_negative_antigens: tuple[str, ...]
     missing_antigens: tuple[str, ...]
