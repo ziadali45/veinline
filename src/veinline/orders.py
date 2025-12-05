@@ -16,6 +16,7 @@ from datetime import datetime
 
 from veinline.blood import BloodGroup, ComponentType
 from veinline.failures import reject
+from veinline.records import Noted
 from veinline.timeutil import require_all_aware
 from veinline.validation import (
     ParseableEnum,
@@ -55,12 +56,11 @@ def hospital_transition_refusal(current: HospitalStatus, target: HospitalStatus)
 
 
 @dataclass(frozen=True)
-class Hospital:
+class Hospital(Noted):
     hospital_id: str
     name: str
     status: HospitalStatus = HospitalStatus.ACTIVE
     contact: str = ""
-    notes: str = ""
 
 
 def validate_hospital(hospital: Hospital) -> Hospital:
@@ -105,7 +105,7 @@ class OrderStatus(ParseableEnum):
 
 
 @dataclass(frozen=True)
-class HospitalOrder:
+class HospitalOrder(Noted):
     order_id: str
     hospital_id: str
     status: OrderStatus
@@ -113,11 +113,10 @@ class HospitalOrder:
     placed_at: datetime
     required_by: datetime
     placed_by: str
-    notes: str = ""
 
 
 @dataclass(frozen=True)
-class OrderLine:
+class OrderLine(Noted):
     """One component request for one patient within an order.
 
     ``antibody_screen_negative`` and ``patient_group_confirmed`` are the
@@ -138,7 +137,6 @@ class OrderLine:
     required_antigens: tuple[str, ...] = ()
     irradiated_required: bool = False
     washed_required: bool = False
-    notes: str = ""
 
 
 def normalise_antigens(required: tuple[str, ...]) -> tuple[str, ...]:

@@ -34,12 +34,13 @@ from veinline.deferral_rules import (
 )
 from veinline.deferrals import DeferralKind, DonorDeferral
 from veinline.donors import Donor
+from veinline.records import Noted
 from veinline.repository import Repository
 from veinline.validation import require_identifier
 
 
 @dataclass(frozen=True)
-class ScreeningRecord:
+class ScreeningRecord(Noted):
     """The stored screening row; findings live in their own table."""
 
     screening_id: str
@@ -53,11 +54,10 @@ class ScreeningRecord:
     reassess_on: date | None
     deferral_id: str | None
     actor: str
-    notes: str = ""
 
 
 @dataclass(frozen=True)
-class RecordedScreening:
+class RecordedScreening(Noted):
     """One screening reassembled: answers, outcome, derived deferral."""
 
     screening_id: str
@@ -67,7 +67,6 @@ class RecordedScreening:
     outcome: ScreeningOutcome
     deferral_id: str | None
     actor: str
-    notes: str = ""
 
 
 class DeferralRuleStore(Repository):
@@ -102,7 +101,7 @@ class DeferralRuleStore(Repository):
                 screening_id, donor_id, on, outcome.catalogue_version,
                 json.dumps(answers_payload(cleaned), sort_keys=True), outcome.eligible,
                 outcome.permanent, outcome.earliest_eligible_on, outcome.reassess_on,
-                None, screener, notes.strip())
+                None, screener, notes=notes.strip())
             self._insert("donor_screenings", record)
             for finding in outcome.findings:
                 self._insert("screening_findings", finding, screening_id=screening_id)
@@ -159,4 +158,4 @@ class DeferralRuleStore(Repository):
         answers = answers_from_payload(json.loads(record.answers_json))
         return RecordedScreening(
             record.screening_id, record.donor_id, record.screened_on, answers, outcome,
-            record.deferral_id, record.actor, record.notes)
+            record.deferral_id, record.actor, notes=record.notes)
