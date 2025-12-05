@@ -37,6 +37,7 @@ from typing import Protocol, TypeVar
 from veinline.donors import Sex
 from veinline.failures import reject
 from veinline.ferritin import require_plausible_ferritin
+from veinline.records import Noted, Reasoned
 from veinline.validation import ParseableEnum, require_identifier, require_int_range, require_text
 
 MIN_PLAUSIBLE_HB_G_DL = Fraction(2)
@@ -150,7 +151,7 @@ def _normalised(record: RecordT, *id_fields: str, actor_field: str = "recorded_b
 
 
 @dataclass(frozen=True)
-class PreopScreening:
+class PreopScreening(Noted):
     """One pre-operative anaemia screen for one opaque patient."""
 
     screening_id: str
@@ -163,7 +164,6 @@ class PreopScreening:
     ferritin_ng_ml: Fraction | None = None
     surgery_on: date | None = None
     weight_grams: int | None = None
-    notes: str = ""
 
     @property
     def severity(self) -> AnaemiaSeverity:
@@ -317,14 +317,13 @@ class TxaDecision(ParseableEnum):
 
 
 @dataclass(frozen=True)
-class TxaAssessment:
+class TxaAssessment(Reasoned):
     indicated: bool
     eligible: bool
     decision: TxaDecision
     dose_mg: int
     absolute_contraindications: tuple[str, ...]
     cautions: tuple[str, ...]
-    reason_codes: tuple[str, ...]
 
 
 def _txa_dose_mg(screening: PreopScreening, cautions: tuple[str, ...]) -> int:
@@ -349,17 +348,18 @@ def assess_txa(screening: PreopScreening,
     indicated = screening.procedure.txa_indicated
     if not indicated:
         return TxaAssessment(False, False, TxaDecision.NOT_INDICATED, 0, absolute,
-                             cautions, ("procedure_not_indicated",))
+                             cautions, reason_codes=("procedure_not_indicated",))
     if absolute:
         reasons = tuple(f"contraindicated:{item}" for item in absolute)
-        return TxaAssessment(True, False, TxaDecision.WITHHOLD, 0, absolute, cautions, reasons)
+        return TxaAssessment(True, False, TxaDecision.WITHHOLD, 0, absolute, cautions,
+                             reason_codes=reasons)
     reasons = tuple(f"caution:{item}" for item in cautions) or ("eligible",)
     return TxaAssessment(True, True, TxaDecision.GIVE, _txa_dose_mg(screening, cautions),
-                         absolute, cautions, reasons)
+                         absolute, cautions, reason_codes=reasons)
 
 
 @dataclass(frozen=True)
-class PbmPlan:
+class PbmPlan(Noted):
     """The recorded bundle plan for one screening: iron, tranexamic
     acid, and whether cell salvage is set up for the procedure."""
 
@@ -376,7 +376,6 @@ class PbmPlan:
     txa_contraindications: tuple[str, ...]
     salvage_planned: bool
     planned_by: str
-    notes: str = ""
 
 
 def _validate_iron_plan(plan: PbmPlan) -> None:
@@ -435,7 +434,7 @@ def validate_plan(plan: PbmPlan, screening: PreopScreening, *, today: date) -> P
 
 
 @dataclass(frozen=True)
-class CellSalvageRecord:
+class CellSalvageRecord(Noted):
     """Intra-operative cell salvage for one screening's procedure.
 
     Volumes only move one way through the machine: what is returned
@@ -451,7 +450,6 @@ class CellSalvageRecord:
     returned_ml: int
     recorded_on: date
     recorded_by: str
-    notes: str = ""
 
     @property
     def yield_fraction(self) -> Fraction:
@@ -498,7 +496,7 @@ class TransfusionException(ParseableEnum):
 
 
 @dataclass(frozen=True)
-class TransfusionEpisode:
+class TransfusionEpisode(Noted):
     """Red cells given to one screened patient in one episode."""
 
     episode_id: str
@@ -510,7 +508,6 @@ class TransfusionEpisode:
     exception: TransfusionException
     recorded_by: str
     post_transfusion_hb_g_dl: Fraction | None = None
-    notes: str = ""
 
 
 def validate_episode(episode: TransfusionEpisode, screening: PreopScreening, *,
@@ -537,11 +534,10 @@ CARDIAC_THRESHOLD_G_DL = Fraction(8)
 
 
 @dataclass(frozen=True)
-class EpisodeEvaluation:
+class EpisodeEvaluation(Reasoned):
     threshold_g_dl: Fraction
     threshold_compliant: bool
     single_unit_compliant: bool
-    reason_codes: tuple[str, ...]
 
     @property
     def compliant(self) -> bool:
@@ -581,7 +577,8 @@ def evaluate_episode(episode: TransfusionEpisode,
     else:
         single_ok, reason = False, "multiple_units_without_reassessment"
     reasons.append(reason)
-    return EpisodeEvaluation(threshold, threshold_ok, single_ok, tuple(reasons))
+    return EpisodeEvaluation(threshold, threshold_ok, single_ok,
+                             reason_codes=tuple(reasons))
 
 
 # Screening inside this window leaves no time to optimise, so the

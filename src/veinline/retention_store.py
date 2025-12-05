@@ -193,7 +193,7 @@ class RetentionStore(Repository):
                         notes: str = "") -> DistanceProfile:
         """Record how far a donor travels; one audited upsert."""
         profile = validate_profile(DistanceProfile(
-            donor_id, band, at or utc_now(), actor, notes))
+            donor_id, band, at or utc_now(), actor, notes=notes))
         with self._write(actor, at=profile.updated_at) as recorder:
             self._record_profile(profile, recorder)
         stored = self.get_profile(profile.donor_id)
@@ -303,7 +303,7 @@ class RetentionStore(Repository):
                       f" as of {as_of.isoformat()}", "no_reactivation_targets")
             campaign = validate_campaign(ReactivationCampaign(
                 campaign_id, name, as_of, min_score, limit, len(chosen),
-                creator, moment, notes))
+                creator, moment, notes=notes))
             self._insert("reactivation_campaigns", campaign)
             targets, snapshots = self._record_targets(
                 campaign, chosen, actor=creator, at=moment)
