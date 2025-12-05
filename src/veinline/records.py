@@ -3,7 +3,9 @@
 One home for the conversion every repository repeats: a record's
 fields match its table's columns by design, so ``render_values``
 writes it and ``from_row`` reads it back, with field types deciding
-the parsing. Neither direction is re-implemented per area.
+the parsing. Neither direction is re-implemented per area. The
+keyword-only field mixins below are the trailing fields records
+share across areas, spelled once so they cannot drift.
 """
 
 from __future__ import annotations
@@ -12,7 +14,7 @@ import json
 import sqlite3
 import types
 from collections.abc import Callable
-from dataclasses import fields, is_dataclass
+from dataclasses import dataclass, fields, is_dataclass
 from datetime import date, datetime
 from decimal import Decimal
 from enum import Enum
@@ -23,6 +25,27 @@ from veinline.errors import StorageError
 from veinline.timeutil import format_datetime, stored_datetime
 
 RecordT = TypeVar("RecordT")
+
+
+@dataclass(frozen=True, kw_only=True)
+class Noted:
+    """Free-text operator notes; keyword-only, so always trailing."""
+
+    notes: str = ""
+
+
+@dataclass(frozen=True, kw_only=True)
+class Reasoned:
+    """Stable reason codes explaining an assessment or refusal."""
+
+    reason_codes: tuple[str, ...]
+
+
+@dataclass(frozen=True, kw_only=True)
+class RecordedBy:
+    """Operator who recorded the record, for attribution."""
+
+    recorded_by: str
 
 
 def render_values(record: object, *, storage: bool = False, **extra: object) -> dict[str, object]:
