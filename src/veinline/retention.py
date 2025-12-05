@@ -16,6 +16,7 @@ from datetime import date, datetime
 from fractions import Fraction
 
 from veinline.failures import reject
+from veinline.records import Noted, Reasoned
 from veinline.timeutil import require_aware
 from veinline.validation import (
     ParseableEnum,
@@ -288,7 +289,7 @@ def lifecycle_state(history: DonorHistory, *, as_of: date) -> LifecycleState:
 
 
 @dataclass(frozen=True)
-class RetentionAssessment:
+class RetentionAssessment(Reasoned):
     """One donor judged as of one date, with every point explained."""
 
     donor_id: str
@@ -299,7 +300,6 @@ class RetentionAssessment:
     lifetime: LifetimeValue
     distance_band: DistanceBand
     deferral_count: int
-    reason_codes: tuple[str, ...]
 
     @property
     def risk_score(self) -> int:
@@ -339,7 +339,7 @@ def assess_donor(history: DonorHistory, *, as_of: date) -> RetentionAssessment:
     return RetentionAssessment(
         checked.donor_id, as_of, state, _factors_of(checked, as_of), recency,
         _lifetime_of(checked, as_of), checked.distance_band,
-        checked.deferral_count, _reason_codes(checked, state, recency))
+        checked.deferral_count, reason_codes=_reason_codes(checked, state, recency))
 
 
 @dataclass(frozen=True)
@@ -507,14 +507,13 @@ def select_targets(histories: tuple[DonorHistory, ...], *, as_of: date,
 
 
 @dataclass(frozen=True)
-class DistanceProfile:
+class DistanceProfile(Noted):
     """A donor's recorded travel band, mirroring its table."""
 
     donor_id: str
     distance_band: DistanceBand
     updated_at: datetime
     actor: str
-    notes: str = ""
 
 
 def validate_profile(profile: DistanceProfile) -> DistanceProfile:
@@ -527,7 +526,7 @@ def validate_profile(profile: DistanceProfile) -> DistanceProfile:
 
 
 @dataclass(frozen=True)
-class RetentionSnapshot:
+class RetentionSnapshot(Noted):
     """One donor's retention judgement frozen at a date, for audit.
 
     The factor points are stored beside the score so a later reader
@@ -552,7 +551,6 @@ class RetentionSnapshot:
     deferral_count: int
     actor: str
     created_at: datetime
-    notes: str = ""
 
 
 def snapshot_from(assessment: RetentionAssessment, *, snapshot_id: str,
@@ -567,7 +565,7 @@ def snapshot_from(assessment: RetentionAssessment, *, snapshot_id: str,
         factors.deferral, factors.distance, assessment.distance_band,
         lifetime.donations, lifetime.components, lifetime.first_donation_on,
         lifetime.last_donation_on, assessment.deferral_count, actor,
-        created_at, notes))
+        created_at, notes=notes))
 
 
 def validate_snapshot(snapshot: RetentionSnapshot) -> RetentionSnapshot:
@@ -595,7 +593,7 @@ def validate_snapshot(snapshot: RetentionSnapshot) -> RetentionSnapshot:
 
 
 @dataclass(frozen=True)
-class ReactivationCampaign:
+class ReactivationCampaign(Noted):
     """One targeting run over lapsed donors, mirroring its table."""
 
     campaign_id: str
@@ -606,7 +604,6 @@ class ReactivationCampaign:
     target_count: int
     created_by: str
     created_at: datetime
-    notes: str = ""
 
 
 def validate_campaign(campaign: ReactivationCampaign) -> ReactivationCampaign:
