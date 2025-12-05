@@ -17,6 +17,7 @@ from veinline.components import ComponentStatus, DiscardReason, validate_discard
 from veinline.failures import block
 from veinline.location_store import LocationStore
 from veinline.placement import require_placement
+from veinline.records import Noted
 from veinline.repository import Repository
 from veinline.store import Store
 from veinline.timeutil import stored_datetime, utc_now
@@ -25,7 +26,7 @@ from veinline.validation import require_identifier
 
 
 @dataclass(frozen=True)
-class UnitReturn:
+class UnitReturn(Noted):
     return_id: str
     unit_id: str
     allocation_id: str
@@ -40,7 +41,6 @@ class UnitReturn:
     detail: str
     status: str
     received_by: str
-    notes: str = ""
 
     @property
     def accepted(self) -> bool:
