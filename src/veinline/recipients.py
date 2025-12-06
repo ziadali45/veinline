@@ -18,7 +18,7 @@ from datetime import datetime
 from veinline.blood import BloodGroup
 from veinline.failures import reject
 from veinline.orders import normalise_antigens
-from veinline.records import Noted
+from veinline.records import Noted, RecordedBy
 from veinline.timeutil import require_aware
 from veinline.validation import ParseableEnum, require_identifier, require_int_range, require_text
 
@@ -57,7 +57,7 @@ def validate_recipient(recipient: Recipient) -> Recipient:
 
 
 @dataclass(frozen=True)
-class TransfusionRecord(Noted):
+class TransfusionRecord(Noted, RecordedBy):
     """One issued unit transfused to one recipient at one hospital.
 
     ``hospital_id``, ``order_id``, ``issue_id`` and ``allocation_id``
@@ -76,7 +76,6 @@ class TransfusionRecord(Noted):
     transfused_at: datetime
     outcome: TransfusionOutcome
     volume_ml: int
-    recorded_by: str
 
 
 def validate_transfusion(record: TransfusionRecord) -> TransfusionRecord:
