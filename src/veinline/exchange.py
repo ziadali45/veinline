@@ -33,7 +33,7 @@ from veinline.donors import Sex
 from veinline.failures import reject
 from veinline.orders import normalise_antigens
 from veinline.phenotypes import ANTIGEN_ORDER
-from veinline.records import Noted, Reasoned
+from veinline.records import Noted, Reasoned, RecordedBy
 from veinline.timeutil import require_aware
 from veinline.validation import ParseableEnum, parse_weight_grams, require_int_range
 
@@ -378,7 +378,7 @@ class ExchangeOutcome(ParseableEnum):
 
 
 @dataclass(frozen=True)
-class ExchangeSession(Noted, _PatientRef, _PlanRef, _SessionRef):
+class ExchangeSession(Noted, _PatientRef, _PlanRef, _SessionRef, RecordedBy):
     """One performed exchange against a plan, on a named machine.
 
     ``processed_ml`` is the whole blood the machine processed and
@@ -396,7 +396,6 @@ class ExchangeSession(Noted, _PatientRef, _PlanRef, _SessionRef):
     post_haematocrit: Fraction | None
     post_hbs: Fraction | None
     outcome: ExchangeOutcome
-    recorded_by: str
 
 
 def validate_session(session: ExchangeSession) -> ExchangeSession:

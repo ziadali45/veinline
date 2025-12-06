@@ -183,7 +183,8 @@ def _session(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         if args.post_haematocrit else None,
         ex.parse_hbs_percent(args.post_hbs_percent, "post_hbs")
         if args.post_hbs_percent else None,
-        ex.ExchangeOutcome.parse(args.outcome), args.actor, notes=args.notes)
+        ex.ExchangeOutcome.parse(args.outcome), recorded_by=args.actor,
+        notes=args.notes)
     recorded, assessment = ExchangeStore(store).record_session(session, actor=args.actor)
     cli.log.info("exchange.session_recorded", session_id=recorded.session_id,
                  target_met=assessment.target_met, actor=args.actor)

@@ -115,7 +115,7 @@ def _register_reports(commands: cli.SubParsers) -> None:
 def _record(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     assayed_on = parse_date_or_none(args.assayed_on, "assayed-on") or utc_now().date()
     result = fe.FerritinResult(args.id, args.donor, fe.parse_ferritin(args.ferritin),
-                               assayed_on, args.assay, args.actor, notes=args.notes)
+                               assayed_on, args.assay, recorded_by=args.actor, notes=args.notes)
     stored = FerritinStore(store).record_result(result, actor=args.actor)
     summary = FerritinStore(store).summary(stored.donor_id, on=assayed_on)
     payload = {"result": _result_payload(stored, summary.sex),

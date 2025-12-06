@@ -215,7 +215,7 @@ def _salvage(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     recorded_on = parse_date_or_none(args.on, "on") or utc_now().date()
     record = pbm.CellSalvageRecord(args.id, args.screening, args.collected_ml,
                                    args.processed_ml, args.returned_ml, recorded_on,
-                                   args.actor, notes=args.notes)
+                                   recorded_by=args.actor, notes=args.notes)
     stored = PbmStore(store).record_salvage(record, actor=args.actor)
     payload: dict[str, object] = {"salvage": render_values(stored),
         "yield_fraction": cli.fraction_payload(stored.yield_fraction, decimal=True),

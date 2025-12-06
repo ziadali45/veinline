@@ -23,7 +23,7 @@ from datetime import date
 from fractions import Fraction
 
 from veinline.failures import reject
-from veinline.records import Noted, Reasoned
+from veinline.records import Noted, Reasoned, RecordedBy
 from veinline.validation import ParseableEnum, require_identifier, require_text
 
 # Recordable bands: outside them a value is a wrong unit or a
@@ -508,7 +508,7 @@ class ConfirmationMethod(ParseableEnum):
 
 
 @dataclass(frozen=True)
-class VariantRecord(Noted):
+class VariantRecord(Noted, RecordedBy):
     """One donor's confirmed variant pattern with its indices.
 
     The HPLC summary fractions travel with the record (A2, F, and
@@ -525,7 +525,6 @@ class VariantRecord(Noted):
     hba2_pct: Fraction
     hbf_pct: Fraction
     variant_pct: Fraction
-    recorded_by: str
 
     @property
     def mentzer_index(self) -> Fraction:
