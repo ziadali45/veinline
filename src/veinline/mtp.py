@@ -20,6 +20,7 @@ from datetime import datetime
 from fractions import Fraction
 
 from veinline.failures import reject
+from veinline.records import Noted
 from veinline.timeutil import require_aware
 from veinline.validation import ParseableEnum, require_identifier, require_int_range, require_text
 
@@ -311,7 +312,7 @@ class ActivationStatus(ParseableEnum):
 
 
 @dataclass(frozen=True)
-class Activation:
+class Activation(Noted):
     """One MTP activation, from criteria (or override) to deactivation."""
 
     activation_id: str
@@ -329,7 +330,6 @@ class Activation:
     deactivated_at: datetime | None = None
     deactivated_by: str = ""
     deactivation_reason: str = ""
-    notes: str = ""
 
 
 def validate_activation(activation: Activation) -> Activation:
@@ -356,7 +356,7 @@ def validate_activation(activation: Activation) -> Activation:
 
 
 @dataclass(frozen=True)
-class PackIssue:
+class PackIssue(Noted):
     """One pack issued against an activation, with its final accounting.
 
     Per component, transfused + returned + wasted may not exceed
@@ -383,7 +383,6 @@ class PackIssue:
     rbc_wasted: int = 0
     plasma_wasted: int = 0
     platelet_doses_wasted: int = 0
-    notes: str = ""
 
 
 def _pack_components(pack: PackIssue) -> tuple[tuple[str, int, int, int, int], ...]:

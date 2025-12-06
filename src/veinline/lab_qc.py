@@ -47,6 +47,7 @@ from decimal import Decimal, InvalidOperation, localcontext
 from fractions import Fraction
 
 from veinline.failures import reject
+from veinline.records import Noted
 from veinline.testing import TestCode
 from veinline.timeutil import require_aware
 from veinline.validation import ParseableEnum, cleaned_record, require_identifier, require_text
@@ -129,7 +130,7 @@ def decimal_text(value: Decimal) -> str:
 
 
 @dataclass(frozen=True)
-class QcLot:
+class QcLot(Noted):
     """One lot of QC material for one test at one level."""
 
     lot_id: str
@@ -140,7 +141,6 @@ class QcLot:
     target_sd: Decimal
     unit: str
     expiry_date: date
-    notes: str = ""
 
     def is_expired_on(self, on: date) -> bool:
         """Past expiry on ``on``; the expiry date itself is usable."""
@@ -158,7 +158,7 @@ def validate_qc_lot(lot: QcLot) -> QcLot:
 
 
 @dataclass(frozen=True)
-class QcRun:
+class QcRun(Noted):
     """One measured QC value against its lot's targets."""
 
     run_id: str
@@ -166,7 +166,6 @@ class QcRun:
     value: Decimal
     performed_at: datetime
     performed_by: str
-    notes: str = ""
 
 
 def validate_qc_run(run: QcRun) -> QcRun:

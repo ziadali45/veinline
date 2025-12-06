@@ -9,11 +9,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 
+from veinline.records import Noted
 from veinline.transport import CustodyEventKind, ShipmentStatus, TransportAssessment
 
 
 @dataclass(frozen=True)
-class Shipment:
+class Shipment(Noted):
     shipment_id: str
     issue_id: str
     hospital_id: str
@@ -23,18 +24,16 @@ class Shipment:
     dispatched_at: datetime | None = None
     delivered_at: datetime | None = None
     received_by: str = ""
-    notes: str = ""
 
 
 @dataclass(frozen=True)
-class CustodyEvent:
+class CustodyEvent(Noted):
     event_id: str
     shipment_id: str
     kind: CustodyEventKind
     occurred_at: datetime
     actor: str
     handed_to: str = ""
-    notes: str = ""
 
 
 @dataclass(frozen=True)

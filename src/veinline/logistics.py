@@ -18,6 +18,7 @@ from datetime import datetime
 from veinline import validation
 from veinline.blood import COMPONENT_SPECS, ComponentType
 from veinline.failures import reject
+from veinline.records import Noted
 from veinline.timeutil import require_all_aware, require_ordered
 
 # One transport box carries ten whole-blood units; vehicle box
@@ -70,18 +71,17 @@ PLAN_TRANSITIONS: dict[PlanStatus, frozenset[PlanStatus]] = {
 
 
 @dataclass(frozen=True)
-class Vehicle:
+class Vehicle(Noted):
     vehicle_id: str
     capacity_boxes: int
     capacity_seats: int
     temp_min_celsius: float
     temp_max_celsius: float
     status: VehicleStatus = VehicleStatus.AVAILABLE
-    notes: str = ""
 
 
 @dataclass(frozen=True)
-class SessionPlan:
+class SessionPlan(Noted):
     plan_id: str
     session_id: str
     vehicle_id: str
@@ -91,7 +91,6 @@ class SessionPlan:
     status: PlanStatus = PlanStatus.PLANNED
     departed_at: datetime | None = None
     returned_at: datetime | None = None
-    notes: str = ""
 
 
 @dataclass(frozen=True)
