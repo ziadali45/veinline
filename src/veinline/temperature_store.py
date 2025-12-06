@@ -39,7 +39,7 @@ class TemperatureStore(Repository):
         checked = validate_celsius(celsius)
         with self._write(actor) as recorder:
             reading = TemperatureReading(f"TR-{uuid.uuid4().hex}", location_id, at, checked,
-                                         recorder, notes.strip())
+                                         recorder, notes=notes.strip())
             location = self._locations.get_location(location_id)
             if location.status is LocationStatus.DECOMMISSIONED:
                 block(f"{location_id} decommissioned; readings refused", "location_decommissioned")

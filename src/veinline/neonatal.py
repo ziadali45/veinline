@@ -18,6 +18,7 @@ from veinline.components import ComponentStatus, ComponentUnit
 from veinline.failures import block, reject
 from veinline.orders import normalise_antigens
 from veinline.preparation import MAX_SPLIT_UNACCOUNTED_ML, SPLIT_LOSS_ML
+from veinline.records import Noted
 from veinline.timeutil import require_aware
 from veinline.validation import (
     ParseableEnum,
@@ -143,12 +144,11 @@ def exchange_volume(weight_grams: int, *, blood_volume_ml_per_kg: int = 85,
 
 
 @dataclass(frozen=True)
-class NeonatalPatient(_BloodGrouped, _PatientRef):
+class NeonatalPatient(_BloodGrouped, _PatientRef, Noted):
     date_of_birth: date
     weight_grams: int
     registered_at: datetime
     registered_by: str
-    notes: str = ""
 
 
 def _require_not_adult(born: date, on: date) -> None:

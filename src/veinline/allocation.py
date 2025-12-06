@@ -15,6 +15,7 @@ from datetime import datetime, timedelta
 
 from veinline.blood import BloodGroup, ComponentType, compatible
 from veinline.orders import OrderLine, Urgency, normalise_antigens
+from veinline.records import Noted
 from veinline.timeutil import require_aware
 from veinline.validation import ParseableEnum, require_identifier, require_text
 
@@ -32,7 +33,7 @@ class AllocationStatus(ParseableEnum):
 
 
 @dataclass(frozen=True)
-class Allocation:
+class Allocation(Noted):
     allocation_id: str
     line_id: str
     order_id: str
@@ -44,7 +45,6 @@ class Allocation:
     allocated_by: str
     released_at: datetime | None = None
     release_reason: str = ""
-    notes: str = ""
 
 
 @dataclass(frozen=True)

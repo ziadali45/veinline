@@ -23,6 +23,7 @@ from datetime import date
 from fractions import Fraction
 
 from veinline.failures import reject
+from veinline.records import Noted, Reasoned
 from veinline.validation import ParseableEnum, require_identifier, require_text
 
 # Recordable bands: outside them a value is a wrong unit or a
@@ -406,7 +407,7 @@ HB_FLOOR_G_DL = {"female": Fraction(25, 2), "male": Fraction(27, 2),
 
 
 @dataclass(frozen=True)
-class VariantEligibility:
+class VariantEligibility(Reasoned):
     """Whether this variant may donate, and how its units may label."""
 
     variant: HbVariant
@@ -414,7 +415,6 @@ class VariantEligibility:
     sickle_negative: bool
     neonatal_label: bool
     exchange_label: bool  # red-cell exchange labelling
-    reason_codes: tuple[str, ...]
 
 
 def variant_eligibility(variant: HbVariant, *, haemoglobin_g_dl: Fraction,
@@ -460,12 +460,11 @@ class LabelPurpose(ParseableEnum):
 
 
 @dataclass(frozen=True)
-class LabelDecision:
+class LabelDecision(Reasoned):
     purpose: LabelPurpose
     allowed: bool
     sickle_negative: bool | None  # None: never tested, unknown
     label_text: str
-    reason_codes: tuple[str, ...]
 
 
 def unit_label(variant: HbVariant | None, purpose: LabelPurpose) -> LabelDecision:
@@ -482,23 +481,23 @@ def unit_label(variant: HbVariant | None, purpose: LabelPurpose) -> LabelDecisio
         allowed = not purpose.needs_sickle_negative
         return LabelDecision(purpose, allowed, None,
                              "haemoglobin variant not tested",
-                             () if allowed else ("variant_untested",))
+                             reason_codes=() if allowed else ("variant_untested",))
     if variant.is_disease:
         return LabelDecision(purpose, False, not variant.carries_sickle,
                              f"{variant.label} - do not issue",
-                             ("variant_disease_unit",))
+                             reason_codes=("variant_disease_unit",))
     if variant is HbVariant.AA:
         return LabelDecision(purpose, True, True,
-                             "sickle-negative (HbAA confirmed)", ())
+                             "sickle-negative (HbAA confirmed)", reason_codes=())
     if purpose.needs_sickle_negative:
         return LabelDecision(purpose, False, not variant.carries_sickle,
                              f"{variant.label} - not for {purpose.value} use",
-                             ("variant_present",) if not variant.carries_sickle
+                             reason_codes=("variant_present",) if not variant.carries_sickle
                              else ("sickle_trait_present",))
     text = (f"{variant.label} - not sickle-negative" if variant.carries_sickle
             else f"{variant.label} - sickle-negative, variant present")
     return LabelDecision(purpose, True, not variant.carries_sickle, text,
-                         ("trait_general_use_only",))
+                         reason_codes=("trait_general_use_only",))
 
 
 class ConfirmationMethod(ParseableEnum):
@@ -509,7 +508,7 @@ class ConfirmationMethod(ParseableEnum):
 
 
 @dataclass(frozen=True)
-class VariantRecord:
+class VariantRecord(Noted):
     """One donor's confirmed variant pattern with its indices.
 
     The HPLC summary fractions travel with the record (A2, F, and
@@ -527,7 +526,6 @@ class VariantRecord:
     hbf_pct: Fraction
     variant_pct: Fraction
     recorded_by: str
-    notes: str = ""  # free text from the confirming laboratory
 
     @property
     def mentzer_index(self) -> Fraction:

@@ -16,6 +16,7 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime
 
 from veinline.failures import block, reject
+from veinline.records import Noted
 from veinline.timeutil import require_aware
 from veinline.validation import ParseableEnum, parse_enum, require_identifier, require_text
 
@@ -118,7 +119,7 @@ def validate_equipment(equipment: Equipment) -> Equipment:
 
 
 @dataclass(frozen=True)
-class EquipmentCheck:
+class EquipmentCheck(Noted):
     """One calibration or maintenance visit and how it ended."""
 
     check_id: str
@@ -128,7 +129,6 @@ class EquipmentCheck:
     outcome: CheckOutcome
     next_due: date
     performed_by: str
-    notes: str = ""
 
 
 def validate_check(check: EquipmentCheck) -> EquipmentCheck:
