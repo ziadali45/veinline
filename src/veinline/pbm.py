@@ -37,7 +37,7 @@ from typing import Protocol, TypeVar
 from veinline.donors import Sex
 from veinline.failures import reject
 from veinline.ferritin import require_plausible_ferritin
-from veinline.records import Noted, Reasoned
+from veinline.records import Noted, Reasoned, RecordedBy
 from veinline.validation import ParseableEnum, require_identifier, require_int_range, require_text
 
 MIN_PLAUSIBLE_HB_G_DL = Fraction(2)
@@ -434,7 +434,7 @@ def validate_plan(plan: PbmPlan, screening: PreopScreening, *, today: date) -> P
 
 
 @dataclass(frozen=True)
-class CellSalvageRecord(Noted):
+class CellSalvageRecord(Noted, RecordedBy):
     """Intra-operative cell salvage for one screening's procedure.
 
     Volumes only move one way through the machine: what is returned
@@ -449,7 +449,6 @@ class CellSalvageRecord(Noted):
     processed_ml: int
     returned_ml: int
     recorded_on: date
-    recorded_by: str
 
     @property
     def yield_fraction(self) -> Fraction:

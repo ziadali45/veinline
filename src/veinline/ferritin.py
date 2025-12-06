@@ -32,7 +32,7 @@ from fractions import Fraction
 
 from veinline.donors import Sex
 from veinline.failures import reject
-from veinline.records import Noted
+from veinline.records import Noted, RecordedBy
 from veinline.validation import (
     ParseableEnum,
     require_identifier,
@@ -109,7 +109,7 @@ def require_plausible_ferritin(value: Fraction) -> Fraction:
 
 
 @dataclass(frozen=True)
-class FerritinResult(Noted):
+class FerritinResult(Noted, RecordedBy):
     """One assayed ferritin result for one donor on one date."""
 
     result_id: str
@@ -117,7 +117,6 @@ class FerritinResult(Noted):
     ferritin_ng_ml: Fraction
     assayed_on: date
     assay: str
-    recorded_by: str
 
     def status(self, sex: Sex) -> IronStatus:
         return classify_iron(self.ferritin_ng_ml, sex)

@@ -27,6 +27,7 @@ from fractions import Fraction
 from math import ceil
 
 from veinline.failures import reject
+from veinline.records import Reasoned
 from veinline.validation import ParseableEnum, require_identifier, require_int_range
 
 MAX_ROUTE_POINTS = 40
@@ -199,7 +200,7 @@ class StopSchedule:
 
 
 @dataclass(frozen=True)
-class RouteEvaluation:
+class RouteEvaluation(Reasoned):
     """A sequenced route judged whole: timing, load, cost, verdict."""
 
     stops: tuple[StopSchedule, ...]
@@ -216,7 +217,6 @@ class RouteEvaluation:
     cost_exact_minor: Fraction
     cost_minor: int
     feasible: bool
-    reason_codes: tuple[str, ...]
 
     @property
     def sequence_ids(self) -> tuple[str, ...]:
