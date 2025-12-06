@@ -20,6 +20,7 @@ from fractions import Fraction
 from veinline import validation
 from veinline.failures import reject
 from veinline.quality import CapaStatus
+from veinline.records import Noted
 from veinline.timeutil import require_aware
 
 MAX_CRITERIA = 20
@@ -167,7 +168,7 @@ def validate_cycle(cycle: AuditCycle) -> AuditCycle:
 
 
 @dataclass(frozen=True)
-class AuditCase:
+class AuditCase(Noted):
     """One sampled case; the ref is opaque, like a recipient reference."""
 
     case_id: str
@@ -176,7 +177,6 @@ class AuditCase:
     assessed_by: str
     assessed_at: datetime
     source_record_id: str | None = None
-    notes: str = ""
 
 
 @dataclass(frozen=True)
