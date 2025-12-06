@@ -19,6 +19,7 @@ from veinline.components import ComponentStatus
 from veinline.crossmatch_store import CrossmatchStore
 from veinline.failures import block, block_if
 from veinline.order_store import OrderDetail, OrderStore
+from veinline.records import Noted
 from veinline.repository import Repository
 from veinline.store import Store
 from veinline.timeutil import utc_now
@@ -26,13 +27,12 @@ from veinline.validation import require_identifier
 
 
 @dataclass(frozen=True)
-class IssueNote:
+class IssueNote(Noted):
     issue_id: str
     order_id: str
     hospital_id: str
     issued_at: datetime
     issued_by: str
-    notes: str = ""
 
 
 @dataclass(frozen=True)

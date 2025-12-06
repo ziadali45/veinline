@@ -122,7 +122,7 @@ def _staff_add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 
 def _train(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     record = TrainingRecord(args.id, args.staff, args.competency,
-                            parse_date(args.on, "on"), args.trainer, args.notes)
+                            parse_date(args.on, "on"), args.trainer, notes=args.notes)
     trained = CompetencyStore(store).record_training(record, actor=args.actor)
     return emit_record(args, "training_record", trained,
                 f"{trained.training_id}\t{trained.staff_id}\t{trained.competency_id}"
@@ -133,7 +133,7 @@ def _record_assessment(args: argparse.Namespace, store: Store, out: TextIO) -> i
     competency = CompetencyStore(store)
     assessment = CompetencyAssessment(
         args.id, args.staff, args.competency, parse_date(args.on, "on"), args.assessor,
-        AssessmentOutcome.parse(args.outcome), args.evidence, args.notes)
+        AssessmentOutcome.parse(args.outcome), args.evidence, notes=args.notes)
     recorded = competency.record_assessment(assessment, actor=args.actor)
     due = (renewal_due(competency.get_definition(recorded.competency_id), recorded)
            if recorded.outcome is AssessmentOutcome.COMPETENT else None)
