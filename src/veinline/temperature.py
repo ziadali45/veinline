@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from veinline.failures import reject
+from veinline.records import Noted
 from veinline.validation import require_float_range
 
 # Plausibility window for a recorded reading: wider than any storage
@@ -25,13 +26,12 @@ MAX_PLAUSIBLE_CELSIUS = 60.0
 
 
 @dataclass(frozen=True)
-class TemperatureReading:
+class TemperatureReading(Noted):
     reading_id: str
     location_id: str
     recorded_at: datetime
     celsius: float
     actor: str
-    notes: str = ""
 
 
 def validate_celsius(celsius: float) -> float:

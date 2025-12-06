@@ -170,7 +170,7 @@ def _plan(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         max_consecutive_days=args.max_consecutive_days)
     roster = Roster(args.id, args.name, parse_date(args.starts_on, "starts_on"),
                     parse_date(args.ends_on, "ends_on"), rules, args.actor, at,
-                    args.notes)
+                    notes=args.notes)
     bundle = RosterBundle(
         roster,
         tuple(parse_shift_spec(args.id, spec) for spec in args.shift),

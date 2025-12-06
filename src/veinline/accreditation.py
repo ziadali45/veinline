@@ -24,6 +24,7 @@ from fractions import Fraction
 from veinline import validation
 from veinline.failures import reject
 from veinline.quality import CAPA_TRANSITIONS, CapaStatus
+from veinline.records import Noted
 from veinline.timeutil import require_aware
 
 _CLAUSE_REF = re.compile(r"^[A-Za-z0-9]+(\.[A-Za-z0-9]+)*$")
@@ -108,7 +109,7 @@ def validate_clause(clause: Clause) -> Clause:
 
 
 @dataclass(frozen=True)
-class Evidence:
+class Evidence(Noted):
     """One item of evidence for a clause, current until it expires.
 
     ``reference`` points at the controlled document, record set or
@@ -126,7 +127,6 @@ class Evidence:
     collected_on: date
     collected_by: str
     expires_on: date | None = None
-    notes: str = ""
 
     def is_current_on(self, on: date) -> bool:
         """Collected by ``on`` and not yet expired on it (expiry inclusive)."""
