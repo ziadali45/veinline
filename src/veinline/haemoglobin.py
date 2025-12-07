@@ -25,6 +25,7 @@ from fractions import Fraction
 from veinline.failures import reject
 from veinline.records import Noted, Reasoned, RecordedBy
 from veinline.validation import ParseableEnum, require_identifier, require_text
+from veinline.validation import require_exact_in_band as require_in_band
 
 # Recordable bands: outside them a value is a wrong unit or a
 # misplaced decimal, refused rather than screened.
@@ -98,16 +99,6 @@ def parse_exact(text: str, field: str, band: tuple[Fraction, Fraction]) -> Fract
     except (ValueError, ZeroDivisionError):
         reject(f"{field} {text!r} is not a number", f"bad_{field}")
     return require_in_band(value, field, band)
-
-
-def require_in_band(value: Fraction, field: str,
-                    band: tuple[Fraction, Fraction]) -> Fraction:
-    if not isinstance(value, Fraction):
-        reject(f"{field} must be an exact Fraction", f"{field}_not_exact")
-    if not band[0] <= value <= band[1]:
-        reject(f"{field} {value} is outside the recordable range "
-               f"{band[0]} to {band[1]}", f"implausible_{field}")
-    return value
 
 
 @dataclass(frozen=True)
