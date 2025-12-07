@@ -26,6 +26,7 @@ from veinline.timeutil import require_aware
 from veinline.validation import (
     ParseableEnum,
     cleaned_record,
+    require_exact_in_band,
     require_identifier,
     require_int_range,
     require_optional_identifier,
@@ -289,17 +290,6 @@ def extra_negative_count(negatives: tuple[str, ...],
                          required: tuple[str, ...]) -> int:
     """Typed negatives beyond the requirement: search breadth rank."""
     return len(set(negatives) - set(normalise_rare_antigens(required)))
-
-
-def require_exact_in_band(value: Fraction, field: str,
-                          band: tuple[Fraction, Fraction]) -> Fraction:
-    """Exact value inside ``band``; floats and clamping never enter."""
-    if not isinstance(value, Fraction):
-        reject(f"{field} must be an exact Fraction", f"{field}_not_exact")
-    if not band[0] <= value <= band[1]:
-        reject(f"{field} {value} is outside the recordable range "
-               f"{band[0]} to {band[1]}", f"implausible_{field}")
-    return value
 
 
 class GlycerolMethod(ParseableEnum):

@@ -16,8 +16,9 @@ from datetime import date, datetime
 from fractions import Fraction
 
 from veinline.failures import reject
+from veinline.forecasting import median_fraction
 from veinline.records import Noted, Reasoned
-from veinline.timeutil import require_aware
+from veinline.timeutil import age_on, require_aware
 from veinline.validation import (
     ParseableEnum,
     cleaned_record,
@@ -134,10 +135,7 @@ class DonorHistory:
         return (as_of - last).days if last is not None else None
 
     def age_on(self, day: date) -> int:
-        years = day.year - self.date_of_birth.year
-        if (day.month, day.day) < (self.date_of_birth.month, self.date_of_birth.day):
-            years -= 1
-        return years
+        return age_on(self.date_of_birth, day)
 
 
 def validate_history(history: DonorHistory, *, as_of: date) -> DonorHistory:
@@ -443,16 +441,6 @@ class ReturnAfterDeferral:
         return _exact_rate(self.returned, self.ended_deferrals)
 
 
-def _median(values: list[int]) -> Fraction | None:
-    if not values:
-        return None
-    ordered = sorted(values)
-    middle = len(ordered) // 2
-    if len(ordered) % 2:
-        return Fraction(ordered[middle])
-    return Fraction(ordered[middle - 1] + ordered[middle], 2)
-
-
 def return_after_deferral(histories: tuple[DonorHistory, ...], *,
                           as_of: date) -> ReturnAfterDeferral:
     """How many ended temporary deferrals were followed by a donation."""
@@ -465,7 +453,7 @@ def return_after_deferral(histories: tuple[DonorHistory, ...], *,
             ended += 1
             if episode.returned_on is not None:
                 waits.append((episode.returned_on - episode.ended_on).days)
-    return ReturnAfterDeferral(ended, len(waits), _median(waits))
+    return ReturnAfterDeferral(ended, len(waits), median_fraction(waits))
 
 
 def target_refusal(history: DonorHistory, assessment: RetentionAssessment, *,
