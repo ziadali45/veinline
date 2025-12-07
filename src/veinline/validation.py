@@ -13,6 +13,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import replace
 from decimal import Decimal, InvalidOperation
 from enum import Enum
+from fractions import Fraction
 from typing import TypeVar, cast
 
 from veinline.errors import ValidationError
@@ -168,6 +169,17 @@ def require_float_range(
     code: str | None = None,
 ) -> float:
     _require_range(value, field, minimum, maximum, message=message, code=code)
+    return value
+
+
+def require_exact_in_band(value: Fraction, field: str,
+                          band: tuple[Fraction, Fraction]) -> Fraction:
+    """Exact value inside ``band``; floats and clamping never enter."""
+    if not isinstance(value, Fraction):
+        reject(f"{field} must be an exact Fraction", f"{field}_not_exact")
+    if not band[0] <= value <= band[1]:
+        reject(f"{field} {value} is outside the recordable range "
+               f"{band[0]} to {band[1]}", f"implausible_{field}")
     return value
 
 
