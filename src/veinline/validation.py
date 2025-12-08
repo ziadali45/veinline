@@ -14,7 +14,7 @@ from dataclasses import replace
 from decimal import Decimal, InvalidOperation
 from enum import Enum
 from fractions import Fraction
-from typing import TypeVar, cast
+from typing import Protocol, TypeVar, cast
 
 from veinline.errors import ValidationError
 from veinline.failures import block, reject
@@ -141,6 +141,26 @@ def ensure_transition(
             f"{entity} cannot move from {current.value} to {target.value}",
             f"invalid_{entity}_transition",
         )
+
+
+class Statused(Protocol[StatusT]):
+    """A record carrying a status its transition table governs."""
+
+    status: StatusT
+
+
+def transitioned(record: RecordT, target: StatusT,
+                 transitions: Mapping[StatusT, frozenset[StatusT]], *,
+                 entity: str) -> RecordT:
+    """``record`` moved to ``target``, refused if the table forbids it.
+
+    The guard and the copy are one spelling: a transition method
+    supplies only its table and entity name, so no area can check
+    one table and then move by another route.
+    """
+    ensure_transition(cast(Statused[StatusT], record).status, target,
+                      transitions, entity=entity)
+    return replace(record, status=target)  # type: ignore[type-var]
 
 
 def _require_range(

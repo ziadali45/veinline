@@ -17,7 +17,7 @@ clinical audit cycles and quality CAPA records.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from fractions import Fraction
 
@@ -182,9 +182,8 @@ class Assessment:
         return self.status is AssessmentStatus.CLOSED
 
     def transition_to(self, target: AssessmentStatus) -> Assessment:
-        validation.ensure_transition(self.status, target, ASSESSMENT_TRANSITIONS,
-                                     entity="assessment")
-        return replace(self, status=target)
+        return validation.transitioned(self, target, ASSESSMENT_TRANSITIONS,
+                                       entity="assessment")
 
 
 def validate_assessment(assessment: Assessment) -> Assessment:
@@ -292,9 +291,8 @@ class CorrectiveAction:
     status: CapaStatus = CapaStatus.PLANNED
 
     def transition_to(self, target: CapaStatus) -> CorrectiveAction:
-        validation.ensure_transition(self.status, target, CAPA_TRANSITIONS,
-                                     entity="accreditation_action")
-        return replace(self, status=target)
+        return validation.transitioned(self, target, CAPA_TRANSITIONS,
+                                       entity="accreditation_action")
 
     def is_overdue_on(self, on: date) -> bool:
         return self.status in (CapaStatus.PLANNED, CapaStatus.IN_PROGRESS) \
