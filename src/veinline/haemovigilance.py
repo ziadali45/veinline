@@ -17,10 +17,10 @@ from veinline.reactions import ReactionSeverity
 from veinline.timeutil import require_aware
 from veinline.validation import (
     ParseableEnum,
-    ensure_transition,
     parse_enum,
     require_identifier,
     require_text,
+    transitioned,
 )
 
 
@@ -107,9 +107,8 @@ class AdverseEvent:
         return self.status is InvestigationStatus.CONCLUDED
 
     def transition_to(self, target: InvestigationStatus) -> AdverseEvent:
-        ensure_transition(self.status, target, INVESTIGATION_TRANSITIONS,
-                          entity="adverse_event")
-        return replace(self, status=target)
+        return transitioned(self, target, INVESTIGATION_TRANSITIONS,
+                            entity="adverse_event")
 
 
 def validate_adverse_event(event: AdverseEvent, *, now: datetime) -> AdverseEvent:

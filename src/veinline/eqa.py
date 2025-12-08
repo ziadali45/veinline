@@ -37,11 +37,11 @@ from veinline.timeutil import require_aware
 from veinline.validation import (
     ParseableEnum,
     cleaned_record,
-    ensure_transition,
     parse_enum,
     require_identifier,
     require_optional_identifier,
     require_text,
+    transitioned,
 )
 
 # Classification band edges in SD units; both edges belong to the
@@ -125,9 +125,8 @@ class EqaDistribution(Noted):
     status: DistributionStatus = DistributionStatus.PLANNED
 
     def transition_to(self, target: DistributionStatus) -> EqaDistribution:
-        ensure_transition(self.status, target, DISTRIBUTION_TRANSITIONS,
-                          entity="distribution")
-        return replace(self, status=target)
+        return transitioned(self, target, DISTRIBUTION_TRANSITIONS,
+                            entity="distribution")
 
     def is_overdue(self, on: date) -> bool:
         """Still unsubmitted past the provider's closing date."""

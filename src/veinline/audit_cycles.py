@@ -13,7 +13,7 @@ against its predecessor rather than an edit of history.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import date, datetime
 from fractions import Fraction
 
@@ -138,8 +138,8 @@ class AuditCycle:
         return self.status is CycleStatus.CLOSED
 
     def transition_to(self, target: CycleStatus) -> AuditCycle:
-        validation.ensure_transition(self.status, target, CYCLE_TRANSITIONS, entity="audit_cycle")
-        return replace(self, status=target)
+        return validation.transitioned(self, target, CYCLE_TRANSITIONS,
+                                       entity="audit_cycle")
 
 
 def validate_cycle(cycle: AuditCycle) -> AuditCycle:
