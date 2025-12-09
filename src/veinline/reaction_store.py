@@ -8,17 +8,12 @@ from veinline.donation_store import DonationStore
 from veinline.failures import block, reject
 from veinline.reactions import DonorReaction, validate_reaction
 from veinline.repository import Repository
-from veinline.store import Store
 from veinline.timeutil import format_datetime, utc_now
 from veinline.validation import validate_page
 
 
 class ReactionStore(Repository):
     """Donor reactions, composing donations for the ownership check."""
-
-    def __init__(self, store: Store) -> None:
-        super().__init__(store)
-        self._donations = DonationStore(store)
 
     def get_reaction(self, reaction_id: str) -> DonorReaction:
         return self._get("donor_reactions", reaction_id, "reaction_not_found", DonorReaction)
@@ -30,7 +25,7 @@ class ReactionStore(Repository):
             cleaned = validate_reaction(reaction, now=now or utc_now())
             self._store.get_donor(cleaned.donor_id)
             if cleaned.donation_id is not None:
-                donation = self._donations.get_donation(cleaned.donation_id)
+                donation = DonationStore(self._store).get_donation(cleaned.donation_id)
                 if donation.donor_id != cleaned.donor_id:
                     block(f"donation {cleaned.donation_id} belongs to {donation.donor_id}",
                           "reaction_donation_mismatch")

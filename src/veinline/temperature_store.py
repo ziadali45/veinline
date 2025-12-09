@@ -20,7 +20,6 @@ from veinline.failures import block
 from veinline.location_store import LocationStore
 from veinline.locations import LocationStatus
 from veinline.repository import Repository
-from veinline.store import Store
 from veinline.temperature import Excursion, TemperatureReading, find_excursions, validate_celsius
 from veinline.timeutil import format_datetime, stored_datetime
 from veinline.validation import validate_page
@@ -29,10 +28,6 @@ from veinline.validation import validate_page
 class TemperatureStore(Repository):
     """Readings and excursion holds over a shared :class:`Store`."""
 
-    def __init__(self, store: Store) -> None:
-        super().__init__(store)
-        self._locations = LocationStore(store)
-
     def record_reading(
         self, location_id: str, celsius: float, *, actor: str, at: datetime, notes: str = ""
     ) -> TemperatureReading:
@@ -40,7 +35,7 @@ class TemperatureStore(Repository):
         with self._write(actor) as recorder:
             reading = TemperatureReading(f"TR-{uuid.uuid4().hex}", location_id, at, checked,
                                          recorder, notes=notes.strip())
-            location = self._locations.get_location(location_id)
+            location = LocationStore(self._store).get_location(location_id)
             if location.status is LocationStatus.DECOMMISSIONED:
                 block(f"{location_id} decommissioned; readings refused", "location_decommissioned")
             self._execute(
@@ -55,7 +50,7 @@ class TemperatureStore(Repository):
     def list_readings(self, location_id: str, *, since: datetime | None = None,
                       until: datetime | None = None, limit: int = 500,
                       offset: int = 0) -> tuple[TemperatureReading, ...]:
-        self._locations.get_location(location_id)
+        LocationStore(self._store).get_location(location_id)
         validate_page(limit, offset)
         return self._readings(location_id, since=since, until=until, limit=limit, offset=offset)
 
@@ -77,7 +72,7 @@ class TemperatureStore(Repository):
         self, location_id: str, *, since: datetime | None = None, until: datetime | None = None
     ) -> tuple[Excursion, ...]:
         """Excursions against the location's own declared band."""
-        location = self._locations.get_location(location_id)
+        location = LocationStore(self._store).get_location(location_id)
         readings = self._readings(location_id, since=since, until=until, limit=None, offset=0)
         return find_excursions(readings, band=location.band)
 
