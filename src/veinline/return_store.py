@@ -19,7 +19,6 @@ from veinline.location_store import LocationStore
 from veinline.placement import require_placement
 from veinline.records import Noted
 from veinline.repository import Repository
-from veinline.store import Store
 from veinline.timeutil import stored_datetime, utc_now
 from veinline.transport import ReturnFacts, assess_return
 from veinline.validation import require_identifier
@@ -49,10 +48,6 @@ class UnitReturn(Noted):
 
 class ReturnStore(Repository):
     """Unit returns over a shared store."""
-
-    def __init__(self, store: Store) -> None:
-        super().__init__(store)
-        self._locations = LocationStore(store)
 
     def record_return(
         self, unit_id: str, *, actor: str, returned_at: datetime | None = None,
@@ -129,10 +124,10 @@ class ReturnStore(Repository):
             unit = fetch_unit(self._store, record.unit_id)
             if unit.expires_at <= released_at:
                 block(f"unit {unit.unit_id} expired in quarantine", "component_expired")
-            location = self._locations.get_location(location_id)
+            location = LocationStore(self._store).get_location(location_id)
             require_placement(ComponentStatus.AVAILABLE, unit.component_type, location,
                               unit_id=unit.unit_id)
-            if self._locations.stored_unit_count(location_id) >= location.capacity_units:
+            if LocationStore(self._store).stored_unit_count(location_id) >= location.capacity_units:
                 block(f"location {location_id} is at capacity", "location_full")
             self._update_guarded("component_units", unit.unit_id,
                                  {"status": "available", "location_id": location_id},

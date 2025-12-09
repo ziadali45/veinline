@@ -13,6 +13,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from veinline.failures import block
+from veinline.issue_store import IssueStore
 from veinline.orders import OrderStatus
 from veinline.shipment_records import DeliveryOutcome, Shipment
 from veinline.timeutil import format_datetime, stored_datetime, utc_now
@@ -105,7 +106,7 @@ class DeliveryStore(TransportStore):
                                assessments=assessments, quarantined_unit_ids=quarantined)
 
     def _complete_order_if_delivered(self, shipment: Shipment, *, actor: str) -> None:
-        issue = self._issues.get_issue(shipment.issue_id)
+        issue = IssueStore(self._store).get_issue(shipment.issue_id)
         delivery_row = self._query_one(
             "SELECT (SELECT COUNT(*) FROM issue_units iu JOIN issues i"
             " ON i.issue_id = iu.issue_id WHERE i.order_id = ?) AS issued_units,"
