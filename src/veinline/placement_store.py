@@ -23,7 +23,6 @@ from veinline.locations import LocationStatus
 from veinline.placement import StockUnit, require_placement
 from veinline.records import from_rows
 from veinline.repository import Repository, page
-from veinline.store import Store
 from veinline.timeutil import format_datetime
 from veinline.validation import require_text
 
@@ -35,10 +34,6 @@ _INSERT_MOVEMENT = (
 
 class PlacementStore(Repository):
     """Placement and movements over a shared :class:`Store`."""
-
-    def __init__(self, store: Store) -> None:
-        super().__init__(store)
-        self._locations = LocationStore(store)
 
     def get_unit(self, unit_id: str) -> StockUnit:
         return self._get("component_units", unit_id, "unit_not_found", StockUnit)
@@ -64,7 +59,7 @@ class PlacementStore(Repository):
             # decision and capacity count must see committed state,
             # not whatever the caller read earlier.
             unit = self.get_unit(unit_id)
-            destination = self._locations.get_location(location_id)
+            destination = LocationStore(self._store).get_location(location_id)
             if initial and unit.location_id is not None:
                 block(f"{unit_id} already placed in {unit.location_id}; use move",
                       "unit_already_placed")
@@ -76,7 +71,8 @@ class PlacementStore(Repository):
                 block(f"{location_id} is {destination.status.value}; no placements",
                       "location_not_active")
             require_placement(unit.status, unit.component_type, destination, unit_id=unit_id)
-            if self._locations.stored_unit_count(location_id) >= destination.capacity_units:
+            stored = LocationStore(self._store).stored_unit_count(location_id)
+            if stored >= destination.capacity_units:
                 block(f"{location_id} at capacity {destination.capacity_units}",
                       "location_at_capacity")
             movement = Movement(movement_id=f"MV-{uuid.uuid4().hex}", unit_id=unit_id,
@@ -101,7 +97,7 @@ class PlacementStore(Repository):
         self, location_id: str, *, limit: int = 100, offset: int = 0
     ) -> tuple[StockUnit, ...]:
         """Units physically in a location, FEFO order, paged."""
-        self._locations.get_location(location_id)
+        LocationStore(self._store).get_location(location_id)
         # The status IN (...) filter does not fit _page's equality filters.
         shelf_rows = page(self._store, "component_units",
                           [("location_id = ?", location_id),
