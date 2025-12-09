@@ -34,24 +34,18 @@ from veinline.failures import block, block_if
 from veinline.order_store import OrderStore
 from veinline.orders import OrderLine
 from veinline.repository import Repository
-from veinline.store import Store
 from veinline.timeutil import utc_now
 
 
 class CrossmatchStore(Repository):
     """Crossmatches over a shared store."""
 
-    def __init__(self, store: Store) -> None:
-        super().__init__(store)
-        self._allocations = AllocationStore(store)
-        self._orders = OrderStore(store)
-
     def _reserved_allocation(self, allocation_id: str) -> tuple[Allocation, OrderLine]:
-        allocation = self._allocations.get_allocation(allocation_id)
+        allocation = AllocationStore(self._store).get_allocation(allocation_id)
         if allocation.status is not AllocationStatus.RESERVED:
             block(f"allocation {allocation_id} is {allocation.status.value}, not reserved",
                   "allocation_not_reserved")
-        return allocation, self._orders.get_line(allocation.line_id)
+        return allocation, OrderStore(self._store).get_line(allocation.line_id)
 
     def _next_crossmatch_id(self, allocation_id: str) -> str:
         return self._next_derived_id("crossmatches", "allocation_id", allocation_id, "XM")
@@ -79,7 +73,7 @@ class CrossmatchStore(Repository):
             self._audit_event(recorder, "crossmatch.record", record.crossmatch_id,
                               f"{record.unit_id} for {record.patient_ref}: {result.value}")
             if result is CrossmatchResult.INCOMPATIBLE:
-                self._allocations.release_allocation(
+                AllocationStore(self._store).release_allocation(
                     allocation_id, actor=recorder, reason="crossmatch incompatible",
                     at=performed_at)
         return self.get_crossmatch(record.crossmatch_id)
@@ -115,7 +109,7 @@ class CrossmatchStore(Repository):
         return self._get("crossmatches", crossmatch_id, "crossmatch_not_found", CrossmatchRecord)
 
     def list_crossmatches(self, allocation_id: str) -> tuple[CrossmatchRecord, ...]:
-        self._allocations.get_allocation(allocation_id)
+        AllocationStore(self._store).get_allocation(allocation_id)
         return self._page("crossmatches", {"allocation_id": allocation_id},
                           "performed_at, crossmatch_id", CrossmatchRecord, limit=1000)
 

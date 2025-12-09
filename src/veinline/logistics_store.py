@@ -23,7 +23,6 @@ from veinline.records import from_row
 from veinline.repository import Repository
 from veinline.session_store import SessionStore
 from veinline.sessions import CollectionSession, SessionStatus
-from veinline.store import Store
 from veinline.timeutil import format_datetime, utc_now
 
 _ACTIVE = "status IN ('planned', 'loaded', 'departed')"
@@ -43,9 +42,6 @@ class PlanDetail:
 class LogisticsStore(Repository):
     """Vehicles and session plans over a shared store."""
 
-    def __init__(self, store: Store) -> None:
-        super().__init__(store)
-        self._sessions = SessionStore(store)
 
     # -- vehicles ----------------------------------------------------
 
@@ -95,7 +91,7 @@ class LogisticsStore(Repository):
             if checked.status is not lg.PlanStatus.PLANNED or checked.departed_at is not None:
                 block("a new plan starts planned, not departed", "plan_must_start_planned")
             self._require_new("session_plans", checked.plan_id, "duplicate_plan")
-            session = self._sessions.get_session(checked.session_id)
+            session = SessionStore(self._store).get_session(checked.session_id)
             self._check_session_window(checked, session)
             vehicle = self.get_vehicle(checked.vehicle_id)
             self._check_vehicle_for_plan(checked, vehicle)
@@ -161,7 +157,8 @@ class LogisticsStore(Repository):
         checklist = self._rows("plan_checklist", plan_id, "item", lg.ChecklistItem)
         stops = self._rows("plan_route_stops", plan_id, "sequence", lg.RouteStop)
         return PlanDetail(plan, self.get_vehicle(plan.vehicle_id),
-                          self._sessions.get_session(plan.session_id), crew, checklist, stops)
+                          SessionStore(self._store).get_session(plan.session_id),
+                          crew, checklist, stops)
 
     def _rows(self, table: str, plan_id: str, order: str,
               record_type: type[RowT]) -> tuple[RowT, ...]:
