@@ -5,17 +5,7 @@ from __future__ import annotations
 import argparse
 from typing import TextIO
 
-from veinline.cli.common import (
-    DbArea,
-    SubParsers,
-    add_datetime_argument,
-    add_page_arguments,
-    command_group,
-    emit,
-    emit_listing,
-    log,
-    moment_or_now,
-)
+from veinline.cli import common as cli
 from veinline.reaction_store import ReactionStore
 from veinline.reactions import DonorReaction, ReactionSeverity, ReactionType
 from veinline.records import render_values
@@ -39,11 +29,11 @@ def _reaction_line(reaction: DonorReaction) -> str:
 
 
 def _emit_reaction(args: argparse.Namespace, reaction: DonorReaction, out: TextIO) -> int:
-    return emit(args, {"reaction": reaction_payload(reaction)}, _reaction_line(reaction), out)
+    return cli.emit(args, {"reaction": reaction_payload(reaction)}, _reaction_line(reaction), out)
 
 
-def register(sub: SubParsers) -> None:
-    reaction_sub = command_group(sub, "reaction", "adverse donor reactions")
+def register(sub: cli.SubParsers) -> None:
+    reaction_sub = cli.command_group(sub, "reaction", "adverse donor reactions")
     reaction_add = reaction_sub.add_parser("add", help="record a donor reaction")
     reaction_add.add_argument("--id", required=True, help="unique reaction identifier")
     reaction_add.add_argument("--donor", required=True, help="donor identifier")
@@ -51,7 +41,7 @@ def register(sub: SubParsers) -> None:
     reaction_type_help = "vasovagal, haematoma, citrate_reaction, nerve_injury, allergic, or other"
     reaction_add.add_argument("--type", required=True, help=reaction_type_help)
     reaction_add.add_argument("--severity", required=True, help="mild, moderate, or severe")
-    add_datetime_argument(reaction_add, "--occurred-at", required=True)
+    cli.add_datetime_argument(reaction_add, "--occurred-at", required=True)
     reaction_add.add_argument("--symptoms", required=True)
     reaction_add.add_argument("--treatment", default="")
     reaction_add.add_argument("--follow-up", action="store_true", help="follow-up contact required")
@@ -59,10 +49,10 @@ def register(sub: SubParsers) -> None:
     reaction_listing = reaction_sub.add_parser("list", help="list donor reactions")
     reaction_listing.add_argument("--donor", default=None)
     reaction_listing.add_argument("--donation", default=None)
-    add_page_arguments(reaction_listing)
+    cli.add_page_arguments(reaction_listing)
     reaction_resolve = reaction_sub.add_parser("resolve", help="mark a reaction resolved")
     reaction_resolve.add_argument("reaction_id")
-    add_datetime_argument(reaction_resolve, "--resolved-at")
+    cli.add_datetime_argument(reaction_resolve, "--resolved-at")
     reaction_resolve.add_argument("--follow-up-notes", default="")
     reaction_follow_ups = reaction_sub.add_parser("follow-ups", help="open follow-up list")
     reaction_follow_ups.add_argument("--limit", type=int, default=100)
@@ -78,16 +68,16 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
             follow_up_required=args.follow_up, follow_up_notes=args.follow_up_notes,
         )
         recorded = reactions.record_reaction(reaction, actor=args.actor)
-        log.info("reaction.recorded", reaction_id=recorded.reaction_id, actor=args.actor)
+        cli.log.info("reaction.recorded", reaction_id=recorded.reaction_id, actor=args.actor)
         return _emit_reaction(args, recorded, out)
     if args.reaction_command == "list":
         listed = reactions.list_reactions(args.donor, args.donation, args.limit, args.offset)
         entries = [reaction_payload(item) for item in listed]
         lines = [_reaction_line(item) for item in listed]
-        return emit_listing(args, "reactions", entries, lines, "no reactions found", out=out)
+        return cli.emit_listing(args, "reactions", entries, lines, "no reactions found", out=out)
     if args.reaction_command == "resolve":
         resolved = reactions.resolve_reaction(
-            args.reaction_id, resolved_at=moment_or_now(args.resolved_at, "resolved-at"),
+            args.reaction_id, resolved_at=cli.moment_or_now(args.resolved_at, "resolved-at"),
             actor=args.actor, follow_up_notes=args.follow_up_notes,
         )
         return _emit_reaction(args, resolved, out)
@@ -102,8 +92,8 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     overdue = sum(1 for item in pending if item.is_follow_up_due(now))
     lines = [_reaction_line(item) for item in pending]
     payload: dict[str, object] = {"follow_ups": payloads, "count": len(pending), "overdue": overdue}
-    emit(args, payload, "\n".join(lines) or "no open follow-ups", out)
+    cli.emit(args, payload, "\n".join(lines) or "no open follow-ups", out)
     return 1 if overdue else 0
 
 
-AREA = DbArea("reaction", register, run)
+AREA = cli.DbArea("reaction", register, run)

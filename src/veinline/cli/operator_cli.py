@@ -9,15 +9,7 @@ from __future__ import annotations
 import argparse
 from typing import TextIO
 
-from veinline.cli.common import (
-    DbArea,
-    SubParsers,
-    add_page_arguments,
-    area_run,
-    command_group,
-    emit_record,
-    emit_records,
-)
+from veinline.cli import common as cli
 from veinline.roles import Operator, OperatorStore, Role
 from veinline.store import Store
 
@@ -27,19 +19,19 @@ def _line(operator: Operator) -> str:
     return f"{operator.actor}\t{operator.role.value}\t{state}"
 
 
-def register(sub: SubParsers) -> None:
-    commands = command_group(sub, "operator", "operator registry and roles")
+def register(sub: cli.SubParsers) -> None:
+    commands = cli.command_group(sub, "operator", "operator registry and roles")
     add = commands.add_parser("add", help="register an operator (first must be admin)")
     add.add_argument("--actor-name", required=True, help="audit actor name being registered")
     add.add_argument("--role", required=True, help="admin, operator, or viewer")
     listing = commands.add_parser("list", help="list registered operators")
-    add_page_arguments(listing)
+    cli.add_page_arguments(listing)
     deactivate = commands.add_parser("deactivate", help="deactivate an operator")
     deactivate.add_argument("actor_name")
 
 
 def _emit_operator(args: argparse.Namespace, operator: Operator, out: TextIO) -> int:
-    return emit_record(args, "operator", operator, _line(operator), out)
+    return cli.emit_record(args, "operator", operator, _line(operator), out)
 
 
 def _add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -50,7 +42,7 @@ def _add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 
 def _list(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     operators = OperatorStore(store).list_operators(limit=args.limit, offset=args.offset)
-    return emit_records(args, "operators", operators, _line, "no operators registered", out=out)
+    return cli.emit_records(args, "operators", operators, _line, "no operators registered", out=out)
 
 
 def _deactivate(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -60,4 +52,4 @@ def _deactivate(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 
 _HANDLERS = {"add": _add, "list": _list, "deactivate": _deactivate}
 
-AREA = DbArea("operator", register, area_run(_HANDLERS, "operator_command"))
+AREA = cli.DbArea("operator", register, cli.area_run(_HANDLERS, "operator_command"))
