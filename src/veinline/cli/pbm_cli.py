@@ -14,6 +14,7 @@ from veinline import pbm
 from veinline.cli import common as cli
 from veinline.donors import Sex
 from veinline.ferritin import parse_ferritin
+from veinline.pbm_bundle import BundleCompliance
 from veinline.pbm_store import PatientPbmSummary, PbmStore
 from veinline.records import render_values
 from veinline.store import Store
@@ -43,7 +44,7 @@ def _screening_line(screening: pbm.PreopScreening) -> str:
     return line
 
 
-def _bundle_payload(bundle: pbm.BundleCompliance) -> dict[str, object]:
+def _bundle_payload(bundle: BundleCompliance) -> dict[str, object]:
     return {"screening_id": bundle.screening_id, "compliant": bundle.compliant,
             "score": cli.fraction_payload(bundle.score, decimal=True),
             "satisfied_count": bundle.satisfied_count,
@@ -51,7 +52,7 @@ def _bundle_payload(bundle: pbm.BundleCompliance) -> dict[str, object]:
             "elements": [render_values(element) for element in bundle.elements]}
 
 
-def _bundle_line(bundle: pbm.BundleCompliance) -> str:
+def _bundle_line(bundle: BundleCompliance) -> str:
     line = (f"{bundle.screening_id}\tbundle {bundle.satisfied_count}/"
             f"{bundle.applicable_count} ({bundle.score})")
     if bundle.missed:
