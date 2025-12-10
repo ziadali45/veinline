@@ -5,17 +5,7 @@ from __future__ import annotations
 import argparse
 from typing import TextIO
 
-from veinline.cli.common import (
-    DbArea,
-    SubParsers,
-    add_notes_argument,
-    add_page_arguments,
-    area_run,
-    command_group,
-    emit_record,
-    emit_records,
-    log,
-)
+from veinline.cli import common as cli
 from veinline.hospital_store import HospitalStore
 from veinline.orders import Hospital, HospitalStatus
 from veinline.store import Store
@@ -26,19 +16,19 @@ def _line(hospital: Hospital) -> str:
 
 
 def _emit_hospital(args: argparse.Namespace, hospital: Hospital, out: TextIO) -> int:
-    return emit_record(args, "hospital", hospital, _line(hospital), out)
+    return cli.emit_record(args, "hospital", hospital, _line(hospital), out)
 
 
-def register(sub: SubParsers) -> None:
-    commands = command_group(sub, "hospital", "hospital customers")
+def register(sub: cli.SubParsers) -> None:
+    commands = cli.command_group(sub, "hospital", "hospital customers")
     add = commands.add_parser("add", help="register a hospital")
     add.add_argument("--id", required=True, help="unique hospital identifier")
     add.add_argument("--name", required=True, help="hospital name")
     add.add_argument("--contact", default="", help="ordering contact")
-    add_notes_argument(add)
+    cli.add_notes_argument(add)
     listing = commands.add_parser("list", help="list hospitals")
     listing.add_argument("--status", default=None, help="active, suspended, or closed")
-    add_page_arguments(listing)
+    cli.add_page_arguments(listing)
     show = commands.add_parser("show", help="show one hospital")
     show.add_argument("hospital_id")
     status = commands.add_parser("status", help="suspend, reactivate, or close a hospital")
@@ -49,7 +39,7 @@ def register(sub: SubParsers) -> None:
 def _add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     hospital = Hospital(args.id, args.name, contact=args.contact, notes=args.notes)
     created = HospitalStore(store).create_hospital(hospital, actor=args.actor)
-    log.info("hospital.registered", hospital_id=created.hospital_id, actor=args.actor)
+    cli.log.info("hospital.registered", hospital_id=created.hospital_id, actor=args.actor)
     return _emit_hospital(args, created, out)
 
 
@@ -58,7 +48,7 @@ def _list(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     hospitals = HospitalStore(store).list_hospitals(
         status=status, limit=args.limit, offset=args.offset
     )
-    return emit_records(args, "hospitals", hospitals, _line, "no hospitals found", out=out)
+    return cli.emit_records(args, "hospitals", hospitals, _line, "no hospitals found", out=out)
 
 
 def _show(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -75,4 +65,4 @@ def _status(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 _HANDLERS = {"add": _add, "list": _list, "show": _show, "status": _status}
 
 
-AREA = DbArea("hospital", register, area_run(_HANDLERS, "hospital_command"))
+AREA = cli.DbArea("hospital", register, cli.area_run(_HANDLERS, "hospital_command"))
