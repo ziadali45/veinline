@@ -5,18 +5,7 @@ from __future__ import annotations
 import argparse
 from typing import TextIO
 
-from veinline.cli.common import (
-    DbArea,
-    SubParsers,
-    add_datetime_argument,
-    add_notes_argument,
-    add_page_arguments,
-    command_group,
-    emit,
-    emit_record,
-    emit_records,
-    log,
-)
+from veinline.cli import common as cli
 from veinline.records import render_values
 from veinline.session_store import SessionStore, SessionSummary
 from veinline.sessions import CollectionSession, SessionStatus
@@ -45,17 +34,17 @@ def _session_line(session: CollectionSession) -> str:
     )
 
 
-def register(sub: SubParsers) -> None:
-    session_sub = command_group(sub, "session", "collection session planning")
+def register(sub: cli.SubParsers) -> None:
+    session_sub = cli.command_group(sub, "session", "collection session planning")
     session_add = session_sub.add_parser("add", help="plan a collection session")
     session_add.add_argument("--id", required=True, help="unique session identifier")
     session_add.add_argument("--site", required=True, help="site name")
     session_add.add_argument("--date", required=True, help="session date, YYYY-MM-DD")
-    add_datetime_argument(session_add, "--starts-at", required=True)
-    add_datetime_argument(session_add, "--ends-at", required=True)
+    cli.add_datetime_argument(session_add, "--starts-at", required=True)
+    cli.add_datetime_argument(session_add, "--ends-at", required=True)
     session_add.add_argument("--capacity", type=int, required=True, help="donor places, 1..500")
     session_add.add_argument("--lead", required=True, help="actor leading the session")
-    add_notes_argument(session_add)
+    cli.add_notes_argument(session_add)
     session_listing = session_sub.add_parser("list", help="list collection sessions")
     status_help = "planned, open, closed, or cancelled"
     session_listing.add_argument("--status", default=None, help=status_help)
@@ -63,7 +52,7 @@ def register(sub: SubParsers) -> None:
     for flag, dest, bound in (("--from", "date_from", "earliest"), ("--to", "date_to", "latest")):
         bound_help = f"{bound} date, YYYY-MM-DD"
         session_listing.add_argument(flag, dest=dest, default=None, help=bound_help)
-    add_page_arguments(session_listing)
+    cli.add_page_arguments(session_listing)
     for name in ("show", "summary", *_TRANSITION_COMMANDS):
         session_parser = session_sub.add_parser(name, help=f"{name} a collection session")
         session_parser.add_argument("session_id")
@@ -79,8 +68,8 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
             args.capacity, args.lead, notes=args.notes,
         )
         planned = sessions.create_session(session, actor=args.actor)
-        log.info("session.planned", session_id=planned.session_id, actor=args.actor)
-        return emit_record(args, "session", planned, _session_line(planned), out)
+        cli.log.info("session.planned", session_id=planned.session_id, actor=args.actor)
+        return cli.emit_record(args, "session", planned, _session_line(planned), out)
     if command == "list":
         status = SessionStatus.parse(args.status) if args.status else None
         date_from = parse_date_or_none(args.date_from, "from")
@@ -88,24 +77,25 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         listed = sessions.list_sessions(
             status, args.site, date_from, date_to, limit=args.limit, offset=args.offset
         )
-        return emit_records(args, "sessions", listed, _session_line, "no sessions found", out=out)
+        return cli.emit_records(args, "sessions", listed, _session_line,
+                                "no sessions found", out=out)
     if command == "show":
         found = sessions.get_session(args.session_id)
-        return emit_record(args, "session", found, _session_line(found), out)
+        return cli.emit_record(args, "session", found, _session_line(found), out)
     if command == "summary":
         summary = sessions.session_summary(args.session_id)
         text = (
             f"{_session_line(summary.session)}\tcollected {summary.donations_collected}"
             f"\tplaces remaining {summary.capacity.places_remaining}"
         )
-        return emit(args, {"summary": summary_payload(summary)}, text, out)
+        return cli.emit(args, {"summary": summary_payload(summary)}, text, out)
     moved = sessions.transition_session(
         args.session_id, _TRANSITION_COMMANDS[command], actor=args.actor
     )
     payload: dict[str, object] = {"session": render_values(moved)}
     if command == "close":
         payload["summary"] = summary_payload(sessions.session_summary(moved.session_id))
-    return emit(args, payload, _session_line(moved), out)
+    return cli.emit(args, payload, _session_line(moved), out)
 
 
-AREA = DbArea("session", register, run)
+AREA = cli.DbArea("session", register, run)
