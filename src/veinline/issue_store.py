@@ -19,20 +19,19 @@ from veinline.components import ComponentStatus
 from veinline.crossmatch_store import CrossmatchStore
 from veinline.failures import block, block_if
 from veinline.order_store import OrderDetail, OrderStore
+from veinline.records import Noted
 from veinline.repository import Repository
-from veinline.store import Store
 from veinline.timeutil import utc_now
 from veinline.validation import require_identifier
 
 
 @dataclass(frozen=True)
-class IssueNote:
+class IssueNote(Noted):
     issue_id: str
     order_id: str
     hospital_id: str
     issued_at: datetime
     issued_by: str
-    notes: str = ""
 
 
 @dataclass(frozen=True)
@@ -45,16 +44,10 @@ class IssueOutcome:
 class IssueStore(Repository):
     """Issue notes over a shared store."""
 
-    def __init__(self, store: Store) -> None:
-        super().__init__(store)
-        self._allocations = AllocationStore(store)
-        self._crossmatches = CrossmatchStore(store)
-        self._orders = OrderStore(store)
-
     def _issue_candidates(
         self, order_id: str, allocation_ids: tuple[str, ...] | None
     ) -> tuple[Allocation, ...]:
-        reserved = self._allocations.list_allocations(
+        reserved = AllocationStore(self._store).list_allocations(
             order_id=order_id, status=AllocationStatus.RESERVED, limit=1000
         )
         if allocation_ids is None:
@@ -78,8 +71,8 @@ class IssueStore(Repository):
         unit = fetch_unit(self._store, allocation.unit_id)
         if unit.status is not ComponentStatus.RESERVED:
             block(f"unit {unit.unit_id} is {unit.status.value}, not reserved", "unit_not_reserved")
-        line = self._orders.get_line(allocation.line_id)
-        refusal = self._crossmatches.issue_refusal(allocation, line, unit, at=issued_at)
+        line = OrderStore(self._store).get_line(allocation.line_id)
+        refusal = CrossmatchStore(self._store).issue_refusal(allocation, line, unit, at=issued_at)
         block_if(refusal, f"unit {unit.unit_id} cannot be issued: {refusal}")
 
     def issue_order(
@@ -89,7 +82,7 @@ class IssueStore(Repository):
     ) -> IssueOutcome:
         issued_at = at or utc_now()
         with self._write(actor, at=issued_at) as issuer:
-            detail = self._orders.get_order(order_id)
+            detail = OrderStore(self._store).get_order(order_id)
             reserved_candidates = self._issue_candidates(order_id, allocation_ids)
             if not reserved_candidates:
                 block(f"order {order_id} has no reserved units to issue", "nothing_to_issue")
@@ -115,10 +108,11 @@ class IssueStore(Repository):
             units = ", ".join(allocation.unit_id for allocation in reserved_candidates)
             self._audit_event(issuer, "issue.create", note.issue_id,
                               f"{len(reserved_candidates)} units: {units}")
-            self._orders.refresh_status(order_id, actor=issuer)
-        issued = tuple(self._allocations.get_allocation(item.allocation_id)
+            OrderStore(self._store).refresh_status(order_id, actor=issuer)
+        issued = tuple(AllocationStore(self._store).get_allocation(item.allocation_id)
                        for item in reserved_candidates)
-        return IssueOutcome(issue=note, allocations=issued, order=self._orders.get_order(order_id))
+        return IssueOutcome(issue=note, allocations=issued,
+                            order=OrderStore(self._store).get_order(order_id))
 
     def get_issue(self, issue_id: str) -> IssueNote:
         return self._get("issues", issue_id, "issue_not_found", IssueNote)
@@ -129,7 +123,7 @@ class IssueStore(Repository):
             "SELECT allocation_id FROM issue_units WHERE issue_id = ? ORDER BY allocation_id",
             (issue_id,),
         )
-        return tuple(self._allocations.get_allocation(str(issue_row["allocation_id"]))
+        return tuple(AllocationStore(self._store).get_allocation(str(issue_row["allocation_id"]))
                      for issue_row in issue_rows)
 
     def list_issues(

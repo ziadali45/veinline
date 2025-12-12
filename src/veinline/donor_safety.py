@@ -19,6 +19,7 @@ from fractions import Fraction
 
 from veinline.failures import reject
 from veinline.reactions import AlternativeCause, ImputabilityLevel
+from veinline.records import Noted
 from veinline.timeutil import require_aware
 from veinline.validation import (
     ParseableEnum,
@@ -247,7 +248,7 @@ def follow_up_due_at(event_type: DonorEventType, severity: DonorSeverityGrade,
 
 
 @dataclass(frozen=True)
-class DonorSafetyEvent:
+class DonorSafetyEvent(Noted):
     """One donor adverse event, mirroring ``donor_safety_events``.
 
     Severity and imputability are derived by ``assess_event`` at
@@ -276,7 +277,6 @@ class DonorSafetyEvent:
     risk_factors: tuple[str, ...]
     follow_up_due_at: datetime
     actor: str
-    notes: str = ""
 
     @property
     def is_severe(self) -> bool:
@@ -354,7 +354,7 @@ class FollowUpOutcome(ParseableEnum):
 
 
 @dataclass(frozen=True)
-class DonorSafetyFollowUp:
+class DonorSafetyFollowUp(Noted):
     """One follow-up attempt, mirroring ``donor_safety_followups``."""
 
     followup_id: str
@@ -365,7 +365,6 @@ class DonorSafetyFollowUp:
     symptoms_resolved: bool
     next_due_at: datetime | None
     actor: str
-    notes: str = ""
 
 
 def validate_follow_up(follow_up: DonorSafetyFollowUp, *, event: DonorSafetyEvent,

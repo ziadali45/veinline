@@ -30,7 +30,6 @@ from veinline.labels import label_check
 from veinline.repository import Repository, chosen, page_records
 from veinline.session_store import SessionStore
 from veinline.sessions import SessionStatus
-from veinline.store import Store
 from veinline.timeutil import utc_now
 from veinline.validation import require_identifier
 
@@ -51,10 +50,6 @@ class HistoryFacts:
 
 class DonationStore(Repository):
     """Donations over a shared store, composing sessions for collection."""
-
-    def __init__(self, store: Store) -> None:
-        super().__init__(store)
-        self._sessions = SessionStore(store)
 
     def history_facts(self, donor_id: str, on: date) -> HistoryFacts:
         """Interval inputs from real history, as of the assessment date.
@@ -99,7 +94,7 @@ class DonationStore(Repository):
         return self._get("donations", donation_id, "donation_not_found", Donation)
 
     def _check_session_for_collection(self, session_id: str, collected_at: datetime) -> None:
-        session = self._sessions.get_session(session_id)
+        session = SessionStore(self._store).get_session(session_id)
         if session.status is not SessionStatus.OPEN:
             block(f"session {session_id} is {session.status.value}, not open", "session_not_open")
         if session.session_date != collected_at.date():
@@ -107,7 +102,7 @@ class DonationStore(Repository):
                 f"session {session_id} is dated {session.session_date}, not {collected_at.date()}",
                 "session_date_mismatch",
             )
-        if self._sessions.donation_count(session_id) >= session.capacity:
+        if SessionStore(self._store).donation_count(session_id) >= session.capacity:
             block(f"session {session_id} is at capacity {session.capacity}", "session_full")
 
     def collect_donation(

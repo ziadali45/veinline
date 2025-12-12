@@ -15,6 +15,14 @@ from veinline.errors import ValidationError
 from veinline.failures import reject
 
 
+def age_on(date_of_birth: date, day: date) -> int:
+    """Whole years of age on ``day``; the birthday itself counts."""
+    years = day.year - date_of_birth.year
+    if (day.month, day.day) < (date_of_birth.month, date_of_birth.day):
+        years -= 1
+    return years
+
+
 def utc_now() -> datetime:
     return datetime.now(timezone.utc)
 

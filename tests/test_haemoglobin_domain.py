@@ -177,7 +177,7 @@ def record(variant: hb.HbVariant = hb.HbVariant.AS, peak: str = "39",
            a2: str = "2.5") -> hb.VariantRecord:
     return hb.VariantRecord("HB-1", "D-1", variant, date(2026, 12, 20),
                             hb.ConfirmationMethod.SECOND_SAMPLE_HPLC, indices(),
-                            Fraction(a2), Fraction("0.5"), Fraction(peak), "nurse-1")
+                            Fraction(a2), Fraction("0.5"), Fraction(peak), recorded_by="nurse-1")
 
 
 def test_record_validation_and_pattern_consistency() -> None:

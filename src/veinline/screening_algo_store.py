@@ -17,19 +17,19 @@ from datetime import datetime
 
 from veinline import screening_algo as algo
 from veinline.donation_rows import donation_snapshot
+from veinline.records import Noted
 from veinline.repository import Repository, insert, sum_by
 from veinline.screening_algo import Marker, MarkerResult, Outcome, ReleaseDecision
 from veinline.validation import require_identifier
 
 
 @dataclass(frozen=True)
-class EvaluationRecord:
+class EvaluationRecord(Noted):
     evaluation_id: str
     donation_id: str
     evaluated_at: datetime
     decision: ReleaseDecision
     actor: str
-    notes: str = ""
 
 
 @dataclass(frozen=True)
@@ -54,7 +54,7 @@ class ScreeningAlgoStore(Repository):
             self._require_new("screening_algo_evaluations", evaluation_id,
                               "duplicate_screening_evaluation")
             record = EvaluationRecord(evaluation_id, donation_id, evaluated_at,
-                                      panel.decision, recorder, notes.strip())
+                                      panel.decision, recorder, notes=notes.strip())
             self._insert("screening_algo_evaluations", record)
             for result, judged in zip(ordered, panel.assessments, strict=True):
                 insert(self._store, "screening_algo_marker_results", {
@@ -115,7 +115,7 @@ class ScreeningAlgoStore(Repository):
             self._require_new("screening_algo_pools", pool_id,
                               "duplicate_screening_pool")
             record = PoolRecord(pool_id, marker, outcome, recorded_at,
-                                recorder, notes.strip())
+                                recorder, notes=notes.strip())
             self._insert("screening_algo_pools", record)
             for position, member in enumerate(resolution.members, start=1):
                 retest = (individual or {}).get(member.donation_id)
@@ -188,13 +188,12 @@ class ScreeningAlgoStore(Repository):
 
 
 @dataclass(frozen=True)
-class PoolRecord:
+class PoolRecord(Noted):
     pool_id: str
     marker: Marker
     outcome: Outcome
     recorded_at: datetime
     actor: str
-    notes: str = ""
 
 
 @dataclass(frozen=True)

@@ -5,17 +5,7 @@ from __future__ import annotations
 import argparse
 from typing import TYPE_CHECKING, TextIO
 
-from veinline.cli.common import (
-    DbArea,
-    SubParsers,
-    add_page_arguments,
-    add_snapshot_record_arguments,
-    command_group,
-    emit,
-    emit_scoped_listing,
-    log,
-    moment_or_now,
-)
+from veinline.cli import common as cli
 from veinline.genotyping import (
     GenotypePanel,
     PredictedPhenotype,
@@ -95,10 +85,10 @@ def _entry_payload(entry: GenotypedDonor) -> dict[str, object]:
             "predicted": _predicted_payload(entry.predicted, entry.panel)}
 
 
-def register(sub: SubParsers) -> None:
-    genotype_sub = command_group(sub, "genotype", "molecular blood group genotyping")
+def register(sub: cli.SubParsers) -> None:
+    genotype_sub = cli.command_group(sub, "genotype", "molecular blood group genotyping")
     record = genotype_sub.add_parser("record", help="record a donor genotype panel")
-    add_snapshot_record_arguments(record)
+    cli.add_snapshot_record_arguments(record)
     record.add_argument("--call", action="append", default=[], metavar="GENE=A/B",
                         help="diploid allele call, e.g. FY=01/02N.01; repeat per gene")
     record.add_argument("--assay", default="blood_group_genotyping_panel")
@@ -109,7 +99,7 @@ def register(sub: SubParsers) -> None:
     discrepancies = genotype_sub.add_parser(
         "discrepancies", help="serology-vs-genotype discrepancies (exit 1 when found)")
     discrepancies.add_argument("donor_id", nargs="?", default=None)
-    add_page_arguments(discrepancies)
+    cli.add_page_arguments(discrepancies)
     variants = genotype_sub.add_parser("variant-donors", help="donors carrying a variant flag")
     variants.add_argument("--variant", required=True,
                           help="weak_d, partial_d, del_d, fy_gata_silencing, weak_fyb, "
@@ -119,7 +109,7 @@ def register(sub: SubParsers) -> None:
     variants.add_argument("--active-only", action="store_true",
                           help="only donors recruitable on the --on date")
     variants.add_argument("--on", default=None, help="activity date, YYYY-MM-DD")
-    add_page_arguments(variants)
+    cli.add_page_arguments(variants)
 
 
 def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -128,21 +118,21 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         recorded = genotypes.record_panel(
             GenotypePanel(donor_id=args.donor_id,
                           calls=tuple(parse_allele_call(text) for text in args.call),
-                          tested_at=moment_or_now(args.tested_at, "tested-at"),
+                          tested_at=cli.moment_or_now(args.tested_at, "tested-at"),
                           assay=args.assay, notes=args.notes),
             actor=args.actor, correction_reason=args.correction_reason)
-        log.info("genotype.recorded", donor_id=recorded.donor_id, actor=args.actor)
+        cli.log.info("genotype.recorded", donor_id=recorded.donor_id, actor=args.actor)
         predicted = predict_phenotype(recorded)
-        return emit(args, {"genotype": _panel_payload(recorded),
+        return cli.emit(args, {"genotype": _panel_payload(recorded),
                     "predicted": _predicted_payload(predicted, recorded)},
              f"recorded genotype {_panel_line(recorded)}\n{_predicted_line(predicted)}", out)
     if args.genotype_command in ("show", "predict"):
         panel = genotypes.get_panel(args.donor_id)
         if args.genotype_command == "show":
-            emit(args, {"genotype": _panel_payload(panel)}, _panel_line(panel), out)
+            cli.emit(args, {"genotype": _panel_payload(panel)}, _panel_line(panel), out)
         else:
             predicted = predict_phenotype(panel)
-            emit(args, {"predicted": _predicted_payload(predicted, panel)},
+            cli.emit(args, {"predicted": _predicted_payload(predicted, panel)},
                  _predicted_line(predicted), out)
         return 0
     if args.genotype_command == "discrepancies":
@@ -153,7 +143,8 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     lines = [f"{entry.donor_id}\t{entry.blood_group.value}\t"
              f"{'active' if entry.active else 'inactive'}\t{_predicted_line(entry.predicted)}"
              for entry in entries]
-    return emit_scoped_listing(args, "donors", [_entry_payload(entry) for entry in entries], lines,
+    return cli.emit_scoped_listing(args, "donors",
+                        [_entry_payload(entry) for entry in entries], lines,
                         f"no donors with variant {args.variant}", out=out, variant=args.variant)
 
 
@@ -168,10 +159,10 @@ def _run_discrepancies(args: argparse.Namespace, genotypes: GenotypingStore,
              f"\tgenotype {item.genotype}\t{'explained' if item.explained else 'UNEXPLAINED'}"
              f"\t{item.explanation}"
              for report in reports for item in report.discrepancies]
-    emit(args, payload, "\n".join(lines) or "no discrepancies", out)
+    cli.emit(args, payload, "\n".join(lines) or "no discrepancies", out)
     # A discrepancy is a negative answer with the full payload, so a
     # caller can script the follow-up; explained ones still count.
     return 1 if found else 0
 
 
-AREA = DbArea("genotype", register, run)
+AREA = cli.DbArea("genotype", register, run)

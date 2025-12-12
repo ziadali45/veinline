@@ -34,7 +34,7 @@ def recipient(**changes: object) -> Recipient:
 def transfusion(**changes: object) -> TransfusionRecord:
     return _variant(TransfusionRecord("TXN-U-1", "U-1", "PAT-77", "H-1", "ORD-1", "ISS-1",
                                       "AL-ORD-1-L1-1", AT, TransfusionOutcome.COMPLETED, 250,
-                                      "nurse-1"), changes)
+                                      recorded_by="nurse-1"), changes)
 
 
 def test_recipient_normalises_reference_and_antibodies() -> None:

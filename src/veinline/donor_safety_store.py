@@ -38,7 +38,6 @@ _EARLIEST_BEFORE_COLLECTION = timedelta(days=1)
 _LATEST_AFTER_COLLECTION = timedelta(days=45)
 
 
-
 @dataclass(frozen=True)
 class DonorSafetySummary:
     """One period's surveillance return, exact rates throughout."""
@@ -127,14 +126,8 @@ class _SummaryQueries:
         return len(self._events_between(start, end)), donations
 
 
-
 class DonorSafetyStore(Repository, _SummaryQueries):
     """Donor safety events and follow-ups over a shared store."""
-
-    def __init__(self, store: Store) -> None:
-        super().__init__(store)
-        self._donations = DonationStore(store)
-        self._sessions = SessionStore(store)
 
     def get_event(self, event_id: str) -> ds.DonorSafetyEvent:
         return self._get("donor_safety_events", event_id, "donor_safety_event_not_found",
@@ -163,7 +156,7 @@ class DonorSafetyStore(Repository, _SummaryQueries):
         """Fill or verify site/experience from the linked donation."""
         if event.donation_id is None:
             return event
-        donation = self._donations.get_donation(event.donation_id.strip())
+        donation = DonationStore(self._store).get_donation(event.donation_id.strip())
         if donation.donor_id != event.donor_id.strip():
             block(f"donation {donation.donation_id} belongs to {donation.donor_id}",
                   "donor_safety_donation_mismatch")
@@ -179,7 +172,7 @@ class DonorSafetyStore(Repository, _SummaryQueries):
                   f" {donation.donation_type.value}", "citrate_requires_apheresis")
         site_name = event.site_name.strip()
         if donation.session_id is not None:
-            session_site = self._sessions.get_session(donation.session_id).site_name
+            session_site = SessionStore(self._store).get_session(donation.session_id).site_name
             if site_name and site_name != session_site:
                 block(f"site {site_name} does not match session site {session_site}",
                       "donor_safety_site_mismatch")

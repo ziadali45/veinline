@@ -12,6 +12,7 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime
 
 from veinline.failures import reject
+from veinline.records import Noted
 from veinline.timeutil import require_all_aware, require_ordered
 from veinline.validation import (
     ParseableEnum,
@@ -50,7 +51,7 @@ SESSION_TRANSITIONS: dict[SessionStatus, frozenset[SessionStatus]] = {
 
 
 @dataclass(frozen=True)
-class CollectionSession:
+class CollectionSession(Noted):
     session_id: str
     site_name: str
     session_date: date
@@ -59,7 +60,6 @@ class CollectionSession:
     capacity: int
     lead_actor: str
     status: SessionStatus = SessionStatus.PLANNED
-    notes: str = ""
 
 
 def validate_session(session: CollectionSession) -> CollectionSession:

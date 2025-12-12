@@ -13,6 +13,7 @@ from datetime import date, timedelta
 
 from veinline.blood import BloodGroup
 from veinline.failures import reject
+from veinline.timeutil import age_on
 from veinline.validation import ParseableEnum, require_float_range, require_text
 
 MIN_RECORDABLE_WEIGHT_KG = 20.0
@@ -39,10 +40,7 @@ class Donor:
     permanently_deferred: bool = False
 
     def age_on(self, day: date) -> int:
-        years = day.year - self.date_of_birth.year
-        if (day.month, day.day) < (self.date_of_birth.month, self.date_of_birth.day):
-            years -= 1
-        return years
+        return age_on(self.date_of_birth, day)
 
 
 def validate_donor(donor: Donor, *, today: date) -> None:

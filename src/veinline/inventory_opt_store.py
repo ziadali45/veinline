@@ -30,7 +30,7 @@ from veinline.inventory_opt import (
     simulate_policy,
     substitution_cover,
 )
-from veinline.records import RecordT
+from veinline.records import Noted, RecordT
 from veinline.reporting_store import ReportingStore
 from veinline.repository import Repository
 from veinline.timeutil import format_datetime, require_aware, stored_datetime
@@ -41,13 +41,12 @@ DEFAULT_SERVICE_LEVEL = Fraction(95, 100)
 
 
 @dataclass(frozen=True, kw_only=True)
-class _Recorded:
+class _Recorded(Noted):
     """Snapshot fields every inventory-opt record carries."""
 
     history_days: int
     recorded_at: datetime
     actor: str
-    notes: str = ""
 
 
 @dataclass(frozen=True, kw_only=True)

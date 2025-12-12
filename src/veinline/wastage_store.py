@@ -146,7 +146,7 @@ class WastageStore(ComponentRepository):
                 event_id, unit_id, unit.component_type, unit.blood_group, site,
                 reason, wasted_at, recorder, unit.volume_ml,
                 DEFAULT_UNIT_COST_MINOR[unit.component_type]
-                if unit_cost_minor is None else unit_cost_minor, notes))
+                if unit_cost_minor is None else unit_cost_minor, notes=notes))
             self._insert("wastage_events", event)
             self._move_unit_out(unit, event)
             detail = (f"{unit_id} {reason.value} at {site or UNPLACED_SITE}"

@@ -22,7 +22,6 @@ from veinline.location_store import LocationStore
 from veinline.locations import LocationKind, LocationStatus, band_within_spec
 from veinline.repository import Repository
 from veinline.shipment_records import CustodyEvent, Shipment
-from veinline.store import Store
 from veinline.timeutil import format_datetime, utc_now
 from veinline.transport import (
     CustodyEventKind,
@@ -35,10 +34,6 @@ from veinline.validation import require_identifier, require_text
 class TransportStore(Repository):
     """Shipments over a shared store."""
 
-    def __init__(self, store: Store) -> None:
-        super().__init__(store)
-        self._issues = IssueStore(store)
-        self._locations = LocationStore(store)
 
     @contextmanager
     def _write_shipment(
@@ -63,13 +58,13 @@ class TransportStore(Repository):
     ) -> Shipment:
         packed_at = at or utc_now()
         with self._write(actor, at=packed_at) as packer:
-            issue = self._issues.get_issue(issue_id)
-            box = self._locations.get_location(box_location_id)
+            issue = IssueStore(self._store).get_issue(issue_id)
+            box = LocationStore(self._store).get_location(box_location_id)
             if box.kind is not LocationKind.TRANSPORT_BOX:
                 block(f"{box_location_id} is not a transport box", "not_a_transport_box")
             if box.status is not LocationStatus.ACTIVE:
                 block(f"box {box_location_id} is {box.status.value}", "box_not_active")
-            issued = self._issues.issue_units(issue_id)
+            issued = IssueStore(self._store).issue_units(issue_id)
             chosen_ids = unit_ids or tuple(allocation.unit_id for allocation in issued)
             if not chosen_ids or len(set(chosen_ids)) != len(chosen_ids):
                 block("a shipment needs distinct units", "shipment_without_units")
@@ -96,7 +91,7 @@ class TransportStore(Repository):
         return self.get_shipment(shipment.shipment_id)
 
     def _check_packable(self, units: tuple[ComponentUnit, ...], box_location_id: str) -> None:
-        box = self._locations.get_location(box_location_id)
+        box = LocationStore(self._store).get_location(box_location_id)
         occupied = self._count(
             "SELECT COUNT(*) FROM shipment_units su JOIN shipments s"
             " ON s.shipment_id = su.shipment_id WHERE s.box_location_id = ?"

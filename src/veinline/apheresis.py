@@ -16,6 +16,7 @@ from datetime import date, datetime, timedelta
 
 from veinline.donors import EligibilityPolicy
 from veinline.failures import block, reject
+from veinline.records import Noted
 from veinline.timeutil import require_aware
 from veinline.validation import ParseableEnum, ensure_transition, require_identifier, require_text
 
@@ -78,19 +79,18 @@ APPOINTMENT_TRANSITIONS: dict[AppointmentStatus, frozenset[AppointmentStatus]] =
 
 
 @dataclass(frozen=True)
-class ApheresisMachine:
+class ApheresisMachine(Noted):
     machine_id: str
     site: str
     procedures: tuple[str, ...]
     status: MachineStatus = MachineStatus.ACTIVE
-    notes: str = ""
 
     def supports(self, procedure: Procedure) -> bool:
         return procedure.value in self.procedures
 
 
 @dataclass(frozen=True)
-class Appointment:
+class Appointment(Noted):
     appointment_id: str
     donor_id: str
     machine_id: str
@@ -98,7 +98,6 @@ class Appointment:
     starts_at: datetime
     duration_minutes: int
     status: AppointmentStatus = AppointmentStatus.BOOKED
-    notes: str = ""
 
     @property
     def ends_at(self) -> datetime:
