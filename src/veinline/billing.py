@@ -14,6 +14,7 @@ from datetime import date, timedelta
 
 from veinline.blood import ComponentType
 from veinline.failures import reject
+from veinline.records import Noted
 from veinline.validation import (
     ParseableEnum,
     require_identifier,
@@ -157,7 +158,7 @@ def validate_terms(terms: BillingTerms) -> BillingTerms:
 
 
 @dataclass(frozen=True)
-class Contract:
+class Contract(Noted):
     """A hospital's commercial terms against one price list."""
 
     contract_id: str
@@ -167,7 +168,6 @@ class Contract:
     starts_on: date
     ends_on: date | None = None
     status: ContractStatus = ContractStatus.DRAFT
-    notes: str = ""
 
     def covers(self, period_start: date, period_end: date) -> bool:
         """Whether the contract span covers a whole billing period."""
@@ -312,7 +312,7 @@ def compute_totals(lines: tuple[InvoiceLine, ...], terms: BillingTerms) -> Invoi
 
 
 @dataclass(frozen=True)
-class Invoice:
+class Invoice(Noted):
     """A hospital invoice for one period, terms snapshotted at issue.
 
     Discount/tax percents and payment terms are copied from the
@@ -331,7 +331,6 @@ class Invoice:
     issued_on: date | None = None
     due_date: date | None = None
     paid_on: date | None = None
-    notes: str = ""
 
     @property
     def total_minor(self) -> int:

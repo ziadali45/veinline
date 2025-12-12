@@ -249,7 +249,7 @@ class RareBloodStore(Repository):
                 rb.RareUnitEventKind.GLYCEROLISATION,
                 frozen.glycerol_method.value, frozen.glycerolised_at,
                 frozen.glycerol_pct, pre_volume_ml, post_volume_ml, freezer,
-                frozen.notes))
+                notes=frozen.notes))
             self._require_new("rare_unit_events", event.event_id,
                               "duplicate_rare_unit_event")
             self._insert("frozen_rare_units", frozen)
@@ -298,7 +298,7 @@ class RareBloodStore(Repository):
                 event_id, unit.frozen_unit_id,
                 rb.RareUnitEventKind.DEGLYCEROLISATION, wash_method.value,
                 thawed_at, residual_glycerol_pct, pre_volume_ml, post_volume_ml,
-                washer, notes.strip()))
+                washer, notes=notes.strip()))
             self._require_new("thaw_wash_checks", check.check_id,
                               "duplicate_thaw_wash_check")
             self._require_new("rare_unit_events", event.event_id,

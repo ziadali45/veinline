@@ -130,7 +130,8 @@ class PathogenStore(ComponentRepository):
                 block("quality check cannot precede the treatment", "check_before_treatment")
             check = validate_quality_check(
                 QualityCheck(check_id, treatment.treatment_id, checked_at, checker,
-                             pre_platelet_yield, post_platelet_yield, haemolysis_percent, notes),
+                             pre_platelet_yield, post_platelet_yield, haemolysis_percent,
+                             notes=notes),
                 unit.component_type)
             self._require_new("pathogen_quality_checks", check_id, "duplicate_quality_check")
             self._insert("pathogen_quality_checks", check)

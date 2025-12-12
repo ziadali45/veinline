@@ -162,7 +162,7 @@ def _patient_add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     patient = neo.NeonatalPatient(args.ref, BloodGroup.parse(args.blood_group),
                               parse_date(args.date_of_birth, "date_of_birth"),
                               neo.parse_weight_kg(args.weight_kg), cli.at_moment(args),
-                              args.actor, args.notes)
+                              args.actor, notes=args.notes)
     created = NeonatalStore(store).register_patient(patient, actor=args.actor)
     cli.log.info("neonatal.patient_registered", patient_ref=created.patient_ref, actor=args.actor)
     return cli.emit_record(args, "patient", created, _patient_line(created), out)

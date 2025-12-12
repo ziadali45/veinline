@@ -119,14 +119,15 @@ def _type(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     typing = hla.parse_platelet_typing(args.a, args.b)
     hla_store = HlaPlateletStore(store)
     at = cli.at_moment(args)
-    alleles = (*typing.a, *typing.b, at, args.notes)
+    alleles = (*typing.a, *typing.b, at)
     if args.patient:
         record: hla.PatientHlaTyping | hla.DonorHlaTyping = hla_store.record_patient_typing(
-            hla.PatientHlaTyping(*alleles, patient_ref=args.patient), actor=args.actor)
+            hla.PatientHlaTyping(*alleles, patient_ref=args.patient,
+                                 notes=args.notes), actor=args.actor)
         subject = args.patient
     else:
         record = hla_store.record_donor_typing(
-            hla.DonorHlaTyping(*alleles, donor_id=args.donor), actor=args.actor)
+            hla.DonorHlaTyping(*alleles, donor_id=args.donor, notes=args.notes), actor=args.actor)
         subject = args.donor
     return cli.emit(args, {"typing": _typing_payload(record)},
              f"{subject}\t{typing.describe()}\tantigens {','.join(typing.antigens)}", out)
@@ -135,7 +136,8 @@ def _type(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 def _antibody(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     panel = HlaPlateletStore(store).record_antibody_panel(hla.AntibodyPanel(
         args.id, args.patient_ref, hla.parse_specificities(args.specificities),
-        args.reactive, args.panel_total, cli.at_moment(args), args.notes), actor=args.actor)
+        args.reactive, args.panel_total, cli.at_moment(args), notes=args.notes),
+        actor=args.actor)
     return cli.emit(args, {"panel": _panel_payload(panel)},
              f"{panel.patient_ref}\tPRA {panel.pra_percent}%"
              f" ({panel.panel_reactive}/{panel.panel_total})"
@@ -150,7 +152,7 @@ def _cci(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         parse_exact_fraction(args.pre, "pre_count"),
         parse_exact_fraction(args.post, "post_count"),
         parse_exact_fraction(args.bsa, "bsa_m2"),
-        parse_exact_fraction(args.dose, "dose_e11"), args.notes),
+        parse_exact_fraction(args.dose, "dose_e11"), notes=args.notes),
         actor=args.actor)
     summary = hla_store.patient_summary(args.patient_ref)
     episode_payload = render_values(episode, increment=_fraction(episode.increment),

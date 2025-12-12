@@ -161,7 +161,7 @@ def _record(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     record = hb.VariantRecord(
         args.id, args.donor, hb.HbVariant.parse(args.variant), tested_on,
         hb.ConfirmationMethod.parse(args.method), _indices(args),
-        fractions["hba2"], fractions["hbf"], peak, args.actor,
+        fractions["hba2"], fractions["hbf"], peak, recorded_by=args.actor,
         notes=args.notes)
     stored = HaemoglobinStore(store).record_variant(record, actor=args.actor)
     summary = HaemoglobinStore(store).summary(stored.donor_id)

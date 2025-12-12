@@ -23,6 +23,7 @@ from veinline.donors import Donor, EligibilityPolicy
 from veinline.failures import block, reject
 from veinline.orders import normalise_antigens
 from veinline.phenotypes import ANTIGEN_ORDER
+from veinline.records import Noted
 from veinline.timeutil import require_aware
 from veinline.validation import (
     ParseableEnum,
@@ -67,7 +68,7 @@ class ContactChannel(ParseableEnum):
 
 
 @dataclass(frozen=True)
-class Campaign:
+class Campaign(Noted):
     """One recruitment drive, mirroring the ``campaigns`` columns.
 
     ``blood_group`` is an exact target group (recruiting O- donors for
@@ -85,7 +86,6 @@ class Campaign:
     ends_on: date
     goal_units: int
     status: CampaignStatus = CampaignStatus.DRAFT
-    notes: str = ""
 
 
 def validate_campaign(campaign: Campaign) -> Campaign:
@@ -153,7 +153,7 @@ INVITATION_TRANSITIONS: dict[InvitationStatus, frozenset[InvitationStatus]] = {
 
 
 @dataclass(frozen=True)
-class Invitation:
+class Invitation(Noted):
     """One donor invited to one campaign, mirroring ``invitations``.
 
     ``responded_at`` is the first answer's instant: it is set when the
@@ -168,7 +168,6 @@ class Invitation:
     status: InvitationStatus
     invited_at: datetime
     responded_at: datetime | None = None
-    notes: str = ""
 
 
 def validate_invitation(invitation: Invitation) -> Invitation:
@@ -203,7 +202,7 @@ def respond_invitation(invitation: Invitation, target: InvitationStatus,
 
 
 @dataclass(frozen=True)
-class ContactPreference:
+class ContactPreference(Noted):
     """How one donor may be recruited, mirroring ``contact_preferences``.
 
     No stored row means the default: contactable on any channel.
@@ -214,7 +213,6 @@ class ContactPreference:
     opted_out: bool = False
     preferred_channel: ContactChannel | None = None
     updated_at: datetime | None = None
-    notes: str = ""
 
 
 def validate_preference(preference: ContactPreference) -> ContactPreference:

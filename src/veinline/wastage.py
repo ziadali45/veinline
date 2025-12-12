@@ -18,6 +18,7 @@ from veinline.billing import require_minor_units
 from veinline.blood import BloodGroup, ComponentType
 from veinline.failures import reject
 from veinline.forecasting import checked_daily, checked_units
+from veinline.records import Noted
 from veinline.timeutil import require_aware
 from veinline.validation import (
     ParseableEnum,
@@ -112,7 +113,7 @@ MAX_WASTED_VOLUME_ML = 2_000
 
 
 @dataclass(frozen=True)
-class WastageEvent:
+class WastageEvent(Noted):
     """One unit lost, mirroring its stored row.
 
     Component, group, volume, and site are copied from the unit at
@@ -132,7 +133,6 @@ class WastageEvent:
     recorded_by: str
     volume_ml: int
     unit_cost_minor: int
-    notes: str = ""
 
     @property
     def category(self) -> ReasonCategory:

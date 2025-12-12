@@ -13,13 +13,14 @@ against its predecessor rather than an edit of history.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import date, datetime
 from fractions import Fraction
 
 from veinline import validation
 from veinline.failures import reject
 from veinline.quality import CapaStatus
+from veinline.records import Noted
 from veinline.timeutil import require_aware
 
 MAX_CRITERIA = 20
@@ -137,8 +138,8 @@ class AuditCycle:
         return self.status is CycleStatus.CLOSED
 
     def transition_to(self, target: CycleStatus) -> AuditCycle:
-        validation.ensure_transition(self.status, target, CYCLE_TRANSITIONS, entity="audit_cycle")
-        return replace(self, status=target)
+        return validation.transitioned(self, target, CYCLE_TRANSITIONS,
+                                       entity="audit_cycle")
 
 
 def validate_cycle(cycle: AuditCycle) -> AuditCycle:
@@ -167,7 +168,7 @@ def validate_cycle(cycle: AuditCycle) -> AuditCycle:
 
 
 @dataclass(frozen=True)
-class AuditCase:
+class AuditCase(Noted):
     """One sampled case; the ref is opaque, like a recipient reference."""
 
     case_id: str
@@ -176,7 +177,6 @@ class AuditCase:
     assessed_by: str
     assessed_at: datetime
     source_record_id: str | None = None
-    notes: str = ""
 
 
 @dataclass(frozen=True)

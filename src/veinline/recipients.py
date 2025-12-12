@@ -18,6 +18,7 @@ from datetime import datetime
 from veinline.blood import BloodGroup
 from veinline.failures import reject
 from veinline.orders import normalise_antigens
+from veinline.records import Noted, RecordedBy
 from veinline.timeutil import require_aware
 from veinline.validation import ParseableEnum, require_identifier, require_int_range, require_text
 
@@ -34,14 +35,13 @@ class TransfusionOutcome(ParseableEnum):
 
 
 @dataclass(frozen=True)
-class Recipient:
+class Recipient(Noted):
     recipient_ref: str
     blood_group: BloodGroup
     registered_at: datetime
     registered_by: str
     antibody_history: bool = False
     known_antibodies: tuple[str, ...] = ()
-    notes: str = ""
 
 
 def validate_recipient(recipient: Recipient) -> Recipient:
@@ -57,7 +57,7 @@ def validate_recipient(recipient: Recipient) -> Recipient:
 
 
 @dataclass(frozen=True)
-class TransfusionRecord:
+class TransfusionRecord(Noted, RecordedBy):
     """One issued unit transfused to one recipient at one hospital.
 
     ``hospital_id``, ``order_id``, ``issue_id`` and ``allocation_id``
@@ -76,8 +76,6 @@ class TransfusionRecord:
     transfused_at: datetime
     outcome: TransfusionOutcome
     volume_ml: int
-    recorded_by: str
-    notes: str = ""
 
 
 def validate_transfusion(record: TransfusionRecord) -> TransfusionRecord:
