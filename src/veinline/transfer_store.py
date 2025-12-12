@@ -30,7 +30,6 @@ from veinline.locations import LocationKind, LocationStatus, StorageLocation, ba
 from veinline.placement import StockUnit, placement_refusal
 from veinline.placement_store import PlacementStore
 from veinline.repository import Repository
-from veinline.store import Store
 from veinline.timeutil import format_datetime, utc_now
 from veinline.validation import require_text
 
@@ -49,11 +48,6 @@ _SITE_KINDS = frozenset({
 
 class TransferStore(Repository):
     """Transfer requests, site targets, and suggestions over a Store."""
-
-    def __init__(self, store: Store) -> None:
-        super().__init__(store)
-        self._locations = LocationStore(store)
-        self._placement = PlacementStore(store)
 
     def get_transfer(self, transfer_id: str) -> tr.TransferRequest:
         return self._get("transfer_requests", transfer_id, "transfer_not_found", tr.TransferRequest)
@@ -83,7 +77,7 @@ class TransferStore(Repository):
         checked = tr.validate_site_target(
             tr.SiteStockTarget(location_id, component_type, blood_group, target_units))
         with self._write(actor) as setter:
-            site = self._locations.get_location(checked.location_id)
+            site = LocationStore(self._store).get_location(checked.location_id)
             self._require_site_kind(site)
             self._execute("INSERT INTO site_stock_targets (location_id, component_type,"
                           " blood_group,"
@@ -148,7 +142,7 @@ class TransferStore(Repository):
                   "not_a_transfer_site")
 
     def _require_active_site(self, location_id: str) -> StorageLocation:
-        location = self._locations.get_location(location_id)
+        location = LocationStore(self._store).get_location(location_id)
         self._require_site_kind(location)
         if location.status is not LocationStatus.ACTIVE:
             block(f"{location_id} is {location.status.value}; no transfers",
@@ -156,7 +150,7 @@ class TransferStore(Repository):
         return location
 
     def _require_capacity(self, location: StorageLocation, arriving: int) -> None:
-        occupied = self._locations.stored_unit_count(location.location_id)
+        occupied = LocationStore(self._store).stored_unit_count(location.location_id)
         if occupied + arriving > location.capacity_units:
             block(f"{location.location_id} holds {location.capacity_units}, "
                   f"{occupied} already inside; {arriving} arriving", "location_at_capacity")
@@ -326,7 +320,7 @@ class TransferStore(Repository):
         dispatched_at = at or utc_now()
         with self._write_transfer(actor, transfer_id, dispatched_at) as (dispatcher, request):
             self._require_transition(request, tr.TransferStatus.IN_TRANSIT)
-            box = self._locations.get_location(box_location_id)
+            box = LocationStore(self._store).get_location(box_location_id)
             if box.kind is not LocationKind.TRANSPORT_BOX:
                 block(f"{box_location_id} is not a transport box", "not_a_transport_box")
             if box.status is not LocationStatus.ACTIVE:
@@ -430,7 +424,7 @@ class TransferStore(Repository):
             return quarantine_location_id
         if quarantine_location_id is None:
             block("damaged units need a quarantine location", "quarantine_location_required")
-        store_location = self._locations.get_location(quarantine_location_id)
+        store_location = LocationStore(self._store).get_location(quarantine_location_id)
         if store_location.kind is not LocationKind.QUARANTINE_STORE:
             block(f"{quarantine_location_id} is not a quarantine store",
                   "not_a_quarantine_store")
@@ -442,7 +436,7 @@ class TransferStore(Repository):
 
     def _check_received_expiry(self, received: tuple[str, ...], at: datetime) -> None:
         expired = [unit_id for unit_id in received
-                   if self._placement.get_unit(unit_id).expires_at <= at]
+                   if PlacementStore(self._store).get_unit(unit_id).expires_at <= at]
         if expired:
             block(f"units expired in transit, record as damaged: {', '.join(expired)}",
                   "received_unit_expired")

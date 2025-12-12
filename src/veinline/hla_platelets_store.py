@@ -31,7 +31,7 @@ from veinline.hla_platelets import (
     validate_donor_typing,
     validate_patient_typing,
 )
-from veinline.records import RecordT, from_row, render_values
+from veinline.records import Reasoned, RecordT, from_row, render_values
 from veinline.repository import Repository
 
 
@@ -51,7 +51,7 @@ class PatientHlaSummary:
 
 
 @dataclass(frozen=True)
-class RankedDonors:
+class RankedDonors(Reasoned):
     """A patient's summary beside the donor selection for them.
 
     ``selection`` is None only when the patient has no typing to
@@ -61,7 +61,6 @@ class RankedDonors:
 
     summary: PatientHlaSummary
     selection: PlateletSelection | None
-    reason_codes: tuple[str, ...]
 
 
 TypingT = TypeVar("TypingT", bound="PatientHlaTyping | DonorHlaTyping")
@@ -186,9 +185,9 @@ class HlaPlateletStore(Repository):
         """Ranked selectable donors for a patient, or why there are none."""
         summary = self.patient_summary(patient_ref)
         if summary.typing is None:
-            return RankedDonors(summary, None, ("patient_not_typed",))
+            return RankedDonors(summary, None, reason_codes=("patient_not_typed",))
         pool = tuple((record.donor_id, record.typing) for record in self.list_donor_typings())
         selection = select_donors(summary.typing.typing, pool,
                                   specificities=summary.specificities, crossmatch=crossmatch)
         reasons = () if selection.has_match else ("no_selectable_donor",)
-        return RankedDonors(summary, selection, reasons)
+        return RankedDonors(summary, selection, reason_codes=reasons)

@@ -28,7 +28,6 @@ from veinline.failures import block
 from veinline.order_store import OrderDetail, OrderStore
 from veinline.orders import OrderLine, OrderStatus
 from veinline.repository import Repository, page_records
-from veinline.store import Store
 from veinline.timeutil import format_datetime, stored_datetime, utc_now
 
 
@@ -54,9 +53,6 @@ class AllocationOutcome:
 class AllocationStore(Repository):
     """Allocations over a shared store, composing order status refresh."""
 
-    def __init__(self, store: Store) -> None:
-        super().__init__(store)
-        self._orders = OrderStore(store)
 
     # -- candidate selection ---------------------------------------------
 
@@ -102,7 +98,7 @@ class AllocationStore(Repository):
         made: list[Allocation] = []
         shortages: list[LineShortage] = []
         with self._write(actor, at=allocated_at) as allocator:
-            detail = self._orders.get_order(order_id)
+            detail = OrderStore(self._store).get_order(order_id)
             if detail.order.status in (OrderStatus.CANCELLED, OrderStatus.COMPLETED):
                 block(f"order {order_id} is {detail.order.status.value}", "order_not_open")
             for line in detail.lines:
@@ -119,8 +115,8 @@ class AllocationStore(Repository):
                                               selection.shortfall))
             summary = f"{len(made)} reserved, {sum(s.shortfall for s in shortages)} short"
             self._audit_event(allocator, "order.allocate", order_id, summary)
-            self._orders.refresh_status(order_id, actor=allocator)
-        return AllocationOutcome(order=self._orders.get_order(order_id),
+            OrderStore(self._store).refresh_status(order_id, actor=allocator)
+        return AllocationOutcome(order=OrderStore(self._store).get_order(order_id),
                                  allocations=tuple(made), shortages=tuple(shortages))
 
     def _reserve(
@@ -192,7 +188,7 @@ class AllocationStore(Repository):
             ended = self._end_reservation(
                 allocation, AllocationStatus.RELEASED, actor=releaser,
                 at=released_at, reason=reason.strip())
-            self._orders.refresh_status(allocation.order_id, actor=releaser)
+            OrderStore(self._store).refresh_status(allocation.order_id, actor=releaser)
         return ended
 
     def expire_reservations(
@@ -213,5 +209,5 @@ class AllocationStore(Repository):
                     allocation, AllocationStatus.EXPIRED, actor=sweeper,
                     at=expired_at, reason="reservation window lapsed"))
             for order_id in sorted({allocation.order_id for allocation in ended}):
-                self._orders.refresh_status(order_id, actor=sweeper)
+                OrderStore(self._store).refresh_status(order_id, actor=sweeper)
         return tuple(ended)

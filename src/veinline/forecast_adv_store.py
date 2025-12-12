@@ -35,6 +35,7 @@ from veinline.forecast_adv import (
     select_model,
 )
 from veinline.forecasting import DemandPoint, exponential_smoothing, moving_average
+from veinline.records import Noted
 from veinline.reporting_store import ReportingStore
 from veinline.repository import Repository
 from veinline.validation import cleaned_record, require_identifier
@@ -44,7 +45,7 @@ DEFAULT_POOR_THRESHOLD = Fraction(1, 2)
 
 
 @dataclass(frozen=True, kw_only=True)
-class ModelRecord(ScoreFields):
+class ModelRecord(ScoreFields, Noted):
     """One recorded model run; fractions exact text in the schema."""
 
     model_id: str
@@ -70,7 +71,6 @@ class ModelRecord(ScoreFields):
     history_end: date
     recorded_at: datetime
     actor: str
-    notes: str = ""
 
 
 @dataclass(frozen=True, kw_only=True)

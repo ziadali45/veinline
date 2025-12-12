@@ -24,7 +24,6 @@ from veinline.orders import (
     validate_order,
 )
 from veinline.repository import Repository
-from veinline.store import Store
 from veinline.timeutil import format_datetime, utc_now
 
 
@@ -44,16 +43,12 @@ class OrderDetail:
 class OrderStore(Repository):
     """Orders over a shared store, composing the hospital guard."""
 
-    def __init__(self, store: Store) -> None:
-        super().__init__(store)
-        self._hospitals = HospitalStore(store)
-
     def place_order(
         self, order: HospitalOrder, lines: tuple[OrderLine, ...], *, actor: str
     ) -> OrderDetail:
         checked_order, checked_lines = validate_order(order, lines)
         with self._write(actor, at=checked_order.placed_at) as placer:
-            self._hospitals.require_ordering_hospital(checked_order.hospital_id)
+            HospitalStore(self._store).require_ordering_hospital(checked_order.hospital_id)
             self._require_new("hospital_orders", checked_order.order_id, "duplicate_order")
             for line in checked_lines:
                 self._require_new("order_lines", line.line_id, "duplicate_order_line")
@@ -96,7 +91,7 @@ class OrderStore(Repository):
         urgency: Urgency | None = None, limit: int = 100, offset: int = 0,
     ) -> tuple[HospitalOrder, ...]:
         if hospital_id is not None:
-            self._hospitals.get_hospital(hospital_id)
+            HospitalStore(self._store).get_hospital(hospital_id)
         order_filters: dict[str, object] = {
             "hospital_id": hospital_id, "status": status, "urgency": urgency}
         return self._page("hospital_orders", order_filters, "required_by, order_id",

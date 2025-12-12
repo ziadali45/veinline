@@ -21,10 +21,12 @@ from typing import TypeVar
 
 from veinline.blood import BloodGroup
 from veinline.failures import reject
+from veinline.records import Noted, Reasoned
 from veinline.timeutil import require_aware
 from veinline.validation import (
     ParseableEnum,
     cleaned_record,
+    require_exact_in_band,
     require_identifier,
     require_int_range,
     require_optional_identifier,
@@ -226,7 +228,7 @@ class RegistryStatus(ParseableEnum):
 
 
 @dataclass(frozen=True)
-class RareDonorRegistration(PhenotypeClaim):
+class RareDonorRegistration(PhenotypeClaim, Noted):
     """One donor on the rare registry, with contact consent state.
 
     Consent is explicit and split: ``consent_contact`` allows recall
@@ -245,7 +247,6 @@ class RareDonorRegistration(PhenotypeClaim):
     consent_international: bool
     registered_on: date
     actor: str
-    notes: str = ""  # registry notes
 
     @property
     def contactable(self) -> bool:
@@ -289,17 +290,6 @@ def extra_negative_count(negatives: tuple[str, ...],
                          required: tuple[str, ...]) -> int:
     """Typed negatives beyond the requirement: search breadth rank."""
     return len(set(negatives) - set(normalise_rare_antigens(required)))
-
-
-def require_exact_in_band(value: Fraction, field: str,
-                          band: tuple[Fraction, Fraction]) -> Fraction:
-    """Exact value inside ``band``; floats and clamping never enter."""
-    if not isinstance(value, Fraction):
-        reject(f"{field} must be an exact Fraction", f"{field}_not_exact")
-    if not band[0] <= value <= band[1]:
-        reject(f"{field} {value} is outside the recordable range "
-               f"{band[0]} to {band[1]}", f"implausible_{field}")
-    return value
 
 
 class GlycerolMethod(ParseableEnum):
@@ -356,7 +346,7 @@ def derive_frozen_expiry(glycerolised_at: datetime) -> date:
 
 
 @dataclass(frozen=True)
-class FrozenRareUnit(PhenotypeClaim):
+class FrozenRareUnit(PhenotypeClaim, Noted):
     """One glycerolised rare unit; source label may be another centre's."""
 
     frozen_unit_id: str  # frozen inventory label
@@ -376,7 +366,6 @@ class FrozenRareUnit(PhenotypeClaim):
     thawed_at: datetime | None
     post_thaw_expires_at: datetime | None
     actor: str
-    notes: str = ""  # frozen unit notes
 
     def is_expired(self, on: date) -> bool:
         return self.status is FrozenUnitStatus.FROZEN and on > self.frozen_expires_on
@@ -439,7 +428,7 @@ _EVENT_METHODS = {
 
 
 @dataclass(frozen=True)
-class RareUnitEvent:
+class RareUnitEvent(Noted):
     """One (de)glycerolisation; glycerol_pct is added or residual."""
 
     event_id: str
@@ -451,7 +440,6 @@ class RareUnitEvent:
     pre_volume_ml: int
     post_volume_ml: int
     actor: str
-    notes: str = ""  # event notes
 
 
 def validate_event(event: RareUnitEvent) -> RareUnitEvent:
@@ -481,12 +469,11 @@ PCT_BAND = (Fraction(0), Fraction(100))
 
 
 @dataclass(frozen=True)
-class ThawWashAssessment:
+class ThawWashAssessment(Reasoned):
     """Quality verdict for one thaw/wash, with exact recovery."""
 
     recovery_pct: Fraction  # exact recovered share
     passed: bool  # every limit met
-    reason_codes: tuple[str, ...]
     expires_at: datetime
 
 
@@ -528,7 +515,7 @@ def assess_thaw_wash(*, wash_method: WashMethod, thawed_at: datetime,
 
 
 @dataclass(frozen=True)
-class ThawWashCheck:
+class ThawWashCheck(Reasoned, Noted):
     """One recorded thaw/wash quality check for a frozen unit."""
 
     check_id: str
@@ -542,10 +529,8 @@ class ThawWashCheck:
     haemolysis_pct: Fraction
     residual_glycerol_pct: Fraction
     passed: bool  # stored verdict, recomputed on validate
-    reason_codes: tuple[str, ...]
     expires_at: datetime
     actor: str
-    notes: str = ""  # wash check notes
 
 
 def _assess_check(check: ThawWashCheck) -> ThawWashAssessment:
@@ -649,7 +634,7 @@ def request_transition_refusal(current: RequestStatus,
 
 
 @dataclass(frozen=True)
-class InternationalRareRequest(PhenotypeClaim):
+class InternationalRareRequest(PhenotypeClaim, Noted):
     """One cross-border request for rare units.
 
     ``patient_ref`` is the requesting centre's opaque reference,
@@ -673,7 +658,6 @@ class InternationalRareRequest(PhenotypeClaim):
     matched_frozen_unit_id: str | None
     matched_donor_id: str | None
     actor: str
-    notes: str = ""  # request notes
 
     def lead_time_hours(self, at: datetime) -> Fraction:
         """Exact hours from ``at`` to the deadline; negative is overdue."""
