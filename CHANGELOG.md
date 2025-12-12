@@ -5,6 +5,21 @@ Keep a Changelog and versions follow Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-25
+
+### Added
+
+- Donor appointments (migration v49): session capacity, booking
+  eligibility, no-show score, waitlist, reminders.
+- Equipment maintenance (migration v50): schedules, calibration,
+  breakdowns MTBF/MTTR, spare parts, service contracts.
+
+### Changed
+
+- Dedup refactors: shared record-field mixins, collaborator
+  wiring, CLI namespace style, pbm bundle split
+  (duplication 8.98% -> 8.71%).
+
 ### Added
 
 - Donor appointments (migration v49): session plans with exact
