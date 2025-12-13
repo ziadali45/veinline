@@ -15,13 +15,14 @@ from fractions import Fraction
 
 from veinline import haemoglobin as hb
 from veinline.donors import Donor, Sex
+from veinline.records import Noted
 from veinline.repository import Repository
 from veinline.timeutil import utc_now
 from veinline.validation import require_identifier, validate_page
 
 
 @dataclass(frozen=True)
-class ScreeningRecord:
+class ScreeningRecord(Noted):
     """One recorded screening decision for one donor."""
 
     screening_id: str
@@ -34,7 +35,6 @@ class ScreeningRecord:
     reasons: tuple[str, ...]
     next_tests: tuple[str, ...]  # ordered follow-up tests
     actor: str
-    notes: str = ""  # screening notes from the operator
 
     @property
     def action_needed(self) -> bool:
@@ -115,7 +115,7 @@ class HaemoglobinStore(Repository):
                 require_identifier(donor_id, "donor_id"), on, decision.step,
                 decision.mentzer_index, decision.mentzer_reading,
                 decision.suggested, decision.reasons, decision.next_tests,
-                recorder, notes.strip())
+                recorder, notes=notes.strip())
             self._require_new("haemoglobin_screenings", stored.screening_id,
                               "duplicate_haemoglobin_screening")
             self._insert("haemoglobin_screenings", stored)

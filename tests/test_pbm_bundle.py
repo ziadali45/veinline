@@ -6,6 +6,7 @@ from fractions import Fraction
 from conftest import TODAY, refused
 from pbm_helpers import make_episode, make_plan, make_salvage, make_screening
 from veinline import pbm
+from veinline.pbm_bundle import evaluate_bundle
 
 SCREENING = make_screening()
 
@@ -114,10 +115,10 @@ def test_episode_single_unit_policy() -> None:
 
 
 def test_bundle_full_and_empty_scores_exact() -> None:
-    full = pbm.evaluate_bundle(SCREENING, make_plan(), (make_salvage(),), (make_episode(),))
+    full = evaluate_bundle(SCREENING, make_plan(), (make_salvage(),), (make_episode(),))
     assert full.score == 1 and full.compliant
     assert (full.satisfied_count, full.applicable_count) == (6, 6) and full.missed == ()
-    empty = pbm.evaluate_bundle(SCREENING, None, (), ())
+    empty = evaluate_bundle(SCREENING, None, (), ())
     assert empty.score == Fraction(1, 4) and not empty.compliant
     assert empty.missed == ("iron_therapy", "tranexamic_acid", "cell_salvage")
 
@@ -125,16 +126,16 @@ def test_bundle_full_and_empty_scores_exact() -> None:
 def test_bundle_applicability_and_breaches() -> None:
     minor = make_screening(procedure=pbm.ProcedureCategory.MINOR,
                            haemoglobin_g_dl=Fraction(14), ferritin_ng_ml=Fraction(80))
-    assert pbm.evaluate_bundle(minor, None, (), ()).score == 1  # only screening applies
+    assert evaluate_bundle(minor, None, (), ()).score == 1  # only screening applies
     withheld = make_plan(txa_decision=pbm.TxaDecision.WITHHOLD, txa_dose_mg=0,
                          txa_contraindications=("txa_allergy",))
-    bundle = pbm.evaluate_bundle(SCREENING, withheld, (make_salvage(),), ())
+    bundle = evaluate_bundle(SCREENING, withheld, (make_salvage(),), ())
     assert bundle.applicable_count == 3 and bundle.score == 1  # TXA excluded, not failed
     late = make_screening(screened_on=date(2026, 12, 7))  # 13 days before surgery
-    assert "screening_timely" in pbm.evaluate_bundle(late, make_plan(), (), ()).missed
+    assert "screening_timely" in evaluate_bundle(late, make_plan(), (), ()).missed
     timely = make_screening(screened_on=date(2026, 12, 6))  # exactly 14 days
-    assert "screening_timely" not in pbm.evaluate_bundle(timely, make_plan(), (), ()).missed
-    breached = pbm.evaluate_bundle(SCREENING, make_plan(), (make_salvage(),),
+    assert "screening_timely" not in evaluate_bundle(timely, make_plan(), (), ()).missed
+    breached = evaluate_bundle(SCREENING, make_plan(), (make_salvage(),),
                                    (make_episode(pre_transfusion_hb_g_dl=Fraction(9),
                                                  units_given=2),))
     assert breached.score == Fraction(2, 3)
@@ -165,7 +166,7 @@ def test_plan_and_record_future_dates_refused() -> None:
 
 def test_bundle_without_surgery_date_credits_screening() -> None:
     unscheduled = make_screening(surgery_on=None)
-    bundle = pbm.evaluate_bundle(unscheduled, make_plan(), (make_salvage(),),
+    bundle = evaluate_bundle(unscheduled, make_plan(), (make_salvage(),),
                                  (make_episode(),))
     screening = next(e for e in bundle.elements if e.name == "screening_timely")
     assert screening.applicable and screening.satisfied

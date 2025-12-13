@@ -21,6 +21,7 @@ from fractions import Fraction
 
 from veinline.failures import block, reject
 from veinline.lab_qc import require_qc_decimal
+from veinline.records import Noted
 from veinline.timeutil import require_aware
 from veinline.validation import ParseableEnum, cleaned_record, require_identifier, require_text
 
@@ -95,7 +96,7 @@ SAMPLE_SPECS: dict[SampleType, SampleSpec] = {
 
 
 @dataclass(frozen=True)
-class LabSample:
+class LabSample(Noted):
     """One registered sample; an aliquot names its parent sample.
 
     Decision, retention, and disposal fields start empty:
@@ -118,7 +119,6 @@ class LabSample:
     disposed_at: datetime | None = None
     disposed_by: str = ""
     disposal_method: str = ""
-    notes: str = ""
 
     @property
     def spec(self) -> SampleSpec:
@@ -254,7 +254,7 @@ def _temperature_deviation(spec: SampleSpec,
 
 
 @dataclass(frozen=True)
-class CustodyTransfer:
+class CustodyTransfer(Noted):
     """One handover: dispatched by one holder, received by the next.
 
     Condition and temperature are receipt facts, so they stay empty
@@ -271,7 +271,6 @@ class CustodyTransfer:
     clotted: bool = False
     mislabelled: bool = False
     temperature_celsius: Decimal | None = None
-    notes: str = ""
 
     @property
     def is_open(self) -> bool:

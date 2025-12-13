@@ -38,7 +38,6 @@ from veinline.failures import block, block_if, missing, reject
 from veinline.hospital_store import HospitalStore
 from veinline.records import from_row
 from veinline.repository import Repository
-from veinline.store import Store
 from veinline.timeutil import utc_now
 from veinline.validation import require_identifier, validate_page
 
@@ -79,10 +78,6 @@ class HospitalStatement:
 
 class BillingStore(Repository):
     """Price lists, contracts, and invoices over a shared store."""
-
-    def __init__(self, store: Store) -> None:
-        super().__init__(store)
-        self._hospitals = HospitalStore(store)
 
     def _active_contracts(self, hospital_id: str) -> tuple[Contract, ...]:
         return self.list_contracts(hospital_id=hospital_id, status=ContractStatus.ACTIVE,
@@ -151,7 +146,7 @@ class BillingStore(Repository):
         if checked.status not in (ContractStatus.DRAFT, ContractStatus.ACTIVE):
             block("a new contract starts draft or active", "contract_must_start_draft_or_active")
         with self._write(actor) as contract_creator:
-            self._hospitals.get_hospital(checked.hospital_id)
+            HospitalStore(self._store).get_hospital(checked.hospital_id)
             self.get_price_list(checked.price_list_id)
             self._require_new("contracts", checked.contract_id, "duplicate_contract")
             if checked.status is ContractStatus.ACTIVE:
@@ -189,7 +184,7 @@ class BillingStore(Repository):
     def active_contract_for(self, hospital_id: str, period_start: date,
                             period_end: date) -> Contract:
         """The active contract covering a period, or a typed refusal."""
-        self._hospitals.get_hospital(hospital_id)
+        HospitalStore(self._store).get_hospital(hospital_id)
         for contract in self._active_contracts(hospital_id):
             if contract.covers(period_start, period_end):
                 return contract
@@ -388,7 +383,7 @@ class BillingStore(Repository):
         self, hospital_id: str, *, as_of: date | None = None, limit: int = 1000
     ) -> HospitalStatement:
         effective = as_of or utc_now().date()
-        self._hospitals.get_hospital(hospital_id)
+        HospitalStore(self._store).get_hospital(hospital_id)
         invoices = self.list_invoices(hospital_id=hospital_id, limit=limit)
         credited_row = self._query_one(
             "SELECT COALESCE(SUM(-l.amount_minor), 0) AS credited FROM invoice_lines l"

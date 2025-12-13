@@ -19,14 +19,14 @@ from fractions import Fraction
 
 from veinline import reactions as rx
 from veinline.failures import block, missing, reject
-from veinline.records import from_row
+from veinline.records import Noted, from_row
 from veinline.reporting_store import require_period
 from veinline.repository import Repository
 from veinline.timeutil import require_aware, utc_now
 
 
 @dataclass(frozen=True)
-class ReactionReport:
+class ReactionReport(Noted):
     """Everything a reporter supplies; verdicts are derived, not given."""
 
     reaction_id: str
@@ -43,7 +43,6 @@ class ReactionReport:
     alternative_cause: rx.AlternativeCause = rx.AlternativeCause.NONE
     transfusion_id: str | None = None
     completed_tests: tuple[str, ...] = ()
-    notes: str = ""
 
 
 class ReactionsStore(Repository):
