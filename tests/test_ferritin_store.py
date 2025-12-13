@@ -14,7 +14,8 @@ from veinline.store import Store
 
 def result(result_id: str = "FER-1", value: str = "12.5",
            on: date = date(2026, 12, 20), donor_id: str = "D-1") -> fe.FerritinResult:
-    return fe.FerritinResult(result_id, donor_id, Fraction(value), on, "immunoassay", "")
+    return fe.FerritinResult(result_id, donor_id, Fraction(value), on, "immunoassay",
+                          recorded_by=ACTOR)
 
 
 def advice(advice_id: str = "ADV-1", based_on: str | None = "FER-1") -> fe.IronSupplementAdvice:

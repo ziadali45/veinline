@@ -21,6 +21,7 @@ from datetime import datetime, timedelta
 
 from veinline.blood import BloodGroup, ComponentType, compatible
 from veinline.failures import reject
+from veinline.records import Noted
 from veinline.timeutil import require_all_aware, require_aware
 from veinline.validation import ParseableEnum, require_identifier, require_text
 
@@ -43,7 +44,7 @@ class CrossmatchResult(ParseableEnum):
 
 
 @dataclass(frozen=True)
-class CrossmatchRecord:
+class CrossmatchRecord(Noted):
     """One crossmatch of one unit against one patient sample.
 
     Field order mirrors the future table columns. The record is a
@@ -60,7 +61,6 @@ class CrossmatchRecord:
     performed_at: datetime
     expires_at: datetime
     performed_by: str
-    notes: str = ""
 
 
 def crossmatch_expiry(performed_at: datetime) -> datetime:

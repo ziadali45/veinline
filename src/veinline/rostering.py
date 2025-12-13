@@ -21,6 +21,7 @@ from typing import TypeVar
 
 from veinline.competency import StaffMember, StandingStatus
 from veinline.failures import reject
+from veinline.records import Noted
 from veinline.timeutil import require_all_aware
 from veinline.validation import cleaned_record, require_identifier, require_int_range, require_text
 
@@ -56,7 +57,7 @@ def validate_rules(rules: WorkingTimeRules) -> WorkingTimeRules:
 
 
 @dataclass(frozen=True)
-class Roster:
+class Roster(Noted):
     """One recorded planning period and the rules it is judged by."""
 
     roster_id: str
@@ -66,7 +67,6 @@ class Roster:
     rules: WorkingTimeRules
     actor: str
     created_at: datetime
-    notes: str = ""
 
 
 @dataclass(frozen=True)

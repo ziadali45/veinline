@@ -19,6 +19,7 @@ from datetime import datetime
 from veinline.blood import BloodGroup
 from veinline.failures import reject
 from veinline.orders import KNOWN_ANTIGENS, normalise_antigens
+from veinline.records import Noted
 from veinline.timeutil import require_aware
 from veinline.validation import ParseableEnum, require_text
 
@@ -35,7 +36,7 @@ class PhenotypeMethod(ParseableEnum):
 
 
 @dataclass(frozen=True)
-class DonorPhenotype:
+class DonorPhenotype(Noted):
     """One donor's antigen typing snapshot.
 
     ``negative_antigens`` are antigens tested and absent,
@@ -52,7 +53,6 @@ class DonorPhenotype:
     tested_at: datetime
     method: PhenotypeMethod = PhenotypeMethod.SEROLOGY
     bombay: bool = False
-    notes: str = ""
 
     @property
     def typed_antigens(self) -> tuple[str, ...]:

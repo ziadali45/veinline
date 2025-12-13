@@ -17,6 +17,7 @@ from enum import Enum
 from veinline.blood import BloodGroup
 from veinline.failures import reject
 from veinline.labels import format_label
+from veinline.records import Noted
 from veinline.timeutil import require_aware
 from veinline.validation import (
     ParseableEnum,
@@ -164,7 +165,7 @@ def ensure_donation_transition(
 
 
 @dataclass(frozen=True)
-class Donation:
+class Donation(Noted):
     donation_id: str
     donor_id: str
     donation_type: DonationType
@@ -176,7 +177,6 @@ class Donation:
     status: DonationStatus = DonationStatus.COLLECTED
     eligibility_reason_codes: tuple[str, ...] = ()
     label_check: str = ""
-    notes: str = ""
 
     @property
     def volume_class(self) -> VolumeClass:

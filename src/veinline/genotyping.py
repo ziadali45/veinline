@@ -38,6 +38,7 @@ from datetime import datetime
 from veinline.blood import AboGroup, BloodGroup
 from veinline.failures import reject
 from veinline.phenotypes import ANTIGEN_ORDER, DonorPhenotype, PhenotypeMethod
+from veinline.records import Noted
 from veinline.timeutil import require_aware
 from veinline.validation import ParseableEnum, require_text
 
@@ -137,7 +138,7 @@ class AlleleCall:
 
 
 @dataclass(frozen=True)
-class GenotypePanel:
+class GenotypePanel(Noted):
     """One donor's molecular panel result, replaced whole on re-test.
 
     ``calls`` may cover a subset of the panel genes (a partial panel
@@ -149,7 +150,6 @@ class GenotypePanel:
     calls: tuple[AlleleCall, ...]
     tested_at: datetime
     assay: str = "blood_group_genotyping_panel"
-    notes: str = ""
 
     def call_for(self, gene: Gene) -> AlleleCall | None:
         return next((call for call in self.calls if call.gene is gene), None)

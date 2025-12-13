@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from fractions import Fraction
 
+from veinline.records import Noted
 from veinline.repository import Repository
 from veinline.routes import (
     DeliveryPoint,
@@ -34,7 +35,7 @@ from veinline.validation import cleaned_record, require_identifier
 
 
 @dataclass(frozen=True, kw_only=True)
-class RoutePlanRecord:
+class RoutePlanRecord(Noted):
     """One recorded sequencing; timing/cost fractions exact text."""
 
     plan_id: str
@@ -63,7 +64,6 @@ class RoutePlanRecord:
     reason_codes: tuple[str, ...]
     recorded_at: datetime
     actor: str
-    notes: str = ""
 
 
 @dataclass(frozen=True, kw_only=True)

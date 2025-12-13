@@ -12,6 +12,7 @@ from datetime import datetime, timedelta
 
 from veinline.blood import COMPONENT_SPECS, BloodGroup, ComponentType
 from veinline.failures import block, reject
+from veinline.records import Noted
 from veinline.timeutil import require_all_aware, require_aware
 from veinline.validation import ParseableEnum, require_identifier, require_int_range
 
@@ -94,7 +95,7 @@ class DiscardReason(ParseableEnum):
 
 
 @dataclass(frozen=True)
-class ComponentUnit:
+class ComponentUnit(Noted):
     """One physical bag, mirroring the ``component_units`` columns."""
 
     unit_id: str
@@ -113,7 +114,6 @@ class ComponentUnit:
     washed_at: datetime | None = None
     frozen_at: datetime | None = None
     thawed_at: datetime | None = None
-    notes: str = ""
 
     def __post_init__(self) -> None:
         require_identifier(self.unit_id, "unit_id")

@@ -32,15 +32,16 @@ from fractions import Fraction
 
 from veinline.failures import reject
 from veinline.lab_qc import require_qc_decimal
+from veinline.records import Noted
 from veinline.timeutil import require_aware
 from veinline.validation import (
     ParseableEnum,
     cleaned_record,
-    ensure_transition,
     parse_enum,
     require_identifier,
     require_optional_identifier,
     require_text,
+    transitioned,
 )
 
 # Classification band edges in SD units; both edges belong to the
@@ -63,7 +64,7 @@ class EqaDiscipline(ParseableEnum):
 
 
 @dataclass(frozen=True)
-class EqaScheme:
+class EqaScheme(Noted):
     """Enrolment with one external provider for one discipline."""
 
     scheme_id: str
@@ -72,7 +73,6 @@ class EqaScheme:
     discipline: EqaDiscipline
     distributions_per_year: int
     enrolled_on: date
-    notes: str = ""
 
 
 def validate_scheme(scheme: EqaScheme) -> EqaScheme:
@@ -114,7 +114,7 @@ DISTRIBUTION_TRANSITIONS: dict[DistributionStatus, frozenset[DistributionStatus]
 
 
 @dataclass(frozen=True)
-class EqaDistribution:
+class EqaDistribution(Noted):
     """One round of a scheme: samples issued, a closing date to meet."""
 
     distribution_id: str
@@ -123,12 +123,10 @@ class EqaDistribution:
     issued_on: date
     closes_on: date
     status: DistributionStatus = DistributionStatus.PLANNED
-    notes: str = ""
 
     def transition_to(self, target: DistributionStatus) -> EqaDistribution:
-        ensure_transition(self.status, target, DISTRIBUTION_TRANSITIONS,
-                          entity="distribution")
-        return replace(self, status=target)
+        return transitioned(self, target, DISTRIBUTION_TRANSITIONS,
+                            entity="distribution")
 
     def is_overdue(self, on: date) -> bool:
         """Still unsubmitted past the provider's closing date."""
@@ -144,7 +142,7 @@ def validate_distribution(distribution: EqaDistribution) -> EqaDistribution:
 
 
 @dataclass(frozen=True)
-class EqaSample:
+class EqaSample(Noted):
     """One blind sample in a distribution, for one analyte.
 
     ``assigned_value``/``assigned_sd`` are the provider's consensus
@@ -159,7 +157,6 @@ class EqaSample:
     unit: str
     assigned_value: Decimal | None = None
     assigned_sd: Decimal | None = None
-    notes: str = ""
 
     @property
     def is_assigned(self) -> bool:
@@ -180,7 +177,7 @@ def validate_sample(sample: EqaSample) -> EqaSample:
 
 
 @dataclass(frozen=True)
-class ParticipantResult:
+class ParticipantResult(Noted):
     """One participant's measured value for one sample."""
 
     result_id: str
@@ -191,7 +188,6 @@ class ParticipantResult:
     method: str
     reported_at: datetime
     reported_by: str
-    notes: str = ""
 
 
 def validate_result(result: ParticipantResult) -> ParticipantResult:
@@ -311,7 +307,7 @@ def score_result(result: ParticipantResult, sample: EqaSample) -> ScoredResult |
 
 
 @dataclass(frozen=True)
-class CorrectiveActionLink:
+class CorrectiveActionLink(Noted):
     """A poor result answered through the quality system.
 
     The link itself carries no lifecycle: the nonconformance/CAPA
@@ -324,7 +320,6 @@ class CorrectiveActionLink:
     reason: str
     nonconformance_id: str | None = None
     capa_id: str | None = None
-    notes: str = ""
 
 
 def validate_link(link: CorrectiveActionLink) -> CorrectiveActionLink:

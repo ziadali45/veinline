@@ -24,7 +24,6 @@ from veinline.donations import DonationKind
 from veinline.donors import Eligibility
 from veinline.failures import block
 from veinline.repository import Repository
-from veinline.store import Store
 
 
 @dataclass(frozen=True)
@@ -36,10 +35,6 @@ class AssessmentOutcome:
 
 class AssessmentStore(Repository):
     """Assessments and deferrals, composing donations for history."""
-
-    def __init__(self, store: Store) -> None:
-        super().__init__(store)
-        self._donations = DonationStore(store)
 
     def _apply_deferral(
         self, donor_id: str, until: date | None, reason: str, permanent: bool, *, actor: str
@@ -66,7 +61,7 @@ class AssessmentStore(Repository):
             validate_assessment_inputs(assessment_id, donor_id, haemoglobin_g_l)
             donor = self._store.get_donor(donor_id)
             self._require_new("donor_assessments", assessment_id, "duplicate_assessment")
-            eligibility = self._donations.assess_from_history(
+            eligibility = DonationStore(self._store).assess_from_history(
                 donor_id, on=on, haemoglobin_g_l=haemoglobin_g_l,
                 for_platelets=kind is DonationKind.PLATELETS)
             record = DonorAssessment(

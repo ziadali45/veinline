@@ -33,7 +33,7 @@ def make_training(training_id: str = "TRN-1", staff_id: str = "STF-1",
                   competency_id: str = "COMP-TEST", *,
                   trained_on: date = date(2026, 1, 10), trainer: str = "lead-1",
                   notes: str = "") -> TrainingRecord:
-    return TrainingRecord(training_id, staff_id, competency_id, trained_on, trainer, notes)
+    return TrainingRecord(training_id, staff_id, competency_id, trained_on, trainer, notes=notes)
 
 
 def make_assessment(assessment_id: str = "ASM-1", staff_id: str = "STF-1",
@@ -43,4 +43,4 @@ def make_assessment(assessment_id: str = "ASM-1", staff_id: str = "STF-1",
                     evidence: str = "observed three group-and-screen runs",
                     notes: str = "") -> CompetencyAssessment:
     return CompetencyAssessment(assessment_id, staff_id, competency_id, assessed_on,
-                                assessor, outcome, evidence, notes)
+                                assessor, outcome, evidence, notes=notes)
