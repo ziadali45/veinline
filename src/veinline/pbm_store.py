@@ -15,6 +15,7 @@ from datetime import date
 
 from veinline import pbm
 from veinline.failures import missing
+from veinline.pbm_bundle import BundleCompliance, evaluate_bundle
 from veinline.records import RecordT
 from veinline.repository import Repository
 from veinline.timeutil import utc_now
@@ -109,11 +110,11 @@ class PbmStore(Repository):
         return self._records_for("pbm_transfusion_episodes", screening_id,
                                  "transfused_on, episode_id", pbm.TransfusionEpisode)
 
-    def compliance(self, screening_id: str) -> pbm.BundleCompliance:
+    def compliance(self, screening_id: str) -> BundleCompliance:
         """Bundle score for one screening from its stored records."""
         screening = self.get_screening(screening_id)
         plans = self.plans_for(screening.screening_id)
-        return pbm.evaluate_bundle(screening, plans[-1] if plans else None,
+        return evaluate_bundle(screening, plans[-1] if plans else None,
                                    self.salvage_for(screening.screening_id),
                                    self.episodes_for(screening.screening_id))
 
@@ -129,7 +130,7 @@ class PbmStore(Repository):
         plans = self.plans_for(latest.screening_id)
         salvage = self.salvage_for(latest.screening_id)
         episodes = self.episodes_for(latest.screening_id)
-        bundle = pbm.evaluate_bundle(latest, plans[-1] if plans else None, salvage, episodes)
+        bundle = evaluate_bundle(latest, plans[-1] if plans else None, salvage, episodes)
         return PatientPbmSummary(ref, screenings, latest, plans[-1] if plans else None,
                                  salvage, episodes, bundle)
 
@@ -154,7 +155,7 @@ class PatientPbmSummary:
     plan: pbm.PbmPlan | None
     salvage: tuple[pbm.CellSalvageRecord, ...]
     episodes: tuple[pbm.TransfusionEpisode, ...]
-    bundle: pbm.BundleCompliance
+    bundle: BundleCompliance
 
     @property
     def anaemic(self) -> bool:

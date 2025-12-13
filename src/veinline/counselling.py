@@ -13,6 +13,7 @@ from datetime import date, datetime, timedelta
 from fractions import Fraction
 
 from veinline.failures import reject
+from veinline.records import Noted
 from veinline.timeutil import require_aware
 from veinline.validation import ParseableEnum, cleaned_record, require_identifier, require_text
 
@@ -48,7 +49,7 @@ def policy_for(trigger: NotificationTrigger) -> TriggerPolicy:
 
 
 @dataclass(frozen=True)
-class DonorNotification:
+class DonorNotification(Noted):
     """One duty to tell one donor one thing, mirroring its table."""
 
     notification_id: str
@@ -58,7 +59,6 @@ class DonorNotification:
     triggered_on: date
     due_on: date
     created_by: str
-    notes: str = ""
 
     @property
     def policy(self) -> TriggerPolicy:
@@ -71,7 +71,8 @@ def make_notification(notification_id: str, donor_id: str, trigger: Notification
     """Open a notification; the deadline is derived, never supplied."""
     due = triggered_on + timedelta(days=policy_for(trigger).notify_within_days)
     return validate_notification(DonorNotification(
-        notification_id, donor_id, trigger, trigger_ref, triggered_on, due, created_by, notes))
+        notification_id, donor_id, trigger, trigger_ref, triggered_on, due, created_by,
+        notes=notes))
 
 
 def validate_notification(note: DonorNotification, *, today: date | None = None
@@ -134,7 +135,7 @@ _ESCALATION_ACTIONS = ("initial_attempt", "retry", "switch_channel", "supervisor
 
 
 @dataclass(frozen=True)
-class NotificationAttempt:
+class NotificationAttempt(Noted):
     """One try at reaching the donor, mirroring its table."""
 
     attempt_id: str
@@ -143,7 +144,6 @@ class NotificationAttempt:
     channel: ContactChannel
     outcome: AttemptOutcome
     attempted_by: str
-    notes: str = ""
 
 
 def validate_attempt(attempt: NotificationAttempt) -> NotificationAttempt:
@@ -236,7 +236,7 @@ KNOWN_TOPICS = frozenset(topic for topics in REQUIRED_TOPICS.values() for topic 
 
 
 @dataclass(frozen=True)
-class CounsellingSession:
+class CounsellingSession(Noted):
     """One counselling conversation, mirroring its table.
 
     ``topics`` is the checklist actually covered; ``referral_to`` is
@@ -252,7 +252,6 @@ class CounsellingSession:
     referral_made: bool
     referral_to: str
     understanding_confirmed: bool
-    notes: str = ""
 
 
 def validate_session(session: CounsellingSession) -> CounsellingSession:
@@ -306,7 +305,7 @@ PARTNER_NOTIFY_WITHIN_DAYS = 14
 
 
 @dataclass(frozen=True)
-class PartnerNotificationTask:
+class PartnerNotificationTask(Noted):
     """One partner to notify after a confirmed positive (lookback).
 
     The partner is an opaque reference, never a name, matching how
@@ -322,7 +321,6 @@ class PartnerNotificationTask:
     status: PartnerTaskStatus = PartnerTaskStatus.PENDING
     resolved_on: date | None = None
     resolved_by: str = ""
-    notes: str = ""
 
     @property
     def is_resolved(self) -> bool:

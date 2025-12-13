@@ -29,6 +29,7 @@ from veinline.blood import ComponentType
 from veinline.components import ComponentStatus, ComponentUnit
 from veinline.failures import block, reject
 from veinline.lab_qc import parse_exact_fraction  # noqa: F401 - re-exported
+from veinline.records import Noted, Reasoned
 from veinline.timeutil import require_aware
 from veinline.validation import ParseableEnum, parse_enum, require_identifier, require_text
 
@@ -145,13 +146,12 @@ def _unit_state_reasons(unit: ComponentUnit, at: datetime, status_code: str) -> 
 
 
 @dataclass(frozen=True)
-class TreatmentAssessment:
+class TreatmentAssessment(Reasoned):
     """Whether a unit may be treated now, with every reason it may not."""
 
     unit_id: str
     method: PrtMethod
     eligible: bool
-    reason_codes: tuple[str, ...]
 
 
 def assess_treatment(unit: ComponentUnit, method: PrtMethod, volume_ml: int,
@@ -175,11 +175,12 @@ def assess_treatment(unit: ComponentUnit, method: PrtMethod, volume_ml: int,
         reasons.append("processing_before_creation")
     if unit.frozen_at is not None and unit.thawed_at is None:
         reasons.append("unit_frozen")
-    return TreatmentAssessment(unit.unit_id, method, not reasons, tuple(reasons))
+    return TreatmentAssessment(unit.unit_id, method, not reasons,
+                               reason_codes=tuple(reasons))
 
 
 @dataclass(frozen=True)
-class PathogenTreatment:
+class PathogenTreatment(Noted):
     """One PRT treatment of one unit, mirroring its stored row."""
 
     treatment_id: str
@@ -195,7 +196,6 @@ class PathogenTreatment:
     treated_by: str
     expiry_before: datetime
     expiry_after: datetime
-    notes: str = ""
 
 
 def build_treatment(treatment_id: str, unit: ComponentUnit, method: PrtMethod, *,
@@ -211,7 +211,7 @@ def build_treatment(treatment_id: str, unit: ComponentUnit, method: PrtMethod, *
         treatment_id, unit.unit_id, method, unit.component_type, volume_ml,
         protocol.dose_umol(volume_ml), protocol.energy_dose, protocol.energy_unit,
         illumination_minutes, treated_at, treated_by, unit.expires_at,
-        capped_expiry(unit, method, treated_at), notes)
+        capped_expiry(unit, method, treated_at), notes=notes)
     return validate_treatment(treatment, unit)
 
 
@@ -359,7 +359,7 @@ MAX_PERCENT = Fraction(100)
 
 
 @dataclass(frozen=True)
-class QualityCheck:
+class QualityCheck(Noted):
     """One post-treatment quality measurement set for a treatment.
 
     Yields are exact 10^9-platelet counts and haemolysis an exact
@@ -374,7 +374,6 @@ class QualityCheck:
     pre_platelet_yield: Fraction | None = None
     post_platelet_yield: Fraction | None = None
     haemolysis_percent: Fraction | None = None
-    notes: str = ""
 
     @property
     def yield_loss_percent(self) -> Fraction | None:

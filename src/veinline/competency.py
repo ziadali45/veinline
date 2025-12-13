@@ -24,6 +24,7 @@ from dataclasses import dataclass, replace
 from datetime import date
 
 from veinline.failures import reject
+from veinline.records import Noted
 from veinline.validation import (
     ParseableEnum,
     cleaned_record,
@@ -108,7 +109,7 @@ def validate_staff_member(member: StaffMember) -> StaffMember:
 
 
 @dataclass(frozen=True)
-class TrainingRecord:
+class TrainingRecord(Noted):
     """One episode of teaching toward a competency, before assessment."""
 
     training_id: str
@@ -116,7 +117,6 @@ class TrainingRecord:
     competency_id: str
     trained_on: date
     trainer: str
-    notes: str = ""
 
 
 def _subject_ids(staff_id: str, competency_id: str) -> tuple[str, str]:
@@ -133,7 +133,7 @@ def validate_training(record: TrainingRecord) -> TrainingRecord:
 
 
 @dataclass(frozen=True)
-class CompetencyAssessment:
+class CompetencyAssessment(Noted):
     """One assessor's verdict on one person for one competency."""
 
     assessment_id: str
@@ -143,7 +143,6 @@ class CompetencyAssessment:
     assessor: str
     outcome: AssessmentOutcome
     evidence: str
-    notes: str = ""
 
 
 def validate_assessment(assessment: CompetencyAssessment) -> CompetencyAssessment:

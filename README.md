@@ -77,6 +77,7 @@ written to the audit trail), and `--version`.
 | `routes` | Distribution route optimisation: exact grid sequencing, cold-chain legs |
 | `consumables` | Reagent lots, FEFO issue to sessions, waste, par-level low stock |
 | `equipment` | Asset register, calibration/maintenance checks, overdue chase |
+| `maintenance` | Class-interval schedules, breakdown MTBF/MTTR, parts, contracts |
 | `qc` | Laboratory QC lots, Westgard runs, status, Levey-Jennings chart |
 | `screening` | Donor questionnaire, deferral rule catalogue, derived deferrals |
 | `transfer`  | Inter-site stock transfers, site targets, receipt reconciliation |
@@ -106,6 +107,7 @@ written to the audit trail), and `--version`.
 | `rare-blood` | Rare phenotypes, registry search, frozen units, requests |
 | `rostering` | Workforce shifts, skill requirements, availability, working time |
 | `donor-safety` | Donor adverse events, follow-up chase, exact rates |
+| `appointments` | Session plans, chair/staff capacity, booking, waitlist |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -145,6 +147,10 @@ guides live in `docs/`:
   windows, vehicle capacity, cold-chain leg budgets, minor-unit cost.
 - `docs/consumables-and-equipment.md` — reagent lots, FEFO issue,
   waste/adjustments, par levels, calibration and maintenance.
+- `docs/maintenance.md` — preventive/calibration schedules on exact
+  class intervals, breakdown downtime with exact MTBF/MTTR and
+  availability, spare-part reorder levels, service-contract
+  response/visit compliance, fleet summary.
 - `docs/lab-qc.md` — QC material lots, Westgard multirules, release
   blocking on rejection, Levey-Jennings chart statistics.
 - `docs/screening.md` — donor screening questionnaire, versioned
@@ -237,6 +243,10 @@ guides live in `docs/`:
   citrate toxicity), evidence-derived severity/imputability,
   follow-up chase completion, and exact rates per 10,000 donations
   by type, site, and first-time/repeat donor with trend detection.
+- `docs/appointments.md` — donor appointments and session planning:
+  exact chair/staff capacity, slot grid, eligibility-interval
+  booking rules, published no-show score, overbooking limit,
+  waitlist promotion, and the reminder schedule.
 
 ## Configuration
 
@@ -300,11 +310,17 @@ Exit codes are stable and safe to script against:
   rare-blood summary with expired frozen stock or an overdue open
   request, or a roster that is infeasible (understaffed, unavailable,
   competency lapsed, or a working-time limit breached), or a
-  donor adverse event that is severe, a follow-up
+  maintenance schedule or calibration overdue, an open breakdown,
+  a spare part at or below its reorder level, a service contract
+  noncompliant on response or visits, or a maintenance summary
+  needing attention, a donor adverse event that is severe, a follow-up
   finding the donor worsened or referred or still overdue, an
   events list containing a severe event, a donor-safety summary
   holding severe events or an overdue chase, or a forecast model
-  whose backtest accuracy is poor.
+  whose backtest accuracy is poor, an appointment booking refused
+  (session full or donor ineligible) or only waitlisted, a reminder
+  due, a no-show outcome, or an appointment summary whose expected
+  attendance exceeds real places.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database, or a failed
   health check. The error line

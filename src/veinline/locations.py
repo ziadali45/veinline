@@ -13,6 +13,7 @@ from dataclasses import dataclass, replace
 
 from veinline.blood import COMPONENT_SPECS, ComponentType
 from veinline.failures import reject
+from veinline.records import Noted
 from veinline.validation import (
     ParseableEnum,
     require_identifier,
@@ -77,7 +78,7 @@ def location_transition_refusal(current: LocationStatus, target: LocationStatus)
 
 
 @dataclass(frozen=True)
-class StorageLocation:
+class StorageLocation(Noted):
     location_id: str
     name: str
     kind: LocationKind
@@ -85,7 +86,6 @@ class StorageLocation:
     temp_max_celsius: float
     capacity_units: int
     status: LocationStatus = LocationStatus.ACTIVE
-    notes: str = ""
 
     @property
     def band(self) -> tuple[float, float]:

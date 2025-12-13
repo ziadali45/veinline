@@ -19,7 +19,7 @@ from veinline.blood import BloodGroup, ComponentType
 from veinline.component_records import ensure_new_unit_id, fetch_unit, insert_unit
 from veinline.components import ComponentStatus, ComponentUnit
 from veinline.failures import block, missing, reject
-from veinline.records import from_row
+from veinline.records import Noted, from_row
 from veinline.repository import Repository
 from veinline.timeutil import format_datetime, require_aware, stored_datetime
 
@@ -42,7 +42,7 @@ class _ForInfant:
 
 
 @dataclass(frozen=True)
-class AliquotSet(_ForInfant):
+class AliquotSet(_ForInfant, Noted):
     set_id: str
     parent_unit_id: str
     component_type: ComponentType
@@ -56,11 +56,10 @@ class AliquotSet(_ForInfant):
     status: str
     reserved_at: datetime
     reserved_by: str
-    notes: str = ""
 
 
 @dataclass(frozen=True)
-class Aliquot(_ForInfant):
+class Aliquot(_ForInfant, Noted):
     aliquot_id: str
     set_id: str
     unit_id: str
@@ -73,7 +72,6 @@ class Aliquot(_ForInfant):
     transfused_at: datetime | None = None
     transfusion_id: str | None = None
     transfused_volume_ml: int | None = None
-    notes: str = ""
 
 
 @dataclass(frozen=True)
@@ -248,7 +246,7 @@ class NeonatalStore(Repository):
                 new_set_id, chosen.unit_id, component_type, chosen.blood_group,
                 order.aliquot_ml, aliquot_count, dedicated, closed_system,
                 order.requirements, plan.remainder_ml, "reserved", at, reserver,
-                notes.strip())
+                notes=notes.strip())
             self._insert("neonatal_aliquot_sets", aliquot_set)
             parent = result.parent
             if parent is None:  # suitable plans always carry their parent

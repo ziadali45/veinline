@@ -31,6 +31,7 @@ from veinline.components import ComponentStatus
 from veinline.failures import block, reject
 from veinline.orders import Urgency
 from veinline.placement import StockUnit
+from veinline.records import Noted
 from veinline.stock import fefo_key
 from veinline.timeutil import require_all_aware, require_aware
 
@@ -130,7 +131,7 @@ def validate_transfer_request(request: TransferRequest) -> TransferRequest:
 
 
 @dataclass(frozen=True)
-class TransferUnit:
+class TransferUnit(Noted):
     """One picked unit on a transfer and what became of it."""
 
     transfer_id: str
@@ -138,7 +139,6 @@ class TransferUnit:
     outcome: TransferUnitOutcome
     picked_at: datetime
     received_at: datetime | None = None
-    notes: str = ""
 
 
 @dataclass(frozen=True)

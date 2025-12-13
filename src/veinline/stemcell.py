@@ -30,6 +30,7 @@ from fractions import Fraction
 
 from veinline.blood import BloodGroup
 from veinline.failures import reject
+from veinline.records import Noted
 from veinline.timeutil import require_aware
 from veinline.validation import (
     ParseableEnum,
@@ -159,7 +160,7 @@ class DiscardReason(ParseableEnum):
 
 
 @dataclass(frozen=True)
-class CordUnit:
+class CordUnit(Noted):
     """One banked cord blood unit and everything a search decides on.
 
     HLA alleles are flat columns (``hla_a_one`` ...) so the record
@@ -189,7 +190,6 @@ class CordUnit:
     reserved_for: str | None = None
     reserved_at: datetime | None = None
     discard_reason: DiscardReason | None = None
-    notes: str = ""
 
     @property
     def hla(self) -> HlaTyping:

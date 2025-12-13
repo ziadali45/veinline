@@ -23,6 +23,7 @@ from decimal import Decimal, InvalidOperation, localcontext
 from fractions import Fraction
 
 from veinline.failures import block, reject
+from veinline.records import Noted, RecordedBy
 from veinline.timeutil import require_aware
 from veinline.validation import (
     ParseableEnum,
@@ -152,14 +153,6 @@ class _ProcedureTyped:
 
 # Keyword-only fields shared by records whose other fields differ;
 # keyword-only keeps them out of the positional field order.
-@dataclass(frozen=True, kw_only=True)
-class _Noted:
-    notes: str = ""
-
-
-@dataclass(frozen=True, kw_only=True)
-class _RecordedBy:
-    recorded_by: str
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -203,7 +196,7 @@ def validate_haematocrit(value: Fraction) -> Fraction:
 
 
 @dataclass(frozen=True)
-class TherapeuticPatient(_PatientRef, _Noted):
+class TherapeuticPatient(_PatientRef, Noted):
     diagnosis: DiagnosisCategory
     weight_grams: int
     haematocrit: Fraction
@@ -374,7 +367,7 @@ MAX_PLANNED_SESSIONS, MAX_INTERVAL_DAYS = 30, 90
 
 
 @dataclass(frozen=True)
-class TreatmentCourse(_ProcedureTyped, _PatientRef, _CourseRef, _Noted, _ReplacementTyped,
+class TreatmentCourse(_ProcedureTyped, _PatientRef, _CourseRef, Noted, _ReplacementTyped,
                       _PlannedSessions):
     """A planned run of sessions of one procedure for one patient.
 
@@ -437,7 +430,7 @@ def planned_dates(course: TreatmentCourse) -> tuple[date, ...]:
 
 
 @dataclass(frozen=True)
-class TherapeuticSession(_PatientRef, _CourseRef, _SessionRef, _Noted, _RecordedBy,
+class TherapeuticSession(_PatientRef, _CourseRef, _SessionRef, Noted, RecordedBy,
                          _ReplacementTyped):
     """One performed session, on a named apheresis machine.
 
@@ -495,7 +488,7 @@ def check_session_replacement(session: TherapeuticSession,
 
 
 @dataclass(frozen=True)
-class AdverseEvent(_SessionRef, _EventRef, _Noted, _RecordedBy):
+class AdverseEvent(_SessionRef, _EventRef, Noted, RecordedBy):
     """Something that went wrong during one session, and what was done."""
 
     kind: AdverseKind

@@ -18,7 +18,7 @@ def record(record_id: str = "HB-1", variant: hb.HbVariant = hb.HbVariant.AS,
            peak: str = "39", on: date = date(2026, 12, 20)) -> hb.VariantRecord:
     return hb.VariantRecord(record_id, "D-1", variant, on,
                             hb.ConfirmationMethod.SECOND_SAMPLE_HPLC, indices(),
-                            Fraction("2.5"), Fraction("0.5"), Fraction(peak), ACTOR)
+                            Fraction("2.5"), Fraction("0.5"), Fraction(peak), recorded_by=ACTOR)
 
 
 def add_recorded(store: Store, donor_id: str, variant: hb.HbVariant,
@@ -28,7 +28,7 @@ def add_recorded(store: Store, donor_id: str, variant: hb.HbVariant,
         hb.VariantRecord(f"HB-{donor_id}", donor_id, variant, TODAY,
                          hb.ConfirmationMethod.HPLC, indices(),
                          Fraction("2.5"), Fraction("0.5"), Fraction(peak),
-                         ACTOR), actor=ACTOR, today=TODAY)
+                         recorded_by=ACTOR), actor=ACTOR, today=TODAY)
 
 
 def test_record_round_trip_exact_and_audited(store_with_donor: Store) -> None:
@@ -138,7 +138,7 @@ def test_sickle_negative_units_latest_pattern_only(store: Store) -> None:
     haemoglobin.record_variant(
         hb.VariantRecord("HB-D-1B", "D-1", hb.HbVariant.AS, TODAY,
                          hb.ConfirmationMethod.GLOBIN_GENOTYPE, indices(),
-                         Fraction("2.5"), Fraction("0.5"), Fraction(39), ACTOR),
+                         Fraction("2.5"), Fraction("0.5"), Fraction(39), recorded_by=ACTOR),
         actor=ACTOR, today=TODAY)
     assert haemoglobin.sickle_negative_units() == ()
 

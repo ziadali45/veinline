@@ -10,7 +10,7 @@ themselves, versioned, with a review date that must not slip.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import date, datetime
 
 from veinline.failures import reject
@@ -18,11 +18,11 @@ from veinline.timeutil import require_aware
 from veinline.validation import (
     ParseableEnum,
     cleaned_record,
-    ensure_transition,
     parse_enum,
     require_identifier,
     require_optional_identifier,
     require_text,
+    transitioned,
 )
 
 
@@ -93,9 +93,8 @@ class Nonconformance:
         return self.status is NonconformanceStatus.CLOSED
 
     def transition_to(self, target: NonconformanceStatus) -> Nonconformance:
-        ensure_transition(self.status, target, NONCONFORMANCE_TRANSITIONS,
-                          entity="nonconformance")
-        return replace(self, status=target)
+        return transitioned(self, target, NONCONFORMANCE_TRANSITIONS,
+                            entity="nonconformance")
 
 
 def validate_nonconformance(record: Nonconformance) -> Nonconformance:
@@ -170,8 +169,7 @@ class CapaAction:
     verified_by: str = ""
 
     def transition_to(self, target: CapaStatus) -> CapaAction:
-        ensure_transition(self.status, target, CAPA_TRANSITIONS, entity="capa")
-        return replace(self, status=target)
+        return transitioned(self, target, CAPA_TRANSITIONS, entity="capa")
 
     def is_overdue(self, on: date) -> bool:
         """Past due and not yet verified effective.
@@ -265,8 +263,7 @@ class DocumentRecord:
     supersedes_id: str | None = None
 
     def transition_to(self, target: DocumentStatus) -> DocumentRecord:
-        ensure_transition(self.status, target, DOCUMENT_TRANSITIONS, entity="document")
-        return replace(self, status=target)
+        return transitioned(self, target, DOCUMENT_TRANSITIONS, entity="document")
 
     def review_overdue(self, on: date) -> bool:
         """Effective past its review date; drafts and old versions do not chase."""
