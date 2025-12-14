@@ -82,3 +82,67 @@ def test_validation_report_flags_incomplete_without_refusing() -> None:
     empty = ad.validation_report(
         submission(eligible_cases=0, excluded_cases=0, denominator=0, numerator=0), fields(0))
     assert empty.issues == ("no_eligible_cases", "denominator_zero") and not empty.complete
+
+
+def peer(site: str, numerator: int, denominator: int = 100) -> ad.PeerRate:
+    return ad.PeerRate(site, numerator, denominator, Fraction(1))
+
+
+def test_funnel_limits_are_exact_normal_approximation() -> None:
+    # p=4/5, n=100: se = sqrt(.8*.2/100) = .04 exactly, so the 95%
+    # band is .8 +/- 1.96*.04 = [.7216, .8784] and 99.8% is
+    # .8 +/- 3.09*.04 = [.6764, .9236], as exact fractions.
+    limits = ad.funnel_limits(Fraction(4, 5), 100)
+    assert (limits.lower_95, limits.upper_95) == (Fraction(451, 625), Fraction(549, 625))
+    assert (limits.lower_998, limits.upper_998) == (Fraction(1691, 2500), Fraction(2309, 2500))
+    edge = ad.funnel_limits(Fraction(0), 50)
+    assert (edge.lower_95, edge.upper_998) == (0, 0)  # clamped, never negative
+    refused("audit_dataset_pooled_out_of_range", lambda: ad.funnel_limits(Fraction(3, 2), 10))
+    refused("denominator_out_of_range", lambda: ad.funnel_limits(Fraction(1, 2), 0))
+
+
+def test_outlier_classification_is_direction_aware() -> None:
+    limits = ad.funnel_limits(Fraction(4, 5), 100)
+    assert ad.classify_outlier(Fraction(4, 5), limits, higher_is_better=True) == (
+        ad.OutlierFlag.WITHIN, False)
+    assert ad.classify_outlier(limits.lower_95, limits, higher_is_better=True) == (
+        ad.OutlierFlag.WITHIN, False)  # on the limit is inside it
+    assert ad.classify_outlier(Fraction(7, 10), limits, higher_is_better=True) == (
+        ad.OutlierFlag.ALERT, True)
+    assert ad.classify_outlier(Fraction(3, 5), limits, higher_is_better=True) == (
+        ad.OutlierFlag.OUTLIER, True)
+    # Implausibly good flags too, but is not adverse; for wastage
+    # (lower is better) the same high rate is the adverse tail.
+    assert ad.classify_outlier(Fraction(19, 20), limits, higher_is_better=True) == (
+        ad.OutlierFlag.OUTLIER, False)
+    assert ad.classify_outlier(Fraction(19, 20), limits, higher_is_better=False) == (
+        ad.OutlierFlag.OUTLIER, True)
+
+
+def test_benchmark_percentiles_quartiles_and_rank_are_exact() -> None:
+    peers = (peer("SITE-A", 80), peer("SITE-B", 60), peer("SITE-C", 90), peer("SITE-D", 80))
+    result = ad.benchmark(submission(), fields(), peers, excluded_peers=2)
+    assert result.rate == Fraction(4, 5) and result.pooled_rate == Fraction(31, 40)
+    # Sorted rates 3/5, 4/5, 4/5, 9/10: nearest-rank quartiles.
+    assert (result.first_quartile, result.median_rate, result.third_quartile) == (
+        Fraction(3, 5), Fraction(4, 5), Fraction(4, 5))
+    # One site below, two tied (incl. self): (2*1+2)/(2*4) = 1/2.
+    assert result.percentile == Fraction(1, 2) and result.rank == 2
+    assert result.peers == 4 and result.excluded_peers == 2
+    assert result.flag is ad.OutlierFlag.WITHIN and not result.needs_attention
+
+
+def test_benchmark_lower_is_better_and_refusals() -> None:
+    wastage = submission(indicator=ad.AuditIndicator.COMPONENT_WASTAGE,
+                         eligible_cases=100, excluded_cases=0, numerator=20)
+    peers = (peer("SITE-A", 20), peer("SITE-B", 5), peer("SITE-C", 10))
+    result = ad.benchmark(wastage, fields(100), peers)
+    assert result.rank == 3 and result.percentile == Fraction(5, 6)
+    refused("audit_dataset_site_not_in_peers",
+            lambda: ad.benchmark(submission(), fields(), peers[1:]))
+    refused("audit_dataset_denominator_zero", lambda: ad.benchmark(
+        submission(denominator=0, numerator=0, excluded_cases=110), fields(), peers))
+    assert ad.peer_eligible(submission(), fields())
+    assert not ad.peer_eligible(submission(), fields(indication=0))
+    assert not ad.peer_eligible(submission(denominator=20, numerator=10,
+                                            excluded_cases=90), fields())
