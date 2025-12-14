@@ -2470,4 +2470,40 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
                    "equipment_id, starts_on, contract_id"),
         ),
     ),
+    (
+        51,
+        _migration(
+            # National transfusion audit dataset: one aggregate return
+            # per site, indicator and period, with per-field
+            # completeness counts over its eligible cases. Rates,
+            # percentiles and funnel limits derive from these rows.
+            _table(
+                "audit_dataset_submissions",
+                _pk("submission_id"),
+                _texts("site_code period_start period_end indicator"),
+                _ints("eligible_cases excluded_cases denominator numerator"),
+                _text("submitted_at"),
+                _ACTOR,
+                _NOTES,
+                "UNIQUE (site_code, period_start, period_end, indicator)",
+                "CHECK (eligible_cases >= 0 AND excluded_cases >= 0)",
+                "CHECK (denominator >= 0 AND numerator BETWEEN 0 AND denominator)",
+                "CHECK (denominator + excluded_cases = eligible_cases)",
+                "CHECK (period_end >= period_start)",
+            ),
+            _index("audit_dataset_peer_idx", "audit_dataset_submissions",
+                   "indicator, period_start, period_end, site_code"),
+            _table(
+                "audit_dataset_completeness",
+                _ref("submission_id", "audit_dataset_submissions", "submission_id"),
+                _text("field_name"),
+                _ints("present_count expected_count"),
+                _composite_pk("submission_id", "field_name"),
+                "CHECK (expected_count >= 0)",
+                "CHECK (present_count BETWEEN 0 AND expected_count)",
+            ),
+            _index("audit_dataset_completeness_idx", "audit_dataset_completeness",
+                   "submission_id, field_name"),
+        ),
+    ),
 )

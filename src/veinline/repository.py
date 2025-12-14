@@ -141,6 +141,10 @@ _KEY_COLUMNS = {
     "maintenance_schedules": "schedule_id", "maintenance_completions": "completion_id",
     "breakdowns": "breakdown_id", "spare_parts": "part_id", "spare_part_uses": "use_id",
     "service_contracts": "contract_id",
+    "audit_dataset_submissions": "submission_id",
+    # Completeness rows are keyed by (submission, field); the
+    # submission column is the allowlist key for paging.
+    "audit_dataset_completeness": "submission_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and
