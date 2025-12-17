@@ -23,6 +23,7 @@ from veinline.cli import (
     apheresis_cli,
     appointments_cli,
     audit_cli,
+    audit_dataset_cli,
     backup_cli,
     billing_cli,
     compat_cli,
@@ -120,6 +121,7 @@ AREAS: tuple[Area, ...] = (
     donor_safety_cli.AREA,
     appointments_cli.AREA,
     maintenance_cli.AREA,
+    audit_dataset_cli.AREA,
 )
 
 
