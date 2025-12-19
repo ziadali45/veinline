@@ -108,6 +108,7 @@ written to the audit trail), and `--version`.
 | `rostering` | Workforce shifts, skill requirements, availability, working time |
 | `donor-safety` | Donor adverse events, follow-up chase, exact rates |
 | `appointments` | Session plans, chair/staff capacity, booking, waitlist |
+| `audit-dataset` | National audit returns, completeness, benchmark, funnel outliers |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -247,6 +248,10 @@ guides live in `docs/`:
   exact chair/staff capacity, slot grid, eligibility-interval
   booking rules, published no-show score, overbooking limit,
   waitlist promotion, and the reminder schedule.
+- `docs/audit-dataset.md` — national transfusion audit dataset:
+  fixed case definitions, weighted exact completeness scoring,
+  cross-field validation, exact percentile/quartile benchmarking,
+  and funnel-plot outlier flagging.
 
 ## Configuration
 
@@ -320,7 +325,8 @@ Exit codes are stable and safe to script against:
   whose backtest accuracy is poor, an appointment booking refused
   (session full or donor ineligible) or only waitlisted, a reminder
   due, a no-show outcome, or an appointment summary whose expected
-  attendance exceeds real places.
+  attendance exceeds real places, or a national audit return that
+  is incomplete or a benchmark outlier.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database, or a failed
   health check. The error line
