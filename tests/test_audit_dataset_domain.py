@@ -59,6 +59,8 @@ def test_validate_refuses_impossible_cross_field_counts() -> None:
             lambda: ad.validate_submission(submission(excluded_cases=9), fields()))
     refused("audit_dataset_period_inverted", lambda: ad.validate_submission(
         submission(period_end=date(2025, 12, 31)), fields()))
+    refused("audit_dataset_period_too_long", lambda: ad.validate_submission(
+        submission(period_start=date(2025, 1, 1)), fields()))
     refused("audit_dataset_submitted_early", lambda: ad.validate_submission(
         submission(submitted_at=datetime(2026, 3, 1, tzinfo=timezone.utc)), fields()))
     refused("audit_dataset_fields_incomplete",
