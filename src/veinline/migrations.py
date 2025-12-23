@@ -2470,4 +2470,41 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
                    "equipment_id, starts_on, contract_id"),
         ),
     ),
+    (
+        51,
+        _migration(
+            # Donor iron programme: enrolment courses with exact
+            # fraction baseline ferritin and minor-unit costs, and
+            # their dispensing packs with reported doses taken.
+            # Adherence, response, and effectiveness derive on read.
+            _table(
+                "iron_program_enrolments",
+                _pk("enrolment_id"),
+                _DONOR_REF,
+                _texts("enrolled_on baseline_ferritin_ng_ml baseline_status preparation"),
+                "elemental_iron_mg INTEGER NOT NULL"
+                " CHECK (elemental_iron_mg BETWEEN 10 AND 200)",
+                "doses_per_week INTEGER NOT NULL CHECK (doses_per_week BETWEEN 1 AND 7)",
+                "duration_days INTEGER NOT NULL CHECK (duration_days BETWEEN 28 AND 180)",
+                "tablet_cost_minor INTEGER NOT NULL CHECK (tablet_cost_minor >= 0)",
+                "programme_cost_minor INTEGER NOT NULL CHECK (programme_cost_minor >= 0)",
+                _ACTOR,
+                _NOTES,
+            ),
+            _index("iron_program_enrolments_donor_idx", "iron_program_enrolments",
+                   "donor_id, enrolled_on, enrolment_id"),
+            _table(
+                "iron_program_dispensing",
+                _pk("dispense_id"),
+                _ref("enrolment_id", "iron_program_enrolments", "enrolment_id"),
+                _text("dispensed_on"),
+                "tablets_dispensed INTEGER NOT NULL CHECK (tablets_dispensed > 0)",
+                "tablets_taken INTEGER NOT NULL CHECK (tablets_taken >= 0)",
+                _ACTOR,
+                _NOTES,
+            ),
+            _index("iron_program_dispensing_course_idx", "iron_program_dispensing",
+                   "enrolment_id, dispensed_on, dispense_id"),
+        ),
+    ),
 )
