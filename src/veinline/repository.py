@@ -141,6 +141,7 @@ _KEY_COLUMNS = {
     "maintenance_schedules": "schedule_id", "maintenance_completions": "completion_id",
     "breakdowns": "breakdown_id", "spare_parts": "part_id", "spare_part_uses": "use_id",
     "service_contracts": "contract_id",
+    "iron_program_enrolments": "enrolment_id", "iron_program_dispensing": "dispense_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and
