@@ -87,6 +87,7 @@ written to the audit trail), and `--version`.
 | `stemcell`  | Cord blood units, HLA match search, cell dose, reservation    |
 | `therapeutic` | Therapeutic apheresis patients, courses, sessions, volumes |
 | `ferritin`  | Donor ferritin, iron status, interval, trend, at-risk list  |
+| `iron-program` | Donor iron courses, exact packs, adherence, response, cost |
 | `pbm`       | Pre-op anaemia screening, iron/TXA plan, salvage, bundle    |
 | `mtp`       | Massive transfusion protocol: criteria, packs, ratios       |
 | `eqa` | External quality assessment schemes, distributions, z-scores |
@@ -174,6 +175,9 @@ guides live in `docs/`:
 - `docs/ferritin.md` — donor ferritin results, sex-specific
   iron status, interval adjustment, supplementation, trend and
   projected depletion, at-risk donors.
+- `docs/iron-program.md` — donor iron programme enrolment criteria,
+  exact 28-day dispensing packs, adherence, ferritin response,
+  deferral-reduction effectiveness, minor-unit cost per donor.
 - `docs/pbm.md` — patient blood management: pre-operative anaemia
   screening, iron therapy, tranexamic acid, cell salvage,
   restrictive/single-unit transfusion policy, bundle compliance.
@@ -276,7 +280,8 @@ Exit codes are stable and safe to script against:
   inter-site transfer suggestion, a short transfer receipt, an
   operator not currently competent for an area, a competency
   expired or due for renewal, an audit cycle below its compliance
-  target, a ferritin answer that is deficient or at risk, no
+  target, a ferritin answer that is deficient or at risk, an
+  iron-programme donor who is non-adherent, no
   suitable unit for a neonatal aliquot plan or reserve, a
   serology-vs-genotype discrepancy found, no adequate cord unit
   in a stem cell search, a PBM answer that is anaemic, below the
