@@ -17,6 +17,7 @@ its constants and formula are documented where it is computed.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from fractions import Fraction
@@ -24,7 +25,12 @@ from fractions import Fraction
 from veinline.blood import COMPONENT_SPECS, ComponentType
 from veinline.failures import reject
 from veinline.records import Noted
-from veinline.validation import ParseableEnum, require_exact_in_band, require_int_range
+from veinline.validation import (
+    ParseableEnum,
+    require_exact_in_band,
+    require_identifier,
+    require_int_range,
+)
 
 # Plausibility window shared with the temperature record: wider than
 # every storage band, narrow enough to refuse a Fahrenheit slip.
@@ -238,3 +244,244 @@ class QualificationCheck:
     qualification_id: str
     item: str
     result: CheckResult
+
+
+# --- Temperature mapping and excursion impact -------------------------
+
+# Mean kinetic temperature weights warm readings exponentially, as
+# degradation does: MKT = -(dH/R) / ln(mean(exp(-dH/(R*T)))) over
+# kelvin temperatures, with the conventional activation energy
+# dH = 83.144 kJ/mol. The exponential makes the result inherently
+# approximate, so it is the one float in this module; every input and
+# every other statistic stays exact, and a constant series returns
+# that constant (to float precision) as a check on the formula.
+_ACTIVATION_ENERGY_J_PER_MOL = 83144.0
+_GAS_CONSTANT_J_PER_MOL_K = 8.314462618
+
+
+def mean_kinetic_temperature(readings: tuple[Fraction, ...]) -> float:
+    """MKT in Celsius of exact readings; see the constants above."""
+    if not readings:
+        reject("mean kinetic temperature needs at least one reading", "no_temperature_readings")
+    ratio = _ACTIVATION_ENERGY_J_PER_MOL / _GAS_CONSTANT_J_PER_MOL_K
+    terms = [math.exp(-ratio / (float(reading) + 273.15)) for reading in readings]
+    return -ratio / math.log(sum(terms) / len(terms)) - 273.15
+
+
+def _mean(values: tuple[Fraction, ...]) -> Fraction:
+    return sum(values, Fraction(0)) / len(values)
+
+
+def _variance(values: tuple[Fraction, ...], mean: Fraction) -> Fraction:
+    """Population variance: a mapping study is the whole population."""
+    return sum(((value - mean) ** 2 for value in values), Fraction(0)) / len(values)
+
+
+def _median(values: tuple[Fraction, ...]) -> Fraction:
+    ordered = sorted(values)
+    middle = len(ordered) // 2
+    if len(ordered) % 2:
+        return ordered[middle]
+    return (ordered[middle - 1] + ordered[middle]) / 2
+
+
+class ExcursionDisposition(ParseableEnum):
+    ACCEPT = "accept"
+    QUARANTINE = "quarantine"
+    REJECT = "reject"
+
+
+# Degree-hour budget per component: the exact area outside the band a
+# load may accumulate before quality review (quarantine), and twice
+# the budget, or any reading more than the hard deviation beyond the
+# band, rejects outright however brief.
+DEGREE_HOUR_BUDGETS: dict[ComponentType, Fraction] = {
+    ComponentType.WHOLE_BLOOD: Fraction(4), ComponentType.RED_CELLS: Fraction(4),
+    ComponentType.PLASMA: Fraction(8), ComponentType.PLATELETS: Fraction(2),
+    ComponentType.CRYOPRECIPITATE: Fraction(8)}
+HARD_DEVIATION_CELSIUS = Fraction(5)
+MIN_MAPPING_PROBES = 3
+MIN_MAPPING_READINGS = 2
+
+
+@dataclass(frozen=True)
+class ExcursionAssessment:
+    degree_hours_above: Fraction
+    degree_hours_below: Fraction
+    minutes_outside_band: Fraction
+    peak_deviation_celsius: Fraction
+    budget_degree_hours: Fraction
+    disposition: ExcursionDisposition
+
+    @property
+    def degree_hours_total(self) -> Fraction:
+        return self.degree_hours_above + self.degree_hours_below
+
+
+def assess_excursion(component: ComponentType, readings: tuple[Fraction, ...], *,
+                     interval_minutes: int) -> ExcursionAssessment:
+    """Exact degree-hours outside the band, step-hold between samples.
+
+    Each reading except the last holds for one interval, matching the
+    transport assessment: logger samples say nothing about the
+    temperature between them, and interpolating would invent area.
+    Degree-hours split above/below because freezing and warming harm
+    differently, even though the budget judges their sum.
+    """
+    if not readings:
+        reject("excursion assessment needs at least one reading", "no_temperature_readings")
+    require_int_range(interval_minutes, "interval_minutes", minimum=1, maximum=1440)
+    band_low, band_high = band_for(component)
+    checked = tuple(exact_celsius(reading, "reading") for reading in readings)
+    hours = Fraction(interval_minutes, 60)
+    above = sum((max(reading - band_high, Fraction(0)) * hours
+                 for reading in checked[:-1]), Fraction(0))
+    below = sum((max(band_low - reading, Fraction(0)) * hours
+                 for reading in checked[:-1]), Fraction(0))
+    outside = sum(1 for reading in checked[:-1] if not band_low <= reading <= band_high)
+    peak = max(max(reading - band_high, band_low - reading, Fraction(0))
+               for reading in checked)
+    budget = DEGREE_HOUR_BUDGETS[component]
+    total = above + below
+    if peak > HARD_DEVIATION_CELSIUS or total > 2 * budget:
+        disposition = ExcursionDisposition.REJECT
+    elif total > budget:
+        disposition = ExcursionDisposition.QUARANTINE
+    else:
+        disposition = ExcursionDisposition.ACCEPT
+    return ExcursionAssessment(above, below, Fraction(outside * interval_minutes),
+                               peak, budget, disposition)
+
+
+@dataclass(frozen=True)
+class ProbeSeries:
+    probe_id: str
+    readings: tuple[Fraction, ...]
+
+
+@dataclass(frozen=True)
+class ProbeStats:
+    probe_id: str
+    reading_count: int
+    mean_celsius: Fraction
+    variance_celsius2: Fraction
+    minimum_celsius: Fraction
+    maximum_celsius: Fraction
+    degree_hours_above: Fraction
+    degree_hours_below: Fraction
+
+
+@dataclass(frozen=True)
+class MappingAssessment:
+    outcome: QualificationOutcome
+    reason_codes: tuple[str, ...]
+    probes: tuple[ProbeStats, ...]
+    reading_count: int
+    mean_celsius: Fraction
+    variance_celsius2: Fraction
+    median_celsius: Fraction
+    minimum_celsius: Fraction
+    maximum_celsius: Fraction
+    hot_probe: str
+    cold_probe: str
+    uniformity_celsius: Fraction
+    in_band_fraction: Fraction
+    mean_kinetic_temperature_celsius: float
+    excursion: ExcursionAssessment
+
+
+def assess_mapping(component: ComponentType, series: tuple[ProbeSeries, ...], *,
+                   interval_minutes: int) -> MappingAssessment:
+    """Judge a spatial mapping study: uniformity, spots, and band.
+
+    At least three probes sampling the same number of readings are
+    required -- fewer cannot name a hot and cold spot honestly. The
+    study qualifies only when every reading sits in band, probe means
+    span at most half the band width, and MKT stays in band. The
+    excursion figures are the worst probe's, because stock sits at
+    the worst location, not at the average one.
+    """
+    if len(series) < MIN_MAPPING_PROBES:
+        reject("temperature mapping needs at least three probes", "too_few_mapping_probes")
+    counts = {len(probe.readings) for probe in series}
+    if len(counts) != 1 or counts.pop() < MIN_MAPPING_READINGS:
+        reject("mapping probes must each carry the same number of readings, at least two",
+               "mapping_reading_counts_differ")
+    ids = [require_identifier(probe.probe_id, "probe_id") for probe in series]
+    if len(set(ids)) != len(ids):
+        reject("mapping probe identifiers must be unique", "duplicate_mapping_probe")
+    band_low, band_high = band_for(component)
+    stats: list[ProbeStats] = []
+    excursions: list[ExcursionAssessment] = []
+    for probe, probe_id in zip(series, ids, strict=True):
+        readings = tuple(exact_celsius(reading, "reading") for reading in probe.readings)
+        mean = _mean(readings)
+        excursion = assess_excursion(component, readings, interval_minutes=interval_minutes)
+        excursions.append(excursion)
+        stats.append(ProbeStats(probe_id, len(readings), mean, _variance(readings, mean),
+                                min(readings), max(readings), excursion.degree_hours_above,
+                                excursion.degree_hours_below))
+    every = tuple(reading for probe in series for reading in probe.readings)
+    mean = _mean(every)
+    hot = max(stats, key=lambda probe: (probe.mean_celsius, probe.probe_id))
+    cold = min(stats, key=lambda probe: (probe.mean_celsius, probe.probe_id))
+    uniformity = hot.mean_celsius - cold.mean_celsius
+    in_band = sum(1 for reading in every if band_low <= reading <= band_high)
+    mkt = mean_kinetic_temperature(every)
+    reasons: list[str] = []
+    if in_band < len(every):
+        reasons.append("mapping_readings_out_of_band")
+    if uniformity > (band_high - band_low) / 2:
+        reasons.append("mapping_uniformity_too_wide")
+    if not float(band_low) <= mkt <= float(band_high):
+        reasons.append("mean_kinetic_temperature_out_of_band")
+    worst = max(excursions, key=lambda item: item.degree_hours_total)
+    if worst.disposition is not ExcursionDisposition.ACCEPT:
+        reasons.append("excursion_impact_not_acceptable")
+    return MappingAssessment(
+        QualificationOutcome.FAILED if reasons else QualificationOutcome.QUALIFIED,
+        tuple(reasons), tuple(stats), len(every), mean, _variance(every, mean),
+        _median(every), min(every), max(every), hot.probe_id, cold.probe_id, uniformity,
+        Fraction(in_band, len(every)), mkt, worst)
+
+
+@dataclass(frozen=True)
+class MappingStudy(Noted):
+    """One recorded mapping study and its exact summary statistics."""
+
+    mapping_id: str
+    equipment_id: str
+    component_type: ComponentType
+    started_at: datetime
+    interval_minutes: int
+    probe_count: int
+    reading_count: int
+    outcome: QualificationOutcome
+    reason_codes: tuple[str, ...]
+    mean_celsius: Fraction
+    variance_celsius2: Fraction
+    median_celsius: Fraction
+    minimum_celsius: Fraction
+    maximum_celsius: Fraction
+    hot_probe: str
+    cold_probe: str
+    uniformity_celsius: Fraction
+    in_band_fraction: Fraction
+    mean_kinetic_temperature_celsius: float
+    degree_hours_above: Fraction
+    degree_hours_below: Fraction
+    disposition: ExcursionDisposition
+    actor: str
+
+
+@dataclass(frozen=True)
+class MappingProbe:
+    mapping_id: str
+    probe_id: str
+    reading_count: int
+    mean_celsius: Fraction
+    variance_celsius2: Fraction
+    minimum_celsius: Fraction
+    maximum_celsius: Fraction
+    degree_hours_above: Fraction
+    degree_hours_below: Fraction
