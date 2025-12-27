@@ -146,6 +146,8 @@ READ_VERBS = frozenset({
     "breakdown", "calibration", "parts",
     # Audit-dataset reads; submit mutates, list is the read above.
     "validate", "benchmark",
+    # Iron-program reads: ``summary`` above already covers the only
+    # report; enrol/dispense mutate and are enforced by default.
 })
 
 # Read verbs whose spelling is a mutation in another area: ``qc``
