@@ -145,6 +145,7 @@ _KEY_COLUMNS = {
     # Completeness rows are keyed by (submission, field); the
     # submission column is the allowlist key for paging.
     "audit_dataset_completeness": "submission_id",
+    "iron_program_enrolments": "enrolment_id", "iron_program_dispensing": "dispense_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and
