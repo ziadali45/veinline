@@ -2470,4 +2470,66 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
                    "equipment_id, starts_on, contract_id"),
         ),
     ),
+    (
+        51,
+        _migration(
+            # Cold-chain qualification: IQ/OQ/PQ protocol runs with
+            # their itemised checks and exact alarm thresholds, and
+            # temperature mapping studies with per-probe exact
+            # statistics. Fractions are text, as everywhere exact
+            # values are stored; only MKT is a real.
+            _table(
+                "cold_chain_qualifications",
+                _pk("qualification_id"),
+                _ref("equipment_id", "equipment", "equipment_id"),
+                _texts("component_type stage performed_at season outcome reason_codes"),
+                _ints("checks_passed checks_total"),
+                _texts("setpoint_celsius alarm_low_celsius alarm_high_celsius"),
+                "alarm_delay_minutes INTEGER NOT NULL"
+                " CHECK (alarm_delay_minutes BETWEEN 0 AND 1440)",
+                _flag("alarm_valid"),
+                _optional_text("next_due_on"),
+                _ACTOR,
+                _NOTES,
+                "CHECK (checks_passed BETWEEN 0 AND checks_total)",
+                "CHECK (alarm_valid IN (0, 1))",
+            ),
+            _index("cold_chain_qual_asset_idx", "cold_chain_qualifications",
+                   "equipment_id, stage, performed_at, qualification_id"),
+            _table(
+                "cold_chain_checks",
+                _ref("qualification_id", "cold_chain_qualifications", "qualification_id"),
+                _texts("item result"),
+                _composite_pk("qualification_id", "item"),
+            ),
+            _table(
+                "cold_chain_mappings",
+                _pk("mapping_id"),
+                _ref("equipment_id", "equipment", "equipment_id"),
+                _texts("component_type started_at"),
+                "interval_minutes INTEGER NOT NULL"
+                " CHECK (interval_minutes BETWEEN 1 AND 1440)",
+                _ints("probe_count reading_count"),
+                _texts("outcome reason_codes mean_celsius variance_celsius2"),
+                _texts("median_celsius minimum_celsius maximum_celsius"),
+                _texts("hot_probe cold_probe uniformity_celsius in_band_fraction"),
+                _real("mean_kinetic_temperature_celsius"),
+                _texts("degree_hours_above degree_hours_below disposition"),
+                _ACTOR,
+                _NOTES,
+                "CHECK (probe_count >= 3 AND reading_count >= probe_count * 2)",
+            ),
+            _index("cold_chain_mapping_asset_idx", "cold_chain_mappings",
+                   "equipment_id, started_at, mapping_id"),
+            _table(
+                "cold_chain_mapping_probes",
+                _ref("mapping_id", "cold_chain_mappings", "mapping_id"),
+                _text("probe_id"),
+                _int("reading_count"),
+                _texts("mean_celsius variance_celsius2 minimum_celsius maximum_celsius"),
+                _texts("degree_hours_above degree_hours_below"),
+                _composite_pk("mapping_id", "probe_id"),
+            ),
+        ),
+    ),
 )
