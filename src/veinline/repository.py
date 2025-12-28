@@ -141,6 +141,12 @@ _KEY_COLUMNS = {
     "maintenance_schedules": "schedule_id", "maintenance_completions": "completion_id",
     "breakdowns": "breakdown_id", "spare_parts": "part_id", "spare_part_uses": "use_id",
     "service_contracts": "contract_id",
+    "cold_chain_qualifications": "qualification_id",
+    # Checks and probes are keyed by composite pairs; the parent
+    # column is the allowlist key for paging.
+    "cold_chain_checks": "qualification_id",
+    "cold_chain_mappings": "mapping_id",
+    "cold_chain_mapping_probes": "mapping_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and
