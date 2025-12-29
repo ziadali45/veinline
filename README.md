@@ -108,6 +108,7 @@ written to the audit trail), and `--version`.
 | `rostering` | Workforce shifts, skill requirements, availability, working time |
 | `donor-safety` | Donor adverse events, follow-up chase, exact rates |
 | `appointments` | Session plans, chair/staff capacity, booking, waitlist |
+| `cold-chain` | IQ/OQ/PQ qualification, temperature mapping, excursion impact |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -247,6 +248,10 @@ guides live in `docs/`:
   exact chair/staff capacity, slot grid, eligibility-interval
   booking rules, published no-show score, overbooking limit,
   waitlist promotion, and the reminder schedule.
+- `docs/cold-chain.md` — storage equipment IQ/OQ/PQ qualification
+  with exact alarm margins, temperature mapping statistics and mean
+  kinetic temperature, degree-hour excursion impact, and seasonal
+  requalification.
 
 ## Configuration
 
