@@ -94,3 +94,66 @@ def test_qualify_refusals(store: Store) -> None:
     refused("blank_actor", lambda: cold.qualify(
         "Q-4", "EQ-1", RED, cc.QualificationStage.IQ, NOW, checks=(), setpoint=F(4),
         alarm_low=F(3), alarm_high=F(5), delay_minutes=5, actor=" "))
+
+
+def mapping(store: Store, mapping_id: str = "MAP-1", *, warm: bool = False,
+            at: datetime = NOW) -> cc.MappingStudy:
+    hot = ("9", "9") if warm else ("5", "6")
+    series = tuple(cc.ProbeSeries(probe_id, tuple(F(text) for text in readings))
+                   for probe_id, readings in (("P1", ("3", "4")), ("P2", ("4", "5")),
+                                              ("P3", hot)))
+    return ColdChainStore(store).record_mapping(
+        mapping_id, "EQ-1", RED, at, series=series, interval_minutes=30, actor=ACTOR)
+
+
+def test_mapping_round_trip_probes_and_audit(store: Store) -> None:
+    seed_equipment(store)
+    study = mapping(store)
+    cold = ColdChainStore(store)
+    assert study.outcome is cc.QualificationOutcome.QUALIFIED
+    assert study.mean_celsius == F(9, 2) and study.in_band_fraction == 1
+    assert study.degree_hours_above == 0 and study.hot_probe == "P3"
+    assert [probe.probe_id for probe in cold.probes_for("MAP-1")] == ["P1", "P2", "P3"]
+    assert cold.list_mappings(equipment_id="EQ-1")[0].mapping_id == "MAP-1"
+    refused("duplicate_mapping", lambda: mapping(store))
+    refused("mapping_out_of_order", lambda: mapping(
+        store, "MAP-2", at=datetime(2026, 12, 1, tzinfo=timezone.utc)))
+    refused("mapping_not_found", lambda: cold.get_mapping("MAP-404"))
+    actions = [str(row[0]) for row in store.query(
+        "SELECT action FROM audit_log WHERE action LIKE 'cold_chain.mapping%'")]
+    assert actions == ["cold_chain.mapping_qualified"]
+
+
+def test_summary_qualified_then_due_soon_then_overdue(store: Store) -> None:
+    seed_equipment(store)
+    qualify_all(store)
+    mapping(store)
+    cold = ColdChainStore(store)
+    summary = cold.summary(date(2026, 12, 24))
+    assert summary.qualified_count == 1 and not summary.needs_attention
+    standing = summary.standings[0]
+    assert standing.qualified and standing.reason_codes == ()
+    assert standing.stage_outcomes == (("iq", "qualified"), ("oq", "qualified"),
+                                       ("pq", "qualified"))
+    assert standing.next_due_on == date(2027, 6, 1) and not standing.due_soon
+    soon = cold.summary(date(2027, 5, 15))
+    assert soon.standings[0].qualified and soon.standings[0].due_soon
+    assert soon.needs_attention and soon.overdue_count == 0
+    overdue = cold.summary(date(2027, 6, 2))
+    assert not overdue.standings[0].qualified and overdue.overdue_count == 1
+    assert overdue.standings[0].reason_codes == ("requalification_overdue",)
+
+
+def test_summary_never_qualified_and_failed_mapping(store: Store) -> None:
+    seed_equipment(store)
+    seed_equipment(store, "EQ-2", EquipmentKind.FREEZER)
+    seed_equipment(store, "EQ-3", EquipmentKind.CENTRIFUGE)
+    qualify_all(store)
+    failed = mapping(store, warm=True)
+    assert failed.outcome is cc.QualificationOutcome.FAILED
+    summary = ColdChainStore(store).summary(date(2026, 12, 24))
+    by_id = {item.equipment_id: item for item in summary.standings}
+    assert set(by_id) == {"EQ-1", "EQ-2"}  # centrifuge is not storage
+    assert by_id["EQ-1"].reason_codes == ("mapping_failed",)
+    assert by_id["EQ-2"].reason_codes == ("never_qualified",)
+    assert by_id["EQ-2"].component_type is None and summary.needs_attention
