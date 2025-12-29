@@ -17,7 +17,7 @@ from typing import TextIO
 from veinline import cold_chain as cc
 from veinline.blood import ComponentType
 from veinline.cli import common as cli
-from veinline.cold_chain_store import ColdChainStore
+from veinline.cold_chain_store import ColdChainStore, QualificationStanding
 from veinline.failures import reject
 from veinline.records import render_values
 from veinline.store import Store
@@ -96,6 +96,47 @@ def _mapping(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     return 0 if record.outcome is cc.QualificationOutcome.QUALIFIED else 1
 
 
+def _standing_entry(standing: QualificationStanding) -> dict[str, object]:
+    return {"equipment_id": standing.equipment_id, "kind": standing.kind.value,
+            "component_type": (standing.component_type.value
+                               if standing.component_type else None),
+            "stages": dict(standing.stage_outcomes), "qualified": standing.qualified,
+            "reason_codes": list(standing.reason_codes),
+            "next_due_on": cli.iso_or_none(standing.next_due_on),
+            "due_soon": standing.due_soon,
+            "latest_mapping_outcome": standing.latest_mapping_outcome,
+            "latest_disposition": standing.latest_disposition}
+
+
+def _standing_line(standing: QualificationStanding) -> str:
+    component = standing.component_type.value if standing.component_type else "-"
+    state = "qualified" if standing.qualified else "not qualified"
+    reasons = f"\t{', '.join(standing.reason_codes)}" if standing.reason_codes else ""
+    due = f"\trequalify by {standing.next_due_on.isoformat()}" if standing.next_due_on else ""
+    soon = "\tdue soon" if standing.due_soon else ""
+    return (f"{standing.equipment_id}\t{standing.kind.value}\t{component}\t{state}"
+            f"{reasons}{due}{soon}")
+
+
+def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    on = cli.on_date(args)
+    summary = ColdChainStore(store).summary(on)
+    standings = [item for item in summary.standings
+                 if args.equipment is None or item.equipment_id == args.equipment]
+    needs_attention = any(not item.qualified or item.due_soon for item in standings)
+    payload: dict[str, object] = {
+        "on": on.isoformat(),
+        "standings": [_standing_entry(item) for item in standings],
+        "count": len(standings),
+        "qualified_count": sum(1 for item in standings if item.qualified),
+        "overdue_count": sum(1 for item in standings
+                             if "requalification_overdue" in item.reason_codes),
+        "needs_attention": needs_attention}
+    lines = [_standing_line(item) for item in standings]
+    cli.emit(args, payload, "\n".join(lines) or "no storage equipment registered", out)
+    return 1 if needs_attention else 0
+
+
 def _register_qualify(sub: cli.SubParsers) -> None:
     qualify = sub.add_parser("qualify", help="record an IQ/OQ/PQ protocol run")
     qualify.add_argument("--id", required=True)
@@ -130,9 +171,12 @@ def register_cold_chain(sub: cli.SubParsers) -> None:
     cold_chain = parser.add_subparsers(dest="cold_chain_command", required=True)
     _register_qualify(cold_chain)
     _register_mapping(cold_chain)
+    summary = cold_chain.add_parser("summary", help="qualification standing per asset")
+    summary.add_argument("--on", default=None, help="as-of date, YYYY-MM-DD")
+    summary.add_argument("--equipment", default=None, help="one asset only")
 
 
-_HANDLERS = {"qualify": _qualify, "mapping": _mapping}
+_HANDLERS = {"qualify": _qualify, "mapping": _mapping, "summary": _summary}
 
 AREA = cli.DbArea("cold-chain", register_cold_chain,
                   cli.area_run(_HANDLERS, "cold_chain_command"))
