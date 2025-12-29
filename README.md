@@ -325,7 +325,9 @@ Exit codes are stable and safe to script against:
   whose backtest accuracy is poor, an appointment booking refused
   (session full or donor ineligible) or only waitlisted, a reminder
   due, a no-show outcome, or an appointment summary whose expected
-  attendance exceeds real places.
+  attendance exceeds real places, a cold-chain qualification or
+  mapping study that failed, or a cold-chain summary holding an
+  unqualified, overdue, or due-soon storage asset.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database, or a failed
   health check. The error line
