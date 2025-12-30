@@ -41,6 +41,15 @@ def _parse_probe(text: str) -> cc.ProbeSeries:
     return cc.ProbeSeries(probe_id.strip(), values)
 
 
+def _emit_verdict(args: argparse.Namespace, payload: dict[str, object], text: str,
+                  out: TextIO, *, outcome: cc.QualificationOutcome,
+                  reason_codes: tuple[str, ...]) -> int:
+    """Print a recorded verdict in full; exit 1 when it failed."""
+    suffix = f"\t{', '.join(reason_codes)}" if reason_codes else ""
+    cli.emit(args, payload, text + suffix, out)
+    return 0 if outcome is cc.QualificationOutcome.QUALIFIED else 1
+
+
 def _qualification_entry(record: cc.Qualification) -> dict[str, object]:
     band_low, band_high = cc.band_for(record.component_type)
     return render_values(
@@ -60,13 +69,12 @@ def _qualify(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         alarm_low=cli.exact_fraction(args.alarm_low, "alarm_low"),
         alarm_high=cli.exact_fraction(args.alarm_high, "alarm_high"),
         delay_minutes=args.alarm_delay_minutes, actor=args.actor, notes=args.notes)
-    reasons = f"\t{', '.join(record.reason_codes)}" if record.reason_codes else ""
     due = f"\trequalify by {record.next_due_on.isoformat()}" if record.next_due_on else ""
     text = (f"{record.qualification_id}\t{record.equipment_id}\t{record.stage.value}"
             f"\t{record.component_type.value}\t{record.outcome.value}"
-            f"\t{record.checks_passed}/{record.checks_total} checks{reasons}{due}")
-    cli.emit(args, {"qualification": _qualification_entry(record)}, text, out)
-    return 0 if record.outcome is cc.QualificationOutcome.QUALIFIED else 1
+            f"\t{record.checks_passed}/{record.checks_total} checks{due}")
+    return _emit_verdict(args, {"qualification": _qualification_entry(record)}, text, out,
+                         outcome=record.outcome, reason_codes=record.reason_codes)
 
 
 def _mapping_entry(store: Store, record: cc.MappingStudy) -> dict[str, object]:
@@ -85,15 +93,14 @@ def _mapping(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         cli.moment_or_now(args.started_at, "started_at"),
         series=tuple(_parse_probe(text) for text in args.probe),
         interval_minutes=args.interval_minutes, actor=args.actor, notes=args.notes)
-    reasons = f"\t{', '.join(record.reason_codes)}" if record.reason_codes else ""
     text = (f"{record.mapping_id}\t{record.equipment_id}\t{record.component_type.value}"
             f"\t{record.outcome.value}\thot {record.hot_probe}\tcold {record.cold_probe}"
             f"\tuniformity {record.uniformity_celsius} C"
             f"\tMKT {record.mean_kinetic_temperature_celsius:.2f} C"
             f"\tdegree-hours {record.degree_hours_above + record.degree_hours_below}"
-            f"\t{record.disposition.value}{reasons}")
-    cli.emit(args, {"mapping": _mapping_entry(store, record)}, text, out)
-    return 0 if record.outcome is cc.QualificationOutcome.QUALIFIED else 1
+            f"\t{record.disposition.value}")
+    return _emit_verdict(args, {"mapping": _mapping_entry(store, record)}, text, out,
+                         outcome=record.outcome, reason_codes=record.reason_codes)
 
 
 def _standing_entry(standing: QualificationStanding) -> dict[str, object]:
