@@ -24,7 +24,7 @@ from fractions import Fraction
 
 from veinline.blood import COMPONENT_SPECS, ComponentType
 from veinline.failures import reject
-from veinline.records import Noted
+from veinline.records import Noted, Reasoned
 from veinline.validation import (
     ParseableEnum,
     require_exact_in_band,
@@ -128,9 +128,8 @@ MAX_ALARM_DELAY_MINUTES = 15
 
 
 @dataclass(frozen=True)
-class AlarmAssessment:
+class AlarmAssessment(Reasoned):
     valid: bool
-    reason_codes: tuple[str, ...]
     low_margin_celsius: Fraction
     high_margin_celsius: Fraction
 
@@ -162,7 +161,8 @@ def assess_alarm(component: ComponentType, *, setpoint: Fraction, alarm_low: Fra
         reasons.append("alarm_high_margin_too_small")
     if delay_minutes > MAX_ALARM_DELAY_MINUTES:
         reasons.append("alarm_delay_too_long")
-    return AlarmAssessment(not reasons, tuple(reasons), low_margin, high_margin)
+    return AlarmAssessment(not reasons, low_margin, high_margin,
+                           reason_codes=tuple(reasons))
 
 
 class QualificationOutcome(ParseableEnum):
@@ -170,10 +170,15 @@ class QualificationOutcome(ParseableEnum):
     FAILED = "failed"
 
 
-@dataclass(frozen=True)
-class QualificationVerdict:
+@dataclass(frozen=True, kw_only=True)
+class _Verdict(Reasoned):
+    """Outcome plus its reason codes, shared by verdicts and records."""
+
     outcome: QualificationOutcome
-    reason_codes: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class QualificationVerdict(_Verdict):
     checks_passed: int
     checks_total: int
     alarm: AlarmAssessment
@@ -211,13 +216,15 @@ def assess_qualification(stage: QualificationStage, component: ComponentType,
     passed = sum(1 for result in seen.values() if result is CheckResult.PASS)
     qualified = not reasons
     return QualificationVerdict(
-        QualificationOutcome.QUALIFIED if qualified else QualificationOutcome.FAILED,
-        tuple(reasons), passed, len(protocol), alarm, season_of(performed_on),
-        requalification_due(stage, performed_on) if qualified else None)
+        passed, len(protocol), alarm, season_of(performed_on),
+        requalification_due(stage, performed_on) if qualified else None,
+        outcome=(QualificationOutcome.QUALIFIED if qualified
+                 else QualificationOutcome.FAILED),
+        reason_codes=tuple(reasons))
 
 
 @dataclass(frozen=True)
-class Qualification(Noted):
+class Qualification(_Verdict, Noted):
     """One recorded IQ/OQ/PQ run and the verdict it earned."""
 
     qualification_id: str
@@ -226,8 +233,6 @@ class Qualification(Noted):
     stage: QualificationStage
     performed_at: datetime
     season: Season
-    outcome: QualificationOutcome
-    reason_codes: tuple[str, ...]
     checks_passed: int
     checks_total: int
     setpoint_celsius: Fraction
@@ -304,10 +309,26 @@ MIN_MAPPING_PROBES = 3
 MIN_MAPPING_READINGS = 2
 
 
-@dataclass(frozen=True)
-class ExcursionAssessment:
+@dataclass(frozen=True, kw_only=True)
+class _DegreeHours:
+    """Exact degree-hours split above/below the band."""
+
     degree_hours_above: Fraction
     degree_hours_below: Fraction
+
+
+@dataclass(frozen=True, kw_only=True)
+class _TemperatureFigures:
+    """Exact mean/variance/extremes of a reading set."""
+
+    mean_celsius: Fraction
+    variance_celsius2: Fraction
+    minimum_celsius: Fraction
+    maximum_celsius: Fraction
+
+
+@dataclass(frozen=True)
+class ExcursionAssessment(_DegreeHours):
     minutes_outside_band: Fraction
     peak_deviation_celsius: Fraction
     budget_degree_hours: Fraction
@@ -349,8 +370,9 @@ def assess_excursion(component: ComponentType, readings: tuple[Fraction, ...], *
         disposition = ExcursionDisposition.QUARANTINE
     else:
         disposition = ExcursionDisposition.ACCEPT
-    return ExcursionAssessment(above, below, Fraction(outside * interval_minutes),
-                               peak, budget, disposition)
+    return ExcursionAssessment(Fraction(outside * interval_minutes), peak, budget,
+                               disposition, degree_hours_above=above,
+                               degree_hours_below=below)
 
 
 @dataclass(frozen=True)
@@ -360,33 +382,27 @@ class ProbeSeries:
 
 
 @dataclass(frozen=True)
-class ProbeStats:
+class ProbeStats(_TemperatureFigures, _DegreeHours):
     probe_id: str
     reading_count: int
-    mean_celsius: Fraction
-    variance_celsius2: Fraction
-    minimum_celsius: Fraction
-    maximum_celsius: Fraction
-    degree_hours_above: Fraction
-    degree_hours_below: Fraction
 
 
-@dataclass(frozen=True)
-class MappingAssessment:
-    outcome: QualificationOutcome
-    reason_codes: tuple[str, ...]
-    probes: tuple[ProbeStats, ...]
+@dataclass(frozen=True, kw_only=True)
+class _MappingFigures(_TemperatureFigures):
+    """Whole-study figures shared by the assessment and its record."""
+
     reading_count: int
-    mean_celsius: Fraction
-    variance_celsius2: Fraction
     median_celsius: Fraction
-    minimum_celsius: Fraction
-    maximum_celsius: Fraction
     hot_probe: str
     cold_probe: str
     uniformity_celsius: Fraction
     in_band_fraction: Fraction
     mean_kinetic_temperature_celsius: float
+
+
+@dataclass(frozen=True)
+class MappingAssessment(_Verdict, _MappingFigures):
+    probes: tuple[ProbeStats, ...]
     excursion: ExcursionAssessment
 
 
@@ -418,9 +434,11 @@ def assess_mapping(component: ComponentType, series: tuple[ProbeSeries, ...], *,
         mean = _mean(readings)
         excursion = assess_excursion(component, readings, interval_minutes=interval_minutes)
         excursions.append(excursion)
-        stats.append(ProbeStats(probe_id, len(readings), mean, _variance(readings, mean),
-                                min(readings), max(readings), excursion.degree_hours_above,
-                                excursion.degree_hours_below))
+        stats.append(ProbeStats(probe_id, len(readings), mean_celsius=mean,
+                                variance_celsius2=_variance(readings, mean),
+                                minimum_celsius=min(readings), maximum_celsius=max(readings),
+                                degree_hours_above=excursion.degree_hours_above,
+                                degree_hours_below=excursion.degree_hours_below))
     every = tuple(reading for probe in series for reading in probe.readings)
     mean = _mean(every)
     hot = max(stats, key=lambda probe: (probe.mean_celsius, probe.probe_id))
@@ -439,14 +457,19 @@ def assess_mapping(component: ComponentType, series: tuple[ProbeSeries, ...], *,
     if worst.disposition is not ExcursionDisposition.ACCEPT:
         reasons.append("excursion_impact_not_acceptable")
     return MappingAssessment(
-        QualificationOutcome.FAILED if reasons else QualificationOutcome.QUALIFIED,
-        tuple(reasons), tuple(stats), len(every), mean, _variance(every, mean),
-        _median(every), min(every), max(every), hot.probe_id, cold.probe_id, uniformity,
-        Fraction(in_band, len(every)), mkt, worst)
+        tuple(stats), worst, reading_count=len(every), mean_celsius=mean,
+        variance_celsius2=_variance(every, mean), median_celsius=_median(every),
+        minimum_celsius=min(every), maximum_celsius=max(every), hot_probe=hot.probe_id,
+        cold_probe=cold.probe_id, uniformity_celsius=uniformity,
+        in_band_fraction=Fraction(in_band, len(every)),
+        mean_kinetic_temperature_celsius=mkt,
+        outcome=(QualificationOutcome.FAILED if reasons
+                 else QualificationOutcome.QUALIFIED),
+        reason_codes=tuple(reasons))
 
 
 @dataclass(frozen=True)
-class MappingStudy(Noted):
+class MappingStudy(_Verdict, _MappingFigures, _DegreeHours, Noted):
     """One recorded mapping study and its exact summary statistics."""
 
     mapping_id: str
@@ -455,33 +478,12 @@ class MappingStudy(Noted):
     started_at: datetime
     interval_minutes: int
     probe_count: int
-    reading_count: int
-    outcome: QualificationOutcome
-    reason_codes: tuple[str, ...]
-    mean_celsius: Fraction
-    variance_celsius2: Fraction
-    median_celsius: Fraction
-    minimum_celsius: Fraction
-    maximum_celsius: Fraction
-    hot_probe: str
-    cold_probe: str
-    uniformity_celsius: Fraction
-    in_band_fraction: Fraction
-    mean_kinetic_temperature_celsius: float
-    degree_hours_above: Fraction
-    degree_hours_below: Fraction
     disposition: ExcursionDisposition
     actor: str
 
 
 @dataclass(frozen=True)
-class MappingProbe:
+class MappingProbe(ProbeStats):
+    """A probe's statistics filed under its mapping study."""
+
     mapping_id: str
-    probe_id: str
-    reading_count: int
-    mean_celsius: Fraction
-    variance_celsius2: Fraction
-    minimum_celsius: Fraction
-    maximum_celsius: Fraction
-    degree_hours_above: Fraction
-    degree_hours_below: Fraction

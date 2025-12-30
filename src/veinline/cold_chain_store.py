@@ -18,6 +18,7 @@ from veinline.blood import ComponentType
 from veinline.equipment import Equipment, EquipmentKind, EquipmentStatus
 from veinline.equipment_store import EquipmentStore
 from veinline.failures import block
+from veinline.records import Reasoned, RecordT
 from veinline.repository import Repository
 from veinline.timeutil import require_aware
 from veinline.validation import require_identifier
@@ -98,14 +99,17 @@ class ColdChainStore(Repository):
             self._audit_event(recorder, action, checked_id, detail)
         return self.get_qualification(checked_id)
 
+    def _latest(self, table: str, filters: dict[str, object], order: str,
+                record_type: type[RecordT]) -> RecordT | None:
+        rows = self._page(table, filters, order, record_type, limit=1)
+        return rows[0] if rows else None
+
     def _latest_qualification(self, equipment_id: str, component: ComponentType,
                               stage: cc.QualificationStage) -> cc.Qualification | None:
-        rows = self._page("cold_chain_qualifications",
-                          {"equipment_id": equipment_id, "component_type": component,
-                           "stage": stage},
-                          "performed_at DESC, qualification_id DESC", cc.Qualification,
-                          limit=1)
-        return rows[0] if rows else None
+        return self._latest("cold_chain_qualifications",
+                            {"equipment_id": equipment_id, "component_type": component,
+                             "stage": stage},
+                            "performed_at DESC, qualification_id DESC", cc.Qualification)
 
     def get_qualification(self, qualification_id: str) -> cc.Qualification:
         return self._get("cold_chain_qualifications", qualification_id,
@@ -164,9 +168,13 @@ class ColdChainStore(Repository):
             self._insert("cold_chain_mappings", record)
             for probe in study.probes:
                 self._insert("cold_chain_mapping_probes", cc.MappingProbe(
-                    checked_id, probe.probe_id, probe.reading_count, probe.mean_celsius,
-                    probe.variance_celsius2, probe.minimum_celsius, probe.maximum_celsius,
-                    probe.degree_hours_above, probe.degree_hours_below))
+                    probe.probe_id, probe.reading_count, checked_id,
+                    mean_celsius=probe.mean_celsius,
+                    variance_celsius2=probe.variance_celsius2,
+                    minimum_celsius=probe.minimum_celsius,
+                    maximum_celsius=probe.maximum_celsius,
+                    degree_hours_above=probe.degree_hours_above,
+                    degree_hours_below=probe.degree_hours_below))
             detail = (f"{component.value} mapping {study.outcome.value};"
                       f" hot {study.hot_probe} cold {study.cold_probe};"
                       f" uniformity {study.uniformity_celsius} C;"
@@ -181,10 +189,9 @@ class ColdChainStore(Repository):
 
     def _latest_mapping(self, equipment_id: str,
                         component: ComponentType) -> cc.MappingStudy | None:
-        rows = self._page("cold_chain_mappings",
-                          {"equipment_id": equipment_id, "component_type": component},
-                          "started_at DESC, mapping_id DESC", cc.MappingStudy, limit=1)
-        return rows[0] if rows else None
+        return self._latest("cold_chain_mappings",
+                            {"equipment_id": equipment_id, "component_type": component},
+                            "started_at DESC, mapping_id DESC", cc.MappingStudy)
 
     def get_mapping(self, mapping_id: str) -> cc.MappingStudy:
         return self._get("cold_chain_mappings", mapping_id, "mapping_not_found",
@@ -233,8 +240,8 @@ class ColdChainStore(Repository):
             return [QualificationStanding(asset.equipment_id, asset.kind, None,
                                           tuple((stage.value, None)
                                                 for stage in cc.QualificationStage),
-                                          False, ("never_qualified",), None, False,
-                                          None, None)]
+                                          False, None, False, None, None,
+                                          reason_codes=("never_qualified",))]
         return [self._standing(asset, component, on)
                 for component in sorted(components, key=lambda item: item.value)]
 
@@ -266,13 +273,13 @@ class ColdChainStore(Repository):
                     <= on + timedelta(days=DUE_SOON_DAYS))
         return QualificationStanding(
             asset.equipment_id, asset.kind, component, tuple(outcomes), not reasons,
-            tuple(dict.fromkeys(reasons)), next_due, due_soon,
-            mapping.outcome.value if mapping else None,
-            mapping.disposition.value if mapping else None)
+            next_due, due_soon, mapping.outcome.value if mapping else None,
+            mapping.disposition.value if mapping else None,
+            reason_codes=tuple(dict.fromkeys(reasons)))
 
 
 @dataclass(frozen=True)
-class QualificationStanding:
+class QualificationStanding(Reasoned):
     """One storage asset judged for one component on one date."""
 
     equipment_id: str
@@ -280,7 +287,6 @@ class QualificationStanding:
     component_type: ComponentType | None
     stage_outcomes: tuple[tuple[str, str | None], ...]
     qualified: bool
-    reason_codes: tuple[str, ...]
     next_due_on: date | None
     due_soon: bool
     latest_mapping_outcome: str | None
