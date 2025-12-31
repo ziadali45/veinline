@@ -7,16 +7,13 @@ from fractions import Fraction
 
 import pytest
 
+from cold_chain_helpers import RED
+from cold_chain_helpers import protocol_checks as full
 from conftest import refused
 from veinline import cold_chain as cc
 from veinline.blood import ComponentType
 
-RED = ComponentType.RED_CELLS
 PASS = cc.CheckResult.PASS
-
-
-def full(stage: cc.QualificationStage) -> tuple[tuple[str, cc.CheckResult], ...]:
-    return tuple((item, PASS) for item in cc.PROTOCOLS[stage])
 
 
 def judge(stage: cc.QualificationStage = cc.QualificationStage.PQ, on: date = date(2026, 12, 24),

@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from cold_chain_helpers import checks_text as checks
 from conftest import ACTOR, assert_blank_actor, cli_json, cli_text
 from veinline import cold_chain as cc
 from veinline.roles import is_mutation
@@ -17,11 +18,6 @@ def seeded(db: Path) -> Path:
              "--kind", "fridge", "--serial", "FR-1", "--location", "Cold room",
              "--maintenance-due", "2027-06-01")
     return db
-
-
-def checks(stage: cc.QualificationStage, *, fail_first: bool = False) -> str:
-    return ",".join(f"{item}:{'fail' if fail_first and index == 0 else 'pass'}"
-                    for index, item in enumerate(cc.PROTOCOLS[stage]))
 
 
 def qualify(db: Path, stage: cc.QualificationStage, expect: int = 0,

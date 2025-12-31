@@ -3,47 +3,35 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timezone
-from fractions import Fraction
 
-from conftest import ACTOR, NOW, refused
+import pytest
+
+from cold_chain_helpers import (
+    RED,
+    F,
+    qualify_all,
+    seed_equipment,
+)
+from cold_chain_helpers import (
+    store_mapping as mapping,
+)
+from cold_chain_helpers import (
+    store_qualify as qualify,
+)
+from conftest import NOW, refused
 from veinline import cold_chain as cc
-from veinline.blood import ComponentType
 from veinline.cold_chain_store import ColdChainStore
-from veinline.equipment import Equipment, EquipmentKind, EquipmentStatus
-from veinline.equipment_store import EquipmentStore
+from veinline.equipment import EquipmentKind, EquipmentStatus
 from veinline.store import Store
 
-RED = ComponentType.RED_CELLS
-F = Fraction
 
-
-def seed_equipment(store: Store, equipment_id: str = "EQ-1",
-                   kind: EquipmentKind = EquipmentKind.FRIDGE,
-                   status: EquipmentStatus = EquipmentStatus.IN_SERVICE) -> None:
-    calibration = date(2027, 1, 1) if kind.needs_calibration else None
-    EquipmentStore(store).add_equipment(Equipment(
-        equipment_id, kind, f"SN-{equipment_id}", "Cold room", calibration,
-        date(2027, 6, 1), status), actor=ACTOR)
-
-
-def qualify(store: Store, qualification_id: str, stage: cc.QualificationStage, *,
-            equipment_id: str = "EQ-1", at: datetime = NOW,
-            fail: bool = False) -> cc.Qualification:
-    checks = tuple((item, cc.CheckResult.FAIL if fail and index == 0 else cc.CheckResult.PASS)
-                   for index, item in enumerate(cc.PROTOCOLS[stage]))
-    return ColdChainStore(store).qualify(
-        qualification_id, equipment_id, RED, stage, at, checks=checks, setpoint=F(4),
-        alarm_low=F(3), alarm_high=F(11, 2), delay_minutes=5, actor=ACTOR)
-
-
-def qualify_all(store: Store) -> None:
-    qualify(store, "Q-IQ", cc.QualificationStage.IQ)
-    qualify(store, "Q-OQ", cc.QualificationStage.OQ)
-    qualify(store, "Q-PQ", cc.QualificationStage.PQ)
-
-
-def test_qualify_chain_records_checks_and_audit(store: Store) -> None:
+@pytest.fixture()
+def seeded(store: Store) -> Store:
     seed_equipment(store)
+    return store
+
+
+def test_qualify_chain_records_checks_and_audit(store: Store, seeded: Store) -> None:
     qualify_all(store)
     cold = ColdChainStore(store)
     pq = cold.get_qualification("Q-PQ")
@@ -59,8 +47,7 @@ def test_qualify_chain_records_checks_and_audit(store: Store) -> None:
     assert actions == ["cold_chain.qualified"] * 3
 
 
-def test_stage_cannot_leapfrog_missing_or_failed_prerequisite(store: Store) -> None:
-    seed_equipment(store)
+def test_stage_cannot_leapfrog_missing_or_failed_prerequisite(store: Store, seeded: Store) -> None:
     refused("qualification_prerequisite_missing",
             lambda: qualify(store, "Q-OQ", cc.QualificationStage.OQ))
     failed = qualify(store, "Q-IQ", cc.QualificationStage.IQ, fail=True)
@@ -73,8 +60,7 @@ def test_stage_cannot_leapfrog_missing_or_failed_prerequisite(store: Store) -> N
         cc.QualificationOutcome.QUALIFIED)
 
 
-def test_qualify_refusals(store: Store) -> None:
-    seed_equipment(store)
+def test_qualify_refusals(store: Store, seeded: Store) -> None:
     seed_equipment(store, "EQ-2", EquipmentKind.CENTRIFUGE)
     seed_equipment(store, "EQ-3", EquipmentKind.FREEZER, EquipmentStatus.MAINTENANCE)
     cold = ColdChainStore(store)
@@ -96,18 +82,8 @@ def test_qualify_refusals(store: Store) -> None:
         alarm_low=F(3), alarm_high=F(5), delay_minutes=5, actor=" "))
 
 
-def mapping(store: Store, mapping_id: str = "MAP-1", *, warm: bool = False,
-            at: datetime = NOW) -> cc.MappingStudy:
-    hot = ("9", "9") if warm else ("5", "6")
-    series = tuple(cc.ProbeSeries(probe_id, tuple(F(text) for text in readings))
-                   for probe_id, readings in (("P1", ("3", "4")), ("P2", ("4", "5")),
-                                              ("P3", hot)))
-    return ColdChainStore(store).record_mapping(
-        mapping_id, "EQ-1", RED, at, series=series, interval_minutes=30, actor=ACTOR)
 
-
-def test_mapping_round_trip_probes_and_audit(store: Store) -> None:
-    seed_equipment(store)
+def test_mapping_round_trip_probes_and_audit(store: Store, seeded: Store) -> None:
     study = mapping(store)
     cold = ColdChainStore(store)
     assert study.outcome is cc.QualificationOutcome.QUALIFIED
@@ -124,8 +100,7 @@ def test_mapping_round_trip_probes_and_audit(store: Store) -> None:
     assert actions == ["cold_chain.mapping_qualified"]
 
 
-def test_summary_qualified_then_due_soon_then_overdue(store: Store) -> None:
-    seed_equipment(store)
+def test_summary_qualified_then_due_soon_then_overdue(store: Store, seeded: Store) -> None:
     qualify_all(store)
     mapping(store)
     cold = ColdChainStore(store)
@@ -144,8 +119,7 @@ def test_summary_qualified_then_due_soon_then_overdue(store: Store) -> None:
     assert overdue.standings[0].reason_codes == ("requalification_overdue",)
 
 
-def test_summary_never_qualified_and_failed_mapping(store: Store) -> None:
-    seed_equipment(store)
+def test_summary_never_qualified_and_failed_mapping(store: Store, seeded: Store) -> None:
     seed_equipment(store, "EQ-2", EquipmentKind.FREEZER)
     seed_equipment(store, "EQ-3", EquipmentKind.CENTRIFUGE)
     qualify_all(store)
