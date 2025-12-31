@@ -6,12 +6,10 @@ from fractions import Fraction
 
 import pytest
 
+from cold_chain_helpers import RED, F
 from conftest import refused
 from veinline import cold_chain as cc
 from veinline.blood import ComponentType
-
-RED = ComponentType.RED_CELLS
-F = Fraction
 
 
 def probe(probe_id: str, *readings: str) -> cc.ProbeSeries:
