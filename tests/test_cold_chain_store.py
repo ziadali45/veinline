@@ -149,3 +149,11 @@ def test_retired_storage_and_rejected_excursion_standing(store: Store,
     standing = ColdChainStore(store).summary(date(2026, 12, 24)).standings[0]
     assert standing.reason_codes == ("mapping_failed", "excursion_impact_not_acceptable")
     assert standing.latest_disposition == "reject"
+
+
+def test_summary_mapping_missing_after_qualification(store: Store,
+                                                     seeded: Store) -> None:
+    qualify_all(store)
+    standing = ColdChainStore(store).summary(date(2026, 12, 24)).standings[0]
+    assert standing.reason_codes == ("mapping_missing",)
+    assert standing.latest_mapping_outcome is None
