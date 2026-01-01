@@ -107,3 +107,12 @@ def test_platelet_budget_is_tighter_than_plasma() -> None:
                                  interval_minutes=60)
     assert frozen.degree_hours_above == 10
     assert frozen.disposition is cc.ExcursionDisposition.QUARANTINE
+
+
+def test_mapping_odd_reading_count_median_and_excursion_rejection() -> None:
+    study = cc.assess_mapping(RED, (probe("P1", "3", "4", "5"), probe("P2", "4", "4", "4"),
+                                    probe("P3", "9", "9", "9")), interval_minutes=120)
+    assert study.median_celsius == 4 and study.reading_count == 9
+    assert study.excursion.degree_hours_above == 12
+    assert study.excursion.disposition is cc.ExcursionDisposition.REJECT
+    assert "excursion_impact_not_acceptable" in study.reason_codes

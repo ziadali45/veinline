@@ -264,10 +264,11 @@ class ColdChainStore(Repository):
         mapping = self._latest_mapping(asset.equipment_id, component)
         if mapping is None:
             reasons.append("mapping_missing")
-        elif mapping.outcome is not cc.QualificationOutcome.QUALIFIED:
-            reasons.append("mapping_failed")
-        elif mapping.disposition is not cc.ExcursionDisposition.ACCEPT:
-            reasons.append("excursion_impact_not_acceptable")
+        else:
+            if mapping.outcome is not cc.QualificationOutcome.QUALIFIED:
+                reasons.append("mapping_failed")
+            if mapping.disposition is not cc.ExcursionDisposition.ACCEPT:
+                reasons.append("excursion_impact_not_acceptable")
         next_due = min(dues) if dues else None
         due_soon = (next_due is not None and on <= next_due
                     <= on + timedelta(days=DUE_SOON_DAYS))

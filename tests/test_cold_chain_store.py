@@ -131,3 +131,21 @@ def test_summary_never_qualified_and_failed_mapping(store: Store, seeded: Store)
     assert by_id["EQ-1"].reason_codes == ("mapping_failed",)
     assert by_id["EQ-2"].reason_codes == ("never_qualified",)
     assert by_id["EQ-2"].component_type is None and summary.needs_attention
+
+
+def test_retired_storage_and_rejected_excursion_standing(store: Store,
+                                                         seeded: Store) -> None:
+    seed_equipment(store, "EQ-9", EquipmentKind.FREEZER)
+    store.execute("UPDATE equipment SET status = 'retired' WHERE equipment_id = 'EQ-9'")
+    refused("equipment_retired", lambda: qualify(
+        store, "Q-R", cc.QualificationStage.IQ, equipment_id="EQ-9"))
+    qualify_all(store)
+    series = tuple(cc.ProbeSeries(probe_id, tuple(F(text) for text in readings))
+                   for probe_id, readings in (("P1", ("3", "4", "5")),
+                                              ("P2", ("4", "4", "4")),
+                                              ("P3", ("9", "9", "9"))))
+    ColdChainStore(store).record_mapping(
+        "MAP-HOT", "EQ-1", RED, NOW, series=series, interval_minutes=120, actor="nurse-1")
+    standing = ColdChainStore(store).summary(date(2026, 12, 24)).standings[0]
+    assert standing.reason_codes == ("mapping_failed", "excursion_impact_not_acceptable")
+    assert standing.latest_disposition == "reject"
