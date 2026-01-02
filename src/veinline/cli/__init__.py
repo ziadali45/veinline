@@ -26,6 +26,7 @@ from veinline.cli import (
     audit_dataset_cli,
     backup_cli,
     billing_cli,
+    cold_chain_cli,
     compat_cli,
     competency_cli,
     component_cli,
@@ -124,6 +125,7 @@ AREAS: tuple[Area, ...] = (
     maintenance_cli.AREA,
     audit_dataset_cli.AREA,
     iron_program_cli.AREA,
+    cold_chain_cli.AREA,
 )
 
 
