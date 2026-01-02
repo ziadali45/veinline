@@ -146,6 +146,12 @@ _KEY_COLUMNS = {
     # submission column is the allowlist key for paging.
     "audit_dataset_completeness": "submission_id",
     "iron_program_enrolments": "enrolment_id", "iron_program_dispensing": "dispense_id",
+    "cold_chain_qualifications": "qualification_id",
+    # Checks and probes are keyed by composite pairs; the parent
+    # column is the allowlist key for paging.
+    "cold_chain_checks": "qualification_id",
+    "cold_chain_mappings": "mapping_id",
+    "cold_chain_mapping_probes": "mapping_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and
