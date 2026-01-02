@@ -148,6 +148,8 @@ READ_VERBS = frozenset({
     "validate", "benchmark",
     # Iron-program reads: ``summary`` above already covers the only
     # report; enrol/dispense mutate and are enforced by default.
+    # Cold-chain reads: ``summary`` above only reports;
+    # qualify/mapping record audited verdicts and mutate.
 })
 
 # Read verbs whose spelling is a mutation in another area: ``qc``

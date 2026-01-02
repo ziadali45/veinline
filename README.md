@@ -110,6 +110,7 @@ written to the audit trail), and `--version`.
 | `donor-safety` | Donor adverse events, follow-up chase, exact rates |
 | `appointments` | Session plans, chair/staff capacity, booking, waitlist |
 | `audit-dataset` | National audit returns, completeness, benchmark, funnel outliers |
+| `cold-chain` | IQ/OQ/PQ qualification, temperature mapping, excursion impact |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -256,6 +257,10 @@ guides live in `docs/`:
   fixed case definitions, weighted exact completeness scoring,
   cross-field validation, exact percentile/quartile benchmarking,
   and funnel-plot outlier flagging.
+- `docs/cold-chain.md` — storage equipment IQ/OQ/PQ qualification
+  with exact alarm margins, temperature mapping statistics and mean
+  kinetic temperature, degree-hour excursion impact, and seasonal
+  requalification.
 
 ## Configuration
 
@@ -330,8 +335,10 @@ Exit codes are stable and safe to script against:
   whose backtest accuracy is poor, an appointment booking refused
   (session full or donor ineligible) or only waitlisted, a reminder
   due, a no-show outcome, or an appointment summary whose expected
-  attendance exceeds real places, or a national audit return that
-  is incomplete or a benchmark outlier.
+  attendance exceeds real places, a national audit return that is
+  incomplete or a benchmark outlier, a cold-chain qualification or
+  mapping study that failed, or a cold-chain summary holding an
+  unqualified, overdue, or due-soon storage asset.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database, or a failed
   health check. The error line
