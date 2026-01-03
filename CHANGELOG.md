@@ -5,6 +5,17 @@ Keep a Changelog and versions follow Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.17.0] - 2024-12-25
+
+### Added
+
+- Transfusion audit dataset (migration v51): case definitions,
+  completeness, benchmarking, funnel limits.
+- Donor iron programme (migration v52): enrolment, dispensing,
+  adherence, response, effectiveness, cost.
+- Cold chain qualification (migration v53): IQ/OQ/PQ, temperature
+  mapping, excursion impact, requalification.
+
 ## [0.16.0] - 2024-12-25
 
 ### Added
