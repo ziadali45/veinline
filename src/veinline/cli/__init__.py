@@ -23,8 +23,10 @@ from veinline.cli import (
     apheresis_cli,
     appointments_cli,
     audit_cli,
+    audit_dataset_cli,
     backup_cli,
     billing_cli,
+    cold_chain_cli,
     compat_cli,
     competency_cli,
     component_cli,
@@ -48,6 +50,7 @@ from veinline.cli import (
     hospital_cli,
     inventory_cli,
     inventory_opt_cli,
+    iron_program_cli,
     logistics_cli,
     maintenance_cli,
     mtp_cli,
@@ -120,6 +123,9 @@ AREAS: tuple[Area, ...] = (
     donor_safety_cli.AREA,
     appointments_cli.AREA,
     maintenance_cli.AREA,
+    audit_dataset_cli.AREA,
+    iron_program_cli.AREA,
+    cold_chain_cli.AREA,
 )
 
 
