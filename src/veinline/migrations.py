@@ -2470,4 +2470,139 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
                    "equipment_id, starts_on, contract_id"),
         ),
     ),
+    (
+        51,
+        _migration(
+            # National transfusion audit dataset: one aggregate return
+            # per site, indicator and period, with per-field
+            # completeness counts over its eligible cases. Rates,
+            # percentiles and funnel limits derive from these rows.
+            _table(
+                "audit_dataset_submissions",
+                _pk("submission_id"),
+                _texts("site_code period_start period_end indicator"),
+                _ints("eligible_cases excluded_cases denominator numerator"),
+                _text("submitted_at"),
+                _ACTOR,
+                _NOTES,
+                "UNIQUE (site_code, period_start, period_end, indicator)",
+                "CHECK (eligible_cases >= 0 AND excluded_cases >= 0)",
+                "CHECK (denominator >= 0 AND numerator BETWEEN 0 AND denominator)",
+                "CHECK (denominator + excluded_cases = eligible_cases)",
+                "CHECK (period_end >= period_start)",
+            ),
+            _index("audit_dataset_peer_idx", "audit_dataset_submissions",
+                   "indicator, period_start, period_end, site_code"),
+            _table(
+                "audit_dataset_completeness",
+                _ref("submission_id", "audit_dataset_submissions", "submission_id"),
+                _text("field_name"),
+                _ints("present_count expected_count"),
+                _composite_pk("submission_id", "field_name"),
+                "CHECK (expected_count >= 0)",
+                "CHECK (present_count BETWEEN 0 AND expected_count)",
+            ),
+            _index("audit_dataset_completeness_idx", "audit_dataset_completeness",
+                   "submission_id, field_name"),
+        ),
+    ),
+    (
+        52,
+        _migration(
+            # Donor iron programme: enrolment courses with exact
+            # fraction baseline ferritin and minor-unit costs, and
+            # their dispensing packs with reported doses taken.
+            # Adherence, response, and effectiveness derive on read.
+            _table(
+                "iron_program_enrolments",
+                _pk("enrolment_id"),
+                _DONOR_REF,
+                _texts("enrolled_on baseline_ferritin_ng_ml baseline_status preparation"),
+                "elemental_iron_mg INTEGER NOT NULL"
+                " CHECK (elemental_iron_mg BETWEEN 10 AND 200)",
+                "doses_per_week INTEGER NOT NULL CHECK (doses_per_week BETWEEN 1 AND 7)",
+                "duration_days INTEGER NOT NULL CHECK (duration_days BETWEEN 28 AND 180)",
+                "tablet_cost_minor INTEGER NOT NULL CHECK (tablet_cost_minor >= 0)",
+                "programme_cost_minor INTEGER NOT NULL CHECK (programme_cost_minor >= 0)",
+                _ACTOR,
+                _NOTES,
+            ),
+            _index("iron_program_enrolments_donor_idx", "iron_program_enrolments",
+                   "donor_id, enrolled_on, enrolment_id"),
+            _table(
+                "iron_program_dispensing",
+                _pk("dispense_id"),
+                _ref("enrolment_id", "iron_program_enrolments", "enrolment_id"),
+                _text("dispensed_on"),
+                "tablets_dispensed INTEGER NOT NULL CHECK (tablets_dispensed > 0)",
+                "tablets_taken INTEGER NOT NULL CHECK (tablets_taken >= 0)",
+                _ACTOR,
+                _NOTES,
+            ),
+            _index("iron_program_dispensing_course_idx", "iron_program_dispensing",
+                   "enrolment_id, dispensed_on, dispense_id"),
+        ),
+    ),
+    (
+        53,
+        _migration(
+            # Cold-chain qualification: IQ/OQ/PQ protocol runs with
+            # their itemised checks and exact alarm thresholds, and
+            # temperature mapping studies with per-probe exact
+            # statistics. Fractions are text, as everywhere exact
+            # values are stored; only MKT is a real.
+            _table(
+                "cold_chain_qualifications",
+                _pk("qualification_id"),
+                _ref("equipment_id", "equipment", "equipment_id"),
+                _texts("component_type stage performed_at season outcome reason_codes"),
+                _ints("checks_passed checks_total"),
+                _texts("setpoint_celsius alarm_low_celsius alarm_high_celsius"),
+                "alarm_delay_minutes INTEGER NOT NULL"
+                " CHECK (alarm_delay_minutes BETWEEN 0 AND 1440)",
+                _flag("alarm_valid"),
+                _optional_text("next_due_on"),
+                _ACTOR,
+                _NOTES,
+                "CHECK (checks_passed BETWEEN 0 AND checks_total)",
+                "CHECK (alarm_valid IN (0, 1))",
+            ),
+            _index("cold_chain_qual_asset_idx", "cold_chain_qualifications",
+                   "equipment_id, stage, performed_at, qualification_id"),
+            _table(
+                "cold_chain_checks",
+                _ref("qualification_id", "cold_chain_qualifications", "qualification_id"),
+                _texts("item result"),
+                _composite_pk("qualification_id", "item"),
+            ),
+            _table(
+                "cold_chain_mappings",
+                _pk("mapping_id"),
+                _ref("equipment_id", "equipment", "equipment_id"),
+                _texts("component_type started_at"),
+                "interval_minutes INTEGER NOT NULL"
+                " CHECK (interval_minutes BETWEEN 1 AND 1440)",
+                _ints("probe_count reading_count"),
+                _texts("outcome reason_codes mean_celsius variance_celsius2"),
+                _texts("median_celsius minimum_celsius maximum_celsius"),
+                _texts("hot_probe cold_probe uniformity_celsius in_band_fraction"),
+                _real("mean_kinetic_temperature_celsius"),
+                _texts("degree_hours_above degree_hours_below disposition"),
+                _ACTOR,
+                _NOTES,
+                "CHECK (probe_count >= 3 AND reading_count >= probe_count * 2)",
+            ),
+            _index("cold_chain_mapping_asset_idx", "cold_chain_mappings",
+                   "equipment_id, started_at, mapping_id"),
+            _table(
+                "cold_chain_mapping_probes",
+                _ref("mapping_id", "cold_chain_mappings", "mapping_id"),
+                _text("probe_id"),
+                _int("reading_count"),
+                _texts("mean_celsius variance_celsius2 minimum_celsius maximum_celsius"),
+                _texts("degree_hours_above degree_hours_below"),
+                _composite_pk("mapping_id", "probe_id"),
+            ),
+        ),
+    ),
 )

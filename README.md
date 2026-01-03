@@ -87,6 +87,7 @@ written to the audit trail), and `--version`.
 | `stemcell`  | Cord blood units, HLA match search, cell dose, reservation    |
 | `therapeutic` | Therapeutic apheresis patients, courses, sessions, volumes |
 | `ferritin`  | Donor ferritin, iron status, interval, trend, at-risk list  |
+| `iron-program` | Donor iron courses, exact packs, adherence, response, cost |
 | `pbm`       | Pre-op anaemia screening, iron/TXA plan, salvage, bundle    |
 | `mtp`       | Massive transfusion protocol: criteria, packs, ratios       |
 | `eqa` | External quality assessment schemes, distributions, z-scores |
@@ -108,6 +109,8 @@ written to the audit trail), and `--version`.
 | `rostering` | Workforce shifts, skill requirements, availability, working time |
 | `donor-safety` | Donor adverse events, follow-up chase, exact rates |
 | `appointments` | Session plans, chair/staff capacity, booking, waitlist |
+| `audit-dataset` | National audit returns, completeness, benchmark, funnel outliers |
+| `cold-chain` | IQ/OQ/PQ qualification, temperature mapping, excursion impact |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -174,6 +177,9 @@ guides live in `docs/`:
 - `docs/ferritin.md` — donor ferritin results, sex-specific
   iron status, interval adjustment, supplementation, trend and
   projected depletion, at-risk donors.
+- `docs/iron-program.md` — donor iron programme enrolment criteria,
+  exact 28-day dispensing packs, adherence, ferritin response,
+  deferral-reduction effectiveness, minor-unit cost per donor.
 - `docs/pbm.md` — patient blood management: pre-operative anaemia
   screening, iron therapy, tranexamic acid, cell salvage,
   restrictive/single-unit transfusion policy, bundle compliance.
@@ -247,6 +253,14 @@ guides live in `docs/`:
   exact chair/staff capacity, slot grid, eligibility-interval
   booking rules, published no-show score, overbooking limit,
   waitlist promotion, and the reminder schedule.
+- `docs/audit-dataset.md` — national transfusion audit dataset:
+  fixed case definitions, weighted exact completeness scoring,
+  cross-field validation, exact percentile/quartile benchmarking,
+  and funnel-plot outlier flagging.
+- `docs/cold-chain.md` — storage equipment IQ/OQ/PQ qualification
+  with exact alarm margins, temperature mapping statistics and mean
+  kinetic temperature, degree-hour excursion impact, and seasonal
+  requalification.
 
 ## Configuration
 
@@ -276,7 +290,8 @@ Exit codes are stable and safe to script against:
   inter-site transfer suggestion, a short transfer receipt, an
   operator not currently competent for an area, a competency
   expired or due for renewal, an audit cycle below its compliance
-  target, a ferritin answer that is deficient or at risk, no
+  target, a ferritin answer that is deficient or at risk, an
+  iron-programme donor who is non-adherent, no
   suitable unit for a neonatal aliquot plan or reserve, a
   serology-vs-genotype discrepancy found, no adequate cord unit
   in a stem cell search, a PBM answer that is anaemic, below the
@@ -320,7 +335,10 @@ Exit codes are stable and safe to script against:
   whose backtest accuracy is poor, an appointment booking refused
   (session full or donor ineligible) or only waitlisted, a reminder
   due, a no-show outcome, or an appointment summary whose expected
-  attendance exceeds real places.
+  attendance exceeds real places, a national audit return that is
+  incomplete or a benchmark outlier, a cold-chain qualification or
+  mapping study that failed, or a cold-chain summary holding an
+  unqualified, overdue, or due-soon storage asset.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database, or a failed
   health check. The error line

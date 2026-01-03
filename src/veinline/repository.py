@@ -141,6 +141,17 @@ _KEY_COLUMNS = {
     "maintenance_schedules": "schedule_id", "maintenance_completions": "completion_id",
     "breakdowns": "breakdown_id", "spare_parts": "part_id", "spare_part_uses": "use_id",
     "service_contracts": "contract_id",
+    "audit_dataset_submissions": "submission_id",
+    # Completeness rows are keyed by (submission, field); the
+    # submission column is the allowlist key for paging.
+    "audit_dataset_completeness": "submission_id",
+    "iron_program_enrolments": "enrolment_id", "iron_program_dispensing": "dispense_id",
+    "cold_chain_qualifications": "qualification_id",
+    # Checks and probes are keyed by composite pairs; the parent
+    # column is the allowlist key for paging.
+    "cold_chain_checks": "qualification_id",
+    "cold_chain_mappings": "mapping_id",
+    "cold_chain_mapping_probes": "mapping_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and
