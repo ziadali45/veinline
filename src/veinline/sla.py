@@ -13,14 +13,14 @@ from __future__ import annotations
 
 from calendar import monthrange
 from dataclasses import dataclass, replace
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from fractions import Fraction
 
 from veinline.billing import percent_of, require_minor_units
 from veinline.errors import VeinlineError
 from veinline.failures import reject
 from veinline.orders import Urgency
-from veinline.records import Noted
+from veinline.records import Noted, Reasoned
 from veinline.timeutil import require_aware
 from veinline.validation import ParseableEnum, require_identifier, require_int_range
 
@@ -187,3 +187,181 @@ def credit_for(definition: SlaDefinition, breach_codes: tuple[str, ...]) -> int:
                  for code in breach_codes if code in percents)
     cap = percent_of(definition.monthly_fee_minor, definition.credit_cap_percent)
     return min(earned, cap)
+
+
+@dataclass(frozen=True)
+class OrderPerformance:
+    """One order's outcome inside a measurement period.
+
+    ``completed_at`` is when the last requested unit was issued, so
+    delivery time measures the whole order, not its first unit: a
+    hospital waiting on the final unit is still waiting.
+    """
+
+    order_id: str
+    urgency: Urgency
+    placed_at: datetime
+    required_units: int
+    issued_units: int
+    completed_at: datetime | None
+
+    @property
+    def complete(self) -> bool:
+        return self.issued_units == self.required_units
+
+    @property
+    def delivery_minutes(self) -> Fraction | None:
+        """Exact elapsed minutes to completion, microseconds kept."""
+        if self.completed_at is None:
+            return None
+        elapsed = self.completed_at - self.placed_at
+        micros = elapsed.days * 86_400_000_000 + elapsed.seconds * 1_000_000
+        return Fraction(micros + elapsed.microseconds, 60_000_000)
+
+
+def validate_order_performance(order: OrderPerformance) -> OrderPerformance:
+    require_aware(order.placed_at)
+    if order.completed_at is not None:
+        require_aware(order.completed_at)
+        if order.completed_at < order.placed_at:
+            reject(f"order {order.order_id} completed before it was placed",
+                   "sla_completion_before_placed")
+    require_int_range(order.required_units, "required_units", minimum=1, maximum=100000)
+    require_int_range(order.issued_units, "issued_units", minimum=0,
+                      maximum=order.required_units)
+    if order.complete != (order.completed_at is not None):
+        reject(f"order {order.order_id} completion disagrees with issued units",
+               "sla_completion_mismatch")
+    return replace(order, order_id=require_identifier(order.order_id, "order_id"))
+
+
+@dataclass(frozen=True)
+class UrgencyPerformance:
+    """Exact rates for one urgency inside a measurement period."""
+
+    urgency: Urgency
+    orders_count: int
+    required_units: int
+    issued_units: int
+    fill_rate: Fraction | None
+    on_time_orders: int
+    late_orders: int
+    pending_orders: int
+    on_time_rate: Fraction | None
+    mean_delivery_minutes: Fraction | None
+    worst_delivery_minutes: Fraction | None
+
+
+@dataclass(frozen=True)
+class PerformanceAssessment(Reasoned):
+    """A period judged against one SLA: rates, breaches, credit."""
+
+    sla_id: str
+    hospital_id: str
+    period_start: date
+    period_end: date
+    status: SlaStatus
+    orders_count: int
+    required_units: int
+    issued_units: int
+    fill_rate: Fraction | None
+    on_time_orders: int
+    late_orders: int
+    pending_orders: int
+    on_time_rate: Fraction | None
+    fill_shortfall: Fraction | None
+    on_time_shortfall: Fraction | None
+    credit_minor: int
+    monthly_fee_minor: int
+    by_urgency: tuple[UrgencyPerformance, ...]
+
+    @property
+    def breach_codes(self) -> tuple[str, ...]:
+        return self.reason_codes
+
+    @property
+    def breached(self) -> bool:
+        return self.status is SlaStatus.BREACHED
+
+
+def _rate(numerator: int, denominator: int) -> Fraction | None:
+    return Fraction(numerator, denominator) if denominator else None
+
+
+def _urgency_performance(definition: SlaDefinition, urgency: Urgency,
+                         orders: tuple[OrderPerformance, ...],
+                         evaluated_at: datetime) -> UrgencyPerformance:
+    window = definition.delivery_minutes(urgency)
+    on_time = late = pending = 0
+    deliveries: list[Fraction] = []
+    for order in orders:
+        elapsed = order.delivery_minutes
+        if elapsed is not None:
+            deliveries.append(elapsed)
+            on_time, late = on_time + (elapsed <= window), late + (elapsed > window)
+        elif definition.deadline(urgency, order.placed_at) < evaluated_at:
+            late += 1
+        else:
+            pending += 1
+    required = sum(order.required_units for order in orders)
+    issued = sum(order.issued_units for order in orders)
+    return UrgencyPerformance(
+        urgency, len(orders), required, issued, _rate(issued, required), on_time,
+        late, pending, _rate(on_time, on_time + late),
+        sum(deliveries, Fraction(0)) / len(deliveries) if deliveries else None,
+        max(deliveries) if deliveries else None)
+
+
+def assess_performance(definition: SlaDefinition, period_start: date, period_end: date,
+                       orders: tuple[OrderPerformance, ...]) -> PerformanceAssessment:
+    """Judge one period's orders against the SLA, exactly.
+
+    Fill rate is issued over requested units. On-time rate counts
+    orders completed inside their urgency window over orders whose
+    verdict is known: completed orders, plus unfilled orders whose
+    deadline has passed by period end. An unfilled order still
+    inside its window at period end is pending, neither credited
+    nor blamed. Any late emergency order breaches on its own,
+    however good the blended rates look.
+    """
+    checked = validate_definition(definition)
+    validate_period(checked, period_start, period_end)
+    seen: set[str] = set()
+    for order in orders:
+        validate_order_performance(order)
+        if order.order_id in seen:
+            reject(f"order {order.order_id} measured twice", "sla_duplicate_order")
+        seen.add(order.order_id)
+        if not period_start <= order.placed_at.date() <= period_end:
+            reject(f"order {order.order_id} placed outside the period",
+                   "sla_order_outside_period")
+    evaluated_at = datetime(period_end.year, period_end.month, period_end.day,
+                            tzinfo=timezone.utc) + timedelta(days=1)
+    by_urgency = tuple(_urgency_performance(
+        checked, urgency, tuple(o for o in orders if o.urgency is urgency), evaluated_at)
+        for urgency in Urgency)
+    required = sum(part.required_units for part in by_urgency)
+    issued = sum(part.issued_units for part in by_urgency)
+    on_time = sum(part.on_time_orders for part in by_urgency)
+    late = sum(part.late_orders for part in by_urgency)
+    fill_rate, on_time_rate = _rate(issued, required), _rate(on_time, on_time + late)
+    codes: list[str] = []
+    if fill_rate is not None and fill_rate < checked.fill_rate_target:
+        codes.append("fill_rate_breach")
+    if on_time_rate is not None and on_time_rate < checked.on_time_target:
+        codes.append("on_time_breach")
+    emergency = next(part for part in by_urgency if part.urgency is Urgency.EMERGENCY)
+    if emergency.late_orders:
+        codes.append("emergency_delivery_breach")
+    status = (SlaStatus.NO_ACTIVITY if not orders else
+              SlaStatus.BREACHED if codes else SlaStatus.COMPLIANT)
+    return PerformanceAssessment(
+        checked.sla_id, checked.hospital_id, period_start, period_end, status,
+        len(orders), required, issued, fill_rate, on_time, late,
+        sum(part.pending_orders for part in by_urgency), on_time_rate,
+        max(Fraction(0), checked.fill_rate_target - fill_rate)
+        if fill_rate is not None else None,
+        max(Fraction(0), checked.on_time_target - on_time_rate)
+        if on_time_rate is not None else None,
+        credit_for(checked, tuple(codes)), checked.monthly_fee_minor, by_urgency,
+        reason_codes=tuple(codes))
