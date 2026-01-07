@@ -365,3 +365,152 @@ def assess_performance(definition: SlaDefinition, period_start: date, period_end
         if on_time_rate is not None else None,
         credit_for(checked, tuple(codes)), checked.monthly_fee_minor, by_urgency,
         reason_codes=tuple(codes))
+
+
+@dataclass(frozen=True)
+class SlaMeasurement(Noted, Reasoned):
+    """A stored period verdict: the assessment, snapshotted whole.
+
+    Rates and shortfalls are stored as exact fraction text, so the
+    scorecard a hospital disputes next quarter reads back the same
+    numbers the credit was computed from.
+    """
+
+    measurement_id: str
+    sla_id: str
+    hospital_id: str
+    period_start: date
+    period_end: date
+    measured_at: datetime
+    status: SlaStatus
+    orders_count: int
+    required_units: int
+    issued_units: int
+    fill_rate: Fraction | None
+    on_time_orders: int
+    late_orders: int
+    pending_orders: int
+    on_time_rate: Fraction | None
+    fill_shortfall: Fraction | None
+    on_time_shortfall: Fraction | None
+    credit_minor: int
+    monthly_fee_minor: int
+    actor: str
+
+    @property
+    def breach_codes(self) -> tuple[str, ...]:
+        return self.reason_codes
+
+
+@dataclass(frozen=True)
+class UrgencyMeasurement:
+    """One urgency row of a stored measurement."""
+
+    measurement_id: str
+    urgency: Urgency
+    orders_count: int
+    required_units: int
+    issued_units: int
+    fill_rate: Fraction | None
+    on_time_orders: int
+    late_orders: int
+    pending_orders: int
+    on_time_rate: Fraction | None
+    mean_delivery_minutes: Fraction | None
+    worst_delivery_minutes: Fraction | None
+
+
+def measurement_from_assessment(measurement_id: str, assessment: PerformanceAssessment,
+                                measured_at: datetime, *, actor: str,
+                                notes: str = "") -> SlaMeasurement:
+    require_aware(measured_at)
+    return SlaMeasurement(
+        require_identifier(measurement_id, "measurement_id"), assessment.sla_id,
+        assessment.hospital_id, assessment.period_start, assessment.period_end,
+        measured_at, assessment.status, assessment.orders_count,
+        assessment.required_units, assessment.issued_units, assessment.fill_rate,
+        assessment.on_time_orders, assessment.late_orders, assessment.pending_orders,
+        assessment.on_time_rate, assessment.fill_shortfall,
+        assessment.on_time_shortfall, assessment.credit_minor,
+        assessment.monthly_fee_minor, actor.strip(), notes=notes.strip(),
+        reason_codes=assessment.reason_codes)
+
+
+def urgency_measurements(measurement_id: str,
+                         assessment: PerformanceAssessment) -> tuple[UrgencyMeasurement, ...]:
+    return tuple(UrgencyMeasurement(
+        measurement_id, part.urgency, part.orders_count, part.required_units,
+        part.issued_units, part.fill_rate, part.on_time_orders, part.late_orders,
+        part.pending_orders, part.on_time_rate, part.mean_delivery_minutes,
+        part.worst_delivery_minutes) for part in assessment.by_urgency)
+
+
+@dataclass(frozen=True)
+class ScorecardEntry(Reasoned):
+    """One SLA's standing for one month; unmeasured is its own flag."""
+
+    sla_id: str
+    hospital_id: str
+    contract_id: str
+    month_start: date
+    month_end: date
+    measured: bool
+    measurement_id: str | None
+    status: SlaStatus | None
+    fill_rate: Fraction | None
+    fill_rate_target: Fraction
+    on_time_rate: Fraction | None
+    on_time_target: Fraction
+    credit_minor: int
+
+
+@dataclass(frozen=True)
+class MonthlyScorecard:
+    """Every SLA a hospital held in a month, judged together."""
+
+    hospital_id: str
+    month_start: date
+    month_end: date
+    entries: tuple[ScorecardEntry, ...]
+    measured_count: int
+    compliant_count: int
+    breached_count: int
+    missing_count: int
+    total_credit_minor: int
+
+    @property
+    def needs_attention(self) -> bool:
+        return any(not entry.measured or entry.status is not SlaStatus.COMPLIANT
+                   for entry in self.entries)
+
+
+def scorecard_entry(definition: SlaDefinition, month_start: date, month_end: date,
+                    measurement: SlaMeasurement | None) -> ScorecardEntry:
+    """Pair a definition with its month measurement, or its absence."""
+    if measurement is not None and (
+            measurement.sla_id != definition.sla_id
+            or (measurement.period_start, measurement.period_end)
+            != (month_start, month_end)):
+        reject(f"measurement {measurement.measurement_id} is not "
+               f"{definition.sla_id} for {month_start.isoformat()}",
+               "sla_scorecard_mismatch")
+    codes = measurement.reason_codes if measurement else ("measurement_missing",)
+    return ScorecardEntry(
+        definition.sla_id, definition.hospital_id, definition.contract_id,
+        month_start, month_end, measurement is not None,
+        measurement.measurement_id if measurement else None,
+        measurement.status if measurement else None,
+        measurement.fill_rate if measurement else None, definition.fill_rate_target,
+        measurement.on_time_rate if measurement else None, definition.on_time_target,
+        measurement.credit_minor if measurement else 0, reason_codes=codes)
+
+
+def build_scorecard(hospital_id: str, month_start: date, month_end: date,
+                    entries: tuple[ScorecardEntry, ...]) -> MonthlyScorecard:
+    return MonthlyScorecard(
+        hospital_id, month_start, month_end, entries,
+        sum(1 for entry in entries if entry.measured),
+        sum(1 for entry in entries if entry.status is SlaStatus.COMPLIANT),
+        sum(1 for entry in entries if entry.status is SlaStatus.BREACHED),
+        sum(1 for entry in entries if not entry.measured),
+        sum(entry.credit_minor for entry in entries))
