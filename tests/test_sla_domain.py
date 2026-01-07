@@ -9,7 +9,16 @@ from fractions import Fraction
 from conftest import refused
 from sla_helpers import make_definition
 from veinline.orders import Urgency
-from veinline.sla import credit_for, month_bounds, parse_month, validate_definition
+from veinline.sla import (
+    OrderPerformance,
+    SlaStatus,
+    assess_performance,
+    credit_for,
+    month_bounds,
+    parse_month,
+    validate_definition,
+    validate_order_performance,
+)
 
 
 def test_definition_windows_deadline_and_coverage() -> None:
@@ -69,3 +78,74 @@ def test_month_bounds_and_parse() -> None:
     refused("bad_month", lambda: parse_month("2026-13"))
     refused("bad_month", lambda: parse_month("Dec 2026"))
     refused("month_out_of_range", lambda: month_bounds(2026, 13))
+
+
+def _order(order_id: str, urgency: Urgency, placed: datetime,
+           units: tuple[int, int], completed: datetime | None) -> OrderPerformance:
+    return OrderPerformance(order_id, urgency, placed, units[0], units[1], completed)
+
+
+def test_assessment_compliant_exact_rates() -> None:
+    placed = datetime(2026, 12, 10, 9, 0, tzinfo=timezone.utc)
+    orders = (
+        _order("O-1", Urgency.EMERGENCY, placed, (2, 2),
+               datetime(2026, 12, 10, 12, 30, tzinfo=timezone.utc)),
+        _order("O-2", Urgency.ROUTINE, placed, (4, 4),
+               datetime(2026, 12, 12, 9, 0, tzinfo=timezone.utc)),
+    )
+    result = assess_performance(make_definition(), date(2026, 12, 1),
+                                date(2026, 12, 31), orders)
+    assert result.status is SlaStatus.COMPLIANT and result.breach_codes == ()
+    assert result.fill_rate == Fraction(1) and result.on_time_rate == Fraction(1)
+    assert result.credit_minor == 0 and result.fill_shortfall == Fraction(0)
+    emergency = next(part for part in result.by_urgency
+                     if part.urgency is Urgency.EMERGENCY)
+    assert emergency.mean_delivery_minutes == Fraction(210)
+    assert emergency.worst_delivery_minutes == Fraction(210)
+
+
+def test_assessment_breaches_pending_and_credit() -> None:
+    placed = datetime(2026, 12, 10, 9, 0, tzinfo=timezone.utc)
+    orders = (
+        # Emergency completed one minute past its 240-minute window.
+        _order("O-1", Urgency.EMERGENCY, placed, (2, 2),
+               datetime(2026, 12, 10, 13, 1, tzinfo=timezone.utc)),
+        # Urgent half-filled and long past deadline at period end.
+        _order("O-2", Urgency.URGENT, placed, (4, 2), None),
+        # Routine placed on the last day, still inside its window.
+        _order("O-3", Urgency.ROUTINE,
+               datetime(2026, 12, 31, 9, 0, tzinfo=timezone.utc), (2, 0), None),
+    )
+    result = assess_performance(make_definition(), date(2026, 12, 1),
+                                date(2026, 12, 31), orders)
+    assert result.status is SlaStatus.BREACHED and result.breached
+    assert result.breach_codes == ("fill_rate_breach", "on_time_breach",
+                                   "emergency_delivery_breach")
+    assert result.fill_rate == Fraction(1, 2) and result.on_time_rate == Fraction(0)
+    assert result.pending_orders == 1 and result.late_orders == 2
+    assert result.fill_shortfall == Fraction(9, 20)
+    assert result.credit_minor == 20000
+
+
+def test_assessment_no_activity_and_refusals() -> None:
+    definition = make_definition()
+    result = assess_performance(definition, date(2026, 12, 1), date(2026, 12, 31), ())
+    assert result.status is SlaStatus.NO_ACTIVITY
+    assert result.fill_rate is None and result.on_time_rate is None
+    assert result.credit_minor == 0 and result.fill_shortfall is None
+    placed = datetime(2026, 11, 30, 9, 0, tzinfo=timezone.utc)
+    outside = _order("O-9", Urgency.ROUTINE, placed, (1, 0), None)
+    refused("sla_order_outside_period", lambda: assess_performance(
+        definition, date(2026, 12, 1), date(2026, 12, 31), (outside,)))
+    refused("sla_period_outside_definition", lambda: assess_performance(
+        definition, date(2026, 11, 1), date(2026, 11, 30), ()))
+    refused("sla_period_inverted", lambda: assess_performance(
+        definition, date(2026, 12, 31), date(2026, 12, 1), ()))
+    inside = _order("O-1", Urgency.ROUTINE,
+                    datetime(2026, 12, 2, 9, 0, tzinfo=timezone.utc), (1, 0), None)
+    refused("sla_duplicate_order", lambda: assess_performance(
+        definition, date(2026, 12, 1), date(2026, 12, 31), (inside, inside)))
+    refused("sla_completion_mismatch", lambda: validate_order_performance(
+        _order("O-2", Urgency.ROUTINE, inside.placed_at, (2, 1), inside.placed_at)))
+    refused("issued_units_out_of_range", lambda: validate_order_performance(
+        _order("O-3", Urgency.ROUTINE, inside.placed_at, (1, 2), inside.placed_at)))
