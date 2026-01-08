@@ -13,9 +13,13 @@ from veinline.sla import (
     OrderPerformance,
     SlaStatus,
     assess_performance,
+    build_scorecard,
     credit_for,
+    measurement_from_assessment,
     month_bounds,
     parse_month,
+    scorecard_entry,
+    urgency_measurements,
     validate_definition,
     validate_order_performance,
 )
@@ -149,3 +153,28 @@ def test_assessment_no_activity_and_refusals() -> None:
         _order("O-2", Urgency.ROUTINE, inside.placed_at, (2, 1), inside.placed_at)))
     refused("issued_units_out_of_range", lambda: validate_order_performance(
         _order("O-3", Urgency.ROUTINE, inside.placed_at, (1, 2), inside.placed_at)))
+
+
+def test_measurement_snapshot_and_scorecard() -> None:
+    definition = make_definition()
+    assessment = assess_performance(definition, date(2026, 12, 1),
+                                    date(2026, 12, 31), ())
+    measured_at = datetime(2027, 1, 2, 9, 0, tzinfo=timezone.utc)
+    record = measurement_from_assessment("M-1", assessment, measured_at,
+                                         actor=" nurse-1 ", notes=" quiet ")
+    assert record.actor == "nurse-1" and record.notes == "quiet"
+    assert record.status is SlaStatus.NO_ACTIVITY and record.breach_codes == ()
+    rows = urgency_measurements("M-1", assessment)
+    assert [row.urgency for row in rows] == list(Urgency)
+    assert all(row.fill_rate is None for row in rows)
+    entry = scorecard_entry(definition, date(2026, 12, 1), date(2026, 12, 31), record)
+    missing = scorecard_entry(definition, date(2026, 12, 1), date(2026, 12, 31), None)
+    assert entry.measured and entry.fill_rate_target == Fraction(19, 20)
+    assert not missing.measured and missing.reason_codes == ("measurement_missing",)
+    card = build_scorecard("H-1", date(2026, 12, 1), date(2026, 12, 31),
+                           (entry, missing))
+    assert card.measured_count == 1 and card.missing_count == 1
+    assert card.compliant_count == 0 and card.breached_count == 0
+    assert card.total_credit_minor == 0 and card.needs_attention
+    refused("sla_scorecard_mismatch", lambda: scorecard_entry(
+        definition, date(2026, 11, 1), date(2026, 11, 30), record))
