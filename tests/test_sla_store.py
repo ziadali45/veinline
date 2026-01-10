@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import date
+from datetime import date, datetime, timezone
 from fractions import Fraction
 
-from billing_helpers import make_contract, make_price_list
+from billing_helpers import issue_emergency_units, make_contract, make_price_list
 from conftest import ACTOR, refused
-from order_helpers import make_hospital
+from order_helpers import make_hospital, order_line, place_order
 from sla_helpers import make_definition, seed_sla
 from veinline.billing import ContractStatus
+from veinline.order_store import OrderStore
+from veinline.orders import Urgency
+from veinline.sla import SlaStatus
 from veinline.sla_store import SlaStore
 from veinline.store import Store
 
@@ -62,3 +65,60 @@ def test_define_mismatch_and_outside_contract(store: Store) -> None:
         replace(make_definition(), effective_to=None), actor=ACTOR))
     created = SlaStore(store).define(make_definition(), actor=ACTOR)
     assert created.effective_to == date(2026, 12, 31)
+
+
+MEASURED_AT = datetime(2027, 1, 2, 9, 0, tzinfo=timezone.utc)
+
+
+def test_measure_compliant_from_real_issue(store: Store) -> None:
+    seed_sla(store)
+    issue_emergency_units(store, quantity=2)
+    record = SlaStore(store).measure(
+        "M-1", "SLA-1", date(2026, 12, 1), date(2026, 12, 31), MEASURED_AT, actor=ACTOR)
+    assert record.status is SlaStatus.COMPLIANT and record.breach_codes == ()
+    assert record.fill_rate == Fraction(1) and record.on_time_rate == Fraction(1)
+    assert record.orders_count == 1 and record.credit_minor == 0
+    rows = SlaStore(store).urgency_rows("M-1")
+    emergency = next(row for row in rows if row.urgency is Urgency.EMERGENCY)
+    assert emergency.mean_delivery_minutes == Fraction(120)
+    assert SlaStore(store).get_measurement("M-1") == record
+    assert [item.measurement_id for item in SlaStore(store).list_measurements(
+        hospital_id="H-1")] == ["M-1"]
+    trail = store.audit_trail("sla", "M-1")
+    assert [row["action"] for row in trail] == ["sla.measured"]
+    refused("duplicate_sla_measurement_period", lambda: SlaStore(store).measure(
+        "M-2", "SLA-1", date(2026, 12, 1), date(2026, 12, 31), MEASURED_AT, actor=ACTOR))
+
+
+def test_measure_breached_unfilled_emergency(store: Store) -> None:
+    seed_sla(store)
+    place_order(store, (order_line(quantity=2),), urgency=Urgency.EMERGENCY)
+    place_order(store, (order_line("ORD-2-L1", order_id="ORD-2", quantity=4),),
+                order_id="ORD-2", urgency=Urgency.ROUTINE)
+    OrderStore(store).cancel_order("ORD-2", actor=ACTOR, reason="no longer needed",
+                                   at=MEASURED_AT)
+    record = SlaStore(store).measure(
+        "M-1", "SLA-1", date(2026, 12, 1), date(2026, 12, 31), MEASURED_AT, actor=ACTOR)
+    assert record.status is SlaStatus.BREACHED
+    assert record.breach_codes == ("fill_rate_breach", "on_time_breach",
+                                   "emergency_delivery_breach")
+    assert record.orders_count == 1 and record.required_units == 2
+    assert record.fill_rate == Fraction(0) and record.credit_minor == 20000
+    trail = store.audit_trail("sla", "M-1")
+    assert [row["action"] for row in trail] == ["sla.breached"]
+
+
+def test_measure_refusals(store: Store) -> None:
+    seed_sla(store)
+    refused("sla_measurement_period_open", lambda: SlaStore(store).measure(
+        "M-1", "SLA-1", date(2026, 12, 1), date(2026, 12, 31),
+        datetime(2026, 12, 31, 9, 0, tzinfo=timezone.utc), actor=ACTOR))
+    refused("sla_period_outside_definition", lambda: SlaStore(store).measure(
+        "M-1", "SLA-1", date(2026, 11, 1), date(2026, 11, 30), MEASURED_AT, actor=ACTOR))
+    refused("sla_not_found", lambda: SlaStore(store).measure(
+        "M-1", "SLA-404", date(2026, 12, 1), date(2026, 12, 31), MEASURED_AT, actor=ACTOR))
+    refused("sla_measurement_not_found",
+            lambda: SlaStore(store).get_measurement("M-404"))
+    record = SlaStore(store).measure(
+        "M-1", "SLA-1", date(2026, 12, 1), date(2026, 12, 31), MEASURED_AT, actor=ACTOR)
+    assert record.status is SlaStatus.NO_ACTIVITY and record.fill_rate is None
