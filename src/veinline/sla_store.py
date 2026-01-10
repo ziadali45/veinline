@@ -11,15 +11,19 @@ and issue records in the period, never from hand-entered counts.
 
 from __future__ import annotations
 
+import sqlite3
 from dataclasses import replace
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 
 from veinline import sla
 from veinline.billing import ContractStatus
 from veinline.billing_store import BillingStore
 from veinline.failures import block
 from veinline.hospital_store import HospitalStore
+from veinline.orders import Urgency
 from veinline.repository import Repository
+from veinline.timeutil import format_datetime, require_aware, stored_datetime
+from veinline.validation import require_identifier
 
 
 class SlaStore(Repository):
@@ -73,3 +77,118 @@ class SlaStore(Repository):
         return self._page("sla_definitions", {"hospital_id": hospital_id},
                           "effective_from, sla_id", sla.SlaDefinition,
                           limit=limit, offset=offset)
+
+
+    def measure(self, measurement_id: str, sla_id: str, period_start: date,
+                period_end: date, measured_at: datetime, *, actor: str,
+                notes: str = "") -> sla.SlaMeasurement:
+        """Measure one closed period from its real orders and issues.
+
+        A breached period is recorded with the same care as a
+        compliant one -- it is the evidence the credit rests on.
+        Only recording errors refuse: an open period, a period the
+        SLA does not cover, or a second measurement of one period.
+        """
+        require_aware(measured_at)
+        checked_id = require_identifier(measurement_id, "measurement_id")
+        if measured_at.date() <= period_end:
+            block(f"period ending {period_end.isoformat()} has not closed",
+                  "sla_measurement_period_open")
+        with self._write(actor, at=measured_at) as recorder:
+            definition = self.get_definition(sla_id)
+            self._require_new("sla_measurements", checked_id, "duplicate_sla_measurement")
+            if self._measurement_for(sla_id, period_start, period_end) is not None:
+                block(f"sla {sla_id} already measured for "
+                      f"{period_start.isoformat()}..{period_end.isoformat()}",
+                      "duplicate_sla_measurement_period")
+            orders = self._orders_in_period(definition, period_start, period_end)
+            assessment = sla.assess_performance(definition, period_start, period_end,
+                                                orders)
+            record = sla.measurement_from_assessment(
+                checked_id, assessment, measured_at, actor=recorder, notes=notes)
+            self._insert("sla_measurements", record)
+            for row in sla.urgency_measurements(checked_id, assessment):
+                self._insert("sla_measurement_urgency", row)
+            detail = (f"{period_start.isoformat()}..{period_end.isoformat()} "
+                      f"{assessment.status.value}; {assessment.orders_count} orders "
+                      f"fill {assessment.fill_rate} on-time {assessment.on_time_rate}; "
+                      f"credit {assessment.credit_minor} minor")
+            if assessment.breach_codes:
+                detail += f"; {', '.join(assessment.breach_codes)}"
+            action = "sla.breached" if assessment.breached else "sla.measured"
+            self._audit_event(recorder, action, checked_id, detail)
+        return self.get_measurement(checked_id)
+
+    def _orders_in_period(self, definition: sla.SlaDefinition, period_start: date,
+                          period_end: date) -> tuple[sla.OrderPerformance, ...]:
+        """Non-cancelled orders placed in the period, issues replayed.
+
+        Issued units count distinct units issued before the period
+        closed; completion is the issue that first filled the order,
+        so a replacement unit after a return neither overfills the
+        rate nor rewrites the delivery time.
+        """
+        start = datetime(period_start.year, period_start.month, period_start.day,
+                         tzinfo=timezone.utc)
+        close = start + timedelta(days=(period_end - period_start).days + 1)
+        bounds = (definition.hospital_id, format_datetime(start), format_datetime(close))
+        rows = self._query(
+            "SELECT o.order_id, o.urgency, o.placed_at,"
+            " COALESCE(SUM(l.quantity), 0) AS required_units"
+            " FROM hospital_orders o LEFT JOIN order_lines l ON l.order_id = o.order_id"
+            " WHERE o.hospital_id = ? AND o.status != 'cancelled'"
+            " AND o.placed_at >= ? AND o.placed_at < ?"
+            " GROUP BY o.order_id ORDER BY o.placed_at, o.order_id", bounds)
+        events = self._query(
+            "SELECT i.order_id, iu.unit_id, i.issued_at FROM issues i"
+            " JOIN issue_units iu ON iu.issue_id = i.issue_id"
+            " JOIN hospital_orders o ON o.order_id = i.order_id"
+            " WHERE o.hospital_id = ? AND o.placed_at >= ? AND o.placed_at < ?"
+            " AND i.issued_at < ? ORDER BY i.issued_at, iu.unit_id",
+            (*bounds, format_datetime(close)))
+        issued: dict[str, list[tuple[str, datetime]]] = {}
+        for event in events:
+            issued.setdefault(str(event["order_id"]), []).append(
+                (str(event["unit_id"]), stored_datetime(str(event["issued_at"]))))
+        return tuple(self._performance(row, issued.get(str(row["order_id"]), []))
+                     for row in rows)
+
+    @staticmethod
+    def _performance(row: sqlite3.Row, events: list[tuple[str, datetime]]) -> sla.OrderPerformance:
+        required = int(row["required_units"])
+        seen: set[str] = set()
+        completed_at: datetime | None = None
+        for unit_id, issued_at in events:
+            seen.add(unit_id)
+            if completed_at is None and len(seen) >= required:
+                completed_at = issued_at
+        return sla.OrderPerformance(
+            str(row["order_id"]), Urgency.parse(str(row["urgency"])),
+            stored_datetime(str(row["placed_at"])), required,
+            min(len(seen), required), completed_at)
+
+    def _measurement_for(self, sla_id: str, period_start: date,
+                         period_end: date) -> sla.SlaMeasurement | None:
+        rows = self._query_records(
+            sla.SlaMeasurement,
+            "SELECT * FROM sla_measurements WHERE sla_id = ? AND period_start = ?"
+            " AND period_end = ?", (sla_id, period_start.isoformat(),
+                                     period_end.isoformat()))
+        return rows[0] if rows else None
+
+    def get_measurement(self, measurement_id: str) -> sla.SlaMeasurement:
+        return self._get("sla_measurements", measurement_id, "sla_measurement_not_found",
+                         sla.SlaMeasurement)
+
+    def list_measurements(self, *, sla_id: str | None = None,
+                          hospital_id: str | None = None, limit: int = 100,
+                          offset: int = 0) -> tuple[sla.SlaMeasurement, ...]:
+        return self._page("sla_measurements",
+                          {"sla_id": sla_id, "hospital_id": hospital_id},
+                          "period_start, measurement_id", sla.SlaMeasurement,
+                          limit=limit, offset=offset)
+
+    def urgency_rows(self, measurement_id: str) -> tuple[sla.UrgencyMeasurement, ...]:
+        self.get_measurement(measurement_id)
+        return self._page("sla_measurement_urgency", {"measurement_id": measurement_id},
+                          "urgency", sla.UrgencyMeasurement, limit=10)
