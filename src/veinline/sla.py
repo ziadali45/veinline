@@ -489,8 +489,8 @@ def scorecard_entry(definition: SlaDefinition, month_start: date, month_end: dat
     """Pair a definition with its month measurement, or its absence."""
     if measurement is not None and (
             measurement.sla_id != definition.sla_id
-            or (measurement.period_start, measurement.period_end)
-            != (month_start, month_end)):
+            or not month_start <= measurement.period_start
+            or not measurement.period_end <= month_end):
         reject(f"measurement {measurement.measurement_id} is not "
                f"{definition.sla_id} for {month_start.isoformat()}",
                "sla_scorecard_mismatch")

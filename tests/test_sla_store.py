@@ -122,3 +122,22 @@ def test_measure_refusals(store: Store) -> None:
     record = SlaStore(store).measure(
         "M-1", "SLA-1", date(2026, 12, 1), date(2026, 12, 31), MEASURED_AT, actor=ACTOR)
     assert record.status is SlaStatus.NO_ACTIVITY and record.fill_rate is None
+
+
+def test_scorecard_measured_missing_and_partial(store: Store) -> None:
+    seed_sla(store)
+    card = SlaStore(store).scorecard("H-1", date(2026, 12, 1), date(2026, 12, 31))
+    assert card.missing_count == 1 and card.needs_attention
+    assert card.entries[0].reason_codes == ("measurement_missing",)
+    issue_emergency_units(store, quantity=2)
+    SlaStore(store).measure("M-1", "SLA-1", date(2026, 12, 1), date(2026, 12, 31),
+                            MEASURED_AT, actor=ACTOR)
+    card = SlaStore(store).scorecard("H-1", date(2026, 12, 1), date(2026, 12, 31))
+    assert card.compliant_count == 1 and not card.needs_attention
+    assert card.entries[0].measurement_id == "M-1"
+    empty = SlaStore(store).scorecard("H-1", date(2027, 2, 1), date(2027, 2, 28))
+    assert empty.entries == () and not empty.needs_attention
+    refused("bad_month_period", lambda: SlaStore(store).scorecard(
+        "H-1", date(2026, 12, 2), date(2026, 12, 31)))
+    refused("hospital_not_found", lambda: SlaStore(store).scorecard(
+        "H-404", date(2026, 12, 1), date(2026, 12, 31)))
