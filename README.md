@@ -111,6 +111,7 @@ written to the audit trail), and `--version`.
 | `appointments` | Session plans, chair/staff capacity, booking, waitlist |
 | `audit-dataset` | National audit returns, completeness, benchmark, funnel outliers |
 | `cold-chain` | IQ/OQ/PQ qualification, temperature mapping, excursion impact |
+| `sla` | Hospital service levels: delivery windows, fill/on-time rates, credits |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -261,6 +262,10 @@ guides live in `docs/`:
   with exact alarm margins, temperature mapping statistics and mean
   kinetic temperature, degree-hour excursion impact, and seasonal
   requalification.
+- `docs/sla.md` — hospital service level agreements under billing
+  contracts: per-urgency delivery windows, exact fill and on-time
+  rates measured from real orders and issues, breach detection,
+  minor-unit service credits, and the monthly scorecard.
 
 ## Configuration
 
@@ -338,7 +343,10 @@ Exit codes are stable and safe to script against:
   attendance exceeds real places, a national audit return that is
   incomplete or a benchmark outlier, a cold-chain qualification or
   mapping study that failed, or a cold-chain summary holding an
-  unqualified, overdue, or due-soon storage asset.
+  unqualified, overdue, or due-soon storage asset, or an SLA period
+  measurement that breached its fill, on-time, or emergency delivery
+  promise, or a monthly SLA scorecard holding a breached, unmeasured,
+  or no-activity agreement.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database, or a failed
   health check. The error line
