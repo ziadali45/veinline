@@ -18,7 +18,7 @@ from datetime import date, datetime, timedelta, timezone
 from veinline import sla
 from veinline.billing import ContractStatus
 from veinline.billing_store import BillingStore
-from veinline.failures import block
+from veinline.failures import block, reject
 from veinline.hospital_store import HospitalStore
 from veinline.orders import Urgency
 from veinline.repository import Repository
@@ -192,3 +192,27 @@ class SlaStore(Repository):
         self.get_measurement(measurement_id)
         return self._page("sla_measurement_urgency", {"measurement_id": measurement_id},
                           "urgency", sla.UrgencyMeasurement, limit=10)
+
+
+    def scorecard(self, hospital_id: str, month_start: date,
+                  month_end: date) -> sla.MonthlyScorecard:
+        """One month judged across every SLA the hospital held in it.
+
+        An SLA that started or ended mid-month is judged on the
+        clipped period it actually covered; one with no measurement
+        for that period stands as missing, never silently compliant.
+        """
+        if sla.month_bounds(month_start.year, month_start.month) != (month_start, month_end):
+            reject(f"{month_start.isoformat()}..{month_end.isoformat()} is not a month",
+                   "bad_month_period")
+        HospitalStore(self._store).get_hospital(hospital_id)
+        entries = []
+        for definition in self.list_definitions(hospital_id=hospital_id, limit=1000):
+            if not definition.overlaps(month_start, month_end):
+                continue
+            start = max(definition.effective_from, month_start)
+            end = min(definition.effective_to or month_end, month_end)
+            measurement = self._measurement_for(definition.sla_id, start, end)
+            entries.append(sla.scorecard_entry(definition, month_start, month_end,
+                                               measurement))
+        return sla.build_scorecard(hospital_id, month_start, month_end, tuple(entries))
