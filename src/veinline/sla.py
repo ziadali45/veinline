@@ -49,8 +49,16 @@ def _require_percent(value: int, field: str) -> int:
     return require_int_range(value, field, minimum=0, maximum=MAX_CREDIT_PERCENT)
 
 
+@dataclass(frozen=True, kw_only=True)
+class _Targets:
+    """Exact rate targets a definition promises and a scorecard judges."""
+
+    fill_rate_target: Fraction
+    on_time_target: Fraction
+
+
 @dataclass(frozen=True)
-class SlaDefinition(Noted):
+class SlaDefinition(Noted, _Targets):
     """One hospital's service promise under one billing contract.
 
     Delivery minutes are per urgency because an emergency order and
@@ -68,8 +76,6 @@ class SlaDefinition(Noted):
     emergency_minutes: int
     urgent_minutes: int
     routine_minutes: int
-    fill_rate_target: Fraction
-    on_time_target: Fraction
     monthly_fee_minor: int
     fill_credit_percent: int
     on_time_credit_percent: int
@@ -116,6 +122,9 @@ def validate_definition(definition: SlaDefinition) -> SlaDefinition:
             <= windows[Urgency.ROUTINE]):
         reject("delivery windows must not shrink as urgency falls",
                "sla_windows_out_of_order")
+    percents = {field: _require_percent(getattr(definition, field), field)
+                for field in ("fill_credit_percent", "on_time_credit_percent",
+                              "emergency_credit_percent", "credit_cap_percent")}
     return replace(
         definition, sla_id=require_identifier(definition.sla_id, "sla_id"),
         hospital_id=require_identifier(definition.hospital_id, "hospital_id"),
@@ -124,15 +133,8 @@ def validate_definition(definition: SlaDefinition) -> SlaDefinition:
         on_time_target=_require_rate(definition.on_time_target, "on_time_target"),
         monthly_fee_minor=require_minor_units(definition.monthly_fee_minor,
                                               "monthly_fee_minor"),
-        fill_credit_percent=_require_percent(definition.fill_credit_percent,
-                                             "fill_credit_percent"),
-        on_time_credit_percent=_require_percent(definition.on_time_credit_percent,
-                                                "on_time_credit_percent"),
-        emergency_credit_percent=_require_percent(definition.emergency_credit_percent,
-                                                  "emergency_credit_percent"),
-        credit_cap_percent=_require_percent(definition.credit_cap_percent,
-                                            "credit_cap_percent"),
-        actor=definition.actor.strip(), notes=definition.notes.strip())
+        actor=definition.actor.strip(), notes=definition.notes.strip(),
+        **percents)  # type: ignore[arg-type]
 
 
 class SlaStatus(ParseableEnum):
@@ -151,12 +153,17 @@ def month_bounds(year: int, month: int) -> tuple[date, date]:
 def parse_month(text: str) -> tuple[date, date]:
     """``YYYY-MM`` as its month bounds; anything else is refused."""
     year_text, dash, month_text = text.strip().partition("-")
-    if not dash or not (year_text.isdigit() and month_text.isdigit()):
-        reject(f"month {text!r} is not spelled YYYY-MM", "bad_month")
-    try:
-        return month_bounds(int(year_text), int(month_text))
-    except (ValueError, VeinlineError):
-        reject(f"month {text!r} is not spelled YYYY-MM", "bad_month")
+    if dash and year_text.isdigit() and month_text.isdigit():
+        try:
+            return month_bounds(int(year_text), int(month_text))
+        except VeinlineError:
+            pass
+    return reject(f"month {text!r} is not spelled YYYY-MM", "bad_month")
+
+
+def period_label(period_start: date, period_end: date) -> str:
+    """``YYYY-MM-DD..YYYY-MM-DD`` for messages and audit details."""
+    return f"{period_start.isoformat()}..{period_end.isoformat()}"
 
 
 def validate_period(definition: SlaDefinition, period_start: date,
@@ -168,7 +175,7 @@ def validate_period(definition: SlaDefinition, period_start: date,
         reject(f"measurement period exceeds {MAX_PERIOD_DAYS} days", "sla_period_too_long")
     if not definition.covers_period(period_start, period_end):
         reject(f"sla {definition.sla_id} does not cover "
-               f"{period_start.isoformat()}..{period_end.isoformat()}",
+               f"{period_label(period_start, period_end)}",
                "sla_period_outside_definition")
 
 
@@ -206,7 +213,7 @@ class OrderPerformance:
     completed_at: datetime | None
 
     @property
-    def complete(self) -> bool:
+    def is_complete(self) -> bool:
         return self.issued_units == self.required_units
 
     @property
@@ -229,17 +236,16 @@ def validate_order_performance(order: OrderPerformance) -> OrderPerformance:
     require_int_range(order.required_units, "required_units", minimum=1, maximum=100000)
     require_int_range(order.issued_units, "issued_units", minimum=0,
                       maximum=order.required_units)
-    if order.complete != (order.completed_at is not None):
+    if order.is_complete != (order.completed_at is not None):
         reject(f"order {order.order_id} completion disagrees with issued units",
                "sla_completion_mismatch")
     return replace(order, order_id=require_identifier(order.order_id, "order_id"))
 
 
-@dataclass(frozen=True)
-class UrgencyPerformance:
-    """Exact rates for one urgency inside a measurement period."""
+@dataclass(frozen=True, kw_only=True)
+class _RateCounts:
+    """Counts and exact rates every measurement shape shares."""
 
-    urgency: Urgency
     orders_count: int
     required_units: int
     issued_units: int
@@ -248,32 +254,13 @@ class UrgencyPerformance:
     late_orders: int
     pending_orders: int
     on_time_rate: Fraction | None
-    mean_delivery_minutes: Fraction | None
-    worst_delivery_minutes: Fraction | None
 
 
 @dataclass(frozen=True)
-class PerformanceAssessment(Reasoned):
-    """A period judged against one SLA: rates, breaches, credit."""
+class _BreachVerdict(Reasoned):
+    """Status plus breach codes, shared by assessment and record."""
 
-    sla_id: str
-    hospital_id: str
-    period_start: date
-    period_end: date
     status: SlaStatus
-    orders_count: int
-    required_units: int
-    issued_units: int
-    fill_rate: Fraction | None
-    on_time_orders: int
-    late_orders: int
-    pending_orders: int
-    on_time_rate: Fraction | None
-    fill_shortfall: Fraction | None
-    on_time_shortfall: Fraction | None
-    credit_minor: int
-    monthly_fee_minor: int
-    by_urgency: tuple[UrgencyPerformance, ...]
 
     @property
     def breach_codes(self) -> tuple[str, ...]:
@@ -282,6 +269,57 @@ class PerformanceAssessment(Reasoned):
     @property
     def breached(self) -> bool:
         return self.status is SlaStatus.BREACHED
+
+
+_COUNT_FIELDS = ("orders_count", "required_units", "issued_units", "fill_rate",
+                 "on_time_orders", "late_orders", "pending_orders", "on_time_rate")
+
+
+def _counts_kwargs(*values: object) -> dict[str, object]:
+    """Shared counts as constructor keywords, spelled once."""
+    return dict(zip(_COUNT_FIELDS, values, strict=True))
+
+
+def _counts_of(source: _RateCounts) -> dict[str, object]:
+    return _counts_kwargs(source.orders_count, source.required_units,
+                          source.issued_units, source.fill_rate,
+                          source.on_time_orders, source.late_orders,
+                          source.pending_orders, source.on_time_rate)
+
+
+@dataclass(frozen=True, kw_only=True)
+class _DeliveryStats:
+    """Per-urgency delivery timing, live assessment and stored row."""
+
+    urgency: Urgency
+    mean_delivery_minutes: Fraction | None
+    worst_delivery_minutes: Fraction | None
+
+
+@dataclass(frozen=True)
+class UrgencyPerformance(_RateCounts, _DeliveryStats):
+    """Exact rates for one urgency inside a measurement period."""
+
+
+@dataclass(frozen=True, kw_only=True)
+class _PeriodOutcome:
+    """Identity, shortfalls, and credit a period verdict carries."""
+
+    sla_id: str
+    hospital_id: str
+    period_start: date
+    period_end: date
+    fill_shortfall: Fraction | None
+    on_time_shortfall: Fraction | None
+    credit_minor: int
+    monthly_fee_minor: int
+
+
+@dataclass(frozen=True)
+class PerformanceAssessment(_RateCounts, _BreachVerdict, _PeriodOutcome):
+    """A period judged against one SLA: rates, breaches, credit."""
+
+    by_urgency: tuple[UrgencyPerformance, ...]
 
 
 def _rate(numerator: int, denominator: int) -> Fraction | None:
@@ -306,10 +344,12 @@ def _urgency_performance(definition: SlaDefinition, urgency: Urgency,
     required = sum(order.required_units for order in orders)
     issued = sum(order.issued_units for order in orders)
     return UrgencyPerformance(
-        urgency, len(orders), required, issued, _rate(issued, required), on_time,
-        late, pending, _rate(on_time, on_time + late),
-        sum(deliveries, Fraction(0)) / len(deliveries) if deliveries else None,
-        max(deliveries) if deliveries else None)
+        urgency=urgency,
+        mean_delivery_minutes=(sum(deliveries, Fraction(0)) / len(deliveries)
+                               if deliveries else None),
+        worst_delivery_minutes=max(deliveries) if deliveries else None,
+        **_counts_kwargs(len(orders), required, issued, _rate(issued, required),
+                         on_time, late, pending, _rate(on_time, on_time + late)))  # type: ignore[arg-type]
 
 
 def assess_performance(definition: SlaDefinition, period_start: date, period_end: date,
@@ -356,19 +396,22 @@ def assess_performance(definition: SlaDefinition, period_start: date, period_end
     status = (SlaStatus.NO_ACTIVITY if not orders else
               SlaStatus.BREACHED if codes else SlaStatus.COMPLIANT)
     return PerformanceAssessment(
-        checked.sla_id, checked.hospital_id, period_start, period_end, status,
-        len(orders), required, issued, fill_rate, on_time, late,
-        sum(part.pending_orders for part in by_urgency), on_time_rate,
-        max(Fraction(0), checked.fill_rate_target - fill_rate)
-        if fill_rate is not None else None,
-        max(Fraction(0), checked.on_time_target - on_time_rate)
-        if on_time_rate is not None else None,
-        credit_for(checked, tuple(codes)), checked.monthly_fee_minor, by_urgency,
-        reason_codes=tuple(codes))
+        status, by_urgency, reason_codes=tuple(codes),
+        sla_id=checked.sla_id, hospital_id=checked.hospital_id,
+        period_start=period_start, period_end=period_end,
+        fill_shortfall=(max(Fraction(0), checked.fill_rate_target - fill_rate)
+                        if fill_rate is not None else None),
+        on_time_shortfall=(max(Fraction(0), checked.on_time_target - on_time_rate)
+                           if on_time_rate is not None else None),
+        credit_minor=credit_for(checked, tuple(codes)),
+        monthly_fee_minor=checked.monthly_fee_minor,
+        **_counts_kwargs(len(orders), required, issued, fill_rate, on_time, late,
+                         sum(part.pending_orders for part in by_urgency),
+                         on_time_rate))  # type: ignore[arg-type]
 
 
 @dataclass(frozen=True)
-class SlaMeasurement(Noted, Reasoned):
+class SlaMeasurement(_RateCounts, _BreachVerdict, Noted, _PeriodOutcome):
     """A stored period verdict: the assessment, snapshotted whole.
 
     Rates and shortfalls are stored as exact fraction text, so the
@@ -377,47 +420,15 @@ class SlaMeasurement(Noted, Reasoned):
     """
 
     measurement_id: str
-    sla_id: str
-    hospital_id: str
-    period_start: date
-    period_end: date
     measured_at: datetime
-    status: SlaStatus
-    orders_count: int
-    required_units: int
-    issued_units: int
-    fill_rate: Fraction | None
-    on_time_orders: int
-    late_orders: int
-    pending_orders: int
-    on_time_rate: Fraction | None
-    fill_shortfall: Fraction | None
-    on_time_shortfall: Fraction | None
-    credit_minor: int
-    monthly_fee_minor: int
     actor: str
-
-    @property
-    def breach_codes(self) -> tuple[str, ...]:
-        return self.reason_codes
 
 
 @dataclass(frozen=True)
-class UrgencyMeasurement:
+class UrgencyMeasurement(_RateCounts, _DeliveryStats):
     """One urgency row of a stored measurement."""
 
     measurement_id: str
-    urgency: Urgency
-    orders_count: int
-    required_units: int
-    issued_units: int
-    fill_rate: Fraction | None
-    on_time_orders: int
-    late_orders: int
-    pending_orders: int
-    on_time_rate: Fraction | None
-    mean_delivery_minutes: Fraction | None
-    worst_delivery_minutes: Fraction | None
 
 
 def measurement_from_assessment(measurement_id: str, assessment: PerformanceAssessment,
@@ -425,52 +436,54 @@ def measurement_from_assessment(measurement_id: str, assessment: PerformanceAsse
                                 notes: str = "") -> SlaMeasurement:
     require_aware(measured_at)
     return SlaMeasurement(
-        require_identifier(measurement_id, "measurement_id"), assessment.sla_id,
-        assessment.hospital_id, assessment.period_start, assessment.period_end,
-        measured_at, assessment.status, assessment.orders_count,
-        assessment.required_units, assessment.issued_units, assessment.fill_rate,
-        assessment.on_time_orders, assessment.late_orders, assessment.pending_orders,
-        assessment.on_time_rate, assessment.fill_shortfall,
-        assessment.on_time_shortfall, assessment.credit_minor,
-        assessment.monthly_fee_minor, actor.strip(), notes=notes.strip(),
-        reason_codes=assessment.reason_codes)
+        assessment.status, require_identifier(measurement_id, "measurement_id"),
+        measured_at, actor.strip(), notes=notes.strip(),
+        reason_codes=assessment.reason_codes, sla_id=assessment.sla_id,
+        hospital_id=assessment.hospital_id, period_start=assessment.period_start,
+        period_end=assessment.period_end, fill_shortfall=assessment.fill_shortfall,
+        on_time_shortfall=assessment.on_time_shortfall,
+        credit_minor=assessment.credit_minor,
+        monthly_fee_minor=assessment.monthly_fee_minor,
+        **_counts_of(assessment))  # type: ignore[arg-type]
 
 
 def urgency_measurements(measurement_id: str,
                          assessment: PerformanceAssessment) -> tuple[UrgencyMeasurement, ...]:
     return tuple(UrgencyMeasurement(
-        measurement_id, part.urgency, part.orders_count, part.required_units,
-        part.issued_units, part.fill_rate, part.on_time_orders, part.late_orders,
-        part.pending_orders, part.on_time_rate, part.mean_delivery_minutes,
-        part.worst_delivery_minutes) for part in assessment.by_urgency)
+        measurement_id, urgency=part.urgency,
+        mean_delivery_minutes=part.mean_delivery_minutes,
+        worst_delivery_minutes=part.worst_delivery_minutes,
+        **_counts_of(part))  # type: ignore[arg-type]
+        for part in assessment.by_urgency)
+
+
+@dataclass(frozen=True, kw_only=True)
+class _MonthScope:
+    """Hospital and month bounds a scorecard and its entries share."""
+
+    hospital_id: str
+    month_start: date
+    month_end: date
 
 
 @dataclass(frozen=True)
-class ScorecardEntry(Reasoned):
+class ScorecardEntry(Reasoned, _MonthScope, _Targets):
     """One SLA's standing for one month; unmeasured is its own flag."""
 
     sla_id: str
-    hospital_id: str
     contract_id: str
-    month_start: date
-    month_end: date
     measured: bool
     measurement_id: str | None
     status: SlaStatus | None
     fill_rate: Fraction | None
-    fill_rate_target: Fraction
     on_time_rate: Fraction | None
-    on_time_target: Fraction
     credit_minor: int
 
 
 @dataclass(frozen=True)
-class MonthlyScorecard:
+class MonthlyScorecard(_MonthScope):
     """Every SLA a hospital held in a month, judged together."""
 
-    hospital_id: str
-    month_start: date
-    month_end: date
     entries: tuple[ScorecardEntry, ...]
     measured_count: int
     compliant_count: int
@@ -496,21 +509,24 @@ def scorecard_entry(definition: SlaDefinition, month_start: date, month_end: dat
                "sla_scorecard_mismatch")
     codes = measurement.reason_codes if measurement else ("measurement_missing",)
     return ScorecardEntry(
-        definition.sla_id, definition.hospital_id, definition.contract_id,
-        month_start, month_end, measurement is not None,
+        definition.sla_id, definition.contract_id, measurement is not None,
         measurement.measurement_id if measurement else None,
         measurement.status if measurement else None,
-        measurement.fill_rate if measurement else None, definition.fill_rate_target,
-        measurement.on_time_rate if measurement else None, definition.on_time_target,
-        measurement.credit_minor if measurement else 0, reason_codes=codes)
+        measurement.fill_rate if measurement else None,
+        measurement.on_time_rate if measurement else None,
+        measurement.credit_minor if measurement else 0, reason_codes=codes,
+        hospital_id=definition.hospital_id, month_start=month_start,
+        month_end=month_end, fill_rate_target=definition.fill_rate_target,
+        on_time_target=definition.on_time_target)
 
 
 def build_scorecard(hospital_id: str, month_start: date, month_end: date,
                     entries: tuple[ScorecardEntry, ...]) -> MonthlyScorecard:
     return MonthlyScorecard(
-        hospital_id, month_start, month_end, entries,
+        entries,
         sum(1 for entry in entries if entry.measured),
         sum(1 for entry in entries if entry.status is SlaStatus.COMPLIANT),
         sum(1 for entry in entries if entry.status is SlaStatus.BREACHED),
         sum(1 for entry in entries if not entry.measured),
-        sum(entry.credit_minor for entry in entries))
+        sum(entry.credit_minor for entry in entries), hospital_id=hospital_id,
+        month_start=month_start, month_end=month_end)
