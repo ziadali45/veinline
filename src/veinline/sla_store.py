@@ -99,7 +99,7 @@ class SlaStore(Repository):
             self._require_new("sla_measurements", checked_id, "duplicate_sla_measurement")
             if self._measurement_for(sla_id, period_start, period_end) is not None:
                 block(f"sla {sla_id} already measured for "
-                      f"{period_start.isoformat()}..{period_end.isoformat()}",
+                      f"{sla.period_label(period_start, period_end)}",
                       "duplicate_sla_measurement_period")
             orders = self._orders_in_period(definition, period_start, period_end)
             assessment = sla.assess_performance(definition, period_start, period_end,
@@ -109,7 +109,7 @@ class SlaStore(Repository):
             self._insert("sla_measurements", record)
             for row in sla.urgency_measurements(checked_id, assessment):
                 self._insert("sla_measurement_urgency", row)
-            detail = (f"{period_start.isoformat()}..{period_end.isoformat()} "
+            detail = (f"{sla.period_label(period_start, period_end)} "
                       f"{assessment.status.value}; {assessment.orders_count} orders "
                       f"fill {assessment.fill_rate} on-time {assessment.on_time_rate}; "
                       f"credit {assessment.credit_minor} minor")

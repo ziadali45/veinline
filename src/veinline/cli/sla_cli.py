@@ -60,21 +60,25 @@ def _define(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     return cli.emit(args, {"sla": _definition_entry(definition)}, text, out)
 
 
+def _rate_payloads(fill_rate: object, on_time_rate: object) -> dict[str, object]:
+    """Exact rate payloads with decimals, spelled once per entry."""
+    return {"fill_rate_payload": cli.decimal_fraction_payload(fill_rate),  # type: ignore[arg-type]
+            "on_time_rate_payload": cli.decimal_fraction_payload(on_time_rate)}  # type: ignore[arg-type]
+
+
 def _urgency_entry(row: sla.UrgencyMeasurement) -> dict[str, object]:
-    return render_values(
-        row, fill_rate_payload=cli.decimal_fraction_payload(row.fill_rate),
-        on_time_rate_payload=cli.decimal_fraction_payload(row.on_time_rate),
-        mean_delivery_payload=cli.decimal_fraction_payload(row.mean_delivery_minutes))
+    return {**render_values(
+        row, mean_delivery_payload=cli.decimal_fraction_payload(
+            row.mean_delivery_minutes)),
+        **_rate_payloads(row.fill_rate, row.on_time_rate)}
 
 
 def _measurement_entry(store: Store, record: sla.SlaMeasurement) -> dict[str, object]:
-    return render_values(
-        record, breached=record.status is sla.SlaStatus.BREACHED,
-        fill_rate_payload=cli.decimal_fraction_payload(record.fill_rate),
-        on_time_rate_payload=cli.decimal_fraction_payload(record.on_time_rate),
-        credit=format_money(record.credit_minor),
+    return {**render_values(
+        record, breached=record.breached, credit=format_money(record.credit_minor),
         by_urgency=[_urgency_entry(row)
-                    for row in SlaStore(store).urgency_rows(record.measurement_id)])
+                    for row in SlaStore(store).urgency_rows(record.measurement_id)]),
+        **_rate_payloads(record.fill_rate, record.on_time_rate)}
 
 
 def _measure(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -96,10 +100,9 @@ def _measure(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 def _scorecard(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     month_start, month_end = sla.parse_month(args.month)
     card = SlaStore(store).scorecard(args.hospital, month_start, month_end)
-    entries = [render_values(
-        entry, fill_rate_payload=cli.decimal_fraction_payload(entry.fill_rate),
-        on_time_rate_payload=cli.decimal_fraction_payload(entry.on_time_rate),
-        credit=format_money(entry.credit_minor)) for entry in card.entries]
+    entries = [{**render_values(entry, credit=format_money(entry.credit_minor)),
+                **_rate_payloads(entry.fill_rate, entry.on_time_rate)}
+               for entry in card.entries]
     payload: dict[str, object] = {
         "hospital_id": card.hospital_id, "month_start": month_start.isoformat(),
         "month_end": month_end.isoformat(), "entries": entries,
@@ -128,16 +131,15 @@ def _register_define(sub: cli.SubParsers) -> None:
     define.add_argument("--contract", required=True)
     define.add_argument("--effective-from", required=True, help="YYYY-MM-DD")
     define.add_argument("--effective-to", default=None, help="YYYY-MM-DD")
-    define.add_argument("--emergency-minutes", type=int, required=True)
-    define.add_argument("--urgent-minutes", type=int, required=True)
-    define.add_argument("--routine-minutes", type=int, required=True)
+    for flag in ("--emergency-minutes", "--urgent-minutes", "--routine-minutes"):
+        define.add_argument(flag, type=int, required=True)
     define.add_argument("--fill-rate-target", required=True, help="percent, e.g. 95")
     define.add_argument("--on-time-target", required=True, help="percent, e.g. 90")
     define.add_argument("--monthly-fee-minor", type=int, required=True)
-    define.add_argument("--fill-credit-percent", type=int, default=5)
-    define.add_argument("--on-time-credit-percent", type=int, default=5)
-    define.add_argument("--emergency-credit-percent", type=int, default=10)
-    define.add_argument("--credit-cap-percent", type=int, default=25)
+    for flag, default in (("--fill-credit-percent", 5), ("--on-time-credit-percent", 5),
+                          ("--emergency-credit-percent", 10),
+                          ("--credit-cap-percent", 25)):
+        define.add_argument(flag, type=int, default=default)
     cli.add_notes_argument(define)
 
 
