@@ -80,6 +80,11 @@ def test_breached_measure_and_scorecard_exit_1(seeded: Path) -> None:
         "fill_rate_breach", "on_time_breach", "emergency_delivery_breach"]
     assert record["fill_rate"] == "0" and record["credit_minor"] == 20000  # type: ignore[index]
     assert record["credit"] == "200.00"  # type: ignore[index]
+    assert record["credit_earned_minor"] == 20000  # type: ignore[index]
+    assert record["credit_cap_minor"] == 25000  # type: ignore[index]
+    assert record["credit_capped"] is False  # type: ignore[index]
+    assert [line["breach_code"] for line in record["credit_breakdown"]] == [  # type: ignore[index,union-attr]
+        "fill_rate_breach", "on_time_breach", "emergency_delivery_breach"]
     card = scorecard(seeded, 1)
     assert card["breached_count"] == 1 and card["total_credit_minor"] == 20000
     assert "breached" in scorecard_text(seeded)
