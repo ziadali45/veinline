@@ -13,7 +13,7 @@ from sla_helpers import make_definition, seed_sla
 from veinline.billing import ContractStatus
 from veinline.order_store import OrderStore
 from veinline.orders import Urgency
-from veinline.sla import SlaStatus
+from veinline.sla import MonthlyScorecard, SlaMeasurement, SlaStatus
 from veinline.sla_store import SlaStore
 from veinline.store import Store
 
@@ -26,8 +26,7 @@ def test_define_round_trip_audit_and_listing(store: Store) -> None:
     assert [item.sla_id for item in SlaStore(store).list_definitions(
         hospital_id="H-1")] == ["SLA-1"]
     assert SlaStore(store).list_definitions(hospital_id="H-404") == ()
-    trail = store.audit_trail("sla", "SLA-1")
-    assert [row["action"] for row in trail] == ["sla.define"]
+    assert audit_actions(store, "SLA-1") == ["sla.define"]
     refused("duplicate_sla", lambda: SlaStore(store).define(
         make_definition(effective_from=date(2027, 1, 1),
                         effective_to=date(2027, 1, 31)), actor=ACTOR))
@@ -39,10 +38,14 @@ def test_define_round_trip_audit_and_listing(store: Store) -> None:
                         effective_to=date(2027, 2, 28)), actor=" "))
 
 
-def test_define_contract_guards(store: Store) -> None:
+def _two_hospitals_and_tariff(store: Store) -> None:
     make_hospital(store)
     make_hospital(store, "H-2")
     make_price_list(store)
+
+
+def test_define_contract_guards(store: Store) -> None:
+    _two_hospitals_and_tariff(store)
     make_contract(store, status=ContractStatus.DRAFT)
     refused("sla_contract_not_active", lambda: SlaStore(store).define(
         make_definition(), actor=ACTOR))
@@ -53,9 +56,7 @@ def test_define_contract_guards(store: Store) -> None:
 
 
 def test_define_mismatch_and_outside_contract(store: Store) -> None:
-    make_hospital(store)
-    make_hospital(store, "H-2")
-    make_price_list(store)
+    _two_hospitals_and_tariff(store)
     make_contract(store, ends_on=date(2026, 12, 31))
     refused("sla_contract_hospital_mismatch", lambda: SlaStore(store).define(
         make_definition(hospital_id="H-2"), actor=ACTOR))
@@ -70,11 +71,24 @@ def test_define_mismatch_and_outside_contract(store: Store) -> None:
 MEASURED_AT = datetime(2027, 1, 2, 9, 0, tzinfo=timezone.utc)
 
 
+def audit_actions(store: Store, entity_id: str) -> list[str]:
+    return [str(row["action"]) for row in store.audit_trail("sla", entity_id)]
+
+
+def december_card(store: Store) -> MonthlyScorecard:
+    return SlaStore(store).scorecard("H-1", date(2026, 12, 1), date(2026, 12, 31))
+
+
+def measure_december(store: Store, measurement_id: str = "M-1") -> SlaMeasurement:
+    return SlaStore(store).measure(
+        measurement_id, "SLA-1", date(2026, 12, 1), date(2026, 12, 31),
+        MEASURED_AT, actor=ACTOR)
+
+
 def test_measure_compliant_from_real_issue(store: Store) -> None:
     seed_sla(store)
     issue_emergency_units(store, quantity=2)
-    record = SlaStore(store).measure(
-        "M-1", "SLA-1", date(2026, 12, 1), date(2026, 12, 31), MEASURED_AT, actor=ACTOR)
+    record = measure_december(store)
     assert record.status is SlaStatus.COMPLIANT and record.breach_codes == ()
     assert record.fill_rate == Fraction(1) and record.on_time_rate == Fraction(1)
     assert record.orders_count == 1 and record.credit_minor == 0
@@ -84,8 +98,7 @@ def test_measure_compliant_from_real_issue(store: Store) -> None:
     assert SlaStore(store).get_measurement("M-1") == record
     assert [item.measurement_id for item in SlaStore(store).list_measurements(
         hospital_id="H-1")] == ["M-1"]
-    trail = store.audit_trail("sla", "M-1")
-    assert [row["action"] for row in trail] == ["sla.measured"]
+    assert audit_actions(store, "M-1") == ["sla.measured"]
     refused("duplicate_sla_measurement_period", lambda: SlaStore(store).measure(
         "M-2", "SLA-1", date(2026, 12, 1), date(2026, 12, 31), MEASURED_AT, actor=ACTOR))
 
@@ -97,15 +110,13 @@ def test_measure_breached_unfilled_emergency(store: Store) -> None:
                 order_id="ORD-2", urgency=Urgency.ROUTINE)
     OrderStore(store).cancel_order("ORD-2", actor=ACTOR, reason="no longer needed",
                                    at=MEASURED_AT)
-    record = SlaStore(store).measure(
-        "M-1", "SLA-1", date(2026, 12, 1), date(2026, 12, 31), MEASURED_AT, actor=ACTOR)
+    record = measure_december(store)
     assert record.status is SlaStatus.BREACHED
     assert record.breach_codes == ("fill_rate_breach", "on_time_breach",
                                    "emergency_delivery_breach")
     assert record.orders_count == 1 and record.required_units == 2
     assert record.fill_rate == Fraction(0) and record.credit_minor == 20000
-    trail = store.audit_trail("sla", "M-1")
-    assert [row["action"] for row in trail] == ["sla.breached"]
+    assert audit_actions(store, "M-1") == ["sla.breached"]
 
 
 def test_measure_refusals(store: Store) -> None:
@@ -119,20 +130,18 @@ def test_measure_refusals(store: Store) -> None:
         "M-1", "SLA-404", date(2026, 12, 1), date(2026, 12, 31), MEASURED_AT, actor=ACTOR))
     refused("sla_measurement_not_found",
             lambda: SlaStore(store).get_measurement("M-404"))
-    record = SlaStore(store).measure(
-        "M-1", "SLA-1", date(2026, 12, 1), date(2026, 12, 31), MEASURED_AT, actor=ACTOR)
+    record = measure_december(store)
     assert record.status is SlaStatus.NO_ACTIVITY and record.fill_rate is None
 
 
 def test_scorecard_measured_missing_and_partial(store: Store) -> None:
     seed_sla(store)
-    card = SlaStore(store).scorecard("H-1", date(2026, 12, 1), date(2026, 12, 31))
+    card = december_card(store)
     assert card.missing_count == 1 and card.needs_attention
     assert card.entries[0].reason_codes == ("measurement_missing",)
     issue_emergency_units(store, quantity=2)
-    SlaStore(store).measure("M-1", "SLA-1", date(2026, 12, 1), date(2026, 12, 31),
-                            MEASURED_AT, actor=ACTOR)
-    card = SlaStore(store).scorecard("H-1", date(2026, 12, 1), date(2026, 12, 31))
+    measure_december(store)
+    card = december_card(store)
     assert card.compliant_count == 1 and not card.needs_attention
     assert card.entries[0].measurement_id == "M-1"
     empty = SlaStore(store).scorecard("H-1", date(2027, 2, 1), date(2027, 2, 28))
