@@ -15,6 +15,7 @@ from veinline.sla import (
     SlaStatus,
     assess_performance,
     build_scorecard,
+    credit_breakdown,
     credit_for,
     measurement_from_assessment,
     month_bounds,
@@ -231,3 +232,17 @@ def test_scorecard_counts_mixed_standings() -> None:
     card = build_scorecard("H-1", date(2026, 12, 1), date(2026, 12, 31), (entry,))
     assert card.breached_count == 1 and card.total_credit_minor == 20000
     assert entry.status is SlaStatus.BREACHED and card.needs_attention
+
+
+def test_credit_breakdown_itemises_and_caps() -> None:
+    definition = replace(make_definition(), credit_cap_percent=12)
+    breakdown = credit_breakdown(definition, ("fill_rate_breach", "on_time_breach",
+                                              "emergency_delivery_breach"))
+    assert [(line.breach_code, line.percent, line.amount_minor)
+            for line in breakdown.lines] == [
+        ("fill_rate_breach", 5, 5000), ("on_time_breach", 5, 5000),
+        ("emergency_delivery_breach", 10, 10000)]
+    assert breakdown.earned_minor == 20000 and breakdown.cap_minor == 12000
+    assert breakdown.credit_minor == 12000 and breakdown.capped
+    quiet = credit_breakdown(definition, ())
+    assert quiet.lines == () and quiet.credit_minor == 0 and not quiet.capped

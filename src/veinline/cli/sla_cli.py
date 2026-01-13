@@ -74,11 +74,17 @@ def _urgency_entry(row: sla.UrgencyMeasurement) -> dict[str, object]:
 
 
 def _measurement_entry(store: Store, record: sla.SlaMeasurement) -> dict[str, object]:
+    definition = SlaStore(store).get_definition(record.sla_id)
+    breakdown = sla.credit_breakdown(definition, record.breach_codes)
     return {**render_values(
         record, breached=record.breached, credit=format_money(record.credit_minor),
         by_urgency=[_urgency_entry(row)
                     for row in SlaStore(store).urgency_rows(record.measurement_id)]),
-        **_rate_payloads(record.fill_rate, record.on_time_rate)}
+        **_rate_payloads(record.fill_rate, record.on_time_rate),
+        "credit_breakdown": [render_values(line) for line in breakdown.lines],
+        "credit_earned_minor": breakdown.earned_minor,
+        "credit_cap_minor": breakdown.cap_minor,
+        "credit_capped": breakdown.capped}
 
 
 def _measure(args: argparse.Namespace, store: Store, out: TextIO) -> int:
