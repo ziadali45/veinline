@@ -6,11 +6,12 @@ from dataclasses import replace
 from datetime import date, datetime, timezone
 from fractions import Fraction
 
-from conftest import refused
+from conftest import ACTOR, refused
 from sla_helpers import make_definition
 from veinline.orders import Urgency
 from veinline.sla import (
     OrderPerformance,
+    PerformanceAssessment,
     SlaStatus,
     assess_performance,
     build_scorecard,
@@ -89,6 +90,11 @@ def _order(order_id: str, urgency: Urgency, placed: datetime,
     return OrderPerformance(order_id, urgency, placed, units[0], units[1], completed)
 
 
+def _assess_december(orders: tuple[OrderPerformance, ...]) -> PerformanceAssessment:
+    return assess_performance(make_definition(), date(2026, 12, 1),
+                              date(2026, 12, 31), orders)
+
+
 def test_assessment_compliant_exact_rates() -> None:
     placed = datetime(2026, 12, 10, 9, 0, tzinfo=timezone.utc)
     orders = (
@@ -97,8 +103,7 @@ def test_assessment_compliant_exact_rates() -> None:
         _order("O-2", Urgency.ROUTINE, placed, (4, 4),
                datetime(2026, 12, 12, 9, 0, tzinfo=timezone.utc)),
     )
-    result = assess_performance(make_definition(), date(2026, 12, 1),
-                                date(2026, 12, 31), orders)
+    result = _assess_december(orders)
     assert result.status is SlaStatus.COMPLIANT and result.breach_codes == ()
     assert result.fill_rate == Fraction(1) and result.on_time_rate == Fraction(1)
     assert result.credit_minor == 0 and result.fill_shortfall == Fraction(0)
@@ -120,8 +125,7 @@ def test_assessment_breaches_pending_and_credit() -> None:
         _order("O-3", Urgency.ROUTINE,
                datetime(2026, 12, 31, 9, 0, tzinfo=timezone.utc), (2, 0), None),
     )
-    result = assess_performance(make_definition(), date(2026, 12, 1),
-                                date(2026, 12, 31), orders)
+    result = _assess_december(orders)
     assert result.status is SlaStatus.BREACHED and result.breached
     assert result.breach_codes == ("fill_rate_breach", "on_time_breach",
                                    "emergency_delivery_breach")
@@ -178,3 +182,52 @@ def test_measurement_snapshot_and_scorecard() -> None:
     assert card.total_credit_minor == 0 and card.needs_attention
     refused("sla_scorecard_mismatch", lambda: scorecard_entry(
         definition, date(2026, 11, 1), date(2026, 11, 30), record))
+
+
+def test_delivery_exactness_at_window_boundary() -> None:
+    placed = datetime(2026, 12, 10, 9, 0, tzinfo=timezone.utc)
+    exact = _order("O-EXACT", Urgency.EMERGENCY, placed, (1, 1),
+                   datetime(2026, 12, 10, 13, 0, tzinfo=timezone.utc))
+    micro = _order("O-MICRO", Urgency.EMERGENCY, placed, (1, 1),
+                   datetime(2026, 12, 10, 13, 0, 0, 1, tzinfo=timezone.utc))
+    assert exact.delivery_minutes == Fraction(240)
+    assert micro.delivery_minutes == Fraction(240) + Fraction(1, 60_000_000)
+    result = _assess_december((exact, micro))
+    assert result.on_time_orders == 1 and result.late_orders == 1
+    assert result.on_time_rate == Fraction(1, 2)
+    assert "emergency_delivery_breach" in result.breach_codes
+
+
+def test_pending_deadline_exactly_at_period_close() -> None:
+    # Routine window 4320 minutes from 29 Dec 00:00 ends exactly at
+    # the period close instant, so the order is pending, not late.
+    placed = datetime(2026, 12, 29, 0, 0, tzinfo=timezone.utc)
+    waiting = _order("O-WAIT", Urgency.ROUTINE, placed, (3, 1), None)
+    result = _assess_december((waiting,))
+    assert result.pending_orders == 1 and result.late_orders == 0
+    assert result.on_time_rate is None and result.fill_rate == Fraction(1, 3)
+    assert result.breach_codes == ("fill_rate_breach",)
+    assert result.credit_minor == 5000
+
+
+def test_credit_zero_fee_and_zero_cap() -> None:
+    free = replace(make_definition(), monthly_fee_minor=0)
+    assert credit_for(free, ("fill_rate_breach", "emergency_delivery_breach")) == 0
+    uncapped = replace(make_definition(), credit_cap_percent=100)
+    assert credit_for(uncapped, ("fill_rate_breach", "on_time_breach",
+                                 "emergency_delivery_breach")) == 20000
+    assert credit_for(make_definition(), ("measurement_missing",)) == 0
+
+
+def test_scorecard_counts_mixed_standings() -> None:
+    definition = make_definition()
+    breached = assess_performance(
+        definition, date(2026, 12, 1), date(2026, 12, 31),
+        (_order("O-LATE", Urgency.EMERGENCY,
+                datetime(2026, 12, 10, 9, 0, tzinfo=timezone.utc), (2, 0), None),))
+    record = measurement_from_assessment(
+        "M-BREACH", breached, datetime(2027, 1, 3, tzinfo=timezone.utc), actor=ACTOR)
+    entry = scorecard_entry(definition, date(2026, 12, 1), date(2026, 12, 31), record)
+    card = build_scorecard("H-1", date(2026, 12, 1), date(2026, 12, 31), (entry,))
+    assert card.breached_count == 1 and card.total_credit_minor == 20000
+    assert entry.status is SlaStatus.BREACHED and card.needs_attention

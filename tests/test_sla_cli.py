@@ -22,6 +22,20 @@ def seeded(db: Path) -> Path:
     return db
 
 
+def _argv(values: dict[str, str]) -> list[str]:
+    return [part for pair in values.items() for part in pair]
+
+
+def scorecard(db: Path, expect: int) -> dict[str, object]:
+    return cli_json(db, expect, "sla", "scorecard", "--hospital", "H-1",
+                    "--month", "2026-12")
+
+
+def scorecard_text(db: Path) -> str:
+    return cli_text(db, 1, "sla", "scorecard", "--hospital", "H-1",
+                    "--month", "2026-12")
+
+
 def define(db: Path, expect: int = 0, **overrides: str) -> dict[str, object]:
     values = {"--id": "SLA-1", "--hospital": "H-1", "--contract": "CON-1",
               "--effective-from": "2026-12-01", "--effective-to": "2026-12-31",
@@ -29,16 +43,14 @@ def define(db: Path, expect: int = 0, **overrides: str) -> dict[str, object]:
               "--routine-minutes": "4320", "--fill-rate-target": "95",
               "--on-time-target": "90", "--monthly-fee-minor": "100000"}
     values.update(overrides)
-    argv = [part for pair in values.items() for part in pair]
-    return cli_json(db, expect, "--actor", ACTOR, "sla", "define", *argv)
+    return cli_json(db, expect, "--actor", ACTOR, "sla", "define", *_argv(values))
 
 
 def measure(db: Path, expect: int = 0, **overrides: str) -> dict[str, object]:
     values = {"--id": "M-1", "--sla": "SLA-1", "--period-start": "2026-12-01",
               "--period-end": "2026-12-31", "--measured-at": "2027-01-02T09:00"}
     values.update(overrides)
-    argv = [part for pair in values.items() for part in pair]
-    return cli_json(db, expect, "--actor", ACTOR, "sla", "measure", *argv)
+    return cli_json(db, expect, "--actor", ACTOR, "sla", "measure", *_argv(values))
 
 
 def test_define_measure_scorecard_no_activity(seeded: Path) -> None:
@@ -46,17 +58,14 @@ def test_define_measure_scorecard_no_activity(seeded: Path) -> None:
     assert payload["fill_rate_target"] == "19/20"  # type: ignore[index]
     assert payload["delivery_minutes"]["emergency"] == 240  # type: ignore[index]
     assert payload["monthly_fee"] == "1000.00"  # type: ignore[index]
-    card = cli_json(seeded, 1, "sla", "scorecard", "--hospital", "H-1",
-                    "--month", "2026-12")
+    card = scorecard(seeded, 1)
     assert card["missing_count"] == 1 and card["needs_attention"] is True
     record = measure(seeded)["measurement"]
     assert record["status"] == "no_activity" and record["breached"] is False  # type: ignore[index]
     assert record["fill_rate"] is None and len(record["by_urgency"]) == 3  # type: ignore[index,arg-type]
-    card = cli_json(seeded, 1, "sla", "scorecard", "--hospital", "H-1",
-                    "--month", "2026-12")
+    card = scorecard(seeded, 1)
     assert card["measured_count"] == 1 and card["needs_attention"] is True
-    assert "no_activity" in cli_text(seeded, 1, "sla", "scorecard",
-                                     "--hospital", "H-1", "--month", "2026-12")
+    assert "no_activity" in scorecard_text(seeded)
 
 
 def test_breached_measure_and_scorecard_exit_1(seeded: Path) -> None:
@@ -71,11 +80,9 @@ def test_breached_measure_and_scorecard_exit_1(seeded: Path) -> None:
         "fill_rate_breach", "on_time_breach", "emergency_delivery_breach"]
     assert record["fill_rate"] == "0" and record["credit_minor"] == 20000  # type: ignore[index]
     assert record["credit"] == "200.00"  # type: ignore[index]
-    card = cli_json(seeded, 1, "sla", "scorecard", "--hospital", "H-1",
-                    "--month", "2026-12")
+    card = scorecard(seeded, 1)
     assert card["breached_count"] == 1 and card["total_credit_minor"] == 20000
-    assert "breached" in cli_text(seeded, 1, "sla", "scorecard",
-                                  "--hospital", "H-1", "--month", "2026-12")
+    assert "breached" in scorecard_text(seeded)
 
 
 def test_input_errors_exit_2_and_conflicts_exit_1(seeded: Path) -> None:
