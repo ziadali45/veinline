@@ -25,8 +25,13 @@ from veinline.store import Store
 from veinline.timeutil import parse_date, parse_date_or_none
 
 
+def _entry(record: object, **extra: object) -> dict[str, object]:
+    """One record as a JSON entry with derived fields merged in."""
+    return render_values(record, storage=False, **extra)
+
+
 def _definition_entry(definition: sla.SlaDefinition) -> dict[str, object]:
-    return render_values(
+    return _entry(
         definition,
         delivery_minutes={urgency.value: definition.delivery_minutes(urgency)
                           for urgency in Urgency},
@@ -48,7 +53,7 @@ def _define(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         fill_credit_percent=args.fill_credit_percent,
         on_time_credit_percent=args.on_time_credit_percent,
         emergency_credit_percent=args.emergency_credit_percent,
-        credit_cap_percent=args.credit_cap_percent, actor=args.actor, notes=args.notes),
+        credit_cap_percent=args.credit_cap_percent, actor="", notes=args.notes),
         actor=args.actor)
     text = (f"{definition.sla_id}\t{definition.hospital_id}\t{definition.contract_id}"
             f"\temergency {definition.emergency_minutes}m"
@@ -67,8 +72,7 @@ def _rate_payloads(fill_rate: object, on_time_rate: object) -> dict[str, object]
 
 
 def _urgency_entry(row: sla.UrgencyMeasurement) -> dict[str, object]:
-    return {**render_values(
-        row, mean_delivery_payload=cli.decimal_fraction_payload(
+    return {**_entry(row, mean_delivery_payload=cli.decimal_fraction_payload(
             row.mean_delivery_minutes)),
         **_rate_payloads(row.fill_rate, row.on_time_rate)}
 
@@ -76,12 +80,12 @@ def _urgency_entry(row: sla.UrgencyMeasurement) -> dict[str, object]:
 def _measurement_entry(store: Store, record: sla.SlaMeasurement) -> dict[str, object]:
     definition = SlaStore(store).get_definition(record.sla_id)
     breakdown = sla.credit_breakdown(definition, record.breach_codes)
-    return {**render_values(
+    return {**_entry(
         record, breached=record.breached, credit=format_money(record.credit_minor),
         by_urgency=[_urgency_entry(row)
                     for row in SlaStore(store).urgency_rows(record.measurement_id)]),
         **_rate_payloads(record.fill_rate, record.on_time_rate),
-        "credit_breakdown": [render_values(line) for line in breakdown.lines],
+        "credit_breakdown": [_entry(line) for line in breakdown.lines],
         "credit_earned_minor": breakdown.earned_minor,
         "credit_cap_minor": breakdown.cap_minor,
         "credit_capped": breakdown.capped}
@@ -106,7 +110,7 @@ def _measure(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 def _scorecard(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     month_start, month_end = sla.parse_month(args.month)
     card = SlaStore(store).scorecard(args.hospital, month_start, month_end)
-    entries = [{**render_values(entry, credit=format_money(entry.credit_minor)),
+    entries = [{**_entry(entry, credit=format_money(entry.credit_minor)),
                 **_rate_payloads(entry.fill_rate, entry.on_time_rate)}
                for entry in card.entries]
     payload: dict[str, object] = {
@@ -130,6 +134,28 @@ def _scorecard(args: argparse.Namespace, store: Store, out: TextIO) -> int:
                      f"\tcredit {format_money(entry.credit_minor)}{codes}")
     cli.emit(args, payload, "\n".join(lines) or "no sla held that month", out)
     return 1 if card.needs_attention else 0
+
+
+def _at_risk(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    at = cli.moment_or_now(args.at, "at")
+    definition, chase = SlaStore(store).at_risk(
+        args.hospital, at, within_minutes=args.within_minutes)
+    entries = [{**_entry(item, remaining_units=item.remaining_units,
+                         overdue=item.overdue),
+                "minutes_to_deadline_payload": cli.decimal_fraction_payload(
+                    item.minutes_to_deadline)} for item in chase]
+    payload = {"hospital_id": args.hospital, "sla_id": definition.sla_id,
+               "at": at.isoformat(), "within_minutes": args.within_minutes,
+               "orders": entries, "count": len(entries),
+               "overdue_count": sum(1 for item in chase if item.overdue),
+               "needs_attention": bool(chase)}
+    lines = [f"{item.order_id}\t{item.urgency.value}"
+             f"\tdeadline {item.deadline.isoformat()}"
+             f"\t{item.minutes_to_deadline} minutes"
+             f"\t{item.remaining_units} units remaining"
+             + ("\toverdue" if item.overdue else "") for item in chase]
+    cli.emit(args, payload, "\n".join(lines) or "no orders at risk", out)
+    return 1 if chase else 0
 
 
 def _register_define(sub: cli.SubParsers) -> None:
@@ -169,8 +195,13 @@ def register_sla(sub: cli.SubParsers) -> None:
     scorecard = commands.add_parser("scorecard", help="monthly sla scorecard")
     scorecard.add_argument("--hospital", required=True)
     scorecard.add_argument("--month", required=True, help="YYYY-MM")
+    at_risk = commands.add_parser("at-risk", help="open orders nearing their deadline")
+    at_risk.add_argument("--hospital", required=True)
+    cli.add_at_argument(at_risk)
+    at_risk.add_argument("--within-minutes", type=int, default=1440)
 
 
-_HANDLERS = {"define": _define, "measure": _measure, "scorecard": _scorecard}
+_HANDLERS = {"define": _define, "measure": _measure, "scorecard": _scorecard,
+             "at-risk": _at_risk}
 
 AREA = cli.DbArea("sla", register_sla, cli.area_run(_HANDLERS, "sla_command"))
