@@ -20,6 +20,7 @@ from veinline.sla import (
     measurement_from_assessment,
     month_bounds,
     parse_month,
+    previous_month_bounds,
     scorecard_entry,
     urgency_measurements,
     validate_definition,
@@ -246,3 +247,15 @@ def test_credit_breakdown_itemises_and_caps() -> None:
     assert breakdown.credit_minor == 12000 and breakdown.capped
     quiet = credit_breakdown(definition, ())
     assert quiet.lines == () and quiet.credit_minor == 0 and not quiet.capped
+
+
+def test_previous_month_bounds_and_credit_delta() -> None:
+    assert previous_month_bounds(date(2027, 1, 1)) == (date(2026, 12, 1),
+                                                       date(2026, 12, 31))
+    assert previous_month_bounds(date(2026, 3, 1)) == (date(2026, 2, 1),
+                                                       date(2026, 2, 28))
+    card = build_scorecard("H-1", date(2026, 12, 1), date(2026, 12, 31), (),
+                           previous_credit_minor=5000)
+    assert card.credit_delta_minor == -5000
+    assert build_scorecard("H-1", date(2026, 12, 1),
+                           date(2026, 12, 31), ()).credit_delta_minor is None
