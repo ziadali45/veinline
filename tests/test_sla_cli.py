@@ -87,6 +87,8 @@ def test_breached_measure_and_scorecard_exit_1(seeded: Path) -> None:
         "fill_rate_breach", "on_time_breach", "emergency_delivery_breach"]
     card = scorecard(seeded, 1)
     assert card["breached_count"] == 1 and card["total_credit_minor"] == 20000
+    assert card["previous_credit_minor"] is None
+    assert card["credit_delta_minor"] is None
     assert "breached" in scorecard_text(seeded)
 
 

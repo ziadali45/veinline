@@ -150,6 +150,12 @@ def month_bounds(year: int, month: int) -> tuple[date, date]:
     return date(year, month, 1), date(year, month, monthrange(year, month)[1])
 
 
+def previous_month_bounds(month_start: date) -> tuple[date, date]:
+    """Bounds of the month before ``month_start``'s month."""
+    last_day_before = month_start - timedelta(days=1)
+    return month_bounds(last_day_before.year, last_day_before.month)
+
+
 def parse_month(text: str) -> tuple[date, date]:
     """``YYYY-MM`` as its month bounds; anything else is refused."""
     year_text, dash, month_text = text.strip().partition("-")
@@ -523,6 +529,14 @@ class MonthlyScorecard(_MonthScope):
     breached_count: int
     missing_count: int
     total_credit_minor: int
+    previous_credit_minor: int | None = None
+
+    @property
+    def credit_delta_minor(self) -> int | None:
+        """Credit change vs last month; None without a comparable base."""
+        if self.previous_credit_minor is None:
+            return None
+        return self.total_credit_minor - self.previous_credit_minor
 
     @property
     def needs_attention(self) -> bool:
@@ -554,12 +568,14 @@ def scorecard_entry(definition: SlaDefinition, month_start: date, month_end: dat
 
 
 def build_scorecard(hospital_id: str, month_start: date, month_end: date,
-                    entries: tuple[ScorecardEntry, ...]) -> MonthlyScorecard:
+                    entries: tuple[ScorecardEntry, ...], *,
+                    previous_credit_minor: int | None = None) -> MonthlyScorecard:
     return MonthlyScorecard(
         entries,
         sum(1 for entry in entries if entry.measured),
         sum(1 for entry in entries if entry.status is SlaStatus.COMPLIANT),
         sum(1 for entry in entries if entry.status is SlaStatus.BREACHED),
         sum(1 for entry in entries if not entry.measured),
-        sum(entry.credit_minor for entry in entries), hospital_id=hospital_id,
+        sum(entry.credit_minor for entry in entries),
+        previous_credit_minor=previous_credit_minor, hospital_id=hospital_id,
         month_start=month_start, month_end=month_end)
