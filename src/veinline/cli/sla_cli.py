@@ -117,6 +117,8 @@ def _scorecard(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         "missing_count": card.missing_count,
         "total_credit_minor": card.total_credit_minor,
         "total_credit": format_money(card.total_credit_minor),
+        "previous_credit_minor": card.previous_credit_minor,
+        "credit_delta_minor": card.credit_delta_minor,
         "needs_attention": card.needs_attention}
     lines = []
     for entry in card.entries:

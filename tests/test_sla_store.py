@@ -150,3 +150,22 @@ def test_scorecard_measured_missing_and_partial(store: Store) -> None:
         "H-1", date(2026, 12, 2), date(2026, 12, 31)))
     refused("hospital_not_found", lambda: SlaStore(store).scorecard(
         "H-404", date(2026, 12, 1), date(2026, 12, 31)))
+
+
+def test_scorecard_credit_delta_vs_previous_month(store: Store) -> None:
+    make_hospital(store)
+    make_price_list(store)
+    make_contract(store, starts_on=date(2026, 11, 1))
+    SlaStore(store).define(make_definition(effective_from=date(2026, 11, 1)),
+                           actor=ACTOR)
+    SlaStore(store).measure("M-NOV", "SLA-1", date(2026, 11, 1), date(2026, 11, 30),
+                            datetime(2026, 12, 2, 9, 0, tzinfo=timezone.utc),
+                            actor=ACTOR)
+    place_order(store, (order_line(quantity=2),), urgency=Urgency.EMERGENCY)
+    measure_december(store)
+    card = december_card(store)
+    assert card.previous_credit_minor == 0
+    assert card.total_credit_minor == 20000 and card.credit_delta_minor == 20000
+    november = SlaStore(store).scorecard("H-1", date(2026, 11, 1), date(2026, 11, 30))
+    assert november.previous_credit_minor is None
+    assert november.credit_delta_minor is None

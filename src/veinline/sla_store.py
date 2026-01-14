@@ -207,6 +207,9 @@ class SlaStore(Repository):
                    "bad_month_period")
         HospitalStore(self._store).get_hospital(hospital_id)
         entries = []
+        previous_credits: list[int] = []
+        previous_comparable = True
+        prev_start, prev_end = sla.previous_month_bounds(month_start)
         for definition in self.list_definitions(hospital_id=hospital_id, limit=1000):
             if not definition.overlaps(month_start, month_end):
                 continue
@@ -215,4 +218,17 @@ class SlaStore(Repository):
             measurement = self._measurement_for(definition.sla_id, start, end)
             entries.append(sla.scorecard_entry(definition, month_start, month_end,
                                                measurement))
-        return sla.build_scorecard(hospital_id, month_start, month_end, tuple(entries))
+            if not definition.overlaps(prev_start, prev_end):
+                previous_comparable = False
+                continue
+            prev_measurement = self._measurement_for(
+                definition.sla_id, max(definition.effective_from, prev_start),
+                min(definition.effective_to or prev_end, prev_end))
+            if prev_measurement is None:
+                previous_comparable = False
+            else:
+                previous_credits.append(prev_measurement.credit_minor)
+        previous = (sum(previous_credits)
+                    if previous_comparable and entries else None)
+        return sla.build_scorecard(hospital_id, month_start, month_end, tuple(entries),
+                                   previous_credit_minor=previous)
