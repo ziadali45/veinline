@@ -21,6 +21,7 @@ from veinline.billing_store import BillingStore
 from veinline.failures import block, reject
 from veinline.hospital_store import HospitalStore
 from veinline.orders import Urgency
+from veinline.records import RecordT
 from veinline.repository import Repository
 from veinline.timeutil import format_datetime, require_aware, stored_datetime
 from veinline.validation import require_identifier
@@ -72,11 +73,16 @@ class SlaStore(Repository):
     def get_definition(self, sla_id: str) -> sla.SlaDefinition:
         return self._get("sla_definitions", sla_id, "sla_not_found", sla.SlaDefinition)
 
+    def _list(self, table: str, filters: dict[str, object], order: str,
+              record_type: type[RecordT],
+              page_range: tuple[int, int]) -> tuple[RecordT, ...]:
+        return self._page(table, filters, order, record_type,
+                          limit=page_range[0], offset=page_range[1])
+
     def list_definitions(self, *, hospital_id: str | None = None,
                          limit: int = 100, offset: int = 0) -> tuple[sla.SlaDefinition, ...]:
-        return self._page("sla_definitions", {"hospital_id": hospital_id},
-                          "effective_from, sla_id", sla.SlaDefinition,
-                          limit=limit, offset=offset)
+        return self._list("sla_definitions", {"hospital_id": hospital_id},
+                          "effective_from, sla_id", sla.SlaDefinition, (limit, offset))
 
 
     def measure(self, measurement_id: str, sla_id: str, period_start: date,
@@ -121,16 +127,20 @@ class SlaStore(Repository):
 
     def _orders_in_period(self, definition: sla.SlaDefinition, period_start: date,
                           period_end: date) -> tuple[sla.OrderPerformance, ...]:
-        """Non-cancelled orders placed in the period, issues replayed.
+        start = datetime(period_start.year, period_start.month, period_start.day,
+                         tzinfo=timezone.utc)
+        close = start + timedelta(days=(period_end - period_start).days + 1)
+        return self._orders_between(definition, start, close)
 
-        Issued units count distinct units issued before the period
+    def _orders_between(self, definition: sla.SlaDefinition, start: datetime,
+                        close: datetime) -> tuple[sla.OrderPerformance, ...]:
+        """Non-cancelled orders placed in the window, issues replayed.
+
+        Issued units count distinct units issued before the window
         closed; completion is the issue that first filled the order,
         so a replacement unit after a return neither overfills the
         rate nor rewrites the delivery time.
         """
-        start = datetime(period_start.year, period_start.month, period_start.day,
-                         tzinfo=timezone.utc)
-        close = start + timedelta(days=(period_end - period_start).days + 1)
         bounds = (definition.hospital_id, format_datetime(start), format_datetime(close))
         rows = self._query(
             "SELECT o.order_id, o.urgency, o.placed_at,"
@@ -163,9 +173,10 @@ class SlaStore(Repository):
             if completed_at is None and len(seen) >= required:
                 completed_at = issued_at
         return sla.OrderPerformance(
-            str(row["order_id"]), Urgency.parse(str(row["urgency"])),
-            stored_datetime(str(row["placed_at"])), required,
-            min(len(seen), required), completed_at)
+            completed_at, order_id=str(row["order_id"]),
+            urgency=Urgency.parse(str(row["urgency"])),
+            placed_at=stored_datetime(str(row["placed_at"])),
+            required_units=required, issued_units=min(len(seen), required))
 
     def _measurement_for(self, sla_id: str, period_start: date,
                          period_end: date) -> sla.SlaMeasurement | None:
@@ -183,15 +194,16 @@ class SlaStore(Repository):
     def list_measurements(self, *, sla_id: str | None = None,
                           hospital_id: str | None = None, limit: int = 100,
                           offset: int = 0) -> tuple[sla.SlaMeasurement, ...]:
-        return self._page("sla_measurements",
+        return self._list("sla_measurements",
                           {"sla_id": sla_id, "hospital_id": hospital_id},
                           "period_start, measurement_id", sla.SlaMeasurement,
-                          limit=limit, offset=offset)
+                          (limit, offset))
 
     def urgency_rows(self, measurement_id: str) -> tuple[sla.UrgencyMeasurement, ...]:
         self.get_measurement(measurement_id)
-        return self._page("sla_measurement_urgency", {"measurement_id": measurement_id},
-                          "urgency", sla.UrgencyMeasurement, limit=10)
+        return self._list("sla_measurement_urgency",
+                          {"measurement_id": measurement_id}, "urgency",
+                          sla.UrgencyMeasurement, (10, 0))
 
 
     def scorecard(self, hospital_id: str, month_start: date,
@@ -232,3 +244,25 @@ class SlaStore(Repository):
                     if previous_comparable and entries else None)
         return sla.build_scorecard(hospital_id, month_start, month_end, tuple(entries),
                                    previous_credit_minor=previous)
+
+
+    def at_risk(self, hospital_id: str, at: datetime, *,
+                within_minutes: int) -> tuple[sla.SlaDefinition, tuple[sla.AtRiskOrder, ...]]:
+        """The chase list under the SLA in force at ``at``.
+
+        Orders are replayed as of ``at``: units issued after that
+        instant do not rescue an order retrospectively.
+        """
+        require_aware(at)
+        HospitalStore(self._store).get_hospital(hospital_id)
+        definition = next((item for item in self.list_definitions(
+            hospital_id=hospital_id, limit=1000) if item.covers(at.date())), None)
+        if definition is None:
+            block(f"hospital {hospital_id} holds no sla on {at.date().isoformat()}",
+                  "sla_not_in_force")
+        start = datetime(definition.effective_from.year,
+                         definition.effective_from.month,
+                         definition.effective_from.day, tzinfo=timezone.utc)
+        orders = self._orders_between(definition, start, at + timedelta(seconds=1))
+        return definition, sla.assess_at_risk(definition, orders, at,
+                                              within_minutes=within_minutes)
