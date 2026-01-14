@@ -22,8 +22,11 @@ def seeded(db: Path) -> Path:
     return db
 
 
-def _argv(values: dict[str, str]) -> list[str]:
-    return [part for pair in values.items() for part in pair]
+def _command(db: Path, verb: str, values: dict[str, str],
+             overrides: dict[str, str], expect: int) -> dict[str, object]:
+    merged = {**values, **overrides}
+    argv = [part for pair in merged.items() for part in pair]
+    return cli_json(db, expect, "--actor", ACTOR, "sla", verb, *argv)
 
 
 def scorecard(db: Path, expect: int) -> dict[str, object]:
@@ -42,15 +45,13 @@ def define(db: Path, expect: int = 0, **overrides: str) -> dict[str, object]:
               "--emergency-minutes": "240", "--urgent-minutes": "1440",
               "--routine-minutes": "4320", "--fill-rate-target": "95",
               "--on-time-target": "90", "--monthly-fee-minor": "100000"}
-    values.update(overrides)
-    return cli_json(db, expect, "--actor", ACTOR, "sla", "define", *_argv(values))
+    return _command(db, "define", values, overrides, expect)
 
 
 def measure(db: Path, expect: int = 0, **overrides: str) -> dict[str, object]:
     values = {"--id": "M-1", "--sla": "SLA-1", "--period-start": "2026-12-01",
               "--period-end": "2026-12-31", "--measured-at": "2027-01-02T09:00"}
-    values.update(overrides)
-    return cli_json(db, expect, "--actor", ACTOR, "sla", "measure", *_argv(values))
+    return _command(db, "measure", values, overrides, expect)
 
 
 def test_define_measure_scorecard_no_activity(seeded: Path) -> None:
@@ -58,22 +59,28 @@ def test_define_measure_scorecard_no_activity(seeded: Path) -> None:
     assert payload["fill_rate_target"] == "19/20"  # type: ignore[index]
     assert payload["delivery_minutes"]["emergency"] == 240  # type: ignore[index]
     assert payload["monthly_fee"] == "1000.00"  # type: ignore[index]
-    card = scorecard(seeded, 1)
-    assert card["missing_count"] == 1 and card["needs_attention"] is True
+    missing_card = scorecard(seeded, 1)
+    assert missing_card["missing_count"] == 1
+    assert missing_card["needs_attention"] is True
     record = measure(seeded)["measurement"]
     assert record["status"] == "no_activity" and record["breached"] is False  # type: ignore[index]
     assert record["fill_rate"] is None and len(record["by_urgency"]) == 3  # type: ignore[index,arg-type]
-    card = scorecard(seeded, 1)
-    assert card["measured_count"] == 1 and card["needs_attention"] is True
+    measured_card = scorecard(seeded, 1)
+    assert measured_card["measured_count"] == 1
+    assert measured_card["needs_attention"] is True
     assert "no_activity" in scorecard_text(seeded)
+
+
+def place_emergency(db: Path) -> None:
+    cli_json(db, 0, "--actor", ACTOR, "order", "place", "--id", "ORD-1",
+             "--hospital", "H-1", "--urgency", "emergency",
+             "--placed-at", "2026-12-24T09:00", "--required-by", "2026-12-24T21:00",
+             "--placed-by", "lab-north", "--line", "red_cells:A+:PAT-77:2")
 
 
 def test_breached_measure_and_scorecard_exit_1(seeded: Path) -> None:
     define(seeded)
-    cli_json(seeded, 0, "--actor", ACTOR, "order", "place", "--id", "ORD-1",
-             "--hospital", "H-1", "--urgency", "emergency",
-             "--placed-at", "2026-12-24T09:00", "--required-by", "2026-12-24T21:00",
-             "--placed-by", "lab-north", "--line", "red_cells:A+:PAT-77:2")
+    place_emergency(seeded)
     record = measure(seeded, expect=1)["measurement"]
     assert record["status"] == "breached" and record["breached"] is True  # type: ignore[index]
     assert record["reason_codes"] == [  # type: ignore[index]
@@ -85,10 +92,11 @@ def test_breached_measure_and_scorecard_exit_1(seeded: Path) -> None:
     assert record["credit_capped"] is False  # type: ignore[index]
     assert [line["breach_code"] for line in record["credit_breakdown"]] == [  # type: ignore[index,union-attr]
         "fill_rate_breach", "on_time_breach", "emergency_delivery_breach"]
-    card = scorecard(seeded, 1)
-    assert card["breached_count"] == 1 and card["total_credit_minor"] == 20000
-    assert card["previous_credit_minor"] is None
-    assert card["credit_delta_minor"] is None
+    breached_card = scorecard(seeded, 1)
+    assert breached_card["breached_count"] == 1
+    assert breached_card["total_credit_minor"] == 20000
+    assert breached_card["previous_credit_minor"] is None
+    assert breached_card["credit_delta_minor"] is None
     assert "breached" in scorecard_text(seeded)
 
 
@@ -116,3 +124,29 @@ def test_blank_actor_and_mutation_classification(seeded: Path) -> None:
     assert is_mutation(["define"], "sla")
     assert is_mutation(["measure"], "sla")
     assert not is_mutation(["scorecard"], "sla")
+
+
+
+def test_at_risk_chase_list_exit_contract(seeded: Path) -> None:
+    define(seeded)
+    quiet = cli_json(seeded, 0, "sla", "at-risk", "--hospital", "H-1",
+                     "--at", "2026-12-24T12:00")
+    assert quiet["count"] == 0 and quiet["needs_attention"] is False
+    assert "no orders at risk" in cli_text(
+        seeded, 0, "sla", "at-risk", "--hospital", "H-1",
+        "--at", "2026-12-24T12:00")
+    place_emergency(seeded)
+    chase = cli_json(seeded, 1, "sla", "at-risk", "--hospital", "H-1",
+                     "--at", "2026-12-24T12:00", "--within-minutes", "120")
+    assert chase["count"] == 1 and chase["overdue_count"] == 0
+    assert chase["orders"][0]["minutes_to_deadline"] == "60"  # type: ignore[index]
+    assert chase["orders"][0]["remaining_units"] == 2  # type: ignore[index]
+    overdue = cli_json(seeded, 1, "sla", "at-risk", "--hospital", "H-1",
+                       "--at", "2026-12-24T14:00", "--within-minutes", "0")
+    assert overdue["overdue_count"] == 1
+    assert "overdue" in cli_text(seeded, 1, "sla", "at-risk", "--hospital", "H-1",
+                                 "--at", "2026-12-24T14:00", "--within-minutes", "0")
+    not_in_force = cli_json(seeded, 1, "sla", "at-risk", "--hospital", "H-1",
+                            "--at", "2027-02-01T09:00")
+    assert not_in_force["error"] == "sla_not_in_force"
+    assert not is_mutation(["at-risk"], "sla")
