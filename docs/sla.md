@@ -90,3 +90,20 @@ or ended mid-month is judged on the clipped period it covered; one
 with no measurement for that period stands as `measurement_missing`,
 never silently compliant. The scorecard exits `1` while any entry
 is breached, unmeasured, or saw no activity.
+
+## Chasing orders before they breach
+
+`sla at-risk --hospital H --at MOMENT --within-minutes N` lists
+incomplete orders whose deadline falls inside the horizon, soonest
+first, with exact minutes to the deadline (negative once overdue)
+and units remaining. Completed orders never appear, however late
+they were, and units issued after the as-of moment do not rescue
+an order retrospectively. It exits `1` while the chase list is
+non-empty. For the second hospital above, two hours after its
+emergency order was placed the deadline is two hours away; the
+first hospital's order, issued at noon, no longer appears:
+
+```bash
+uv run veinline --db service.db sla at-risk --hospital H-2 --at 2026-12-24T11:00 --within-minutes 180 # exit 1
+uv run veinline --db service.db sla at-risk --hospital H-1 --at 2026-12-24T12:30 --within-minutes 180
+```
