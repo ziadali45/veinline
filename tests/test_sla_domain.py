@@ -13,6 +13,7 @@ from veinline.sla import (
     OrderPerformance,
     PerformanceAssessment,
     SlaStatus,
+    assess_at_risk,
     assess_performance,
     build_scorecard,
     credit_breakdown,
@@ -66,7 +67,7 @@ def test_definition_refusals() -> None:
 
 
 def test_credit_schedule_exact_and_capped() -> None:
-    definition = make_definition()
+    definition = DEFINITION
     assert credit_for(definition, ()) == 0
     assert credit_for(definition, ("fill_rate_breach",)) == 5000
     assert credit_for(definition, ("fill_rate_breach", "on_time_breach",
@@ -87,9 +88,15 @@ def test_month_bounds_and_parse() -> None:
     refused("month_out_of_range", lambda: month_bounds(2026, 13))
 
 
+DEC10_0900 = datetime(2026, 12, 10, 9, 0, tzinfo=timezone.utc)
+DEFINITION = make_definition()
+
+
 def _order(order_id: str, urgency: Urgency, placed: datetime,
            units: tuple[int, int], completed: datetime | None) -> OrderPerformance:
-    return OrderPerformance(order_id, urgency, placed, units[0], units[1], completed)
+    return OrderPerformance(completed, order_id=order_id, urgency=urgency,
+                            placed_at=placed, required_units=units[0],
+                            issued_units=units[1])
 
 
 def _assess_december(orders: tuple[OrderPerformance, ...]) -> PerformanceAssessment:
@@ -98,11 +105,10 @@ def _assess_december(orders: tuple[OrderPerformance, ...]) -> PerformanceAssessm
 
 
 def test_assessment_compliant_exact_rates() -> None:
-    placed = datetime(2026, 12, 10, 9, 0, tzinfo=timezone.utc)
     orders = (
-        _order("O-1", Urgency.EMERGENCY, placed, (2, 2),
+        _order("O-1", Urgency.EMERGENCY, DEC10_0900, (2, 2),
                datetime(2026, 12, 10, 12, 30, tzinfo=timezone.utc)),
-        _order("O-2", Urgency.ROUTINE, placed, (4, 4),
+        _order("O-2", Urgency.ROUTINE, DEC10_0900, (4, 4),
                datetime(2026, 12, 12, 9, 0, tzinfo=timezone.utc)),
     )
     result = _assess_december(orders)
@@ -116,13 +122,12 @@ def test_assessment_compliant_exact_rates() -> None:
 
 
 def test_assessment_breaches_pending_and_credit() -> None:
-    placed = datetime(2026, 12, 10, 9, 0, tzinfo=timezone.utc)
     orders = (
         # Emergency completed one minute past its 240-minute window.
-        _order("O-1", Urgency.EMERGENCY, placed, (2, 2),
+        _order("O-1", Urgency.EMERGENCY, DEC10_0900, (2, 2),
                datetime(2026, 12, 10, 13, 1, tzinfo=timezone.utc)),
         # Urgent half-filled and long past deadline at period end.
-        _order("O-2", Urgency.URGENT, placed, (4, 2), None),
+        _order("O-2", Urgency.URGENT, DEC10_0900, (4, 2), None),
         # Routine placed on the last day, still inside its window.
         _order("O-3", Urgency.ROUTINE,
                datetime(2026, 12, 31, 9, 0, tzinfo=timezone.utc), (2, 0), None),
@@ -138,13 +143,13 @@ def test_assessment_breaches_pending_and_credit() -> None:
 
 
 def test_assessment_no_activity_and_refusals() -> None:
-    definition = make_definition()
+    definition = DEFINITION
     result = assess_performance(definition, date(2026, 12, 1), date(2026, 12, 31), ())
     assert result.status is SlaStatus.NO_ACTIVITY
     assert result.fill_rate is None and result.on_time_rate is None
     assert result.credit_minor == 0 and result.fill_shortfall is None
-    placed = datetime(2026, 11, 30, 9, 0, tzinfo=timezone.utc)
-    outside = _order("O-9", Urgency.ROUTINE, placed, (1, 0), None)
+    outside = _order("O-9", Urgency.ROUTINE,
+                     datetime(2026, 11, 30, 9, 0, tzinfo=timezone.utc), (1, 0), None)
     refused("sla_order_outside_period", lambda: assess_performance(
         definition, date(2026, 12, 1), date(2026, 12, 31), (outside,)))
     refused("sla_period_outside_definition", lambda: assess_performance(
@@ -162,7 +167,7 @@ def test_assessment_no_activity_and_refusals() -> None:
 
 
 def test_measurement_snapshot_and_scorecard() -> None:
-    definition = make_definition()
+    definition = DEFINITION
     assessment = assess_performance(definition, date(2026, 12, 1),
                                     date(2026, 12, 31), ())
     measured_at = datetime(2027, 1, 2, 9, 0, tzinfo=timezone.utc)
@@ -187,10 +192,9 @@ def test_measurement_snapshot_and_scorecard() -> None:
 
 
 def test_delivery_exactness_at_window_boundary() -> None:
-    placed = datetime(2026, 12, 10, 9, 0, tzinfo=timezone.utc)
-    exact = _order("O-EXACT", Urgency.EMERGENCY, placed, (1, 1),
+    exact = _order("O-EXACT", Urgency.EMERGENCY, DEC10_0900, (1, 1),
                    datetime(2026, 12, 10, 13, 0, tzinfo=timezone.utc))
-    micro = _order("O-MICRO", Urgency.EMERGENCY, placed, (1, 1),
+    micro = _order("O-MICRO", Urgency.EMERGENCY, DEC10_0900, (1, 1),
                    datetime(2026, 12, 10, 13, 0, 0, 1, tzinfo=timezone.utc))
     assert exact.delivery_minutes == Fraction(240)
     assert micro.delivery_minutes == Fraction(240) + Fraction(1, 60_000_000)
@@ -203,8 +207,8 @@ def test_delivery_exactness_at_window_boundary() -> None:
 def test_pending_deadline_exactly_at_period_close() -> None:
     # Routine window 4320 minutes from 29 Dec 00:00 ends exactly at
     # the period close instant, so the order is pending, not late.
-    placed = datetime(2026, 12, 29, 0, 0, tzinfo=timezone.utc)
-    waiting = _order("O-WAIT", Urgency.ROUTINE, placed, (3, 1), None)
+    waiting = _order("O-WAIT", Urgency.ROUTINE,
+                     datetime(2026, 12, 29, 0, 0, tzinfo=timezone.utc), (3, 1), None)
     result = _assess_december((waiting,))
     assert result.pending_orders == 1 and result.late_orders == 0
     assert result.on_time_rate is None and result.fill_rate == Fraction(1, 3)
@@ -222,11 +226,11 @@ def test_credit_zero_fee_and_zero_cap() -> None:
 
 
 def test_scorecard_counts_mixed_standings() -> None:
-    definition = make_definition()
+    definition = DEFINITION
     breached = assess_performance(
         definition, date(2026, 12, 1), date(2026, 12, 31),
         (_order("O-LATE", Urgency.EMERGENCY,
-                datetime(2026, 12, 10, 9, 0, tzinfo=timezone.utc), (2, 0), None),))
+                DEC10_0900, (2, 0), None),))
     record = measurement_from_assessment(
         "M-BREACH", breached, datetime(2027, 1, 3, tzinfo=timezone.utc), actor=ACTOR)
     entry = scorecard_entry(definition, date(2026, 12, 1), date(2026, 12, 31), record)
@@ -259,3 +263,29 @@ def test_previous_month_bounds_and_credit_delta() -> None:
     assert card.credit_delta_minor == -5000
     assert build_scorecard("H-1", date(2026, 12, 1),
                            date(2026, 12, 31), ()).credit_delta_minor is None
+
+
+def test_at_risk_chase_list_exact_and_sorted() -> None:
+    at = datetime(2026, 12, 10, 12, 0, tzinfo=timezone.utc)
+    orders = (
+        _order("O-DONE", Urgency.EMERGENCY, DEC10_0900, (1, 1),
+               datetime(2026, 12, 10, 10, 0, tzinfo=timezone.utc)),
+        _order("O-LATE", Urgency.EMERGENCY, DEC10_0900, (2, 1), None),
+        _order("O-SOON", Urgency.URGENT, DEC10_0900, (4, 0), None),
+        _order("O-FAR", Urgency.ROUTINE, DEC10_0900, (1, 0), None),
+        _order("O-FUTURE", Urgency.EMERGENCY,
+               datetime(2026, 12, 10, 13, 0, tzinfo=timezone.utc), (1, 0), None),
+    )
+    chase = assess_at_risk(make_definition(), orders, at, within_minutes=1440)
+    assert [item.order_id for item in chase] == ["O-LATE", "O-SOON"]
+    assert chase[0].overdue is False and chase[0].minutes_to_deadline == Fraction(60)
+    assert chase[0].remaining_units == 1
+    assert chase[1].deadline == datetime(2026, 12, 11, 9, 0, tzinfo=timezone.utc)
+    assert chase[1].minutes_to_deadline == Fraction(1260)
+    later = assess_at_risk(make_definition(), orders,
+                           datetime(2026, 12, 10, 14, 30, tzinfo=timezone.utc),
+                           within_minutes=0)
+    assert [item.order_id for item in later] == ["O-LATE"]
+    assert later[0].overdue and later[0].minutes_to_deadline == Fraction(-90)
+    refused("within_minutes_out_of_range", lambda: assess_at_risk(
+        make_definition(), orders, at, within_minutes=-1))
