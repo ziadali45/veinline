@@ -111,7 +111,7 @@ written to the audit trail), and `--version`.
 | `appointments` | Session plans, chair/staff capacity, booking, waitlist |
 | `audit-dataset` | National audit returns, completeness, benchmark, funnel outliers |
 | `cold-chain` | IQ/OQ/PQ qualification, temperature mapping, excursion impact |
-| `sla` | Hospital service levels: delivery windows, fill/on-time rates, credits |
+| `sla` | Hospital service levels: windows, fill/on-time rates, credits, at-risk |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -346,7 +346,8 @@ Exit codes are stable and safe to script against:
   unqualified, overdue, or due-soon storage asset, or an SLA period
   measurement that breached its fill, on-time, or emergency delivery
   promise, or a monthly SLA scorecard holding a breached, unmeasured,
-  or no-activity agreement.
+  or no-activity agreement, or an SLA at-risk chase list naming an
+  incomplete order near or past its deadline.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database, or a failed
   health check. The error line
