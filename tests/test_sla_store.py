@@ -66,6 +66,11 @@ def test_define_mismatch_and_outside_contract(store: Store) -> None:
         replace(make_definition(), effective_to=None), actor=ACTOR))
     created = SlaStore(store).define(make_definition(), actor=ACTOR)
     assert created.effective_to == date(2026, 12, 31)
+    make_contract(store, "CON-2", hospital_id="H-2", starts_on=date(2026, 12, 15),
+                  ends_on=date(2026, 12, 31))
+    refused("sla_outside_contract", lambda: SlaStore(store).define(
+        make_definition(sla_id="SLA-2", hospital_id="H-2", contract_id="CON-2"),
+        actor=ACTOR))
 
 
 MEASURED_AT = datetime(2027, 1, 2, 9, 0, tzinfo=timezone.utc)
@@ -165,11 +170,14 @@ def test_scorecard_credit_delta_vs_previous_month(store: Store) -> None:
     make_contract(store, starts_on=date(2026, 11, 1))
     SlaStore(store).define(make_definition(effective_from=date(2026, 11, 1)),
                            actor=ACTOR)
+    place_emergency_order(store)
+    measure_december(store)
+    unmeasured = december_card(store)
+    assert unmeasured.previous_credit_minor is None
+    assert unmeasured.credit_delta_minor is None
     SlaStore(store).measure("M-NOV", "SLA-1", date(2026, 11, 1), date(2026, 11, 30),
                             datetime(2026, 12, 2, 9, 0, tzinfo=timezone.utc),
                             actor=ACTOR)
-    place_emergency_order(store)
-    measure_december(store)
     delta_card = december_card(store)
     assert delta_card.previous_credit_minor == 0
     assert delta_card.total_credit_minor == 20000
@@ -180,7 +188,7 @@ def test_scorecard_credit_delta_vs_previous_month(store: Store) -> None:
 
 
 def test_at_risk_from_real_open_orders(store: Store) -> None:
-    seed_sla(store)
+    seed_sla(store, sla_id="SLA-1")
     place_emergency_order(store)
     at = datetime(2026, 12, 24, 12, 0, tzinfo=timezone.utc)
     definition, chase = SlaStore(store).at_risk("H-1", at, within_minutes=1440)
@@ -195,3 +203,4 @@ def test_at_risk_from_real_open_orders(store: Store) -> None:
         "H-1", datetime(2027, 2, 1, tzinfo=timezone.utc), within_minutes=60))
     refused("hospital_not_found", lambda: SlaStore(store).at_risk(
         "H-404", at, within_minutes=60))
+

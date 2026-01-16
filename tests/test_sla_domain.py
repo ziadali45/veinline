@@ -289,3 +289,15 @@ def test_at_risk_chase_list_exact_and_sorted() -> None:
     assert later[0].overdue and later[0].minutes_to_deadline == Fraction(-90)
     refused("within_minutes_out_of_range", lambda: assess_at_risk(
         make_definition(), orders, at, within_minutes=-1))
+
+
+def test_remaining_refusal_branches() -> None:
+    refused("invalid_fill_credit_percent", lambda: validate_definition(
+        replace(DEFINITION, fill_credit_percent=True)))  # type: ignore[arg-type]
+    long_sla = replace(DEFINITION, effective_from=date(2026, 1, 1),
+                       effective_to=date(2027, 12, 31))
+    refused("sla_period_too_long", lambda: assess_performance(
+        long_sla, date(2026, 1, 1), date(2027, 1, 2), ()))
+    refused("sla_completion_before_placed", lambda: validate_order_performance(
+        _order("O-EARLY", Urgency.ROUTINE, DEC10_0900, (1, 1),
+               datetime(2026, 12, 10, 8, 0, tzinfo=timezone.utc))))
