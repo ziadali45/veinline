@@ -74,6 +74,7 @@ from veinline.cli import (
     screening_algo_cli,
     screening_cli,
     session_cli,
+    sla_cli,
     stemcell_cli,
     testing_cli,
     therapeutic_cli,
@@ -126,6 +127,7 @@ AREAS: tuple[Area, ...] = (
     audit_dataset_cli.AREA,
     iron_program_cli.AREA,
     cold_chain_cli.AREA,
+    sla_cli.AREA,
 )
 
 
