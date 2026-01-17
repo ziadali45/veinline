@@ -152,6 +152,10 @@ _KEY_COLUMNS = {
     "cold_chain_checks": "qualification_id",
     "cold_chain_mappings": "mapping_id",
     "cold_chain_mapping_probes": "mapping_id",
+    "sla_definitions": "sla_id", "sla_measurements": "measurement_id",
+    # Urgency rows are keyed by (measurement, urgency); the
+    # measurement column is the allowlist key for paging.
+    "sla_measurement_urgency": "measurement_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and
