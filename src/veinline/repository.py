@@ -152,6 +152,10 @@ _KEY_COLUMNS = {
     "cold_chain_checks": "qualification_id",
     "cold_chain_mappings": "mapping_id",
     "cold_chain_mapping_probes": "mapping_id",
+    "component_qc_samples": "sample_id",
+    # Measurements are keyed by (sample, parameter); the sample
+    # column is the allowlist key for paging.
+    "component_qc_measurements": "sample_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and
