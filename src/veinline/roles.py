@@ -150,6 +150,9 @@ READ_VERBS = frozenset({
     # report; enrol/dispense mutate and are enforced by default.
     # Cold-chain reads: ``summary`` above only reports;
     # qualify/mapping record audited verdicts and mutate.
+    # Component-QC reads: ``summary`` above only reports; ``sample``
+    # records an audited sample (area-scoped mutation below, because
+    # audit ``sample`` above only reads).
 })
 
 # Read verbs whose spelling is a mutation in another area: ``qc``
@@ -182,7 +185,10 @@ MUTATION_VERBS_BY_AREA = {"pbm": frozenset({"screen", "plan", "salvage", "episod
                           "rostering": frozenset({"plan"}),
                           # Maintenance plan records a schedule; the
                           # neonatal plan read above only reports.
-                          "maintenance": frozenset({"plan"})}
+                          "maintenance": frozenset({"plan"}),
+                          # Component-QC sample records an audited QC
+                          # sample; audit sample only reads a cycle.
+                          "component-qc": frozenset({"sample"})}
 
 
 def minimum_role(area: str) -> Role:
