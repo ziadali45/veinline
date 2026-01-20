@@ -30,6 +30,7 @@ from veinline.cli import (
     compat_cli,
     competency_cli,
     component_cli,
+    component_qc_cli,
     consumables_cli,
     counselling_cli,
     custody_cli,
@@ -126,6 +127,7 @@ AREAS: tuple[Area, ...] = (
     audit_dataset_cli.AREA,
     iron_program_cli.AREA,
     cold_chain_cli.AREA,
+    component_qc_cli.AREA,
 )
 
 
