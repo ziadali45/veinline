@@ -112,6 +112,7 @@ written to the audit trail), and `--version`.
 | `audit-dataset` | National audit returns, completeness, benchmark, funnel outliers |
 | `cold-chain` | IQ/OQ/PQ qualification, temperature mapping, excursion impact |
 | `sla` | Hospital service levels: windows, fill/on-time rates, credits, at-risk |
+| `component-qc` | Component QC sampling, specification limits, monthly standing |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -266,6 +267,11 @@ guides live in `docs/`:
   contracts: per-urgency delivery windows, exact fill and on-time
   rates measured from real orders and issues, breach detection,
   minor-unit service credits, and the monthly scorecard.
+- `docs/component-qc.md` — component quality-control sampling
+  against exact specification limits (volume, haemoglobin content,
+  haematocrit, platelet and leucocyte counts, pH), the 1%-or-4
+  monthly sampling rule, 75%/90% pass-rate criteria, and Cp/Cpk
+  process capability.
 
 ## Configuration
 
@@ -347,7 +353,10 @@ Exit codes are stable and safe to script against:
   measurement that breached its fill, on-time, or emergency delivery
   promise, or a monthly SLA scorecard holding a breached, unmeasured,
   or no-activity agreement, or an SLA at-risk chase list naming an
-  incomplete order near or past its deadline.
+  incomplete order near or past its deadline, a component QC
+  sample outside its specification limits, or a component-qc
+  monthly summary with a sampling shortfall or a parameter below
+  its pass-rate criterion.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database, or a failed
   health check. The error line

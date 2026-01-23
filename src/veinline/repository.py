@@ -156,6 +156,10 @@ _KEY_COLUMNS = {
     # Urgency rows are keyed by (measurement, urgency); the
     # measurement column is the allowlist key for paging.
     "sla_measurement_urgency": "measurement_id",
+    "component_qc_samples": "sample_id",
+    # Measurements are keyed by (sample, parameter); the sample
+    # column is the allowlist key for paging.
+    "component_qc_measurements": "sample_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and

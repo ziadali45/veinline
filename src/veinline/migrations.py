@@ -2672,6 +2672,36 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
                                 " worst_delivery_minutes"),
                 _composite_pk("measurement_id", "urgency"),
                 "CHECK (issued_units BETWEEN 0 AND required_units)",
+        ),
+    ),
+    (
+        55,
+        _migration(
+            # Component QC sampling: one sampled unit with its verdict,
+            # and its measurements each snapshotting the exact limits
+            # and criterion they were judged against. Fractions are
+            # text; a unit is sampled once, so unit_id is unique.
+            _table(
+                "component_qc_samples",
+                _pk("sample_id"),
+                _ref("unit_id", "component_units", "unit_id"),
+                _texts("component_type sampled_at outcome reason_codes"),
+                _ACTOR,
+                _NOTES,
+            ),
+            "        CREATE UNIQUE INDEX component_qc_samples_unit_idx\n"
+            "            ON component_qc_samples (unit_id);\n",
+            _index("component_qc_samples_month_idx", "component_qc_samples",
+                   "component_type, sampled_at, sample_id"),
+            _table(
+                "component_qc_measurements",
+                _ref("sample_id", "component_qc_samples", "sample_id"),
+                _texts("parameter value"),
+                _flag("passed"),
+                _optional_texts("lower_limit upper_limit"),
+                _text("criterion"),
+                _composite_pk("sample_id", "parameter"),
+                "CHECK (passed IN (0, 1))",
             ),
         ),
     ),
