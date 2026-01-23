@@ -73,8 +73,9 @@ class ComponentQcStore(Repository):
             self._insert("component_qc_samples", record)
             for result in verdict.results:
                 self._insert("component_qc_measurements", qc.ComponentQcMeasurement(
-                    checked_id, result.parameter, result.value, result.passed,
-                    result.lower_limit, result.upper_limit, result.criterion))
+                    checked_id, result.value, result.passed,
+                    parameter=result.parameter, lower_limit=result.lower_limit,
+                    upper_limit=result.upper_limit, criterion=result.criterion))
             failed = [result.parameter.value for result in verdict.results
                       if not result.passed]
             detail = (f"{unit.component_type.value} unit {unit.unit_id}"
