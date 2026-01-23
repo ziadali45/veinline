@@ -2672,6 +2672,7 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
                                 " worst_delivery_minutes"),
                 _composite_pk("measurement_id", "urgency"),
                 "CHECK (issued_units BETWEEN 0 AND required_units)",
+            ),
         ),
     ),
     (
