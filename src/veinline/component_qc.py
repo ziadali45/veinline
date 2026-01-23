@@ -86,8 +86,20 @@ _PLAUSIBLE_BANDS = {
 }
 
 
+@dataclass(frozen=True, kw_only=True)
+class _ParameterLimits:
+    """Parameter, snapshotted limits, and criterion, shared by the
+    specification, a sample's result, its stored measurement, and
+    the monthly summary, so the four can never spell them apart."""
+
+    parameter: QcParameter
+    lower_limit: Fraction | None
+    upper_limit: Fraction | None
+    criterion: Fraction
+
+
 @dataclass(frozen=True)
-class Specification:
+class Specification(_ParameterLimits):
     """One parameter's exact limits for one component type.
 
     Either limit may be absent (a one-sided specification such as
@@ -97,10 +109,6 @@ class Specification:
     exactly 0.70 sits on an inclusive bound and passes.
     """
 
-    parameter: QcParameter
-    lower_limit: Fraction | None
-    upper_limit: Fraction | None
-    criterion: Fraction
     lower_strict: bool = False
     upper_strict: bool = False
 
@@ -115,10 +123,10 @@ class Specification:
 
 def _spec(parameter: QcParameter, lower: str | None, upper: str | None,
           criterion: Fraction, *, upper_strict: bool = False) -> Specification:
-    return Specification(parameter,
-                         Fraction(lower) if lower is not None else None,
-                         Fraction(upper) if upper is not None else None,
-                         criterion, upper_strict=upper_strict)
+    return Specification(parameter=parameter, criterion=criterion,
+                         lower_limit=Fraction(lower) if lower is not None else None,
+                         upper_limit=Fraction(upper) if upper is not None else None,
+                         upper_strict=upper_strict)
 
 
 _LEUCOCYTE = _spec(QcParameter.LEUCOCYTE_COUNT, None, "1", CRITERION_90, upper_strict=True)
@@ -130,30 +138,34 @@ _LEUCOCYTE = _spec(QcParameter.LEUCOCYTE_COUNT, None, "1", CRITERION_90, upper_s
 # cryoprecipitate carry a residual platelet ceiling instead of a
 # platelet dose floor. Volumes bracket the typical volumes in
 # ``COMPONENT_SPECS`` so the two tables cannot tell different stories.
-SPECIFICATIONS: dict[ComponentType, tuple[Specification, ...]] = {
+_PANELS: dict[ComponentType, tuple[Specification, ...]] = {
     ComponentType.WHOLE_BLOOD: (
         _spec(QcParameter.VOLUME, "405", "495", CRITERION_90),
         _spec(QcParameter.HAEMOGLOBIN, "45", None, CRITERION_90),
         _spec(QcParameter.HAEMATOCRIT, "0.35", "0.45", CRITERION_75),
-        _LEUCOCYTE),
+        ),
     ComponentType.RED_CELLS: (
         _spec(QcParameter.VOLUME, "220", "340", CRITERION_75),
         _spec(QcParameter.HAEMOGLOBIN, "40", None, CRITERION_90),
         _spec(QcParameter.HAEMATOCRIT, "0.50", "0.70", CRITERION_90),
-        _LEUCOCYTE),
+        ),
     ComponentType.PLASMA: (
         _spec(QcParameter.VOLUME, "200", "350", CRITERION_75),
         _spec(QcParameter.PLATELET_COUNT, None, "15", CRITERION_75),
-        _LEUCOCYTE),
+        ),
     ComponentType.PLATELETS: (
         _spec(QcParameter.VOLUME, "150", "400", CRITERION_75),
         _spec(QcParameter.PLATELET_COUNT, "240", None, CRITERION_90),
-        _LEUCOCYTE,
         _spec(QcParameter.PH, "6.4", "7.4", CRITERION_90)),
     ComponentType.CRYOPRECIPITATE: (
         _spec(QcParameter.VOLUME, "10", "20", CRITERION_75),
-        _LEUCOCYTE),
+        ),
 }
+
+# Residual leucocytes close every panel: the strict <1 x 10^6 limit
+# is the one specification no leucodepleted component escapes.
+SPECIFICATIONS = {component: (*panel, _LEUCOCYTE)
+                  for component, panel in _PANELS.items()}
 
 
 def specifications_for(component: ComponentType) -> tuple[Specification, ...]:
@@ -177,15 +189,11 @@ class SampleOutcome(ParseableEnum):
 
 
 @dataclass(frozen=True)
-class ParameterResult:
+class ParameterResult(_ParameterLimits):
     """One measurement judged against its snapshotted limits."""
 
-    parameter: QcParameter
     value: Fraction
     passed: bool
-    lower_limit: Fraction | None
-    upper_limit: Fraction | None
-    criterion: Fraction
 
 
 @dataclass(frozen=True)
@@ -226,9 +234,9 @@ def assess_sample(component: ComponentType,
         reject(f"sample for {component.value} is missing {', '.join(missing)}",
                "measurements_missing")
     results = tuple(
-        ParameterResult(spec.parameter, seen[spec.parameter],
-                        spec.contains(seen[spec.parameter]),
-                        spec.lower_limit, spec.upper_limit, spec.criterion)
+        ParameterResult(seen[spec.parameter], spec.contains(seen[spec.parameter]),
+                        parameter=spec.parameter, lower_limit=spec.lower_limit,
+                        upper_limit=spec.upper_limit, criterion=spec.criterion)
         for spec in SPECIFICATIONS[component])
     reasons = tuple(f"{result.parameter.value}_out_of_spec"
                     for result in results if not result.passed)
@@ -381,14 +389,10 @@ def capability_class(cpk: float | None) -> str:
 
 
 @dataclass(frozen=True)
-class ParameterSummary:
+class ParameterSummary(_ParameterLimits):
     """One parameter's month: pass rate, exact figures, capability."""
 
     component_type: ComponentType
-    parameter: QcParameter
-    lower_limit: Fraction | None
-    upper_limit: Fraction | None
-    criterion: Fraction
     tested: int
     passed: int
     failed: int
@@ -425,12 +429,13 @@ def summarise_parameter(component: ComponentType, parameter: QcParameter,
     cp, cpk = (capability_indices(spec, mean, variance)
                if mean is not None else (None, None))
     return ParameterSummary(
-        component, parameter, spec.lower_limit, spec.upper_limit, spec.criterion,
-        len(checked), passed, len(checked) - passed,
+        component, len(checked), passed, len(checked) - passed,
         pass_rate(passed, len(checked)),
         criterion_met(passed, len(checked), spec.criterion),
         mean, variance, min(checked) if checked else None,
-        max(checked) if checked else None, cp, cpk, capability_class(cpk))
+        max(checked) if checked else None, cp, cpk, capability_class(cpk),
+        parameter=parameter, lower_limit=spec.lower_limit,
+        upper_limit=spec.upper_limit, criterion=spec.criterion)
 
 
 @dataclass(frozen=True)
@@ -446,13 +451,9 @@ class ComponentQcSample(Reasoned, Noted):
 
 
 @dataclass(frozen=True)
-class ComponentQcMeasurement:
+class ComponentQcMeasurement(_ParameterLimits):
     """One stored measurement with the limits it was judged against."""
 
     sample_id: str
-    parameter: QcParameter
     value: Fraction
     passed: bool
-    lower_limit: Fraction | None
-    upper_limit: Fraction | None
-    criterion: Fraction
