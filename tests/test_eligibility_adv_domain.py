@@ -52,3 +52,40 @@ def test_medication_findings_boundaries() -> None:
 ])
 def test_medication_answer_refusals(use: adv.MedicationUseAdv, code: str) -> None:
     refused(code, lambda: adv.medication_findings((use,), on=ON))
+
+
+@pytest.mark.parametrize("region,nights,days", [
+    ("west_africa", 6, 90), ("west_africa", 27, 90), ("west_africa", 28, 180),
+    ("west_africa", 182, 180), ("west_africa", 183, 1095),
+    ("south_asia", 14, 30), ("south_asia", 90, 90), ("south_asia", 200, 365),
+    ("middle_east_rural", 27, 0), ("middle_east_rural", 28, 30),
+    ("middle_east_rural", 183, 90), ("europe", 365, 0),
+])
+def test_travel_matrix_exact(region: str, nights: int, days: int) -> None:
+    assert adv.travel_deferral_days(adv.travel_region_by_code(region), nights) == days
+
+
+def test_travel_fever_and_prophylaxis_exact() -> None:
+    region = adv.travel_region_by_code("southeast_asia")
+    assert adv.travel_deferral_days(region, 14, fever_after_return=True) == 365
+    assert adv.travel_deferral_days(region, 14, prophylaxis_completed=False) == 58
+    assert adv.travel_deferral_days(
+        region, 200, fever_after_return=True, prophylaxis_completed=False) == 393
+    refused("travel_flags_without_risk", lambda: adv.travel_deferral_days(
+        adv.travel_region_by_code("europe"), 7, fever_after_return=True))
+    refused("implausible_travel_nights",
+            lambda: adv.travel_deferral_days(region, 0))
+    refused("unknown_travel_region", lambda: adv.travel_region_by_code("atlantis"))
+
+
+def test_travel_findings_latest_return_and_boundary() -> None:
+    trips = (adv.TravelInput("west_africa", date(2026, 9, 1), 14),
+             adv.TravelInput("west_africa", date(2026, 10, 1), 14),
+             adv.TravelInput("europe", date(2026, 12, 20), 7))
+    finding = adv.travel_findings(trips, on=ON)[0]
+    assert finding.code == "malaria_travel_west_africa"
+    assert finding.anchor_on == date(2026, 10, 1)
+    assert finding.eligible_on == date(2026, 12, 30)
+    assert adv.travel_findings(trips, on=date(2026, 12, 30)) == ()
+    refused("eligibility_date_in_future", lambda: adv.travel_findings(
+        (adv.TravelInput("west_africa", date(2026, 12, 25), 7),), on=ON))
