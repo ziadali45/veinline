@@ -89,3 +89,52 @@ def test_travel_findings_latest_return_and_boundary() -> None:
     assert adv.travel_findings(trips, on=date(2026, 12, 30)) == ()
     refused("eligibility_date_in_future", lambda: adv.travel_findings(
         (adv.TravelInput("west_africa", date(2026, 12, 25), 7),), on=ON))
+
+
+def test_body_art_setting_and_mucosal_exact() -> None:
+    licensed = adv.BodyArtInput(adv.BodyArtKind.TATTOO, date(2026, 12, 20), True)
+    assert adv.body_art_deferral_days(licensed) == 0
+    assert adv.body_art_findings((licensed,), on=ON) == ()
+    unlicensed = adv.BodyArtInput(adv.BodyArtKind.TATTOO, date(2026, 12, 20), False)
+    finding = adv.body_art_findings((unlicensed,), on=ON)[0]
+    assert finding.eligible_on == date(2027, 4, 19)
+    mucosal = adv.BodyArtInput(adv.BodyArtKind.PIERCING, date(2026, 12, 20), True,
+                               mucosal=True)
+    assert adv.body_art_findings((mucosal,), on=ON)[0].code == "piercing_mucosal_recent"
+    refused("mucosal_only_piercing", lambda: adv.body_art_deferral_days(
+        adv.BodyArtInput(adv.BodyArtKind.TATTOO, ON, True, mucosal=True)))
+
+
+def test_reproductive_intervals_exact() -> None:
+    delivered = adv.ReproductiveInput(delivered_on=date(2026, 10, 1),
+                                      delivery_mode="caesarean",
+                                      weaned_on=date(2026, 12, 10))
+    findings = adv.reproductive_findings(delivered, on=ON)
+    assert [(f.code, f.eligible_on) for f in findings] == [
+        ("recent_delivery", date(2027, 4, 1)),
+        ("breastfeeding_recently_ended", date(2027, 1, 7))]
+    for weeks, eligible in ((11, date(2026, 12, 29)), (12, date(2027, 3, 1)),
+                            (23, date(2027, 3, 1)), (24, date(2027, 6, 1))):
+        ended = adv.ReproductiveInput(pregnancy_ended_on=date(2026, 12, 1),
+                                      gestation_weeks=weeks)
+        assert adv.reproductive_findings(ended, on=ON)[0].eligible_on == eligible
+    current = adv.reproductive_findings(
+        adv.ReproductiveInput(pregnant=True, breastfeeding=True), on=ON)
+    assert [f.kind for f in current] == [adv.FindingKind.OPEN_ENDED] * 2
+
+
+@pytest.mark.parametrize("entry,code", [
+    (adv.ReproductiveInput(pregnant=True, delivered_on=ON,
+                           delivery_mode="vaginal"), "conflicting_pregnancy_answer"),
+    (adv.ReproductiveInput(breastfeeding=True, weaned_on=ON),
+     "conflicting_breastfeeding_answer"),
+    (adv.ReproductiveInput(delivered_on=ON), "unknown_delivery_mode"),
+    (adv.ReproductiveInput(pregnancy_ended_on=ON),
+     "incomplete_pregnancy_end_answer"),
+    (adv.ReproductiveInput(pregnancy_ended_on=ON, gestation_weeks=43),
+     "implausible_gestation_weeks"),
+    (adv.ReproductiveInput(delivered_on=date(2026, 12, 1), delivery_mode="vaginal",
+                           weaned_on=date(2026, 11, 1)), "weaned_before_delivery"),
+])
+def test_reproductive_refusals(entry: adv.ReproductiveInput, code: str) -> None:
+    refused(code, lambda: adv.reproductive_findings(entry, on=ON))
