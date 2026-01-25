@@ -138,3 +138,45 @@ def test_reproductive_intervals_exact() -> None:
 ])
 def test_reproductive_refusals(entry: adv.ReproductiveInput, code: str) -> None:
     refused(code, lambda: adv.reproductive_findings(entry, on=ON))
+
+
+def test_cardio_vitals_boundaries_exact() -> None:
+    assert adv.cardio_findings(adv.CardioInput(90, 50, 50), on=ON) == ()
+    assert adv.cardio_findings(adv.CardioInput(180, 100, 100), on=ON) == ()
+    low = adv.cardio_findings(adv.CardioInput(89, 60), on=ON)[0]
+    assert low.code == "blood_pressure_out_of_range"
+    assert low.kind is adv.FindingKind.OPEN_ENDED
+    severe = adv.cardio_findings(adv.CardioInput(200, 90), on=ON)[0]
+    assert severe.code == "blood_pressure_severe"
+    assert adv.cardio_findings(adv.CardioInput(pulse_bpm=49), on=ON)[0].code == (
+        "pulse_out_of_range")
+    assert adv.cardio_findings(adv.CardioInput(pulse_bpm=40, athlete=True), on=ON) == ()
+    assert adv.cardio_findings(adv.CardioInput(pulse_bpm=39, athlete=True),
+                               on=ON)[0].code == "pulse_out_of_range"
+
+
+def test_cardio_history_windows_exact() -> None:
+    permanent = adv.cardio_findings(
+        adv.CardioInput(history=("myocardial_infarction",)), on=ON)[0]
+    assert permanent.kind is adv.FindingKind.PERMANENT
+    stent = adv.cardio_findings(adv.CardioInput(
+        history=("coronary_stent",), last_event_on=date(2026, 6, 1)), on=ON)[0]
+    assert stent.eligible_on == date(2027, 6, 1)
+    cleared = adv.CardioInput(history=("recent_chest_pain",),
+                              last_event_on=date(2026, 11, 26))
+    assert adv.cardio_findings(cleared, on=ON) == ()
+    open_ended = adv.cardio_findings(
+        adv.CardioInput(history=("uncontrolled_hypertension",)), on=ON)[0]
+    assert open_ended.kind is adv.FindingKind.OPEN_ENDED
+
+
+@pytest.mark.parametrize("entry,code", [
+    (adv.CardioInput(systolic_mmhg=120), "incomplete_blood_pressure"),
+    (adv.CardioInput(80, 90), "implausible_blood_pressure"),
+    (adv.CardioInput(300, 90), "implausible_systolic"),
+    (adv.CardioInput(pulse_bpm=250), "implausible_pulse"),
+    (adv.CardioInput(history=("murmur",)), "unknown_cardio_history"),
+    (adv.CardioInput(history=("cardiac_surgery",)), "incomplete_cardio_history"),
+])
+def test_cardio_refusals(entry: adv.CardioInput, code: str) -> None:
+    refused(code, lambda: adv.cardio_findings(entry, on=ON))
