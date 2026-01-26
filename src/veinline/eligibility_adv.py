@@ -696,3 +696,103 @@ def ira_findings(answers: tuple[str, ...], last_exposure_on: date | None, *,
                      f"({result.band}); {result.deferral_days} days from last "
                      f"exposure {last_exposure_on}")
     return result, (finding,) if finding is not None else ()
+
+
+class AdvDecisionKind(ParseableEnum):
+    ELIGIBLE = "eligible"
+    DEFERRED_TEMPORARY = "deferred_temporary"
+    DEFERRED_PERMANENT = "deferred_permanent"
+    REVIEW_REQUIRED = "review_required"
+
+
+@dataclass(frozen=True)
+class AdvInput:
+    """Every advanced-eligibility fact set for one assessment.
+
+    Absent sections mean "nothing to declare" in that area; the IRA
+    answer set is the yes-answers only. ``for_platelets`` switches on
+    the platelet-only medication windows.
+    """
+
+    medications: tuple[MedicationUseAdv, ...] = ()
+    travel: tuple[TravelInput, ...] = ()
+    body_art: tuple[BodyArtInput, ...] = ()
+    reproductive: ReproductiveInput = ReproductiveInput()
+    cardio: CardioInput = CardioInput()
+    ira_answers: tuple[str, ...] = ()
+    last_exposure_on: date | None = None
+    for_platelets: bool = False
+
+
+@dataclass(frozen=True)
+class AdvDecision:
+    """One judged assessment: decision, earliest date, every finding.
+
+    ``earliest_eligible_on`` is the first date every dated window has
+    cleared (the assessment date itself when eligible now); it is
+    None when a permanent or open-ended finding means no such date
+    can honestly be named. ``reassess_on`` is when to look again:
+    the earliest date for a dated deferral, the review date for an
+    open-ended one, None when eligible or permanently deferred.
+    """
+
+    assessed_on: date
+    decision: AdvDecisionKind
+    earliest_eligible_on: date | None
+    reassess_on: date | None
+    findings: tuple[AdvFinding, ...]
+    ira: IraResult
+    catalogue_version: str = CATALOGUE_VERSION
+
+    @property
+    def eligible(self) -> bool:
+        return self.decision is AdvDecisionKind.ELIGIBLE
+
+    @property
+    def permanent(self) -> bool:
+        return self.decision is AdvDecisionKind.DEFERRED_PERMANENT
+
+    @property
+    def finding_codes(self) -> tuple[str, ...]:
+        return tuple(finding.code for finding in self.findings)
+
+    def category_counts(self) -> tuple[tuple[str, int], ...]:
+        """Finding counts per category, in first-appearance order."""
+        counts: dict[str, int] = {}
+        for finding in self.findings:
+            counts[finding.category] = counts.get(finding.category, 0) + 1
+        return tuple(counts.items())
+
+
+def assess_adv(entry: AdvInput, *, on: date) -> AdvDecision:
+    """Judge every area together; the latest window governs.
+
+    Findings never stop at the first failure: staff see the full
+    picture and the donor is not sent away repeatedly for one reason
+    at a time. Validation refusals from any area abort the whole
+    assessment (exit 2 at the CLI), because a misread form must not
+    produce a half-judged decision.
+    """
+    ira, ira_result_findings = ira_findings(entry.ira_answers, entry.last_exposure_on,
+                                            on=on)
+    findings = (
+        medication_findings(entry.medications, on=on, for_platelets=entry.for_platelets)
+        + travel_findings(entry.travel, on=on)
+        + body_art_findings(entry.body_art, on=on)
+        + reproductive_findings(entry.reproductive, on=on)
+        + cardio_findings(entry.cardio, on=on)
+        + ira_result_findings)
+    dated = [finding.eligible_on for finding in findings
+             if finding.eligible_on is not None]
+    if any(finding.kind is FindingKind.PERMANENT for finding in findings):
+        return AdvDecision(on, AdvDecisionKind.DEFERRED_PERMANENT, None, None,
+                           findings, ira)
+    if any(finding.kind is FindingKind.OPEN_ENDED for finding in findings):
+        review = max([on + timedelta(days=REVIEW_DAYS), *dated])
+        return AdvDecision(on, AdvDecisionKind.REVIEW_REQUIRED, None, review,
+                           findings, ira)
+    if dated:
+        earliest = max(dated)
+        return AdvDecision(on, AdvDecisionKind.DEFERRED_TEMPORARY, earliest,
+                           earliest, findings, ira)
+    return AdvDecision(on, AdvDecisionKind.ELIGIBLE, on, None, findings, ira)

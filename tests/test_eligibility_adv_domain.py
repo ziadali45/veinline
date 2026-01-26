@@ -223,3 +223,41 @@ def test_ira_finding_dates_and_anchor_required() -> None:
     assert cleared[1] == ()
     refused("incomplete_ira_answer",
             lambda: adv.ira_findings(("recent_sti_3m",), None, on=ON))
+
+
+def test_decision_eligible_and_enhanced_testing() -> None:
+    decision = adv.assess_adv(adv.AdvInput(ira_answers=("new_partner_3m",)), on=ON)
+    assert decision.eligible and decision.decision is adv.AdvDecisionKind.ELIGIBLE
+    assert decision.earliest_eligible_on == ON and decision.reassess_on is None
+    assert decision.ira.band == "enhanced_testing" and decision.findings == ()
+
+
+def test_decision_latest_window_governs() -> None:
+    entry = adv.AdvInput(
+        medications=(adv.MedicationUseAdv("isotretinoin", date(2026, 12, 1)),),
+        travel=(adv.TravelInput("south_asia", date(2026, 12, 20), 14),),
+        body_art=(adv.BodyArtInput(adv.BodyArtKind.TATTOO, date(2026, 11, 1), False),))
+    decision = adv.assess_adv(entry, on=ON)
+    assert decision.decision is adv.AdvDecisionKind.DEFERRED_TEMPORARY
+    # Tattoo 2026-11-01 + 120 days beats drug (Dec 31) and travel (Jan 19).
+    assert decision.earliest_eligible_on == date(2027, 3, 1)
+    assert decision.reassess_on == date(2027, 3, 1)
+    assert decision.finding_codes == (
+        "medication_isotretinoin", "malaria_travel_south_asia", "tattoo_recent")
+    assert decision.category_counts() == (
+        ("medication", 1), ("travel", 1), ("body_art", 1))
+
+
+def test_decision_permanent_dominates_and_open_reviews() -> None:
+    permanent = adv.assess_adv(adv.AdvInput(
+        medications=(adv.MedicationUseAdv("etretinate", date(2020, 1, 1)),),
+        travel=(adv.TravelInput("west_africa", date(2026, 12, 20), 14),)), on=ON)
+    assert permanent.permanent and permanent.earliest_eligible_on is None
+    assert permanent.reassess_on is None and len(permanent.findings) == 2
+    review = adv.assess_adv(adv.AdvInput(
+        reproductive=adv.ReproductiveInput(breastfeeding=True),
+        travel=(adv.TravelInput("west_africa", date(2026, 12, 20), 14),)), on=ON)
+    assert review.decision is adv.AdvDecisionKind.REVIEW_REQUIRED
+    # Review is the later of 28 days (2027-01-21) and travel clearance.
+    assert review.reassess_on == date(2027, 3, 20)
+    assert review.earliest_eligible_on is None
