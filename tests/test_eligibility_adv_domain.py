@@ -180,3 +180,46 @@ def test_cardio_history_windows_exact() -> None:
 ])
 def test_cardio_refusals(entry: adv.CardioInput, code: str) -> None:
     refused(code, lambda: adv.cardio_findings(entry, on=ON))
+
+
+def test_ira_scoring_exact_bands() -> None:
+    assert adv.IRA_MAX_SCORE == 280
+    empty = adv.score_ira(())
+    assert (empty.score, empty.band, empty.deferral_days) == (0, "standard", 0)
+    assert str(empty.score_fraction) == "0"
+    enhanced = adv.score_ira(("new_partner_3m", "new_partner_3m"))
+    assert (enhanced.score, enhanced.band) == (10, "enhanced_testing")
+    assert str(enhanced.score_fraction) == "1/28"
+    standard = adv.score_ira(("anal_sex_without_condom_3m", "new_partner_3m"))
+    assert (standard.score, standard.band, standard.deferral_days) == (
+        35, "defer_standard", 90)
+    extended = adv.score_ira(("sex_for_money_or_drugs", "chemsex_3m",
+                              "multiple_partners_3m"))
+    assert (extended.score, extended.band, extended.deferral_days) == (
+        65, "defer_extended", 182)
+    assert extended.contributing == ("sex_for_money_or_drugs", "chemsex_3m",
+                                     "multiple_partners_3m")
+    refused("unknown_ira_answer", lambda: adv.score_ira(("smoking",)))
+
+
+def test_ira_hard_floors_and_permanent() -> None:
+    # 40 points alone is the standard band; the hard floor agrees.
+    partner = adv.score_ira(("partner_hiv_positive",))
+    assert (partner.score, partner.deferral_days) == (40, 90)
+    permanent = adv.score_ira(("injecting_drug_use_ever", "new_partner_3m"))
+    assert (permanent.score, permanent.band, permanent.deferral_days) == (
+        60, "permanent", None)
+    result, findings = adv.ira_findings(("injecting_drug_use_ever",), None, on=ON)
+    assert findings[0].kind is adv.FindingKind.PERMANENT
+    assert result.band == "permanent"
+
+
+def test_ira_finding_dates_and_anchor_required() -> None:
+    result, findings = adv.ira_findings(
+        ("recent_sti_3m", "new_partner_3m"), date(2026, 11, 1), on=ON)
+    assert result.deferral_days == 90
+    assert findings[0].eligible_on == date(2027, 1, 30)
+    cleared = adv.ira_findings(("recent_sti_3m",), date(2026, 9, 25), on=ON)
+    assert cleared[1] == ()
+    refused("incomplete_ira_answer",
+            lambda: adv.ira_findings(("recent_sti_3m",), None, on=ON))
