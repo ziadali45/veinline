@@ -152,6 +152,10 @@ _KEY_COLUMNS = {
     "cold_chain_checks": "qualification_id",
     "cold_chain_mappings": "mapping_id",
     "cold_chain_mapping_probes": "mapping_id",
+    "eligibility_adv_assessments": "assessment_id",
+    # Findings are keyed by (assessment, code); assessment is the
+    # allowlist key for paging.
+    "eligibility_adv_findings": "assessment_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and

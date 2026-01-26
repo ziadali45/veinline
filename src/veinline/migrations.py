@@ -2605,4 +2605,42 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
             ),
         ),
     ),
+    (
+        54,
+        _migration(
+            # Advanced donor eligibility: one judged assessment per
+            # row with its decision, earliest/reassess dates, exact
+            # IRA score (fraction as text), and itemised findings.
+            # The catalogue version judged under is frozen on the row.
+            _table(
+                "eligibility_adv_assessments",
+                _pk("assessment_id"),
+                _DONOR_REF,
+                _texts("assessed_on decision"),
+                _flags("eligible permanent"),
+                _optional_texts("earliest_eligible_on reassess_on"),
+                _ints("ira_score ira_max_score"),
+                _texts("ira_band ira_fraction finding_codes catalogue_version"),
+                _ACTOR,
+                _NOTES,
+                "CHECK (eligible IN (0, 1) AND permanent IN (0, 1))",
+                "CHECK (ira_score BETWEEN 0 AND ira_max_score)",
+                "CHECK (permanent = 0 OR earliest_eligible_on IS NULL)",
+            ),
+            _index("eligibility_adv_donor_idx", "eligibility_adv_assessments",
+                   "donor_id, assessed_on, assessment_id"),
+            _index("eligibility_adv_decision_idx", "eligibility_adv_assessments",
+                   "decision, reassess_on, assessment_id"),
+            _table(
+                "eligibility_adv_findings",
+                _ref("assessment_id", "eligibility_adv_assessments", "assessment_id"),
+                _texts("code category kind"),
+                _optional_texts("anchor_on eligible_on"),
+                _text("detail"),
+                _composite_pk("assessment_id", "code"),
+            ),
+            _index("eligibility_adv_finding_category_idx",
+                   "eligibility_adv_findings", "category, code, assessment_id"),
+        ),
+    ),
 )
