@@ -22,7 +22,7 @@ from veinline.eligibility_adv import (
     assess_adv,
 )
 from veinline.records import Noted
-from veinline.repository import Repository
+from veinline.repository import Repository, sum_by
 from veinline.validation import cleaned_record, require_identifier
 
 
@@ -128,3 +128,79 @@ class EligibilityAdvStore(Repository):
                           {"donor_id": donor_id, "decision": decision},
                           "assessed_on, assessment_id", AssessmentRecord,
                           limit=limit, offset=offset)
+
+    def _counts(self, column: str, on: date) -> tuple[tuple[str, int], ...]:
+        # ``column`` is an internal literal (decision / ira_band).
+        return _grouped(self, f"SELECT {column} AS k, COUNT(*) AS n"
+                        " FROM eligibility_adv_assessments"
+                        " WHERE assessed_on <= ? GROUP BY k", on)
+
+    def summary(self, *, on: date) -> EligibilitySummary:
+        """Standing per donor as of ``on``; later rows do not count yet."""
+        latest = self._query_records(
+            AssessmentRecord,
+            "SELECT * FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY donor_id"
+            " ORDER BY assessed_on DESC, assessment_id DESC) AS rn"
+            " FROM eligibility_adv_assessments WHERE assessed_on <= ?) WHERE rn = 1"
+            " ORDER BY donor_id", (on.isoformat(),))
+        totals = self._query_one(
+            "SELECT COUNT(*) AS n, COUNT(DISTINCT donor_id) AS donors"
+            " FROM eligibility_adv_assessments WHERE assessed_on <= ?",
+            (on.isoformat(),))
+        eligible = sum(1 for record in latest if record.eligible)
+        permanent = sum(1 for record in latest if record.permanent)
+        review = sum(1 for record in latest
+                     if record.decision is AdvDecisionKind.REVIEW_REQUIRED)
+        deferred = [record for record in latest if not record.eligible]
+        due = sum(1 for record in deferred if not record.permanent
+                  and record.reassess_on is not None and record.reassess_on <= on)
+        upcoming = tuple(sorted(
+            (record for record in deferred if not record.permanent
+             and record.reassess_on is not None and record.reassess_on > on),
+            key=lambda record: (record.reassess_on or date.max, record.donor_id)))
+        return EligibilitySummary(
+            on=on, assessments=int(totals["n"]) if totals else 0,
+            donors_assessed=int(totals["donors"]) if totals else 0,
+            eligible_latest=eligible, deferred_latest=len(deferred),
+            permanent_latest=permanent, review_latest=review, due_reassessment=due,
+            eligible_fraction=(Fraction(eligible, len(latest)) if latest else None),
+            decision_counts=self._counts("decision", on),
+            ira_band_counts=self._counts("ira_band", on),
+            category_counts=_grouped(
+                self, "SELECT category AS k, COUNT(*) AS n"
+                " FROM eligibility_adv_findings"
+                " JOIN eligibility_adv_assessments USING (assessment_id)"
+                " WHERE assessed_on <= ? GROUP BY k", on),
+            upcoming=upcoming)
+
+
+@dataclass(frozen=True)
+class EligibilitySummary:
+    """Service picture on a date, judged by each donor's latest row.
+
+    Counts by decision, IRA band, and finding category cover every
+    recorded assessment; the ``*_latest`` counts cover one row per
+    donor (latest assessed date, identifier breaking ties), because
+    that is the donor's current standing. ``due_reassessment`` names
+    donors whose latest deferral date has arrived by ``on``.
+    """
+
+    on: date
+    assessments: int
+    donors_assessed: int
+    eligible_latest: int
+    deferred_latest: int
+    permanent_latest: int
+    review_latest: int
+    due_reassessment: int
+    eligible_fraction: Fraction | None
+    decision_counts: tuple[tuple[str, int], ...]
+    ira_band_counts: tuple[tuple[str, int], ...]
+    category_counts: tuple[tuple[str, int], ...]
+    upcoming: tuple[AssessmentRecord, ...]
+
+
+def _grouped(store: EligibilityAdvStore, sql: str,
+             on: date) -> tuple[tuple[str, int], ...]:
+    return tuple(sorted(sum_by(store._query(sql, (on.isoformat(),)), "k").items()))
+
