@@ -67,3 +67,34 @@ def test_record_refusals_write_nothing(store_with_donor: Store) -> None:
                                            actor=ACTOR)
     assert eligible.record.eligible is True
     assert eligible.record.earliest_eligible_on == TODAY
+
+
+def test_summary_latest_per_donor_exact(store_with_donor: Store) -> None:
+    adv_store = EligibilityAdvStore(store_with_donor)
+    empty = adv_store.summary(on=TODAY)
+    assert empty.assessments == 0 and empty.eligible_fraction is None
+    adv_store.record_assessment("EA-1", "D-1", _deferred_entry(), on=TODAY,
+                                actor=ACTOR)
+    store_with_donor.add_donor(make_donor("D-2"), actor=ACTOR, today=TODAY)
+    adv_store.record_assessment("EA-2", "D-2", adv.AdvInput(
+        reproductive=adv.ReproductiveInput(pregnant=True)), on=TODAY, actor=ACTOR)
+    store_with_donor.add_donor(make_donor("D-3"), actor=ACTOR, today=TODAY)
+    adv_store.record_assessment("EA-3", "D-3", adv.AdvInput(), on=TODAY, actor=ACTOR)
+    # A later eligible row supersedes D-1's deferral as latest standing.
+    adv_store.record_assessment("EA-4", "D-1", adv.AdvInput(),
+                                on=date(2027, 6, 1), actor=ACTOR)
+    summary = adv_store.summary(on=date(2027, 1, 21))
+    # EA-4 (2027-06-01) is after the as-of date and does not count yet.
+    assert (summary.assessments, summary.donors_assessed) == (3, 3)
+    assert (summary.eligible_latest, summary.deferred_latest) == (1, 2)
+    assert (summary.permanent_latest, summary.review_latest) == (0, 1)
+    assert str(summary.eligible_fraction) == "1/3"
+    # D-2's review date (2027-01-21) has arrived; D-1 is still upcoming.
+    assert summary.due_reassessment == 1
+    assert [r.donor_id for r in summary.upcoming] == ["D-1"]
+    assert dict(summary.decision_counts) == {
+        "deferred_temporary": 1, "eligible": 1, "review_required": 1}
+    assert dict(summary.category_counts) == {"medication": 1, "reproductive": 1}
+    earlier = adv_store.summary(on=TODAY)
+    assert earlier.due_reassessment == 0
+    assert [r.donor_id for r in earlier.upcoming] == ["D-2", "D-1"]
