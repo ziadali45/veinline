@@ -150,6 +150,9 @@ READ_VERBS = frozenset({
     # report; enrol/dispense mutate and are enforced by default.
     # Cold-chain reads: ``summary`` above only reports;
     # qualify/mapping record audited verdicts and mutate.
+    # Eligibility reads: ``summary`` above only reports and
+    # ``medications`` lists the catalogue; assess records and mutates.
+    "medications",
 })
 
 # Read verbs whose spelling is a mutation in another area: ``qc``
