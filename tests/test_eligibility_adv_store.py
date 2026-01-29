@@ -2,6 +2,8 @@
 
 from datetime import date
 
+import pytest
+
 from conftest import ACTOR, TODAY, make_donor, refused
 from veinline import eligibility_adv as adv
 from veinline.eligibility_adv_store import EligibilityAdvStore
@@ -15,14 +17,19 @@ def test_migration_v54_tables(store: Store) -> None:
     assert {"eligibility_adv_assessments", "eligibility_adv_findings"} <= tables
 
 
+@pytest.fixture()
+def adv_store(store_with_donor: Store) -> EligibilityAdvStore:
+    return EligibilityAdvStore(store_with_donor)
+
+
 def _deferred_entry() -> adv.AdvInput:
     return adv.AdvInput(
         medications=(adv.MedicationUseAdv("dutasteride", date(2026, 12, 1)),),
         ira_answers=("new_partner_3m", "multiple_partners_3m"))
 
 
-def test_record_deferred_assessment_with_audit(store_with_donor: Store) -> None:
-    adv_store = EligibilityAdvStore(store_with_donor)
+def test_record_deferred_assessment_with_audit(
+        store_with_donor: Store, adv_store: EligibilityAdvStore) -> None:
     result = adv_store.record_assessment("EA-1", "D-1", _deferred_entry(), on=TODAY,
                                          notes=" clinic ", actor=ACTOR)
     record = result.record
@@ -47,8 +54,8 @@ def test_record_deferred_assessment_with_audit(store_with_donor: Store) -> None:
         decision=adv.AdvDecisionKind.ELIGIBLE) == ()
 
 
-def test_record_refusals_write_nothing(store_with_donor: Store) -> None:
-    adv_store = EligibilityAdvStore(store_with_donor)
+def test_record_refusals_write_nothing(
+        store_with_donor: Store, adv_store: EligibilityAdvStore) -> None:
     adv_store.record_assessment("EA-1", "D-1", adv.AdvInput(), on=TODAY, actor=ACTOR)
     refused("duplicate_assessment", lambda: adv_store.record_assessment(
         "EA-1", "D-1", adv.AdvInput(), on=TODAY, actor=ACTOR))
@@ -69,8 +76,8 @@ def test_record_refusals_write_nothing(store_with_donor: Store) -> None:
     assert eligible.record.earliest_eligible_on == TODAY
 
 
-def test_summary_latest_per_donor_exact(store_with_donor: Store) -> None:
-    adv_store = EligibilityAdvStore(store_with_donor)
+def test_summary_latest_per_donor_exact(
+        store_with_donor: Store, adv_store: EligibilityAdvStore) -> None:
     empty = adv_store.summary(on=TODAY)
     assert empty.assessments == 0 and empty.eligible_fraction is None
     adv_store.record_assessment("EA-1", "D-1", _deferred_entry(), on=TODAY,

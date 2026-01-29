@@ -2,9 +2,17 @@
 
 from pathlib import Path
 
-from conftest import ACTOR, assert_blank_actor, cli_json, cli_text, register_donor
+import pytest
+
+from conftest import ACTOR, assert_blank_actor, cli_json, cli_text
 from test_operator_cli import seed_cli_registry
 from veinline.roles import is_mutation
+
+
+@pytest.fixture(name="db")
+def donor_db(db_with_donor: Path) -> Path:
+    """This area's CLI tests all assess the registered donor D-1."""
+    return db_with_donor
 
 
 def test_medications_catalogue_read(db: Path) -> None:
@@ -18,7 +26,6 @@ def test_medications_catalogue_read(db: Path) -> None:
 
 
 def test_assess_eligible_exit_0(db: Path) -> None:
-    register_donor(db)
     payload = cli_json(db, 0, "--actor", ACTOR, "eligibility", "assess", "D-1",
                        "--id", "EA-1", "--on", "2026-12-24",
                        "--systolic", "120", "--diastolic", "80", "--pulse", "64")
@@ -30,7 +37,6 @@ ASSESS = ("eligibility", "assess", "D-1", "--id", "EA-1", "--on", "2026-12-24")
 
 
 def test_assess_deferred_payload_exit_1(db: Path) -> None:
-    register_donor(db)
     payload = cli_json(
         db, 1, "--actor", ACTOR, *ASSESS,
         "--medication", "isotretinoin:2026-12-01",
@@ -57,7 +63,6 @@ def test_assess_deferred_payload_exit_1(db: Path) -> None:
 
 
 def test_summary_exit_codes_and_counts(db: Path) -> None:
-    register_donor(db)
     empty = cli_json(db, 0, "eligibility", "summary", "--on", "2026-12-24")
     assert empty["assessments"] == 0 and empty["eligible_fraction"] is None
     cli_json(db, 1, "--actor", ACTOR, *ASSESS,
@@ -72,7 +77,6 @@ def test_summary_exit_codes_and_counts(db: Path) -> None:
 
 
 def test_bad_input_exit_2_and_roles(db: Path) -> None:
-    register_donor(db)
     assert_blank_actor(db, *ASSESS)
     for extra, code in (
             (("--medication", "caffeine:2026-12-01"), "unknown_medication"),
