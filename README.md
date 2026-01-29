@@ -111,6 +111,7 @@ written to the audit trail), and `--version`.
 | `appointments` | Session plans, chair/staff capacity, booking, waitlist |
 | `audit-dataset` | National audit returns, completeness, benchmark, funnel outliers |
 | `cold-chain` | IQ/OQ/PQ qualification, temperature mapping, excursion impact |
+| `eligibility` | Advanced donor eligibility: medication database, travel, IRA score |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -261,6 +262,10 @@ guides live in `docs/`:
   with exact alarm margins, temperature mapping statistics and mean
   kinetic temperature, degree-hour excursion impact, and seasonal
   requalification.
+- `docs/eligibility-adv.md` — advanced donor eligibility: named
+  medication washout windows, malaria travel risk by region and
+  stay, body-art setting, pregnancy/breastfeeding intervals,
+  cardiovascular criteria, and exact IRA questionnaire scoring.
 
 ## Configuration
 
@@ -338,7 +343,9 @@ Exit codes are stable and safe to script against:
   attendance exceeds real places, a national audit return that is
   incomplete or a benchmark outlier, a cold-chain qualification or
   mapping study that failed, or a cold-chain summary holding an
-  unqualified, overdue, or due-soon storage asset.
+  unqualified, overdue, or due-soon storage asset, or an advanced
+  eligibility assessment that defers the donor or needs review, or
+  an eligibility summary whose latest standing defers any donor.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database, or a failed
   health check. The error line
