@@ -63,6 +63,21 @@ def _require_not_future(anchor: date | None, on: date, field: str) -> None:
                "eligibility_date_in_future")
 
 
+def _clean_code(text: str) -> str:
+    """Catalogue code spelling: case, dashes, and spaces forgiven."""
+    return text.strip().lower().replace("-", "_").replace(" ", "_")
+
+
+def _open_ended(code: str, category: str, detail: str) -> AdvFinding:
+    """A finding with no honest eligible date yet; review instead."""
+    return AdvFinding(code, category, FindingKind.OPEN_ENDED, None, None, detail)
+
+
+def _collect(findings: list[AdvFinding], finding: AdvFinding | None) -> None:
+    """Append a dated finding when its window still bars donation."""
+    _collect(findings, finding)
+
+
 @dataclass(frozen=True)
 class Medication:
     """One named drug in the deferral database.
@@ -86,6 +101,10 @@ def _med(code: str, name: str, category: str, days: int | None, basis: str,
     return Medication(code, name, category, days, platelet_only, basis)
 
 
+def _antiplatelet(code: str, name: str, days: int, basis: str) -> Medication:
+    return _med(code, name, "antiplatelet", days, basis, platelet_only=True)
+
+
 MEDICATIONS: tuple[Medication, ...] = (
     _med("isotretinoin", "Isotretinoin", "teratogen", 30, "recipient teratogenicity"),
     _med("finasteride", "Finasteride", "teratogen", 30, "recipient teratogenicity"),
@@ -100,16 +119,11 @@ MEDICATIONS: tuple[Medication, ...] = (
     _med("rivaroxaban", "Rivaroxaban", "anticoagulant", 3, "direct factor Xa inhibition"),
     _med("dabigatran", "Dabigatran", "anticoagulant", 3, "direct thrombin inhibition"),
     _med("heparin", "Heparin", "anticoagulant", 1, "short-acting anticoagulation"),
-    _med("clopidogrel", "Clopidogrel", "antiplatelet", 14, "irreversible P2Y12 blockade",
-         platelet_only=True),
-    _med("prasugrel", "Prasugrel", "antiplatelet", 14, "irreversible P2Y12 blockade",
-         platelet_only=True),
-    _med("ticagrelor", "Ticagrelor", "antiplatelet", 7, "reversible P2Y12 blockade",
-         platelet_only=True),
-    _med("aspirin", "Aspirin", "antiplatelet", 3, "irreversible COX-1 blockade",
-         platelet_only=True),
-    _med("ibuprofen", "Ibuprofen", "antiplatelet", 1, "reversible COX blockade",
-         platelet_only=True),
+    _antiplatelet("clopidogrel", "Clopidogrel", 14, "irreversible P2Y12 blockade"),
+    _antiplatelet("prasugrel", "Prasugrel", 14, "irreversible P2Y12 blockade"),
+    _antiplatelet("ticagrelor", "Ticagrelor", 7, "reversible P2Y12 blockade"),
+    _antiplatelet("aspirin", "Aspirin", 3, "irreversible COX-1 blockade"),
+    _antiplatelet("ibuprofen", "Ibuprofen", 1, "reversible COX blockade"),
     _med("amoxicillin", "Amoxicillin", "antibiotic", 7, "infection resolved, course finished"),
     _med("pituitary_growth_hormone", "Pituitary growth hormone", "other", None,
          "prion risk from human pituitary extract"),
@@ -120,7 +134,7 @@ _MEDICATION_INDEX = {medication.code: medication for medication in MEDICATIONS}
 
 def medication_by_code(code: str) -> Medication:
     """One catalogue drug by code; an unknown code refuses (exit 2)."""
-    cleaned = code.strip().lower().replace("-", "_").replace(" ", "_")
+    cleaned = _clean_code(code)
     medication = _MEDICATION_INDEX.get(cleaned)
     if medication is None:
         valid = ", ".join(sorted(_MEDICATION_INDEX))
@@ -132,7 +146,7 @@ def medications_in_category(category: str | None) -> tuple[Medication, ...]:
     """Catalogue drugs, optionally one category; unknown refuses."""
     if category is None:
         return MEDICATIONS
-    cleaned = category.strip().lower().replace("-", "_").replace(" ", "_")
+    cleaned = _clean_code(category)
     chosen = tuple(med for med in MEDICATIONS if med.category == cleaned)
     if not chosen:
         valid = ", ".join(sorted({med.category for med in MEDICATIONS}))
@@ -182,17 +196,15 @@ def medication_findings(uses: tuple[MedicationUseAdv, ...], *, on: date,
                 code, "medication", FindingKind.PERMANENT, use.last_taken_on, None,
                 f"{medication.name}: {medication.basis}; permanent deferral"))
         elif use.still_taking:
-            findings.append(AdvFinding(
-                code, "medication", FindingKind.OPEN_ENDED, None, None,
-                f"still taking {medication.name}; {medication.washout_days}-day "
-                "washout has not started"))
+            findings.append(_open_ended(
+                code, "medication", f"still taking {medication.name}; "
+                f"{medication.washout_days}-day washout has not started"))
         elif use.last_taken_on is not None:
             finding = _dated(code, "medication", use.last_taken_on,
                              medication.washout_days, on, detail=
                              f"last {medication.name} dose {use.last_taken_on}; "
                              f"{medication.washout_days}-day washout")
-            if finding is not None:
-                findings.append(finding)
+            _collect(findings, finding)
     return tuple(findings)
 
 class MalariaRisk(ParseableEnum):
@@ -248,7 +260,7 @@ _STAY_BAND_STARTS = (7, 28, 183)  # nights where the next band begins
 
 
 def travel_region_by_code(code: str) -> TravelRegion:
-    cleaned = code.strip().lower().replace("-", "_").replace(" ", "_")
+    cleaned = _clean_code(code)
     region = _REGION_INDEX.get(cleaned)
     if region is None:
         valid = ", ".join(sorted(_REGION_INDEX))
@@ -313,8 +325,7 @@ def travel_findings(trips: tuple[TravelInput, ...], *, on: date) -> tuple[AdvFin
             detail += "; prophylaxis course incomplete"
         finding = _dated(f"malaria_travel_{code}", "travel", trip.returned_on, days,
                          on, detail=detail)
-        if finding is not None:
-            findings.append(finding)
+        _collect(findings, finding)
     return tuple(findings)
 
 
@@ -439,16 +450,14 @@ def reproductive_findings(entry: ReproductiveInput, *,
     _validate_reproductive(entry, on)
     findings: list[AdvFinding] = []
     if entry.pregnant:
-        findings.append(AdvFinding("pregnancy_current", "reproductive",
-                                   FindingKind.OPEN_ENDED, None, None,
-                                   "currently pregnant; re-screen after delivery"))
+        findings.append(_open_ended("pregnancy_current", "reproductive",
+                                    "currently pregnant; re-screen after delivery"))
     if entry.delivered_on is not None:
         finding = _dated("recent_delivery", "reproductive", entry.delivered_on,
                          DELIVERY_DEFERRAL_DAYS, on,
                          detail=f"{entry.delivery_mode} delivery on "
                          f"{entry.delivered_on}; {DELIVERY_DEFERRAL_DAYS}-day deferral")
-        if finding is not None:
-            findings.append(finding)
+        _collect(findings, finding)
     if entry.pregnancy_ended_on is not None and entry.gestation_weeks is not None:
         band = (0 if entry.gestation_weeks < _EARLY_END_WEEKS
                 else 1 if entry.gestation_weeks < _LATE_END_WEEKS else 2)
@@ -457,19 +466,16 @@ def reproductive_findings(entry: ReproductiveInput, *,
                          entry.pregnancy_ended_on, days, on,
                          detail=f"pregnancy ended at {entry.gestation_weeks} weeks "
                          f"on {entry.pregnancy_ended_on}; {days}-day deferral")
-        if finding is not None:
-            findings.append(finding)
+        _collect(findings, finding)
     if entry.breastfeeding:
-        findings.append(AdvFinding("breastfeeding_current", "reproductive",
-                                   FindingKind.OPEN_ENDED, None, None,
-                                   "currently breastfeeding; re-screen after weaning"))
+        findings.append(_open_ended("breastfeeding_current", "reproductive",
+                                    "currently breastfeeding; re-screen after weaning"))
     if entry.weaned_on is not None:
         finding = _dated("breastfeeding_recently_ended", "reproductive",
                          entry.weaned_on, WEANING_DEFERRAL_DAYS, on,
                          detail=f"breastfeeding ended {entry.weaned_on}; "
                          f"{WEANING_DEFERRAL_DAYS}-day deferral")
-        if finding is not None:
-            findings.append(finding)
+        _collect(findings, finding)
     return tuple(findings)
 
 
@@ -540,8 +546,8 @@ def _cardio_vital_findings(entry: CardioInput) -> list[AdvFinding]:
                     and DIASTOLIC_ACCEPT[0] <= diastolic <= DIASTOLIC_ACCEPT[1])
         if severe or not in_range:
             code = "blood_pressure_severe" if severe else "blood_pressure_out_of_range"
-            findings.append(AdvFinding(
-                code, "cardiovascular", FindingKind.OPEN_ENDED, None, None,
+            findings.append(_open_ended(
+                code, "cardiovascular",
                 f"blood pressure {systolic}/{diastolic} mmHg outside accepted "
                 f"{SYSTOLIC_ACCEPT[0]}-{SYSTOLIC_ACCEPT[1]}/"
                 f"{DIASTOLIC_ACCEPT[0]}-{DIASTOLIC_ACCEPT[1]}; medical review"))
@@ -550,9 +556,9 @@ def _cardio_vital_findings(entry: CardioInput) -> list[AdvFinding]:
                           code="implausible_pulse")
         minimum = ATHLETE_PULSE_MINIMUM if entry.athlete else PULSE_ACCEPT[0]
         if not minimum <= entry.pulse_bpm <= PULSE_ACCEPT[1]:
-            findings.append(AdvFinding(
-                "pulse_out_of_range", "cardiovascular", FindingKind.OPEN_ENDED,
-                None, None, f"pulse {entry.pulse_bpm} bpm outside accepted "
+            findings.append(_open_ended(
+                "pulse_out_of_range", "cardiovascular",
+                f"pulse {entry.pulse_bpm} bpm outside accepted "
                 f"{minimum}-{PULSE_ACCEPT[1]}; medical review"))
     return findings
 
@@ -562,7 +568,7 @@ def cardio_findings(entry: CardioInput, *, on: date) -> tuple[AdvFinding, ...]:
     _require_not_future(entry.last_event_on, on, "last_event_on")
     findings = _cardio_vital_findings(entry)
     for code in sorted(set(entry.history)):
-        cleaned = code.strip().lower().replace("-", "_").replace(" ", "_")
+        cleaned = _clean_code(code)
         catalogue = _CARDIO_HISTORY.get(cleaned)
         if catalogue is None:
             valid = ", ".join(sorted(_CARDIO_HISTORY))
@@ -577,8 +583,7 @@ def cardio_findings(entry: CardioInput, *, on: date) -> tuple[AdvFinding, ...]:
                              entry.last_event_on, days, on,
                              detail=f"{wording} on {entry.last_event_on}; "
                              f"{days}-day deferral")
-            if finding is not None:
-                findings.append(finding)
+            _collect(findings, finding)
         else:
             findings.append(AdvFinding(f"cardio_{cleaned}", "cardiovascular", kind,
                                        entry.last_event_on, None, wording))
@@ -648,7 +653,7 @@ def score_ira(answers: tuple[str, ...]) -> IraResult:
     """Score the yes-answers; unknown codes refuse, repeats count once."""
     chosen: list[IraQuestion] = []
     for answer in answers:
-        cleaned = answer.strip().lower().replace("-", "_").replace(" ", "_")
+        cleaned = _clean_code(answer)
         question = _IRA_INDEX.get(cleaned)
         if question is None:
             valid = ", ".join(sorted(_IRA_INDEX))
