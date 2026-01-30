@@ -75,7 +75,8 @@ def _open_ended(code: str, category: str, detail: str) -> AdvFinding:
 
 def _collect(findings: list[AdvFinding], finding: AdvFinding | None) -> None:
     """Append a dated finding when its window still bars donation."""
-    _collect(findings, finding)
+    if finding is not None:
+        findings.append(finding)
 
 
 @dataclass(frozen=True)
