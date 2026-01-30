@@ -100,3 +100,19 @@ def test_bad_input_exit_2_and_roles(db: Path) -> None:
     denied = cli_json(db, 1, "--actor", "auditor-1", *ASSESS)
     assert denied["error"] == "permission_denied"
     cli_json(db, 0, "--actor", "auditor-1", "eligibility", "medications")
+
+
+def test_assess_reproductive_and_flag_refusals(db: Path) -> None:
+    payload = cli_json(db, 1, "--actor", ACTOR, *ASSESS,
+                       "--delivered", "2026-10-01:vaginal", "--weaned", "2026-12-10",
+                       "--travel", "south_asia:2026-12-20:14:fever",
+                       "--piercing", "2026-12-01:licensed:mucosal")
+    assert payload["earliest_eligible_on"] == "2027-12-20"
+    ended = cli_json(db, 1, "--actor", ACTOR, "eligibility", "assess", "D-1",
+                     "--id", "EA-2", "--on", "2026-12-24",
+                     "--pregnancy-ended", "2026-12-01:11")
+    assert ended["earliest_eligible_on"] == "2026-12-29"
+    for extra in (("--travel", "south_asia:2026-12-01:7:jetlag"),
+                  ("--piercing", "2026-12-01:licensed:shiny")):
+        bad = cli_json(db, 2, "--actor", ACTOR, *ASSESS, "--id", "EA-3", *extra)
+        assert bad["error"] in ("bad_travel", "bad_body_art")
