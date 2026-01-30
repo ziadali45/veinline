@@ -261,3 +261,22 @@ def test_decision_permanent_dominates_and_open_reviews() -> None:
     # Review is the later of 28 days (2027-01-21) and travel clearance.
     assert review.reassess_on == date(2027, 3, 20)
     assert review.earliest_eligible_on is None
+
+
+def test_duplicate_answers_merge_to_latest() -> None:
+    uses = (adv.MedicationUseAdv("warfarin", date(2026, 12, 20)),
+            adv.MedicationUseAdv("warfarin", date(2026, 12, 1)))
+    assert adv.medication_findings(uses, on=ON)[0].eligible_on == date(2026, 12, 27)
+    still = (*uses, adv.MedicationUseAdv("warfarin", still_taking=True))
+    assert adv.medication_findings(still, on=ON)[0].kind is adv.FindingKind.OPEN_ENDED
+    trips = (adv.TravelInput("south_asia", date(2026, 12, 1), 14,
+                             fever_after_return=True, prophylaxis_completed=False),)
+    detail = adv.travel_findings(trips, on=ON)[0].detail
+    assert "fever after return" in detail and "prophylaxis course incomplete" in detail
+    art = (adv.BodyArtInput(adv.BodyArtKind.TATTOO, date(2026, 1, 1), False),
+           adv.BodyArtInput(adv.BodyArtKind.TATTOO, date(2026, 12, 1), False),
+           adv.BodyArtInput(adv.BodyArtKind.TATTOO, date(2026, 11, 1), False))
+    findings = adv.body_art_findings(art, on=ON)
+    assert [f.anchor_on for f in findings] == [date(2026, 12, 1)]
+    refused("incomplete_delivery_answer", lambda: adv.reproductive_findings(
+        adv.ReproductiveInput(delivery_mode="vaginal"), on=ON))
