@@ -156,9 +156,9 @@ def test_cardio_vitals_boundaries_exact() -> None:
 
 
 def test_cardio_history_windows_exact() -> None:
-    permanent = adv.cardio_findings(
+    infarction = adv.cardio_findings(
         adv.CardioInput(history=("myocardial_infarction",)), on=ON)[0]
-    assert permanent.kind is adv.FindingKind.PERMANENT
+    assert infarction.kind is adv.FindingKind.PERMANENT
     stent = adv.cardio_findings(adv.CardioInput(
         history=("coronary_stent",), last_event_on=date(2026, 6, 1)), on=ON)[0]
     assert stent.eligible_on == date(2027, 6, 1)
