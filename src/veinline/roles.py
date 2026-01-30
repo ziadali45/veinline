@@ -155,6 +155,9 @@ READ_VERBS = frozenset({
     # Component-QC reads: ``summary`` above only reports; ``sample``
     # records an audited sample (area-scoped mutation below, because
     # audit ``sample`` above only reads).
+    # Eligibility reads: ``summary`` above only reports and
+    # ``medications`` lists the catalogue; assess records and mutates.
+    "medications",
 })
 
 # Read verbs whose spelling is a mutation in another area: ``qc``

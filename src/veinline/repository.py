@@ -160,6 +160,10 @@ _KEY_COLUMNS = {
     # Measurements are keyed by (sample, parameter); the sample
     # column is the allowlist key for paging.
     "component_qc_measurements": "sample_id",
+    "eligibility_adv_assessments": "assessment_id",
+    # Findings are keyed by (assessment, code); assessment is the
+    # allowlist key for paging.
+    "eligibility_adv_findings": "assessment_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and
