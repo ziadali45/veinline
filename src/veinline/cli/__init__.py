@@ -39,6 +39,7 @@ from veinline.cli import (
     donation_cli,
     donor_cli,
     donor_safety_cli,
+    eligibility_cli,
     eqa_cli,
     exchange_cli,
     ferritin_cli,
@@ -130,6 +131,7 @@ AREAS: tuple[Area, ...] = (
     cold_chain_cli.AREA,
     sla_cli.AREA,
     component_qc_cli.AREA,
+    eligibility_cli.AREA,
 )
 
 

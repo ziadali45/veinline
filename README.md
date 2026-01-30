@@ -113,6 +113,7 @@ written to the audit trail), and `--version`.
 | `cold-chain` | IQ/OQ/PQ qualification, temperature mapping, excursion impact |
 | `sla` | Hospital service levels: windows, fill/on-time rates, credits, at-risk |
 | `component-qc` | Component QC sampling, specification limits, monthly standing |
+| `eligibility` | Advanced donor eligibility: medication database, travel, IRA score |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -272,6 +273,10 @@ guides live in `docs/`:
   haematocrit, platelet and leucocyte counts, pH), the 1%-or-4
   monthly sampling rule, 75%/90% pass-rate criteria, and Cp/Cpk
   process capability.
+- `docs/eligibility-adv.md` — advanced donor eligibility: named
+  medication washout windows, malaria travel risk by region and
+  stay, body-art setting, pregnancy/breastfeeding intervals,
+  cardiovascular criteria, and exact IRA questionnaire scoring.
 
 ## Configuration
 
@@ -356,7 +361,9 @@ Exit codes are stable and safe to script against:
   incomplete order near or past its deadline, a component QC
   sample outside its specification limits, or a component-qc
   monthly summary with a sampling shortfall or a parameter below
-  its pass-rate criterion.
+  its pass-rate criterion, or an advanced
+  eligibility assessment that defers the donor or needs review, or
+  an eligibility summary whose latest standing defers any donor.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database, or a failed
   health check. The error line
