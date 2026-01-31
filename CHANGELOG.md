@@ -5,6 +5,20 @@ Keep a Changelog and versions follow Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-25
+
+### Added
+
+- Hospital service level agreements (migration v54): delivery and
+  fill-rate promises, breach credits, monthly scorecards, at-risk
+  chase list.
+- Component quality control sampling (migration v55):
+  specification limits, sampling plans, pass-rate criteria,
+  process capability.
+- Advanced donor eligibility (migration v56): medication and
+  travel deferrals, cardiovascular criteria, individual risk
+  assessment.
+
 ## [0.17.0] - 2026-12-25
 
 ### Added

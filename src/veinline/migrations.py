@@ -2605,4 +2605,143 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
             ),
         ),
     ),
+    (
+        54,
+        _migration(
+            # Hospital service level agreements: per-urgency delivery
+            # windows and exact fraction targets under a billing
+            # contract, period measurements with exact rates and
+            # minor-unit credits, and their per-urgency rows.
+            _table(
+                "sla_definitions",
+                _pk("sla_id"),
+                _HOSPITAL_REF,
+                _ref("contract_id", "contracts", "contract_id"),
+                _text("effective_from"),
+                _optional_text("effective_to"),
+                _ints("emergency_minutes urgent_minutes routine_minutes"),
+                _texts("fill_rate_target on_time_target"),
+                "monthly_fee_minor INTEGER NOT NULL CHECK (monthly_fee_minor >= 0)",
+                _ints("fill_credit_percent on_time_credit_percent"
+                      " emergency_credit_percent credit_cap_percent"),
+                _ACTOR,
+                _NOTES,
+                "CHECK (effective_to IS NULL OR effective_to >= effective_from)",
+                "CHECK (emergency_minutes BETWEEN 15 AND 1440)",
+                "CHECK (urgent_minutes BETWEEN 30 AND 4320)",
+                "CHECK (routine_minutes BETWEEN 60 AND 10080)",
+                "CHECK (emergency_minutes <= urgent_minutes"
+                " AND urgent_minutes <= routine_minutes)",
+                "CHECK (fill_credit_percent BETWEEN 0 AND 100)",
+                "CHECK (on_time_credit_percent BETWEEN 0 AND 100)",
+                "CHECK (emergency_credit_percent BETWEEN 0 AND 100)",
+                "CHECK (credit_cap_percent BETWEEN 0 AND 100)",
+            ),
+            _index("sla_definitions_hospital_idx", "sla_definitions",
+                   "hospital_id, effective_from, sla_id"),
+            _table(
+                "sla_measurements",
+                _pk("measurement_id"),
+                _ref("sla_id", "sla_definitions", "sla_id"),
+                _HOSPITAL_REF,
+                _texts("period_start period_end measured_at status"),
+                _ints("orders_count required_units issued_units"),
+                _optional_text("fill_rate"),
+                _ints("on_time_orders late_orders pending_orders"),
+                _optional_texts("on_time_rate fill_shortfall on_time_shortfall"),
+                _ints("credit_minor monthly_fee_minor"),
+                _ACTOR,
+                _text_default("reason_codes", "[]"),
+                _NOTES,
+                "UNIQUE (sla_id, period_start, period_end)",
+                "CHECK (period_end >= period_start)",
+                "CHECK (orders_count >= 0 AND required_units >= 0)",
+                "CHECK (issued_units BETWEEN 0 AND required_units)",
+                "CHECK (credit_minor >= 0 AND monthly_fee_minor >= 0)",
+            ),
+            _index("sla_measurements_hospital_idx", "sla_measurements",
+                   "hospital_id, period_start, period_end, measurement_id"),
+            _table(
+                "sla_measurement_urgency",
+                _ref("measurement_id", "sla_measurements", "measurement_id"),
+                _text("urgency"),
+                _ints("orders_count required_units issued_units"),
+                _optional_text("fill_rate"),
+                _ints("on_time_orders late_orders pending_orders"),
+                _optional_texts("on_time_rate mean_delivery_minutes"
+                                " worst_delivery_minutes"),
+                _composite_pk("measurement_id", "urgency"),
+                "CHECK (issued_units BETWEEN 0 AND required_units)",
+            ),
+        ),
+    ),
+    (
+        55,
+        _migration(
+            # Component QC sampling: one sampled unit with its verdict,
+            # and its measurements each snapshotting the exact limits
+            # and criterion they were judged against. Fractions are
+            # text; a unit is sampled once, so unit_id is unique.
+            _table(
+                "component_qc_samples",
+                _pk("sample_id"),
+                _ref("unit_id", "component_units", "unit_id"),
+                _texts("component_type sampled_at outcome reason_codes"),
+                _ACTOR,
+                _NOTES,
+            ),
+            "        CREATE UNIQUE INDEX component_qc_samples_unit_idx\n"
+            "            ON component_qc_samples (unit_id);\n",
+            _index("component_qc_samples_month_idx", "component_qc_samples",
+                   "component_type, sampled_at, sample_id"),
+            _table(
+                "component_qc_measurements",
+                _ref("sample_id", "component_qc_samples", "sample_id"),
+                _texts("parameter value"),
+                _flag("passed"),
+                _optional_texts("lower_limit upper_limit"),
+                _text("criterion"),
+                _composite_pk("sample_id", "parameter"),
+                "CHECK (passed IN (0, 1))",
+            ),
+        ),
+    ),
+    (
+        56,
+        _migration(
+            # Advanced donor eligibility: one judged assessment per
+            # row with its decision, earliest/reassess dates, exact
+            # IRA score (fraction as text), and itemised findings.
+            # The catalogue version judged under is frozen on the row.
+            _table(
+                "eligibility_adv_assessments",
+                _pk("assessment_id"),
+                _DONOR_REF,
+                _texts("assessed_on decision"),
+                _flags("eligible permanent"),
+                _optional_texts("earliest_eligible_on reassess_on"),
+                _ints("ira_score ira_max_score"),
+                _texts("ira_band ira_fraction finding_codes catalogue_version"),
+                _ACTOR,
+                _NOTES,
+                "CHECK (eligible IN (0, 1) AND permanent IN (0, 1))",
+                "CHECK (ira_score BETWEEN 0 AND ira_max_score)",
+                "CHECK (permanent = 0 OR earliest_eligible_on IS NULL)",
+            ),
+            _index("eligibility_adv_donor_idx", "eligibility_adv_assessments",
+                   "donor_id, assessed_on, assessment_id"),
+            _index("eligibility_adv_decision_idx", "eligibility_adv_assessments",
+                   "decision, reassess_on, assessment_id"),
+            _table(
+                "eligibility_adv_findings",
+                _ref("assessment_id", "eligibility_adv_assessments", "assessment_id"),
+                _texts("code category kind"),
+                _optional_texts("anchor_on eligible_on"),
+                _text("detail"),
+                _composite_pk("assessment_id", "code"),
+            ),
+            _index("eligibility_adv_finding_category_idx",
+                   "eligibility_adv_findings", "category, code, assessment_id"),
+        ),
+    ),
 )
