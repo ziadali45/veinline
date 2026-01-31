@@ -152,6 +152,18 @@ _KEY_COLUMNS = {
     "cold_chain_checks": "qualification_id",
     "cold_chain_mappings": "mapping_id",
     "cold_chain_mapping_probes": "mapping_id",
+    "sla_definitions": "sla_id", "sla_measurements": "measurement_id",
+    # Urgency rows are keyed by (measurement, urgency); the
+    # measurement column is the allowlist key for paging.
+    "sla_measurement_urgency": "measurement_id",
+    "component_qc_samples": "sample_id",
+    # Measurements are keyed by (sample, parameter); the sample
+    # column is the allowlist key for paging.
+    "component_qc_measurements": "sample_id",
+    "eligibility_adv_assessments": "assessment_id",
+    # Findings are keyed by (assessment, code); assessment is the
+    # allowlist key for paging.
+    "eligibility_adv_findings": "assessment_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and
