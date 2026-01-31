@@ -30,6 +30,7 @@ from veinline.cli import (
     compat_cli,
     competency_cli,
     component_cli,
+    component_qc_cli,
     consumables_cli,
     counselling_cli,
     custody_cli,
@@ -38,6 +39,7 @@ from veinline.cli import (
     donation_cli,
     donor_cli,
     donor_safety_cli,
+    eligibility_cli,
     eqa_cli,
     exchange_cli,
     ferritin_cli,
@@ -74,6 +76,7 @@ from veinline.cli import (
     screening_algo_cli,
     screening_cli,
     session_cli,
+    sla_cli,
     stemcell_cli,
     testing_cli,
     therapeutic_cli,
@@ -126,6 +129,9 @@ AREAS: tuple[Area, ...] = (
     audit_dataset_cli.AREA,
     iron_program_cli.AREA,
     cold_chain_cli.AREA,
+    sla_cli.AREA,
+    component_qc_cli.AREA,
+    eligibility_cli.AREA,
 )
 
 
