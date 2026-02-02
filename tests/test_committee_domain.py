@@ -8,7 +8,7 @@ from fractions import Fraction
 
 from committee_helpers import make_meeting
 from conftest import refused
-from veinline.committee import validate_meeting
+from veinline.committee import add_months, cadence_status, validate_meeting
 
 
 def test_meeting_kpi_pack_exact_fractions() -> None:
@@ -63,3 +63,39 @@ def test_meeting_refusals() -> None:
     ]
     for code, overrides in cases:
         refused(code, lambda o=overrides: validate_meeting(replace(base, **o)))  # type: ignore[arg-type]
+
+def test_add_months_exact_calendar_clamping() -> None:
+    assert add_months(date(2027, 1, 31), 1) == date(2027, 2, 28)
+    assert add_months(date(2028, 1, 31), 1) == date(2028, 2, 29)
+    assert add_months(date(2027, 1, 31), 2) == date(2027, 3, 31)
+    assert add_months(date(2026, 12, 15), 3) == date(2027, 3, 15)
+    assert add_months(date(2026, 10, 31), 6) == date(2027, 4, 30)
+
+
+def test_cadence_status_expected_late_and_overdue() -> None:
+    first = make_meeting("HTC-1", held_on=date(2026, 1, 15))
+    second = make_meeting("HTC-2", held_on=date(2026, 5, 20),
+                          period_start=date(2026, 1, 1), period_end=date(2026, 3, 31))
+    status = cadence_status((second, first), date(2026, 10, 1))
+    # Slots anchored 15 Jan quarterly: Jan, Apr, Jul (Oct is after as-of).
+    assert status.meetings_held == 2 and status.expected_meetings == 3
+    assert status.compliance == Fraction(2, 3)
+    assert status.latest_held_on == date(2026, 5, 20)
+    assert status.next_due_on == date(2026, 8, 20) and status.days_overdue == 42
+    assert status.overdue and status.late_gaps == 1 and status.max_gap_days == 125
+    early = cadence_status((first, second), date(2026, 4, 15))
+    assert early.meetings_held == 1 and early.expected_meetings == 2
+    assert early.days_overdue == 0 and not early.overdue
+    none = cadence_status((first,), date(2026, 1, 1))
+    assert none.meetings_held == 0 and none.compliance is None
+    assert none.next_due_on is None and none.max_gap_days == 0
+
+
+def test_cadence_extra_meetings_never_exceed_one() -> None:
+    meetings = tuple(make_meeting(f"HTC-{n}", held_on=date(2026, month, 15),
+                                  period_start=date(2025, 10, 1),
+                                  period_end=date(2025, 12, 31))
+                     for n, month in enumerate((1, 2, 3), start=1))
+    status = cadence_status(meetings, date(2026, 3, 20))
+    assert status.expected_meetings == 1 and status.compliance == 1
+    assert status.late_gaps == 0 and status.max_gap_days == 31
