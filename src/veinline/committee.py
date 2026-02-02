@@ -10,6 +10,7 @@ a zero denominator is a null rate, never a silent pass.
 from __future__ import annotations
 
 import calendar
+from itertools import pairwise
 from dataclasses import dataclass
 from datetime import date
 from fractions import Fraction
@@ -165,3 +166,52 @@ def validate_meeting(meeting: CommitteeMeeting) -> CommitteeMeeting:
         meeting, meeting_id=validation.require_identifier,
         hospital_id=validation.require_identifier, chair=validation.require_text,
         agenda_items=agenda, actor=meeting.actor.strip())
+
+@dataclass(frozen=True)
+class CadenceStatus:
+    """Whether the committee actually met as often as it promised.
+
+    Expected sittings are the cadence slots anchored on the first
+    meeting up to the as-of date; extra sittings never push
+    compliance past one. A gap is late when the next sitting fell
+    after the previous sitting's cadence date, exactly.
+    """
+
+    meetings_held: int
+    expected_meetings: int
+    latest_held_on: date | None
+    next_due_on: date | None
+    days_overdue: int
+    late_gaps: int
+    max_gap_days: int
+
+    @property
+    def compliance(self) -> Fraction | None:
+        if not self.expected_meetings:
+            return None
+        return Fraction(min(self.meetings_held, self.expected_meetings),
+                        self.expected_meetings)
+
+    @property
+    def overdue(self) -> bool:
+        return self.days_overdue > 0
+
+
+def cadence_status(meetings: tuple[CommitteeMeeting, ...], on: date) -> CadenceStatus:
+    """Cadence judged as of ``on``; later sittings do not count yet."""
+    held = sorted((item for item in meetings if item.held_on <= on),
+                  key=lambda item: (item.held_on, item.meeting_id))
+    if not held:
+        return CadenceStatus(0, 0, None, None, 0, 0, 0)
+    latest = held[-1]
+    expected, slot = 0, 0
+    while add_months(held[0].held_on, slot * latest.cadence_months) <= on:
+        expected += 1
+        slot += 1
+    gaps = [(later.held_on - earlier.held_on).days
+            for earlier, later in pairwise(held)]
+    late = sum(1 for earlier, later in pairwise(held)
+               if later.held_on > add_months(earlier.held_on, earlier.cadence_months))
+    return CadenceStatus(len(held), expected, latest.held_on, latest.next_due_on,
+                         max(0, (on - latest.next_due_on).days), late,
+                         max(gaps, default=0))
