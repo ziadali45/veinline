@@ -3,7 +3,12 @@ from __future__ import annotations
 
 from datetime import date
 
-from veinline.committee import STANDING_AGENDA, CommitteeMeeting
+from veinline.committee import (
+    STANDING_AGENDA,
+    ActionPriority,
+    CommitteeAction,
+    CommitteeMeeting,
+)
 
 
 def make_meeting(meeting_id: str = "HTC-1", **overrides: object) -> CommitteeMeeting:
@@ -16,3 +21,13 @@ def make_meeting(meeting_id: str = "HTC-1", **overrides: object) -> CommitteeMee
         "transfusion_episodes": 100, "single_unit_episodes": 70}
     values.update(overrides)
     return CommitteeMeeting(**values)  # type: ignore[arg-type]
+
+
+def make_action(action_id: str = "ACT-1", **overrides: object) -> CommitteeAction:
+    values: dict[str, object] = {
+        "action_id": action_id, "meeting_id": "HTC-1", "hospital_id": "H-1",
+        "title": "Reduce red-cell wastage", "owner": "lab-manager",
+        "priority": ActionPriority.ROUTINE, "opened_on": date(2027, 1, 15),
+        "due_on": date(2027, 2, 15)}
+    values.update(overrides)
+    return CommitteeAction(**values)  # type: ignore[arg-type]
