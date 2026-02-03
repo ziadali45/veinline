@@ -27,6 +27,7 @@ from veinline.cli import (
     backup_cli,
     billing_cli,
     cold_chain_cli,
+    committee_cli,
     compat_cli,
     competency_cli,
     component_cli,
@@ -132,6 +133,7 @@ AREAS: tuple[Area, ...] = (
     sla_cli.AREA,
     component_qc_cli.AREA,
     eligibility_cli.AREA,
+    committee_cli.AREA,
 )
 
 
