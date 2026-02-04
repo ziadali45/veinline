@@ -25,6 +25,10 @@ def _kpi_entry(kpi: committee.KpiPack | None) -> dict[str, object] | None:
     if kpi is None:
         return None
     return {**render_values(kpi, storage=False),
+            "wastage_rate": str(kpi.wastage_rate) if kpi.wastage_rate else None,
+            "ct_ratio": str(kpi.ct_ratio) if kpi.ct_ratio else None,
+            "single_unit_rate": (str(kpi.single_unit_rate)
+                                 if kpi.single_unit_rate else None),
             "wastage_rate_payload": cli.decimal_fraction_payload(kpi.wastage_rate),
             "ct_ratio_payload": cli.decimal_fraction_payload(kpi.ct_ratio),
             "single_unit_rate_payload": cli.decimal_fraction_payload(
