@@ -16,6 +16,7 @@ from veinline.failures import reject
 from veinline.records import Noted
 from veinline.timeutil import require_aware
 from veinline.validation import ParseableEnum, cleaned_record, require_identifier, require_text
+from veinline.validation import exact_rate as _rate
 
 
 class NotificationTrigger(ParseableEnum):
@@ -446,8 +447,6 @@ class CompletionRates:
     partner_rate: Fraction | None
 
 
-def _rate(numerator: int, denominator: int) -> Fraction | None:
-    return Fraction(numerator, denominator) if denominator else None
 
 
 def completion_rates(assessments: Sequence[NotificationAssessment]) -> CompletionRates:

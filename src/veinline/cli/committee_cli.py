@@ -96,6 +96,11 @@ def _action_line(aged: committee.ActionAgeing) -> str:
             f"\toverdue {aged.overdue_days}d\t{aged.escalation.value}\t{action.title}")
 
 
+def _emit_action(args: argparse.Namespace, aged: committee.ActionAgeing,
+                 out: TextIO) -> int:
+    return cli.emit(args, {"action": _action_entry(aged)}, _action_line(aged), out)
+
+
 def _action_add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     committee_store = CommitteeStore(store)
     meeting = committee_store.get_meeting(args.meeting)
@@ -106,29 +111,25 @@ def _action_add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         priority=committee.ActionPriority.parse(args.priority),
         opened_on=opened, due_on=parse_date(args.due_on, "due-on"),
         notes=args.notes), actor=args.actor)
-    aged = committee.age_action(action, opened)
-    return cli.emit(args, {"action": _action_entry(aged)}, _action_line(aged), out)
+    return _emit_action(args, committee.age_action(action, opened), out)
 
 
 def _action_close(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     closed_on = parse_date(args.closed_on, "closed-on")
     action = CommitteeStore(store).close_action(
         args.id, closed_on, args.closure_note, actor=args.actor)
-    aged = committee.age_action(action, closed_on)
-    return cli.emit(args, {"action": _action_entry(aged)}, _action_line(aged), out)
+    return _emit_action(args, committee.age_action(action, closed_on), out)
 
 
 def _action_list(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    on = cli.on_date(args)
-    actions = CommitteeStore(store).list_actions(
+    on, actions = cli.on_date(args), CommitteeStore(store).list_actions(
         hospital_id=args.hospital, meeting_id=args.meeting, **cli.page_kwargs(args))
     aged = [committee.age_action(a, on) for a in actions if a.opened_on <= on]
     overdue = [item for item in aged if item.overdue_days > 0
                and not item.action.closed_as_of(on)]
-    payload: dict[str, object] = {
-        "on": on.isoformat(), "actions": [_action_entry(item) for item in aged],
-        "count": len(aged), "overdue_count": len(overdue),
-        "needs_attention": bool(overdue)}
+    payload: dict[str, object] = {"on": on.isoformat(),
+        "actions": [_action_entry(i) for i in aged], "count": len(aged),
+        "overdue_count": len(overdue), "needs_attention": bool(overdue)}
     cli.emit(args, payload,
              "\n".join(_action_line(item) for item in aged) or "no committee actions",
              out)
@@ -139,17 +140,16 @@ def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     on = cli.on_date(args)
     summary = CommitteeStore(store).summary(args.hospital, on)
     cadence = summary.cadence
-    payload: dict[str, object] = {
-        "hospital_id": summary.hospital_id, "on": on.isoformat(),
+    payload: dict[str, object] = {"hospital_id": summary.hospital_id,
+        "on": on.isoformat(),
         "cadence": {**render_values(cadence, storage=False),
                     "compliance_payload": cli.decimal_fraction_payload(
                         cadence.compliance)},
         "latest_meeting_id": summary.latest_meeting_id,
-        "latest_quorate": summary.latest_quorate,
+        "latest_quorate": summary.latest_quorate, "kpi": _kpi_entry(summary.kpi),
         "agenda_completeness": (str(summary.agenda_completeness)
                                 if summary.agenda_completeness is not None else None),
         "agenda_missing": list(summary.agenda_missing),
-        "kpi": _kpi_entry(summary.kpi),
         "actions_total": summary.actions_total, "actions_open": summary.actions_open,
         "actions_closed": summary.actions_closed,
         "closure_rate": (str(summary.closure_rate)
@@ -161,8 +161,7 @@ def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         "overdue_count": len(summary.overdue),
         "ageing_buckets": dict(summary.ageing_buckets),
         "escalations": dict(summary.escalations),
-        "reason_codes": list(summary.reason_codes),
-        "needs_attention": summary.needs_attention}
+        "reason_codes": list(summary.reason_codes), "needs_attention": summary.needs_attention}
     lines = [f"{summary.hospital_id}\ton {on.isoformat()}"
              f"\tmeetings {cadence.meetings_held}/{cadence.expected_meetings}"
              f"\tnext due {cadence.next_due_on}\tclosure {summary.closure_rate}"
@@ -174,11 +173,24 @@ def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     return 1 if summary.needs_attention else 0
 
 
+def _add_verb(verbs: cli.SubParsers, help_text: str) -> argparse.ArgumentParser:
+    add = verbs.add_parser("add", help=help_text)
+    add.add_argument("--id", required=True)
+    cli.add_notes_argument(add)
+    return add
+
+
+def _listing(verbs: cli.SubParsers, help_text: str) -> argparse.ArgumentParser:
+    listing = verbs.add_parser("list", help=help_text)
+    listing.add_argument("--hospital", default=None)
+    cli.add_page_arguments(listing)
+    return listing
+
+
 def _register_meet(commands: cli.SubParsers) -> None:
     meet = commands.add_parser("meet", help="committee meetings")
     verbs = meet.add_subparsers(dest="meet_command", required=True)
-    add = verbs.add_parser("add", help="record a committee meeting and KPI pack")
-    add.add_argument("--id", required=True)
+    add = _add_verb(verbs, "record a committee meeting and KPI pack")
     add.add_argument("--hospital", required=True)
     add.add_argument("--held-on", required=True, help="YYYY-MM-DD")
     add.add_argument("--cadence-months", type=int, default=3, help="1, 2, 3 or 6")
@@ -193,17 +205,13 @@ def _register_meet(commands: cli.SubParsers) -> None:
                  "--transfused-units", "--transfusion-episodes",
                  "--single-unit-episodes"):
         add.add_argument(flag, type=int, default=0)
-    cli.add_notes_argument(add)
-    listing = verbs.add_parser("list", help="list committee meetings")
-    listing.add_argument("--hospital", default=None)
-    cli.add_page_arguments(listing)
+    _listing(verbs, "list committee meetings")
 
 
 def _register_action(commands: cli.SubParsers) -> None:
     action = commands.add_parser("action", help="committee actions")
     verbs = action.add_subparsers(dest="action_command", required=True)
-    add = verbs.add_parser("add", help="raise an action from a quorate meeting")
-    add.add_argument("--id", required=True)
+    add = _add_verb(verbs, "raise an action from a quorate meeting")
     add.add_argument("--meeting", required=True)
     add.add_argument("--title", required=True)
     add.add_argument("--owner", required=True)
@@ -211,16 +219,13 @@ def _register_action(commands: cli.SubParsers) -> None:
                      help="routine, high or critical")
     add.add_argument("--opened-on", default=None, help="YYYY-MM-DD; default meeting date")
     add.add_argument("--due-on", required=True, help="YYYY-MM-DD")
-    cli.add_notes_argument(add)
     close = verbs.add_parser("close", help="close an open committee action")
     close.add_argument("id")
     close.add_argument("--closed-on", required=True, help="YYYY-MM-DD")
     close.add_argument("--closure-note", required=True)
-    listing = verbs.add_parser("list", help="list actions aged as of a date")
-    listing.add_argument("--hospital", default=None)
+    listing = _listing(verbs, "list actions aged as of a date")
     listing.add_argument("--meeting", default=None)
     listing.add_argument("--on", default=None, help="YYYY-MM-DD")
-    cli.add_page_arguments(listing)
 
 
 def register_committee(sub: cli.SubParsers) -> None:
