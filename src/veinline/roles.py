@@ -158,6 +158,9 @@ READ_VERBS = frozenset({
     # Eligibility reads: ``summary`` above only reports and
     # ``medications`` lists the catalogue; assess records and mutates.
     "medications",
+    # Committee containers: meet/action own subcommands decide;
+    # add/close mutate, list/summary (above) only read.
+    "meet", "action",
 })
 
 # Read verbs whose spelling is a mutation in another area: ``qc``
