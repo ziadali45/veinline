@@ -9,6 +9,7 @@ of being reinterpreted.
 
 from __future__ import annotations
 
+from calendar import monthrange
 from datetime import date, datetime, timezone
 
 from veinline.errors import ValidationError
@@ -21,6 +22,18 @@ def age_on(date_of_birth: date, day: date) -> int:
     if (day.month, day.day) < (date_of_birth.month, date_of_birth.day):
         years -= 1
     return years
+
+
+def add_months(day: date, months: int) -> date:
+    """``day`` shifted whole calendar months, clamped at month end.
+
+    Computed from the original date in one step, so 31 Jan plus
+    two months is 31 Mar, not the clamped-February drift to 28 Mar.
+    """
+    if months < 0:
+        reject("months to add must not be negative", "invalid_months")
+    year, month = divmod(day.year * 12 + day.month - 1 + months, 12)
+    return date(year, month + 1, min(day.day, monthrange(year, month + 1)[1]))
 
 
 def utc_now() -> datetime:

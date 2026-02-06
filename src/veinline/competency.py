@@ -19,12 +19,12 @@ the day after, the holder is expired until reassessed.
 
 from __future__ import annotations
 
-from calendar import monthrange
 from dataclasses import dataclass, replace
 from datetime import date
 
 from veinline.failures import reject
 from veinline.records import Noted
+from veinline.timeutil import add_months
 from veinline.validation import (
     ParseableEnum,
     cleaned_record,
@@ -53,15 +53,6 @@ class AssessmentMethod(ParseableEnum):
 class AssessmentOutcome(ParseableEnum):
     COMPETENT = "competent"
     NOT_YET = "not_yet"
-
-
-def add_months(day: date, months: int) -> date:
-    """``day`` shifted by whole calendar months, clamped at month end."""
-    if months < 0:
-        reject("months to add must not be negative", "invalid_months")
-    year, month = divmod(day.year * 12 + day.month - 1 + months, 12)
-    last_day = monthrange(year, month + 1)[1]
-    return date(year, month + 1, min(day.day, last_day))
 
 
 @dataclass(frozen=True)
