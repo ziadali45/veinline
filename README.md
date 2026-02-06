@@ -114,6 +114,7 @@ written to the audit trail), and `--version`.
 | `sla` | Hospital service levels: windows, fill/on-time rates, credits, at-risk |
 | `component-qc` | Component QC sampling, specification limits, monthly standing |
 | `eligibility` | Advanced donor eligibility: medication database, travel, IRA score |
+| `committee` | Hospital transfusion committee: cadence, KPI pack, actions |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -277,6 +278,10 @@ guides live in `docs/`:
   medication washout windows, malaria travel risk by region and
   stay, body-art setting, pregnancy/breastfeeding intervals,
   cardiovascular criteria, and exact IRA questionnaire scoring.
+- `docs/committee.md` — hospital transfusion committee meetings
+  on an exact calendar cadence, standing agenda completeness,
+  KPI pack (wastage, C/T ratio, single-unit rate), and action
+  ageing, escalation and exact closure rates.
 
 ## Configuration
 

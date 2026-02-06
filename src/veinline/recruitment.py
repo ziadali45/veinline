@@ -32,6 +32,7 @@ from veinline.validation import (
     require_int_range,
     require_text,
 )
+from veinline.validation import exact_rate as _rate
 
 MAX_GOAL_UNITS = 100_000
 MAX_CAMPAIGN_DAYS = 366
@@ -324,9 +325,6 @@ class RecruitmentCandidate:
     last_donation_on: date | None = None
 
 
-def _rate(part: int, whole: int) -> Fraction | None:
-    """Exact conversion rate; an empty stage has no rate, not zero."""
-    return Fraction(part, whole) if whole else None
 
 
 @dataclass(frozen=True)
