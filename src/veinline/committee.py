@@ -9,7 +9,6 @@ a zero denominator is a null rate, never a silent pass.
 
 from __future__ import annotations
 
-import calendar
 from dataclasses import dataclass
 from datetime import date
 from fractions import Fraction
@@ -18,6 +17,8 @@ from itertools import pairwise
 from veinline import validation
 from veinline.failures import reject
 from veinline.records import Noted
+from veinline.timeutil import add_months
+from veinline.validation import exact_rate as _rate
 
 CADENCE_MONTHS = (1, 2, 3, 6)
 STANDING_AGENDA = ("kpi_pack", "wastage_review", "incidents",
@@ -29,20 +30,6 @@ MAX_COUNT = 1_000_000
 WASTAGE_CEILING = Fraction(1, 20)
 CT_RATIO_CEILING = Fraction(2, 1)
 SINGLE_UNIT_FLOOR = Fraction(1, 2)
-
-
-def add_months(day: date, months: int) -> date:
-    """``day`` shifted whole calendar months, clamping the day.
-
-    The shift is computed from the original date in one step, so
-    31 Jan + 2 months is 31 Mar, not the 28 Mar that iterating a
-    clamped February would drift to.
-    """
-    index = day.year * 12 + (day.month - 1) + months
-    year, month = divmod(index, 12)
-    month += 1
-    clamped = min(day.day, calendar.monthrange(year, month)[1])
-    return date(year, month, clamped)
 
 
 @dataclass(frozen=True)
@@ -70,18 +57,16 @@ class KpiPack:
 
     @property
     def breach_codes(self) -> tuple[str, ...]:
-        codes = []
+        breaches = []
         if self.wastage_rate is not None and self.wastage_rate > WASTAGE_CEILING:
-            codes.append("wastage_above_ceiling")
+            breaches.append("wastage_above_ceiling")
         if self.ct_ratio is not None and self.ct_ratio > CT_RATIO_CEILING:
-            codes.append("ct_ratio_above_ceiling")
+            breaches.append("ct_ratio_above_ceiling")
         if self.single_unit_rate is not None and self.single_unit_rate < SINGLE_UNIT_FLOOR:
-            codes.append("single_unit_below_floor")
-        return tuple(codes)
+            breaches.append("single_unit_below_floor")
+        return tuple(breaches)
 
 
-def _rate(numerator: int, denominator: int) -> Fraction | None:
-    return None if denominator == 0 else Fraction(numerator, denominator)
 
 
 @dataclass(frozen=True)
