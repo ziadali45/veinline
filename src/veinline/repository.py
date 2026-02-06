@@ -164,6 +164,7 @@ _KEY_COLUMNS = {
     # Findings are keyed by (assessment, code); assessment is the
     # allowlist key for paging.
     "eligibility_adv_findings": "assessment_id",
+    "committee_meetings": "meeting_id", "committee_actions": "action_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and

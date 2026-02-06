@@ -203,6 +203,12 @@ def require_exact_in_band(value: Fraction, field: str,
     return value
 
 
+
+def exact_rate(numerator: int, denominator: int) -> Fraction | None:
+    """Exact fraction of counts; a zero denominator has no rate."""
+    return Fraction(numerator, denominator) if denominator else None
+
+
 def validate_page(limit: int, offset: int) -> tuple[int, int]:
     """Validate list paging; oversized pages are refused, not trimmed."""
     if limit < 1 or limit > MAX_PAGE_LIMIT or offset < 0:
