@@ -16,13 +16,13 @@ rates rather than dividing by nothing.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from fractions import Fraction
 from math import ceil
 
 from veinline.blood import BloodGroup
 from veinline.failures import block, reject
-from veinline.phenotypes import ANTIGEN_ORDER, DonorPhenotype
+from veinline.phenotypes import ANTIGEN_ORDER, DonorPhenotype, classify_rare
 from veinline.records import Noted
 from veinline.validation import (
     cleaned_record,
@@ -308,4 +308,117 @@ class SearchReadiness:
     def meets_target(self) -> bool:
         return self.score >= self.target
 
+
+
+@dataclass(frozen=True)
+class PanelSummary:
+    """Roster health: retention, activity, depth, and readiness."""
+
+    as_of: date
+    targets: PanelTargets
+    panel_size: int
+    recruitable_donors: int
+    active_donors: int
+    retained_donors: int
+    never_donated_donors: int
+    recent_donations: int
+    extensively_typed_donors: int
+    rare_donors: int
+    mean_typed_antigens: Fraction | None
+    mean_negative_antigens: Fraction | None
+    mean_days_since_last_donation: Fraction | None
+    by_blood_group: tuple[tuple[str, int], ...]
+    coverage: PanelCoverage
+    readiness: SearchReadiness
+
+    @property
+    def retention_rate(self) -> Fraction | None:
+        return _share(self.retained_donors, self.panel_size)
+
+    @property
+    def activity_rate(self) -> Fraction | None:
+        return _share(self.active_donors, self.panel_size)
+
+    @property
+    def recruitable_rate(self) -> Fraction | None:
+        return _share(self.recruitable_donors, self.panel_size)
+
+    @property
+    def donations_per_member(self) -> Fraction | None:
+        return _share(self.recent_donations, self.panel_size)
+
+    @property
+    def meets_target(self) -> bool:
+        return self.coverage.meets_target and self.readiness.meets_target
+
+    @property
+    def reason_codes(self) -> tuple[str, ...]:
+        codes = list(self.coverage.reason_codes)
+        if not self.readiness.meets_target:
+            codes.append("search_readiness_below_target")
+        return tuple(codes)
+
+
+def _rare(member: PanelMember, as_of: date) -> bool:
+    phenotype = DonorPhenotype(donor_id=member.donor_id,
+                               negative_antigens=member.negative_antigens,
+                               positive_antigens=member.positive_antigens,
+                               tested_at=_midnight(as_of), bombay=member.bombay)
+    return classify_rare(phenotype).is_rare
+
+
+def _midnight(day: date) -> datetime:
+    return datetime(day.year, day.month, day.day, tzinfo=timezone.utc)
+
+
+def panel_summary(members: tuple[PanelMember, ...], as_of: date,
+                  targets: PanelTargets) -> PanelSummary:
+    """Summarise the roster; every rate exact, empty stays null."""
+    checked = validate_targets(targets)
+    window = checked.activity_window_days
+    coverage = panel_coverage(members, as_of, checked)
+    size = len(members)
+    active = sum(1 for m in members if m.recent_donations > 0)
+    retained = sum(1 for m in members if m.retained_on(as_of, window))
+    antigen_depth = sum(
+        (min(Fraction(row.negative_donors, checked.negative_per_antigen),
+             Fraction(1)) if checked.negative_per_antigen else Fraction(1)
+         for row in coverage.by_antigen), Fraction(0)) / len(ANTIGEN_ORDER)
+    readiness = SearchReadiness(
+        antigen_attainment=antigen_depth,
+        panel_size_attainment=_attainment(_share(size, checked.panel_size),
+                                          Fraction(1)),
+        activity_attainment=_attainment(_share(active, size),
+                                        checked.activity_share),
+        retention_attainment=_attainment(_share(retained, size),
+                                         checked.retention_share),
+        target=checked.readiness)
+    gaps = [(as_of - m.last_donation_on).days for m in members
+            if m.last_donation_on is not None]
+    return PanelSummary(
+        as_of=as_of, targets=checked, panel_size=size,
+        recruitable_donors=sum(1 for m in members if m.recruitable_on(as_of)),
+        active_donors=active, retained_donors=retained,
+        never_donated_donors=sum(1 for m in members if not m.total_donations),
+        recent_donations=sum(m.recent_donations for m in members),
+        extensively_typed_donors=sum(1 for m in members if m.extensively_typed),
+        rare_donors=sum(1 for m in members if _rare(m, as_of)),
+        mean_typed_antigens=_share(sum(m.typed_count for m in members), size),
+        mean_negative_antigens=_share(
+            sum(len(m.negative_antigens) for m in members), size),
+        mean_days_since_last_donation=_share(sum(gaps), len(gaps)),
+        by_blood_group=tuple((group.value, sum(1 for m in members
+                                                if m.blood_group is group))
+                              for group in BloodGroup),
+        coverage=coverage, readiness=readiness)
+
+
+def membership_from_phenotype(phenotype: DonorPhenotype, enrolled_on: date,
+                              *, actor: str, notes: str = "") -> PanelMembership:
+    """Membership row freezing the phenotype depth at enrolment."""
+    return validate_membership(PanelMembership(
+        donor_id=phenotype.donor_id, enrolled_on=enrolled_on,
+        typed_count_at_enrolment=len(phenotype.typed_antigens),
+        negative_count_at_enrolment=len(phenotype.negative_antigens),
+        actor=actor, notes=notes))
 

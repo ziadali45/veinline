@@ -17,7 +17,8 @@ def member(donor_id: str, negative: tuple[str, ...], **kw: object) -> panel.Pane
     positive = tuple(name for name in ALL if name not in negative)
     return panel.PanelMember(donor_id=donor_id, blood_group=BloodGroup.O_NEG,
                              negative_antigens=negative, positive_antigens=positive,
-                             enrolled_on=date(2026, 1, 5), **kw)  # type: ignore[arg-type]
+                             enrolled_on=kw.pop("enrolled_on", date(2026, 1, 5)),  # type: ignore[arg-type]
+                             **kw)  # type: ignore[arg-type]
 
 
 def test_targets_validation_exact() -> None:
@@ -83,3 +84,67 @@ def test_empty_panel_coverage_is_exact_zero() -> None:
     assert report.panel_size == 0 and row.typed_share is None
     assert row.negative_share_of_typed is None and row.shortfall == 10
     assert report.recruitment_need is None and not report.meets_target
+
+
+def test_summary_retention_activity_and_readiness_exact() -> None:
+    members = (
+        member("D-1", ALL, last_donation_on=date(2026, 12, 1),
+               recent_donations=2, total_donations=9),
+        member("D-2", ALL, last_donation_on=date(2026, 6, 24),
+               recent_donations=1, total_donations=3),
+        member("D-3", ALL, enrolled_on=date(2025, 1, 1),
+               last_donation_on=date(2025, 6, 1), total_donations=4),
+        member("D-4", ALL, enrolled_on=date(2026, 12, 20)),
+    )
+    targets = panel.PanelTargets(panel_size=4, negative_per_antigen=4)
+    summary = panel.panel_summary(members, DAY, targets)
+    assert summary.panel_size == 4 and summary.recruitable_donors == 4
+    assert summary.active_donors == 2 and summary.activity_rate == Fraction(1, 2)
+    # D-3 lapsed (joined and last gave before the window); D-4 is new.
+    assert summary.retained_donors == 3
+    assert summary.retention_rate == Fraction(3, 4)
+    assert summary.never_donated_donors == 1
+    assert summary.donations_per_member == Fraction(3, 4)
+    assert summary.mean_typed_antigens == Fraction(16)
+    assert summary.mean_negative_antigens == Fraction(16)
+    assert summary.extensively_typed_donors == 4 and summary.rare_donors == 4
+    assert summary.by_blood_group[0] == ("O-", 4)
+    # Antigen and size attain 1; activity 1/2 over 1/2 attains 1;
+    # retention 3/4 over 9/10 attains 5/6.
+    assert summary.readiness.antigen_attainment == Fraction(1)
+    assert summary.readiness.retention_attainment == Fraction(5, 6)
+    expected = Fraction(1, 2) + Fraction(1, 5) + Fraction(3, 20) \
+        + Fraction(3, 20) * Fraction(5, 6)
+    assert summary.readiness.score == expected == Fraction(39, 40)
+    assert summary.readiness.band == "ready" and summary.meets_target
+    assert summary.reason_codes == ()
+
+
+def test_summary_below_target_reasons_and_deferral() -> None:
+    members = (member("D-1", ("K",), permanently_deferred=True),)
+    summary = panel.panel_summary(members, DAY, panel.PanelTargets())
+    assert summary.recruitable_donors == 0 and summary.retained_donors == 0
+    assert summary.readiness.band == "not_ready"
+    assert "search_readiness_below_target" in summary.reason_codes
+    assert not summary.meets_target
+    deferred = member("D-2", ALL, deferred_until=date(2027, 2, 1))
+    assert not deferred.recruitable_on(DAY)
+    assert deferred.recruitable_on(date(2027, 2, 1))
+
+
+def test_empty_summary_rates_are_null() -> None:
+    summary = panel.panel_summary((), DAY, panel.PanelTargets())
+    assert summary.panel_size == 0 and summary.activity_rate is None
+    assert summary.retention_rate is None and summary.mean_typed_antigens is None
+    assert summary.mean_days_since_last_donation is None
+    assert summary.readiness.score == Fraction(0)
+
+
+def test_membership_from_phenotype_freezes_depth() -> None:
+    phenotype = DonorPhenotype(" D-9 ", ALL[:10], ALL[10:12],
+                               datetime(2026, 12, 20, tzinfo=timezone.utc))
+    record = panel.membership_from_phenotype(phenotype, DAY, actor=" nurse-1 ",
+                                             notes=" drive ")
+    assert record.donor_id == "D-9" and record.actor == "nurse-1"
+    assert record.typed_count_at_enrolment == 12
+    assert record.negative_count_at_enrolment == 10 and record.notes == "drive"
