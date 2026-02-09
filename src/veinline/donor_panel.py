@@ -209,3 +209,103 @@ class AntigenPanelCoverage:
             and share >= self.typed_share_target
 
 
+
+@dataclass(frozen=True)
+class PanelCoverage:
+    """Per-antigen coverage of the whole roster against targets."""
+
+    as_of: date
+    targets: PanelTargets
+    by_antigen: tuple[AntigenPanelCoverage, ...]
+
+    @property
+    def panel_size(self) -> int:
+        return self.by_antigen[0].panel_size if self.by_antigen else 0
+
+    @property
+    def panel_shortfall(self) -> int:
+        return max(0, self.targets.panel_size - self.panel_size)
+
+    @property
+    def below_target(self) -> tuple[str, ...]:
+        return tuple(row.antigen for row in self.by_antigen if not row.meets_target)
+
+    @property
+    def recruitment_need(self) -> int | None:
+        """Typing volume covering every shortfall and the size gap.
+
+        One recruit typed for the whole panel can close several
+        antigen gaps at once, so the need is the largest single
+        requirement, never their sum. Null when any shortfall
+        antigen has no observed negative to yield from.
+        """
+        needs = [row.recruitment_need for row in self.by_antigen]
+        if any(need is None for need in needs):
+            return None
+        return max([self.panel_shortfall, *(need or 0 for need in needs)])
+
+    @property
+    def meets_target(self) -> bool:
+        return not self.panel_shortfall and not self.below_target
+
+    @property
+    def reason_codes(self) -> tuple[str, ...]:
+        codes = []
+        if self.panel_shortfall:
+            codes.append("panel_below_size_target")
+        if self.below_target:
+            codes.append("antigen_coverage_below_target")
+        if self.recruitment_need is None:
+            codes.append("targeted_recruitment_required")
+        return tuple(codes)
+
+
+def panel_coverage(members: tuple[PanelMember, ...], as_of: date,
+                   targets: PanelTargets) -> PanelCoverage:
+    """Judge every panel antigen over the same roster snapshot."""
+    checked = validate_targets(targets)
+    rows = tuple(AntigenPanelCoverage(
+        antigen=name, panel_size=len(members),
+        typed_donors=sum(name in m.negative_antigens or name in m.positive_antigens
+                         for m in members),
+        negative_donors=sum(name in m.negative_antigens for m in members),
+        negative_target=checked.negative_per_antigen,
+        typed_share_target=checked.typed_share) for name in ANTIGEN_ORDER)
+    return PanelCoverage(as_of=as_of, targets=checked, by_antigen=rows)
+
+
+def _attainment(rate: Fraction | None, target: Fraction) -> Fraction:
+    """Rate against its target, capped at one; no rate scores zero."""
+    return Fraction(0) if rate is None else min(rate / target, Fraction(1))
+
+
+@dataclass(frozen=True)
+class SearchReadiness:
+    """Weighted exact readiness of the panel for a search."""
+
+    antigen_attainment: Fraction
+    panel_size_attainment: Fraction
+    activity_attainment: Fraction
+    retention_attainment: Fraction
+    target: Fraction
+
+    @property
+    def score(self) -> Fraction:
+        parts = {"antigen": self.antigen_attainment,
+                 "panel_size": self.panel_size_attainment,
+                 "activity": self.activity_attainment,
+                 "retention": self.retention_attainment}
+        return sum((READINESS_WEIGHTS[name] * value for name, value in parts.items()),
+                   Fraction(0))
+
+    @property
+    def band(self) -> str:
+        if self.score >= self.target:
+            return "ready"
+        return "watch" if self.score >= Fraction(3, 5) else "not_ready"
+
+    @property
+    def meets_target(self) -> bool:
+        return self.score >= self.target
+
+
