@@ -158,6 +158,8 @@ READ_VERBS = frozenset({
     # Eligibility reads: ``summary`` above only reports and
     # ``medications`` lists the catalogue; assess records and mutates.
     "medications",
+    # Donor-panel reads: ``coverage`` and ``summary`` above only
+    # report; enrol records an audited membership and mutates.
 })
 
 # Read verbs whose spelling is a mutation in another area: ``qc``
