@@ -15,22 +15,16 @@ rates rather than dividing by nothing.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone
+from dataclasses import dataclass, replace
+from datetime import date, timedelta
 from fractions import Fraction
 from math import ceil
 
 from veinline.blood import BloodGroup
 from veinline.failures import block, reject
-from veinline.phenotypes import ANTIGEN_ORDER, DonorPhenotype, classify_rare
+from veinline.phenotypes import ANTIGEN_ORDER, AntigenCoverage, DonorPhenotype, classify_rare
 from veinline.records import Noted
-from veinline.validation import (
-    cleaned_record,
-    require_exact_in_band,
-    require_identifier,
-    require_int_range,
-    require_text,
-)
+from veinline.validation import require_exact_in_band, require_identifier, require_int_range
 
 # Half the 16-antigen panel typed is the enrolment floor: below it a
 # donor adds a name to the roster without adding search depth.
@@ -84,8 +78,11 @@ class PanelMembership(Noted):
 
 
 def validate_membership(membership: PanelMembership) -> PanelMembership:
-    checked = cleaned_record(membership, donor_id=require_identifier,
-                             actor=(require_text, "actor"))
+    if not membership.actor.strip():
+        reject("actor must not be blank", "blank_actor")
+    checked = replace(membership,
+                      donor_id=require_identifier(membership.donor_id, "donor_id"),
+                      actor=membership.actor.strip(), notes=membership.notes.strip())
     require_int_range(checked.typed_count_at_enrolment, "typed_count",
                       minimum=0, maximum=len(ANTIGEN_ORDER))
     require_int_range(checked.negative_count_at_enrolment, "negative_count",
@@ -115,30 +112,34 @@ class PanelMember:
     as-of day, ``total`` every donation up to that day.
     """
 
-    donor_id: str
+    phenotype: DonorPhenotype
     blood_group: BloodGroup
-    negative_antigens: tuple[str, ...]
-    positive_antigens: tuple[str, ...]
     enrolled_on: date
     permanently_deferred: bool = False
     deferred_until: date | None = None
     last_donation_on: date | None = None
     recent_donations: int = 0
     total_donations: int = 0
-    bombay: bool = False
+
+    @property
+    def donor_id(self) -> str:
+        return self.phenotype.donor_id
+
+    @property
+    def negative_antigens(self) -> tuple[str, ...]:
+        return self.phenotype.negative_antigens
 
     @property
     def typed_count(self) -> int:
-        return len(set(self.negative_antigens) | set(self.positive_antigens))
+        return len(self.phenotype.typed_antigens)
 
     @property
     def extensively_typed(self) -> bool:
         return self.typed_count >= EXTENSIVE_TYPED_COUNT
 
     def recruitable_on(self, day: date) -> bool:
-        if self.permanently_deferred:
-            return False
-        return self.deferred_until is None or self.deferred_until <= day
+        return not self.permanently_deferred and (
+            self.deferred_until is None or self.deferred_until <= day)
 
     def retained_on(self, day: date, window_days: int) -> bool:
         """Still the panel's donor: recruitable and not lapsed.
@@ -160,15 +161,19 @@ def _share(part: int, whole: int) -> Fraction | None:
 
 
 @dataclass(frozen=True)
-class AntigenPanelCoverage:
-    """Typed and negative depth for one antigen across the panel."""
+class AntigenPanelCoverage(AntigenCoverage):
+    """Typed and negative depth for one antigen across the panel.
 
-    antigen: str
-    panel_size: int
-    typed_donors: int
-    negative_donors: int
-    negative_target: int
-    typed_share_target: Fraction
+    The base counts carry over with ``active_donors`` holding the
+    panel size: every member is the base this coverage divides by.
+    """
+
+    negative_target: int = 0
+    typed_share_target: Fraction = Fraction(9, 10)
+
+    @property
+    def panel_size(self) -> int:
+        return self.active_donors
 
     @property
     def typed_share(self) -> Fraction | None:
@@ -184,8 +189,7 @@ class AntigenPanelCoverage:
         return _share(self.negative_donors, self.panel_size)
 
     @property
-    def shortfall(self) -> int:
-        return max(0, self.negative_target - self.negative_donors)
+    def shortfall(self) -> int: return max(0, self.negative_target - self.negative_donors)
 
     @property
     def recruitment_need(self) -> int | None:
@@ -245,8 +249,7 @@ class PanelCoverage:
         return max([self.panel_shortfall, *(need or 0 for need in needs)])
 
     @property
-    def meets_target(self) -> bool:
-        return not self.panel_shortfall and not self.below_target
+    def meets_target(self) -> bool: return not self.panel_shortfall and not self.below_target
 
     @property
     def reason_codes(self) -> tuple[str, ...]:
@@ -263,15 +266,15 @@ class PanelCoverage:
 def panel_coverage(members: tuple[PanelMember, ...], as_of: date,
                    targets: PanelTargets) -> PanelCoverage:
     """Judge every panel antigen over the same roster snapshot."""
-    checked = validate_targets(targets)
+    targets = validate_targets(targets)
     rows = tuple(AntigenPanelCoverage(
-        antigen=name, panel_size=len(members),
-        typed_donors=sum(name in m.negative_antigens or name in m.positive_antigens
+        antigen=name, active_donors=len(members),
+        typed_donors=sum(name in m.phenotype.typed_antigens
                          for m in members),
         negative_donors=sum(name in m.negative_antigens for m in members),
-        negative_target=checked.negative_per_antigen,
-        typed_share_target=checked.typed_share) for name in ANTIGEN_ORDER)
-    return PanelCoverage(as_of=as_of, targets=checked, by_antigen=rows)
+        negative_target=targets.negative_per_antigen,
+        typed_share_target=targets.typed_share) for name in ANTIGEN_ORDER)
+    return PanelCoverage(as_of=as_of, targets=targets, by_antigen=rows)
 
 
 def _attainment(rate: Fraction | None, target: Fraction) -> Fraction:
@@ -305,8 +308,7 @@ class SearchReadiness:
         return "watch" if self.score >= Fraction(3, 5) else "not_ready"
 
     @property
-    def meets_target(self) -> bool:
-        return self.score >= self.target
+    def meets_target(self) -> bool: return self.score >= self.target
 
 
 
@@ -353,22 +355,10 @@ class PanelSummary:
 
     @property
     def reason_codes(self) -> tuple[str, ...]:
-        codes = list(self.coverage.reason_codes)
+        reasons = list(self.coverage.reason_codes)
         if not self.readiness.meets_target:
-            codes.append("search_readiness_below_target")
-        return tuple(codes)
-
-
-def _rare(member: PanelMember, as_of: date) -> bool:
-    phenotype = DonorPhenotype(donor_id=member.donor_id,
-                               negative_antigens=member.negative_antigens,
-                               positive_antigens=member.positive_antigens,
-                               tested_at=_midnight(as_of), bombay=member.bombay)
-    return classify_rare(phenotype).is_rare
-
-
-def _midnight(day: date) -> datetime:
-    return datetime(day.year, day.month, day.day, tzinfo=timezone.utc)
+            reasons.append("search_readiness_below_target")
+        return tuple(reasons)
 
 
 def panel_summary(members: tuple[PanelMember, ...], as_of: date,
@@ -402,7 +392,7 @@ def panel_summary(members: tuple[PanelMember, ...], as_of: date,
         never_donated_donors=sum(1 for m in members if not m.total_donations),
         recent_donations=sum(m.recent_donations for m in members),
         extensively_typed_donors=sum(1 for m in members if m.extensively_typed),
-        rare_donors=sum(1 for m in members if _rare(m, as_of)),
+        rare_donors=sum(1 for m in members if classify_rare(m.phenotype).is_rare),
         mean_typed_antigens=_share(sum(m.typed_count for m in members), size),
         mean_negative_antigens=_share(
             sum(len(m.negative_antigens) for m in members), size),
