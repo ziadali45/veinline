@@ -9,14 +9,19 @@ from veinline.blood import BloodGroup
 from veinline.phenotypes import DonorPhenotype
 
 DAY = date(2026, 12, 24)
+FOUR = panel.PanelTargets(panel_size=4, negative_per_antigen=4)
 ALL = ("C", "c", "E", "e", "K", "k", "Fya", "Fyb", "Jka", "Jkb", "S", "s", "M", "N",
        "Lea", "Leb")
 
 
+TESTED_AT = datetime(2026, 12, 20, tzinfo=timezone.utc)
+
+
 def member(donor_id: str, negative: tuple[str, ...], **kw: object) -> panel.PanelMember:
-    positive = tuple(name for name in ALL if name not in negative)
-    return panel.PanelMember(donor_id=donor_id, blood_group=BloodGroup.O_NEG,
-                             negative_antigens=negative, positive_antigens=positive,
+    phenotype = DonorPhenotype(donor_id, negative,
+                               tuple(name for name in ALL if name not in negative),
+                               TESTED_AT)
+    return panel.PanelMember(phenotype=phenotype, blood_group=BloodGroup.O_NEG,
                              enrolled_on=kw.pop("enrolled_on", date(2026, 1, 5)),  # type: ignore[arg-type]
                              **kw)  # type: ignore[arg-type]
 
@@ -33,11 +38,11 @@ def test_targets_validation_exact() -> None:
 
 def test_qualification_floor_and_permanent_deferral() -> None:
     shallow = DonorPhenotype("D-1", ("K",), ("C", "c"),
-                             datetime(2026, 12, 20, tzinfo=timezone.utc))
+                             TESTED_AT)
     refused("panel_donor_under_typed",
             lambda: panel.require_panel_qualification(shallow, permanently_deferred=False))
     deep = DonorPhenotype("D-1", ALL[:8], (),
-                          datetime(2026, 12, 20, tzinfo=timezone.utc))
+                          TESTED_AT)
     panel.require_panel_qualification(deep, permanently_deferred=False)
     refused("panel_donor_permanently_deferred",
             lambda: panel.require_panel_qualification(deep, permanently_deferred=True))
@@ -68,11 +73,10 @@ def test_coverage_exact_fractions_and_recruitment_need() -> None:
 
 def test_coverage_meets_target_and_need_is_max_not_sum() -> None:
     members = tuple(member(f"D-{n}", ALL) for n in range(1, 5))
-    targets = panel.PanelTargets(panel_size=4, negative_per_antigen=4)
-    report = panel.panel_coverage(members, DAY, targets)
+    report = panel.panel_coverage(members, DAY, FOUR)
     assert report.meets_target and report.recruitment_need == 0
     assert report.reason_codes == ()
-    short = panel.panel_coverage(members[:3], DAY, targets)
+    short = panel.panel_coverage(members[:3], DAY, FOUR)
     # Each antigen needs ceil(1 * 3/3) = 1 typed recruit; one recruit
     # closes every gap, so the need is 1, not 16.
     assert short.recruitment_need == 1 and short.panel_shortfall == 1
@@ -96,8 +100,7 @@ def test_summary_retention_activity_and_readiness_exact() -> None:
                last_donation_on=date(2025, 6, 1), total_donations=4),
         member("D-4", ALL, enrolled_on=date(2026, 12, 20)),
     )
-    targets = panel.PanelTargets(panel_size=4, negative_per_antigen=4)
-    summary = panel.panel_summary(members, DAY, targets)
+    summary = panel.panel_summary(members, DAY, FOUR)
     assert summary.panel_size == 4 and summary.recruitable_donors == 4
     assert summary.active_donors == 2 and summary.activity_rate == Fraction(1, 2)
     # D-3 lapsed (joined and last gave before the window); D-4 is new.
@@ -142,7 +145,7 @@ def test_empty_summary_rates_are_null() -> None:
 
 def test_membership_from_phenotype_freezes_depth() -> None:
     phenotype = DonorPhenotype(" D-9 ", ALL[:10], ALL[10:12],
-                               datetime(2026, 12, 20, tzinfo=timezone.utc))
+                               TESTED_AT)
     record = panel.membership_from_phenotype(phenotype, DAY, actor=" nurse-1 ",
                                              notes=" drive ")
     assert record.donor_id == "D-9" and record.actor == "nurse-1"

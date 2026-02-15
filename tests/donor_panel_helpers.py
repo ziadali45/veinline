@@ -26,9 +26,8 @@ def type_donor(store: Store, donor_id: str, negative: tuple[str, ...], *,
 
 
 def enrol_typed(store: Store, donor_id: str, negative: tuple[str, ...], *,
-                group: BloodGroup = BloodGroup.O_NEG,
-                enrolled_on: date = ENROLLED) -> None:
-    type_donor(store, donor_id, negative, group=group)
+                enrolled_on: date = ENROLLED, **kw: BloodGroup) -> None:
+    type_donor(store, donor_id, negative, **kw)
     DonorPanelStore(store).enrol(donor_id, enrolled_on, actor=ACTOR)
 
 

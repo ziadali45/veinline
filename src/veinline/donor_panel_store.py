@@ -17,8 +17,9 @@ from veinline import donor_panel as panel
 from veinline.blood import BloodGroup
 from veinline.failures import block, missing
 from veinline.phenotype_store import PhenotypeStore
-from veinline.phenotypes import ANTIGEN_ORDER
+from veinline.phenotypes import ANTIGEN_ORDER, DonorPhenotype
 from veinline.repository import Repository
+from veinline.timeutil import stored_datetime
 
 
 class DonorPanelStore(Repository):
@@ -78,10 +79,10 @@ class DonorPanelStore(Repository):
         has no history table, so a past as-of still judges today's
         snapshot, which the guide states plainly.
         """
-        rows = self._query(
+        roster = self._query(
             "SELECT m.donor_id, m.enrolled_on, d.blood_group,"
             " d.permanently_deferred, d.deferred_until,"
-            " COALESCE(p.bombay, 0) AS bombay"
+            " COALESCE(p.bombay, 0) AS bombay, p.tested_at"
             " FROM donor_panel_members m JOIN donors d"
             " ON d.donor_id = m.donor_id"
             " LEFT JOIN donor_phenotypes p ON p.donor_id = m.donor_id"
@@ -90,32 +91,35 @@ class DonorPanelStore(Repository):
         results = self._phenotype_results()
         donations = self._donation_counts(as_of, window_days)
         members = []
-        for row in rows:
+        for row in roster:
             donor_id = str(row["donor_id"])
             verdicts = results.get(donor_id, {})
             recent, total, last_on = donations.get(donor_id, (0, 0, None))
-            members.append(panel.PanelMember(
+            phenotype = DonorPhenotype(
                 donor_id=donor_id,
-                blood_group=BloodGroup.parse(str(row["blood_group"])),
                 negative_antigens=tuple(name for name in ANTIGEN_ORDER
                                         if verdicts.get(name)),
                 positive_antigens=tuple(name for name in ANTIGEN_ORDER
                                         if name in verdicts and not verdicts[name]),
+                tested_at=stored_datetime(str(row["tested_at"])),
+                bombay=bool(row["bombay"]))
+            members.append(panel.PanelMember(
+                phenotype=phenotype,
+                blood_group=BloodGroup.parse(str(row["blood_group"])),
                 enrolled_on=date.fromisoformat(str(row["enrolled_on"])),
                 permanently_deferred=bool(row["permanently_deferred"]),
                 deferred_until=(date.fromisoformat(str(row["deferred_until"]))
                                 if row["deferred_until"] else None),
                 last_donation_on=last_on, recent_donations=recent,
-                total_donations=total, bombay=bool(row["bombay"])))
+                total_donations=total))
         return tuple(members)
 
     def _phenotype_results(self) -> dict[str, dict[str, bool]]:
-        rows = self._query(
-            "SELECT r.donor_id, r.antigen, r.negative"
-            " FROM donor_phenotype_results r"
-            " JOIN donor_panel_members m ON m.donor_id = r.donor_id")
         results: dict[str, dict[str, bool]] = {}
-        for row in rows:
+        for row in self._query(
+                "SELECT r.donor_id, r.antigen, r.negative"
+                " FROM donor_phenotype_results r"
+                " JOIN donor_panel_members m ON m.donor_id = r.donor_id"):
             results.setdefault(str(row["donor_id"]), {})[str(row["antigen"])] = \
                 bool(row["negative"])
         return results
@@ -123,7 +127,7 @@ class DonorPanelStore(Repository):
     def _donation_counts(self, as_of: date, window_days: int,
                          ) -> dict[str, tuple[int, int, date | None]]:
         horizon = (as_of - timedelta(days=window_days)).isoformat()
-        rows = self._query(
+        counted = self._query(
             "SELECT d.donor_id, COUNT(*) AS total,"
             " SUM(CASE WHEN substr(d.collected_at, 1, 10) > ? THEN 1 ELSE 0 END)"
             " AS recent, MAX(substr(d.collected_at, 1, 10)) AS last_on"
@@ -133,14 +137,14 @@ class DonorPanelStore(Repository):
             (horizon, as_of.isoformat()))
         return {str(row["donor_id"]): (int(row["recent"]), int(row["total"]),
                                         date.fromisoformat(str(row["last_on"])))
-                for row in rows}
+                for row in counted}
 
     def coverage(self, as_of: date,
                  targets: panel.PanelTargets) -> panel.PanelCoverage:
-        members = self.members_as_of(as_of, targets.activity_window_days)
-        return panel.panel_coverage(members, as_of, targets)
+        return panel.panel_coverage(
+            self.members_as_of(as_of, targets.activity_window_days), as_of, targets)
 
     def summary(self, as_of: date,
                 targets: panel.PanelTargets) -> panel.PanelSummary:
-        members = self.members_as_of(as_of, targets.activity_window_days)
-        return panel.panel_summary(members, as_of, targets)
+        return panel.panel_summary(
+            self.members_as_of(as_of, targets.activity_window_days), as_of, targets)

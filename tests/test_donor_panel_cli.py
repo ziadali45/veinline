@@ -6,6 +6,8 @@ from conftest import ACTOR, assert_blank_actor, cli_json, cli_text, register_don
 from veinline.phenotypes import ANTIGEN_ORDER
 
 NEGATIVE_FLAGS = [flag for name in ANTIGEN_ORDER for flag in ("--negative", name)]
+SMALL = ("--panel-size-target", "1", "--negative-target", "1")
+RELAXED = ("--activity-percent", "1", "--retention-percent", "1")
 
 
 def _typed_panel_donor(db: Path, donor_id: str = "D-1") -> None:
@@ -19,21 +21,19 @@ def _typed_panel_donor(db: Path, donor_id: str = "D-1") -> None:
 def test_enrol_and_reports_meet_small_targets(db: Path) -> None:
     _typed_panel_donor(db)
     coverage = cli_json(db, 0, "donor-panel", "coverage", "--on", "2026-12-24",
-                        "--panel-size-target", "1", "--negative-target", "1")
+                        *SMALL)
     assert coverage["meets_target"] is True and coverage["panel_size"] == 1
     rows = coverage["by_antigen"]
     assert isinstance(rows, list) and len(rows) == 16
     assert rows[4]["antigen"] == "K"  # type: ignore[index]
     assert rows[4]["negative_share_of_typed"]["fraction"] == "1"  # type: ignore[index]
     summary = cli_json(db, 0, "donor-panel", "summary", "--on", "2026-12-24",
-                       "--panel-size-target", "1", "--negative-target", "1",
-                       "--activity-percent", "1", "--retention-percent", "1")
+                       *SMALL, *RELAXED)
     assert summary["meets_target"] is True
     readiness = summary["readiness"]
     assert isinstance(readiness, dict) and readiness["band"] == "ready"
     text = cli_text(db, 0, "donor-panel", "summary", "--on", "2026-12-24",
-                    "--panel-size-target", "1", "--negative-target", "1",
-                    "--activity-percent", "1", "--retention-percent", "1")
+                    *SMALL, *RELAXED)
     assert "panel 1 donors" in text and "ready" in text
 
 
