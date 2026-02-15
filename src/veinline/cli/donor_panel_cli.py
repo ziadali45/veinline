@@ -65,11 +65,17 @@ def _coverage_entry(row: panel.AntigenPanelCoverage) -> dict[str, object]:
             "meets_target": row.meets_target}
 
 
+def _verdict(args: argparse.Namespace, payload: dict[str, object], text: str,
+             out: TextIO, *, meets: bool) -> int:
+    cli.emit(args, payload, text, out)
+    return 0 if meets else 1
+
+
 def _coverage(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     as_of = cli.on_date(args)
     report = DonorPanelStore(store).coverage(as_of, _targets(args))
-    payload: dict[str, object] = {
-        "as_of": as_of.isoformat(), "panel_size": report.panel_size,
+    payload: dict[str, object] = {"as_of": as_of.isoformat(),
+        "panel_size": report.panel_size,
         "targets": _targets_payload(report.targets),
         "panel_shortfall": report.panel_shortfall,
         "below_target": list(report.below_target),
@@ -85,16 +91,15 @@ def _coverage(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         f"\ttarget {row.negative_target}\tshortfall {row.shortfall}"
         + ("" if row.meets_target else "\tbelow target")
         for row in report.by_antigen]
-    cli.emit(args, payload, "\n".join(lines), out)
-    return 0 if report.meets_target else 1
+    return _verdict(args, payload, "\n".join(lines), out, meets=report.meets_target)
 
 
 def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     as_of = cli.on_date(args)
     summary = DonorPanelStore(store).summary(as_of, _targets(args))
     readiness = summary.readiness
-    payload: dict[str, object] = {
-        "as_of": as_of.isoformat(), "panel_size": summary.panel_size,
+    payload: dict[str, object] = {"as_of": as_of.isoformat(),
+        "panel_size": summary.panel_size,
         "targets": _targets_payload(summary.targets),
         "recruitable_donors": summary.recruitable_donors,
         "active_donors": summary.active_donors,
@@ -139,8 +144,7 @@ def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:
             f"\treadiness {readiness.score} ({readiness.band})"
             + ("" if summary.meets_target
                else f"\t{', '.join(summary.reason_codes)}"))
-    cli.emit(args, payload, text, out)
-    return 0 if summary.meets_target else 1
+    return _verdict(args, payload, text, out, meets=summary.meets_target)
 
 
 def _add_target_arguments(parser: argparse.ArgumentParser) -> None:
