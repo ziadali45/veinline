@@ -165,6 +165,7 @@ _KEY_COLUMNS = {
     # allowlist key for paging.
     "eligibility_adv_findings": "assessment_id",
     "committee_meetings": "meeting_id", "committee_actions": "action_id",
+    "donor_panel_members": "donor_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and

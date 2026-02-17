@@ -161,6 +161,8 @@ READ_VERBS = frozenset({
     # Committee containers: meet/action own subcommands decide;
     # add/close mutate, list/summary (above) only read.
     "meet", "action",
+    # Donor-panel reads: ``coverage`` and ``summary`` above only
+    # report; enrol records an audited membership and mutates.
 })
 
 # Read verbs whose spelling is a mutation in another area: ``qc``
