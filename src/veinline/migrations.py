@@ -2794,4 +2794,27 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
                    "meeting_id, due_on, action_id"),
         ),
     ),
+    (
+        58,
+        _migration(
+            # Typed donor panel: one membership row per enrolled
+            # donor, freezing how extensively they were typed when
+            # they joined; coverage itself is always derived live
+            # from the current phenotype snapshot, never this row.
+            _table(
+                "donor_panel_members",
+                _ref("donor_id", "donors", "donor_id"),
+                _text("enrolled_on"),
+                _ints("typed_count_at_enrolment negative_count_at_enrolment"),
+                _ACTOR,
+                _NOTES,
+                _composite_pk("donor_id"),
+                "CHECK (typed_count_at_enrolment BETWEEN 0 AND 16)",
+                "CHECK (negative_count_at_enrolment"
+                " BETWEEN 0 AND typed_count_at_enrolment)",
+            ),
+            _index("donor_panel_enrolled_idx", "donor_panel_members",
+                   "enrolled_on, donor_id"),
+        ),
+    ),
 )

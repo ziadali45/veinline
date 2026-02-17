@@ -115,6 +115,7 @@ written to the audit trail), and `--version`.
 | `component-qc` | Component QC sampling, specification limits, monthly standing |
 | `eligibility` | Advanced donor eligibility: medication database, travel, IRA score |
 | `committee` | Hospital transfusion committee: cadence, KPI pack, actions |
+| `donor-panel` | Typed donor panel: antigen coverage targets, retention, readiness |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -282,6 +283,10 @@ guides live in `docs/`:
   on an exact calendar cadence, standing agenda completeness,
   KPI pack (wastage, C/T ratio, single-unit rate), and action
   ageing, escalation and exact closure rates.
+- `docs/donor-panel.md` — typed donor panel management: enrolment
+  depth floor, per-antigen exact coverage against panel-size and
+  negative-count targets, recruitment need at observed yield,
+  retention and activity, and weighted search readiness.
 
 ## Configuration
 
@@ -368,7 +373,8 @@ Exit codes are stable and safe to script against:
   monthly summary with a sampling shortfall or a parameter below
   its pass-rate criterion, or an advanced
   eligibility assessment that defers the donor or needs review, or
-  an eligibility summary whose latest standing defers any donor.
+  an eligibility summary whose latest standing defers any donor, or
+  a typed donor panel below its coverage or readiness targets.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database, or a failed
   health check. The error line
