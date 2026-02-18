@@ -37,7 +37,7 @@ from veinline.failures import reject
 from veinline.records import Reasoned
 from veinline.testing import TestCategory, TestCode
 from veinline.timeutil import require_aware
-from veinline.validation import ParseableEnum
+from veinline.validation import ParseableEnum, require_int_range
 
 # Policy windows, in one place so a revision is one reviewable change.
 FRESH_FROZEN_WINDOW = timedelta(hours=24)
@@ -173,3 +173,70 @@ class CandidateVerdict(Reasoned):
     @property
     def eligible(self) -> bool:
         return not self.reason_codes
+
+
+@dataclass(frozen=True)
+class PoolAssessment:
+    """A proposed pool judged exactly: volume, fill, hold, verdicts."""
+
+    plasma_class: PlasmaClass
+    target_volume_ml: int
+    total_volume_ml: int
+    shortfall_ml: int
+    surplus_ml: int
+    fill_fraction: Fraction
+    hold_until: datetime
+    verdicts: tuple[CandidateVerdict, ...]
+
+    @property
+    def meets_target(self) -> bool:
+        return self.shortfall_ml == 0
+
+    @property
+    def eligible(self) -> bool:
+        return all(verdict.eligible for verdict in self.verdicts)
+
+    def held_at(self, at: datetime) -> bool:
+        require_aware(at)
+        return at < self.hold_until
+
+
+def assess_pool(candidates: tuple[PoolCandidate, ...], target_volume_ml: int,
+                at: datetime) -> PoolAssessment:
+    """Judge a proposed pool: one class, exact volume, youngest hold.
+
+    An empty pool, a duplicated unit or donation, and a mixed-class
+    pool are recording errors and raise: none of them is a pool that
+    can be filed and fixed later. Ineligible units do not raise; each
+    carries its refusal reasons so the operator sees every problem at
+    once. The pool's hold runs from its youngest collection, because
+    that donor has had the least time to seroconvert and return.
+    """
+    require_aware(at)
+    require_int_range(target_volume_ml, "target_volume_ml", minimum=1,
+                      maximum=MAX_TARGET_VOLUME_ML)
+    if not candidates:
+        reject("a fractionation pool needs at least one unit", "pool_empty")
+    unit_ids = [candidate.unit.unit_id for candidate in candidates]
+    if len(set(unit_ids)) != len(unit_ids):
+        reject("a unit is offered to the pool twice", "duplicate_pool_unit")
+    donation_ids = [candidate.unit.donation_id for candidate in candidates]
+    if len(set(donation_ids)) != len(donation_ids):
+        reject("two units from one donation cannot join one pool",
+               "duplicate_pool_donation")
+    classes = {candidate.plasma_class for candidate in candidates}
+    if len(classes) != 1:
+        reject("recovered and source plasma are never pooled together",
+               "mixed_plasma_class")
+    total = sum(candidate.unit.volume_ml for candidate in candidates)
+    verdicts = tuple(CandidateVerdict(candidate.unit.unit_id, candidate.grade,
+                                      reason_codes=candidate.refusal_reasons(at))
+                     for candidate in candidates)
+    return PoolAssessment(
+        plasma_class=candidates[0].plasma_class, target_volume_ml=target_volume_ml,
+        total_volume_ml=total, shortfall_ml=max(target_volume_ml - total, 0),
+        surplus_ml=max(total - target_volume_ml, 0),
+        fill_fraction=Fraction(total, target_volume_ml),
+        hold_until=max(hold_until(candidate.unit.collected_at)
+                       for candidate in candidates),
+        verdicts=verdicts)
