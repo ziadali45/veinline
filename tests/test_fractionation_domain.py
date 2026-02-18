@@ -128,3 +128,44 @@ def test_candidate_refusal_reasons_are_itemised() -> None:
     thawed = make_unit(thawed_at=COLLECTED + timedelta(days=2))
     verdict = frac.assess_pool((candidate(thawed),), 500, AT).verdicts[0]
     assert verdict.reason_codes == ("unit_thawed",)
+
+
+def test_yield_recovery_is_exact_with_inclusive_band() -> None:
+    albumin = frac.ProductKind.ALBUMIN
+    exact = frac.assess_yield(albumin, 440, Fraction("8.8"))
+    assert exact.expected == 11 and exact.recovery == Fraction(4, 5)
+    assert exact.variance == Fraction(-11, 5) and exact.in_band
+    assert frac.assess_yield(albumin, 440, Fraction("13.2")).recovery == Fraction(6, 5)
+    assert frac.assess_yield(albumin, 440, Fraction("13.2")).in_band
+    assert frac.assess_yield(albumin, 440, Fraction("8.7")).standing is frac.YieldStanding.LOW
+    high = frac.assess_yield(albumin, 440, Fraction("13.3"))
+    assert high.standing is frac.YieldStanding.HIGH and not high.in_band
+    ivig = frac.assess_yield(frac.ProductKind.IMMUNOGLOBULIN, 2000, Fraction(9))
+    assert ivig.expected == 9 and ivig.recovery == 1
+    fviii = frac.assess_yield(frac.ProductKind.FACTOR_VIII, 500, Fraction(100))
+    assert fviii.expected == 100 and frac.ProductKind.FACTOR_VIII.unit_label == "IU"
+    refused("negative_yield", lambda: frac.assess_yield(albumin, 440, Fraction(-1)))
+    refused("pool_volume_ml_out_of_range",
+            lambda: frac.assess_yield(albumin, 0, Fraction(1)))
+
+
+def test_shipment_temperature_boundary() -> None:
+    assert frac.shipment_temperature_ok(Fraction(-20))
+    assert frac.shipment_temperature_ok(Fraction("-25.5"))
+    assert not frac.shipment_temperature_ok(Fraction("-19.9"))
+
+
+def test_lookback_exposure_splits_implicated_and_exposed() -> None:
+    members = tuple(
+        frac.PoolMember("POOL-1", f"PLS-{n}", f"DON-{n}", f"D-{n}", volume,
+                        frac.FreezeGrade.FRESH_FROZEN)
+        for n, volume in ((1, 220), (2, 250), (3, 230)))
+    exposure = frac.lookback_exposure(members, frozenset({"DON-2"}))
+    assert exposure.affected
+    assert [m.unit_id for m in exposure.implicated] == ["PLS-2"]
+    assert [m.unit_id for m in exposure.exposed] == ["PLS-1", "PLS-3"]
+    assert exposure.implicated_volume_ml == 250 and exposure.total_volume_ml == 700
+    assert exposure.exposure_fraction == Fraction(5, 14)
+    clean = frac.lookback_exposure(members, frozenset({"DON-99"}))
+    assert not clean.affected and clean.exposure_fraction == 0
+    assert frac.lookback_exposure((), frozenset()).exposure_fraction == 0

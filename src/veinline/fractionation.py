@@ -34,7 +34,7 @@ from veinline.blood import ComponentType
 from veinline.components import ComponentStatus, ComponentUnit
 from veinline.donations import DonationType
 from veinline.failures import reject
-from veinline.records import Reasoned
+from veinline.records import Noted, Reasoned
 from veinline.testing import TestCategory, TestCode
 from veinline.timeutil import require_aware
 from veinline.validation import ParseableEnum, require_int_range
@@ -240,3 +240,211 @@ def assess_pool(candidates: tuple[PoolCandidate, ...], target_volume_ml: int,
         hold_until=max(hold_until(candidate.unit.collected_at)
                        for candidate in candidates),
         verdicts=verdicts)
+
+
+# --- Yield tracking ----------------------------------------------------
+#
+# A fractionator reports what a pool yielded per product. Expected
+# yield is a policy rate per litre of plasma, exact; recovery is the
+# actual over the expected, judged against a four-fifths to
+# six-fifths band. Below the band the pool under-performed (poor
+# plasma quality, process loss, or a reporting slip); above it is
+# just as suspect, because product cannot come from plasma that was
+# not there. Boundaries are inclusive: exactly 4/5 is in band.
+RECOVERY_LOW = Fraction(4, 5)
+RECOVERY_HIGH = Fraction(6, 5)
+
+
+class ProductKind(ParseableEnum):
+    ALBUMIN = "albumin"
+    IMMUNOGLOBULIN = "immunoglobulin"
+    FACTOR_VIII = "factor_viii"
+    FIBRINOGEN = "fibrinogen"
+
+    @property
+    def unit_label(self) -> str:
+        return _PRODUCT_UNITS[self]
+
+    @property
+    def expected_per_litre(self) -> Fraction:
+        """Policy yield rate: product units per litre of plasma."""
+        return _EXPECTED_PER_LITRE[self]
+
+
+_PRODUCT_UNITS = {
+    ProductKind.ALBUMIN: "g", ProductKind.IMMUNOGLOBULIN: "g",
+    ProductKind.FACTOR_VIII: "IU", ProductKind.FIBRINOGEN: "g",
+}
+_EXPECTED_PER_LITRE = {
+    ProductKind.ALBUMIN: Fraction(25), ProductKind.IMMUNOGLOBULIN: Fraction(9, 2),
+    ProductKind.FACTOR_VIII: Fraction(200), ProductKind.FIBRINOGEN: Fraction(2),
+}
+
+
+class YieldStanding(ParseableEnum):
+    LOW = "low"
+    IN_BAND = "in_band"
+    HIGH = "high"
+
+
+@dataclass(frozen=True)
+class YieldAssessment:
+    """One product's yield from one pool, judged exactly."""
+
+    product: ProductKind
+    pool_volume_ml: int
+    expected: Fraction
+    actual: Fraction
+    recovery: Fraction
+    variance: Fraction
+    standing: YieldStanding
+
+    @property
+    def in_band(self) -> bool:
+        return self.standing is YieldStanding.IN_BAND
+
+
+def assess_yield(product: ProductKind, pool_volume_ml: int,
+                 actual: Fraction) -> YieldAssessment:
+    """Judge an actual yield against the exact expected yield.
+
+    Expected is the per-litre rate times the pool's exact litres, so
+    a 440 ml pool expects exactly 11 g of albumin. A negative actual
+    or a non-positive pool volume is a recording error, never clamped
+    to zero. Recovery and variance keep full precision: 8.8 g from
+    that pool is recovery exactly 4/5, in band.
+    """
+    require_int_range(pool_volume_ml, "pool_volume_ml", minimum=1,
+                      maximum=MAX_TARGET_VOLUME_ML)
+    if actual < 0:
+        reject("actual yield cannot be negative", "negative_yield")
+    expected = product.expected_per_litre * Fraction(pool_volume_ml, 1000)
+    recovery = actual / expected
+    standing = (YieldStanding.LOW if recovery < RECOVERY_LOW else
+                YieldStanding.HIGH if recovery > RECOVERY_HIGH else
+                YieldStanding.IN_BAND)
+    return YieldAssessment(product, pool_volume_ml, expected, actual,
+                           recovery, actual - expected, standing)
+
+
+def shipment_temperature_ok(celsius: Fraction) -> bool:
+    """Frozen shipment: at or below -20 C, boundary inclusive."""
+    return celsius <= SHIPMENT_MAX_CELSIUS
+
+
+# --- Lookback on a reactive pool ---------------------------------------
+#
+# When a donor later tests reactive, every pool their plasma joined is
+# implicated: the reactive member is identified, and every other
+# member was exposed to the same manufactured batch, so the whole
+# pool -- not just one unit -- is recalled or quarantined. The
+# exposure fraction says how much of the pool's volume the reactive
+# donations contributed, exactly.
+
+
+@dataclass(frozen=True)
+class PoolMember:
+    """One unit's membership of one pool, snapshotting its facts."""
+
+    pool_id: str
+    unit_id: str
+    donation_id: str
+    donor_id: str
+    volume_ml: int
+    grade: FreezeGrade
+
+
+@dataclass(frozen=True)
+class LookbackExposure:
+    """A pool's exposure to reactive donations, by member and volume."""
+
+    implicated: tuple[PoolMember, ...]
+    exposed: tuple[PoolMember, ...]
+    implicated_volume_ml: int
+    total_volume_ml: int
+    exposure_fraction: Fraction
+
+    @property
+    def affected(self) -> bool:
+        return bool(self.implicated)
+
+
+def lookback_exposure(members: tuple[PoolMember, ...],
+                      reactive_donation_ids: frozenset[str]) -> LookbackExposure:
+    """Split a pool's members into implicated and exposed, exactly."""
+    implicated = tuple(member for member in members
+                       if member.donation_id in reactive_donation_ids)
+    exposed = tuple(member for member in members
+                    if member.donation_id not in reactive_donation_ids)
+    total = sum(member.volume_ml for member in members)
+    implicated_volume = sum(member.volume_ml for member in implicated)
+    fraction = Fraction(implicated_volume, total) if total else Fraction(0)
+    return LookbackExposure(implicated, exposed, implicated_volume, total, fraction)
+
+
+# --- Stored records -----------------------------------------------------
+
+
+class PoolStatus(ParseableEnum):
+    ASSEMBLED = "assembled"
+    SHIPPED = "shipped"
+    QUARANTINED = "quarantined"
+    RECALLED = "recalled"
+
+
+@dataclass(frozen=True)
+class FractionationPool(Noted):
+    """One assembled pool: class, exact volumes, hold, and standing."""
+
+    pool_id: str
+    plasma_class: PlasmaClass
+    status: PoolStatus
+    target_volume_ml: int
+    total_volume_ml: int
+    unit_count: int
+    assembled_at: datetime
+    hold_until: datetime
+    actor: str
+
+
+@dataclass(frozen=True)
+class FractionationShipment(Noted):
+    """One pool shipped to one fractionator, frozen, after its hold."""
+
+    shipment_id: str
+    pool_id: str
+    fractionator: str
+    shipped_at: datetime
+    volume_ml: int
+    celsius: Fraction
+    actor: str
+
+
+@dataclass(frozen=True)
+class YieldRecord(Noted):
+    """One product yield reported for one pool, with its judgement."""
+
+    yield_id: str
+    pool_id: str
+    product: ProductKind
+    expected: Fraction
+    actual: Fraction
+    recovery: Fraction
+    standing: YieldStanding
+    recorded_at: datetime
+    actor: str
+
+
+@dataclass(frozen=True)
+class LookbackCase(Noted):
+    """One reactive donation's implication of one pool."""
+
+    case_id: str
+    pool_id: str
+    donation_id: str
+    donor_id: str
+    pool_status: PoolStatus
+    implicated_volume_ml: int
+    exposure_fraction: Fraction
+    opened_at: datetime
+    actor: str
