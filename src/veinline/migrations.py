@@ -2744,4 +2744,81 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
                    "eligibility_adv_findings", "category, code, assessment_id"),
         ),
     ),
+    (
+        57,
+        _migration(
+            # Plasma for fractionation: one pool of one class with its
+            # exact volumes and inventory-hold end, its members (a unit
+            # joins one pool ever, so unit_id is unique), one frozen
+            # shipment per pool, product yields judged exactly
+            # (fractions as text), and lookback cases implicating a
+            # pool when a member donation later tests reactive.
+            _table(
+                "fractionation_pools",
+                _pk("pool_id"),
+                _texts("plasma_class status"),
+                _ints("target_volume_ml total_volume_ml unit_count"),
+                _texts("assembled_at hold_until"),
+                _ACTOR,
+                _NOTES,
+                "CHECK (target_volume_ml > 0 AND total_volume_ml > 0)",
+                "CHECK (unit_count > 0)",
+            ),
+            _index("fractionation_pools_status_idx", "fractionation_pools",
+                   "status, hold_until, pool_id"),
+            _table(
+                "fractionation_pool_members",
+                _ref("pool_id", "fractionation_pools", "pool_id"),
+                _UNIT_REF,
+                _DONATION_REF,
+                _DONOR_REF,
+                _int("volume_ml"),
+                _text("grade"),
+                _composite_pk("pool_id", "unit_id"),
+                "CHECK (volume_ml > 0)",
+            ),
+            "        CREATE UNIQUE INDEX fractionation_members_unit_idx\n"
+            "            ON fractionation_pool_members (unit_id);\n",
+            _index("fractionation_members_donation_idx",
+                   "fractionation_pool_members", "donation_id, pool_id"),
+            _table(
+                "fractionation_shipments",
+                _pk("shipment_id"),
+                _ref("pool_id", "fractionation_pools", "pool_id"),
+                _texts("fractionator shipped_at"),
+                _int("volume_ml"),
+                _text("celsius"),
+                _ACTOR,
+                _NOTES,
+                "CHECK (volume_ml > 0)",
+            ),
+            "        CREATE UNIQUE INDEX fractionation_shipments_pool_idx\n"
+            "            ON fractionation_shipments (pool_id);\n",
+            _table(
+                "fractionation_yields",
+                _pk("yield_id"),
+                _ref("pool_id", "fractionation_pools", "pool_id"),
+                _texts("product expected actual recovery standing recorded_at"),
+                _ACTOR,
+                _NOTES,
+                "UNIQUE (pool_id, product)",
+            ),
+            _table(
+                "fractionation_lookback_cases",
+                _pk("case_id"),
+                _ref("pool_id", "fractionation_pools", "pool_id"),
+                _DONATION_REF,
+                _DONOR_REF,
+                _text("pool_status"),
+                _int("implicated_volume_ml"),
+                _texts("exposure_fraction opened_at"),
+                _ACTOR,
+                _NOTES,
+                "UNIQUE (pool_id, donation_id)",
+                "CHECK (implicated_volume_ml > 0)",
+            ),
+            _index("fractionation_lookback_donation_idx",
+                   "fractionation_lookback_cases", "donation_id, case_id"),
+        ),
+    ),
 )
