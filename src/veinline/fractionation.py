@@ -1,0 +1,175 @@
+"""Plasma for fractionation: classification, pools, hold, yield, lookback.
+
+Plasma that is not transfused is not waste: recovered plasma (separated
+from a whole-blood donation) and source plasma (collected by plasma
+apheresis) are pooled in exact volumes and shipped frozen to a
+fractionator, which manufactures albumin, immunoglobulin, and clotting
+factor concentrates from it. The two classes are never mixed in one
+pool: they carry different collection histories, different labelling,
+and different contracts, so a pool is exactly one class or it is refused.
+
+Three exact clocks govern a unit's path. It must be frozen promptly
+(within 24 hours for the fresh-frozen grade, within 72 hours to be
+accepted for fractionation at all). Its donation's viral markers must
+all be confirmed negative. And the assembled pool then sits out an
+inventory hold -- 60 days from the youngest collection in it -- so a
+donor who seroconverts shortly after donating is caught by a later
+donation before the plasma leaves. Boundaries are inclusive where the
+policy says "within": frozen at exactly 24 hours is fresh-frozen, and
+a pool whose hold ends at exactly the shipping instant may ship.
+
+Volumes are integer millilitres and yields exact ``Fraction`` values
+parsed from the operator's decimal spelling, so a shortfall of one
+millilitre or a recovery of exactly four fifths is decided by
+arithmetic, never by a rounded percentage.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from fractions import Fraction
+
+from veinline.blood import ComponentType
+from veinline.components import ComponentStatus, ComponentUnit
+from veinline.donations import DonationType
+from veinline.failures import reject
+from veinline.records import Reasoned
+from veinline.testing import TestCategory, TestCode
+from veinline.timeutil import require_aware
+from veinline.validation import ParseableEnum
+
+# Policy windows, in one place so a revision is one reviewable change.
+FRESH_FROZEN_WINDOW = timedelta(hours=24)
+FRACTIONATION_FREEZE_WINDOW = timedelta(hours=72)
+INVENTORY_HOLD = timedelta(days=60)
+# A shipment travels frozen: at or below -20 C, boundary inclusive.
+SHIPMENT_MAX_CELSIUS = Fraction(-20)
+MAX_TARGET_VOLUME_ML = 10_000_000
+
+
+class PlasmaClass(ParseableEnum):
+    RECOVERED = "recovered"
+    SOURCE = "source"
+
+
+_CLASS_BY_DONATION = {
+    DonationType.WHOLE_BLOOD: PlasmaClass.RECOVERED,
+    DonationType.PLASMA_APHERESIS: PlasmaClass.SOURCE,
+}
+
+
+def classify(donation_type: DonationType) -> PlasmaClass:
+    """Recovered vs source plasma, exactly by how it was collected.
+
+    Plasma separated from a whole-blood donation is recovered plasma;
+    plasma collected by apheresis is source plasma. A platelet
+    apheresis or double-red-cell donation yields no fractionation
+    plasma in this service, so classifying one is refused rather than
+    guessed into a class its labelling cannot support.
+    """
+    plasma_class = _CLASS_BY_DONATION.get(donation_type)
+    if plasma_class is None:
+        reject(f"{donation_type.value} yields no fractionation plasma",
+               "plasma_class_undefined")
+    return plasma_class
+
+
+class FreezeGrade(ParseableEnum):
+    FRESH_FROZEN = "fresh_frozen"
+    FROZEN = "frozen"
+
+
+def freeze_grade(collected_at: datetime, frozen_at: datetime | None) -> FreezeGrade | None:
+    """Grade by time to freeze; ``None`` when not frozen in time.
+
+    Frozen within 24 hours of collection (inclusive) is fresh-frozen;
+    within 72 hours (inclusive) it is accepted for fractionation as
+    plain frozen plasma, whose labile factors have partly decayed.
+    Later than that, or never frozen, the unit is not fractionation
+    plasma at all. A freeze stamp before collection is a recording
+    error and raises instead of grading nonsense.
+    """
+    require_aware(collected_at)
+    if frozen_at is None:
+        return None
+    require_aware(frozen_at)
+    if frozen_at < collected_at:
+        reject("plasma cannot freeze before collection", "frozen_before_collection")
+    elapsed = frozen_at - collected_at
+    if elapsed <= FRESH_FROZEN_WINDOW:
+        return FreezeGrade.FRESH_FROZEN
+    return FreezeGrade.FROZEN if elapsed <= FRACTIONATION_FREEZE_WINDOW else None
+
+
+# The viral markers a fractionation donation must clear: every
+# infectious test in the panel. Grouping and the antibody screen speak
+# to transfusion compatibility, not to the safety of a manufactured
+# product, so they do not gate a pool; malaria antibody is optional in
+# the panel and gates only when it was performed (the store checks it).
+VIRAL_MARKERS: tuple[TestCode, ...] = tuple(
+    code for code in TestCode
+    if code.category is TestCategory.INFECTIOUS and code is not TestCode.MALARIA_ANTIBODY)
+
+
+def hold_until(collected_at: datetime) -> datetime:
+    """When one collection's inventory hold ends: collection + 60 days."""
+    require_aware(collected_at)
+    return collected_at + INVENTORY_HOLD
+
+
+def on_hold(collected_at: datetime, at: datetime) -> bool:
+    """True while ``at`` is before the hold ends; the end instant ships."""
+    require_aware(at)
+    return at < hold_until(collected_at)
+
+
+@dataclass(frozen=True)
+class PoolCandidate:
+    """One plasma unit offered to a pool, with its marker verdict.
+
+    ``markers_negative`` is the store's reading of the donation's
+    panel (every viral marker confirmed negative); the domain judges
+    the unit's own facts and takes that verdict as given, so the
+    panel algorithm stays owned by the testing area.
+    """
+
+    unit: ComponentUnit
+    plasma_class: PlasmaClass
+    markers_negative: bool
+
+    @property
+    def grade(self) -> FreezeGrade | None:
+        return freeze_grade(self.unit.collected_at, self.unit.frozen_at)
+
+    def refusal_reasons(self, at: datetime) -> tuple[str, ...]:
+        """Every reason this unit cannot join a pool assembled at ``at``."""
+        unit = self.unit
+        reasons = []
+        if unit.component_type is not ComponentType.PLASMA:
+            reasons.append("not_plasma")
+        if unit.status is not ComponentStatus.QUARANTINED:
+            reasons.append(f"unit_{unit.status.value}")
+        if at >= unit.expires_at:
+            reasons.append("unit_expired")
+        if unit.thawed_at is not None:
+            reasons.append("unit_thawed")
+        elif unit.frozen_at is None:
+            reasons.append("unit_not_frozen")
+        elif self.grade is None:
+            reasons.append("freeze_window_missed")
+        if not self.markers_negative:
+            reasons.append("viral_markers_not_negative")
+        return tuple(reasons)
+
+
+@dataclass(frozen=True)
+class CandidateVerdict(Reasoned):
+    """One candidate's eligibility, with its grade when it has one."""
+
+    unit_id: str
+    grade: FreezeGrade | None
+
+    @property
+    def eligible(self) -> bool:
+        return not self.reason_codes
