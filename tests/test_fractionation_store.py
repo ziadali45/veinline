@@ -1,0 +1,62 @@
+"""Fractionation store: pool assembly, shipment, yield, lookback, summary."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+
+from conftest import ACTOR, refused
+from fractionation_helpers import ASSEMBLED, COLLECTED, HOLD_ENDS, seed_plasma
+from veinline import fractionation as frac
+from veinline.component_store import ComponentStore
+from veinline.components import ComponentStatus
+from veinline.fractionation_store import FractionationStore
+from veinline.store import Store
+
+
+def test_assemble_pool_consumes_units_and_snapshots_members(store: Store) -> None:
+    seed_plasma(store, 1)
+    seed_plasma(store, 2, volume_ml=250, collected_at=COLLECTED + timedelta(days=5),
+                frozen_hours=30)
+    outcome = FractionationStore(store).assemble_pool(
+        "POOL-1", ("PLS-1", "PLS-2"), 500, at=ASSEMBLED, actor=ACTOR)
+    pool = outcome.pool
+    assert pool.plasma_class is frac.PlasmaClass.RECOVERED
+    assert pool.status is frac.PoolStatus.ASSEMBLED
+    assert (pool.total_volume_ml, pool.unit_count, outcome.shortfall_ml) == (470, 2, 30)
+    assert pool.hold_until == HOLD_ENDS + timedelta(days=5)
+    assert outcome.held_at(ASSEMBLED) and not outcome.held_at(pool.hold_until)
+    members = FractionationStore(store).members_for("POOL-1")
+    assert [(m.unit_id, m.donation_id, m.donor_id, m.volume_ml, m.grade)
+            for m in members] == [
+        ("PLS-1", "DON-1", "D-1", 220, frac.FreezeGrade.FRESH_FROZEN),
+        ("PLS-2", "DON-2", "D-2", 250, frac.FreezeGrade.FROZEN)]
+    units = ComponentStore(store)
+    assert units.get_unit("PLS-1").status is ComponentStatus.POOLED
+    assert FractionationStore(store).list_pools() == (pool,)
+    assert FractionationStore(store).list_pools(status=frac.PoolStatus.SHIPPED) == ()
+    audit = store.query(
+        "SELECT action, detail FROM audit_log WHERE entity_id = 'POOL-1'")
+    assert [(row["action"], "shortfall 30ml" in row["detail"]) for row in audit] == [
+        ("fractionation.pool_assembled", True)]
+
+
+def test_assemble_refuses_ineligible_and_mixed_units(store: Store) -> None:
+    seed_plasma(store, 1, skip_marker="hiv_nat")
+    seed_plasma(store, 2, donation_type="plasma_apheresis")
+    seed_plasma(store, 3, reactive_marker="hcv_nat")
+    seed_plasma(store, 4, frozen_hours=100)
+    pools = FractionationStore(store)
+    for unit_id in ("PLS-1", "PLS-3", "PLS-4"):
+        refused("unit_ineligible", lambda unit_id=unit_id: pools.assemble_pool(
+            f"POOL-{unit_id}", (unit_id,), 200, at=ASSEMBLED, actor=ACTOR))
+    seed_plasma(store, 5)
+    refused("mixed_plasma_class", lambda: pools.assemble_pool(
+        "POOL-M", ("PLS-5", "PLS-2"), 400, at=ASSEMBLED, actor=ACTOR))
+    outcome = pools.assemble_pool("POOL-S", ("PLS-2",), 200, at=ASSEMBLED, actor=ACTOR)
+    assert outcome.pool.plasma_class is frac.PlasmaClass.SOURCE
+    refused("duplicate_pool", lambda: pools.assemble_pool(
+        "POOL-S", ("PLS-5",), 200, at=ASSEMBLED, actor=ACTOR))
+    refused("pool_not_found", lambda: pools.get_pool("POOL-404"))
+    # A pooled unit cannot be pooled again.
+    refused("unit_ineligible", lambda: pools.assemble_pool(
+        "POOL-R", ("PLS-2",), 200, at=ASSEMBLED, actor=ACTOR))
