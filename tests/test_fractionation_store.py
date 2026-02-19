@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import timedelta
+from fractions import Fraction
 
 from conftest import ACTOR, refused
 from fractionation_helpers import ASSEMBLED, COLLECTED, HOLD_ENDS, seed_plasma
@@ -60,3 +61,59 @@ def test_assemble_refuses_ineligible_and_mixed_units(store: Store) -> None:
     # A pooled unit cannot be pooled again.
     refused("unit_ineligible", lambda: pools.assemble_pool(
         "POOL-R", ("PLS-2",), 200, at=ASSEMBLED, actor=ACTOR))
+
+
+def _pool(store: Store, target: int = 440) -> FractionationStore:
+    seed_plasma(store, 1)
+    seed_plasma(store, 2)
+    pools = FractionationStore(store)
+    pools.assemble_pool("POOL-1", ("PLS-1", "PLS-2"), target, at=ASSEMBLED, actor=ACTOR)
+    return pools
+
+
+def test_shipment_waits_out_the_inventory_hold(store: Store) -> None:
+    pools = _pool(store)
+    early = pools.ship_pool("SHIP-1", "POOL-1", "Fractionator Ltd",
+                            celsius=Fraction(-25), at=HOLD_ENDS - timedelta(seconds=1),
+                            actor=ACTOR)
+    assert not early.shipped and early.reason_codes == ("inventory_hold",)
+    assert early.pool.hold_until == HOLD_ENDS
+    assert pools.shipment_for("POOL-1") is None
+    assert pools.get_pool("POOL-1").status is frac.PoolStatus.ASSEMBLED
+    refused("shipment_too_warm", lambda: pools.ship_pool(
+        "SHIP-1", "POOL-1", "Fractionator Ltd", celsius=Fraction("-19.9"),
+        at=HOLD_ENDS, actor=ACTOR))
+    shipped = pools.ship_pool("SHIP-1", "POOL-1", "Fractionator Ltd",
+                              celsius=Fraction(-20), at=HOLD_ENDS, actor=ACTOR)
+    assert shipped.shipped and shipped.shipment is not None
+    assert shipped.shipment.volume_ml == 440
+    assert shipped.pool.status is frac.PoolStatus.SHIPPED
+    assert pools.shipment_for("POOL-1") == shipped.shipment
+    refused("pool_not_shippable", lambda: pools.ship_pool(
+        "SHIP-2", "POOL-1", "Fractionator Ltd", celsius=Fraction(-25),
+        at=HOLD_ENDS, actor=ACTOR))
+
+
+def test_yield_recorded_once_per_product_after_shipment(store: Store) -> None:
+    pools = _pool(store)
+    refused("pool_not_shipped", lambda: pools.record_yield(
+        "Y-1", "POOL-1", frac.ProductKind.ALBUMIN, Fraction("8.8"),
+        at=HOLD_ENDS, actor=ACTOR))
+    pools.ship_pool("SHIP-1", "POOL-1", "Fractionator Ltd",
+                    celsius=Fraction(-25), at=HOLD_ENDS, actor=ACTOR)
+    outcome = pools.record_yield("Y-1", "POOL-1", frac.ProductKind.ALBUMIN,
+                                 Fraction("8.8"), at=HOLD_ENDS + timedelta(days=30),
+                                 actor=ACTOR)
+    assert outcome.record.expected == 11 and outcome.record.recovery == Fraction(4, 5)
+    assert outcome.record.standing is frac.YieldStanding.IN_BAND
+    low = pools.record_yield("Y-2", "POOL-1", frac.ProductKind.IMMUNOGLOBULIN,
+                             Fraction("1.0"), at=HOLD_ENDS + timedelta(days=30),
+                             actor=ACTOR)
+    assert low.record.standing is frac.YieldStanding.LOW
+    assert [record.yield_id for record in pools.yields_for("POOL-1")] == ["Y-1", "Y-2"]
+    refused("duplicate_product_yield", lambda: pools.record_yield(
+        "Y-3", "POOL-1", frac.ProductKind.ALBUMIN, Fraction(9),
+        at=HOLD_ENDS + timedelta(days=31), actor=ACTOR))
+    refused("negative_yield", lambda: pools.record_yield(
+        "Y-4", "POOL-1", frac.ProductKind.FIBRINOGEN, Fraction(-1),
+        at=HOLD_ENDS + timedelta(days=31), actor=ACTOR))
