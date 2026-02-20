@@ -117,3 +117,52 @@ def test_yield_recorded_once_per_product_after_shipment(store: Store) -> None:
     refused("negative_yield", lambda: pools.record_yield(
         "Y-4", "POOL-1", frac.ProductKind.FIBRINOGEN, Fraction(-1),
         at=HOLD_ENDS + timedelta(days=31), actor=ACTOR))
+
+
+def test_lookback_quarantines_assembled_and_recalls_shipped(store: Store) -> None:
+    pools = _pool(store)
+    seed_plasma(store, 3)
+    seed_plasma(store, 4)
+    pools.assemble_pool("POOL-2", ("PLS-3", "PLS-4"), 440, at=ASSEMBLED, actor=ACTOR)
+    pools.ship_pool("SHIP-2", "POOL-2", "Fractionator Ltd",
+                    celsius=Fraction(-25), at=HOLD_ENDS, actor=ACTOR)
+    outcome = pools.lookback("DON-1", at=ASSEMBLED + timedelta(days=1), actor=ACTOR)
+    assert outcome.affected and len(outcome.cases) == 1
+    case = outcome.cases[0]
+    assert case.pool_status is frac.PoolStatus.QUARANTINED
+    assert case.implicated_volume_ml == 220 and case.exposure_fraction == Fraction(1, 2)
+    assert pools.get_pool("POOL-1").status is frac.PoolStatus.QUARANTINED
+    assert [m.unit_id for m in outcome.exposures[0].exposed] == ["PLS-2"]
+    again = pools.lookback("DON-1", at=ASSEMBLED + timedelta(days=2), actor=ACTOR)
+    assert again.cases == outcome.cases  # raised once, however often checked
+    recalled = pools.lookback("DON-3", at=HOLD_ENDS + timedelta(days=1), actor=ACTOR)
+    assert recalled.cases[0].pool_status is frac.PoolStatus.RECALLED
+    assert pools.get_pool("POOL-2").status is frac.PoolStatus.RECALLED
+    refused("pool_not_shippable", lambda: pools.ship_pool(
+        "SHIP-1", "POOL-1", "Fractionator Ltd", celsius=Fraction(-25),
+        at=HOLD_ENDS, actor=ACTOR))
+    seed_plasma(store, 9)
+    clean = pools.lookback("DON-9", at=ASSEMBLED, actor=ACTOR)
+    assert not clean.affected and clean.cases == ()
+    refused("donation_not_found",
+            lambda: pools.lookback("DON-404", at=ASSEMBLED, actor=ACTOR))
+
+
+def test_summary_counts_holds_shortfalls_and_yields(store: Store) -> None:
+    pools = _pool(store, target=500)
+    seed_plasma(store, 3, donation_type="plasma_apheresis", volume_ml=600)
+    pools.assemble_pool("POOL-S", ("PLS-3",), 600, at=ASSEMBLED, actor=ACTOR)
+    summary = pools.summary(ASSEMBLED)
+    assert (summary.pools, summary.assembled, summary.shipped) == (2, 2, 0)
+    assert summary.recovered_volume_ml == 440 and summary.source_volume_ml == 600
+    assert summary.held_pools == 2
+    assert (summary.shortfall_pools, summary.shortfall_ml) == (1, 60)
+    assert summary.needs_attention
+    pools.ship_pool("SHIP-1", "POOL-1", "Fractionator Ltd",
+                    celsius=Fraction(-25), at=HOLD_ENDS, actor=ACTOR)
+    pools.record_yield("Y-1", "POOL-1", frac.ProductKind.ALBUMIN, Fraction(5),
+                       at=HOLD_ENDS + timedelta(days=9), actor=ACTOR)
+    later = pools.summary(HOLD_ENDS)
+    assert later.shipped == 1 and later.held_pools == 0
+    assert (later.yields_recorded, later.yields_out_of_band) == (1, 1)
+    assert later.shortfall_pools == 0 and later.needs_attention
