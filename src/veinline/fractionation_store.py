@@ -23,7 +23,7 @@ from veinline.repository import Repository
 from veinline.test_algorithm import InterpretationStatus
 from veinline.testing import TestCode
 from veinline.testing_store import TestingStore
-from veinline.timeutil import require_aware
+from veinline.timeutil import format_datetime, require_aware
 from veinline.validation import require_identifier, require_text
 
 
@@ -61,6 +61,45 @@ class YieldOutcome:
 
     record: frac.YieldRecord
     assessment: frac.YieldAssessment
+
+
+
+@dataclass(frozen=True)
+class LookbackOutcome:
+    """Pools a reactive donation implicated, with exact exposures."""
+
+    donation_id: str
+    cases: tuple[frac.LookbackCase, ...]
+    exposures: tuple[frac.LookbackExposure, ...]
+
+    @property
+    def affected(self) -> bool:
+        return bool(self.cases)
+
+
+@dataclass(frozen=True)
+class FractionationSummary:
+    """The fractionation standing at one instant, exact volumes."""
+
+    at: datetime
+    pools: int
+    assembled: int
+    shipped: int
+    quarantined: int
+    recalled: int
+    recovered_volume_ml: int
+    source_volume_ml: int
+    held_pools: int
+    shortfall_pools: int
+    shortfall_ml: int
+    yields_recorded: int
+    yields_out_of_band: int
+    lookback_cases: int
+
+    @property
+    def needs_attention(self) -> bool:
+        return bool(self.shortfall_pools or self.quarantined or self.recalled
+                    or self.yields_out_of_band)
 
 
 class FractionationStore(Repository):
@@ -252,3 +291,94 @@ class FractionationStore(Repository):
             frac.YieldRecord,
             "SELECT * FROM fractionation_yields WHERE pool_id = ? ORDER BY rowid",
             (pool_id,))
+
+    def lookback(self, donation_id: str, *, at: datetime, actor: str,
+                 notes: str = "") -> LookbackOutcome:
+        """Implicate every pool a now-reactive donation joined.
+
+        An assembled pool is quarantined before it can ship; a shipped
+        pool is recalled from the fractionator. The whole pool is
+        implicated, not just the reactive unit, because the product
+        was manufactured from the mixture. Re-running lookback for the
+        same donation returns the existing cases unchanged: the alarm
+        is raised once, however often it is checked.
+        """
+        require_aware(at)
+        snapshot = donation_snapshot(self._store, donation_id)
+        rows = self._query(
+            "SELECT DISTINCT pool_id FROM fractionation_pool_members"
+            " WHERE donation_id = ? ORDER BY pool_id", (donation_id,))
+        cases: list[frac.LookbackCase] = []
+        exposures: list[frac.LookbackExposure] = []
+        with self._write(actor, at=at) as recorder:
+            for row in rows:
+                pool_id = str(row["pool_id"])
+                pool = self.get_pool(pool_id)
+                exposure = frac.lookback_exposure(
+                    self.members_for(pool_id), frozenset({donation_id}))
+                exposures.append(exposure)
+                case_id = f"LB-{pool_id}-{donation_id}"
+                existing = self._query_records(
+                    frac.LookbackCase,
+                    "SELECT * FROM fractionation_lookback_cases WHERE case_id = ?",
+                    (case_id,))
+                if existing:
+                    cases.append(existing[0])
+                    continue
+                standing = {
+                    frac.PoolStatus.ASSEMBLED: frac.PoolStatus.QUARANTINED,
+                    frac.PoolStatus.SHIPPED: frac.PoolStatus.RECALLED,
+                }.get(pool.status, pool.status)
+                if standing is not pool.status:
+                    self._update("fractionation_pools", pool_id,
+                                 {"status": standing.value})
+                case = frac.LookbackCase(
+                    case_id=case_id, pool_id=pool_id, donation_id=donation_id,
+                    donor_id=snapshot.donor_id, pool_status=standing,
+                    implicated_volume_ml=exposure.implicated_volume_ml,
+                    exposure_fraction=exposure.exposure_fraction,
+                    opened_at=at, actor=recorder, notes=notes.strip())
+                self._insert("fractionation_lookback_cases", case)
+                cases.append(case)
+                self._audit_event(
+                    recorder, "fractionation.lookback_opened", pool_id,
+                    f"donation {donation_id} reactive; pool {standing.value},"
+                    f" implicated {exposure.implicated_volume_ml}ml of"
+                    f" {exposure.total_volume_ml}ml"
+                    f" ({exposure.exposure_fraction})")
+        return LookbackOutcome(donation_id, tuple(cases), tuple(exposures))
+
+    def summary(self, at: datetime) -> FractionationSummary:
+        """Pools, exact volumes by class, holds, shortfalls, yields."""
+        require_aware(at)
+        counts = {str(row["status"]): int(row["n"]) for row in self._query(
+            "SELECT status, COUNT(*) AS n FROM fractionation_pools GROUP BY status")}
+        volumes = {str(row["plasma_class"]): int(row["ml"]) for row in self._query(
+            "SELECT plasma_class, COALESCE(SUM(total_volume_ml), 0) AS ml"
+            " FROM fractionation_pools GROUP BY plasma_class")}
+        held = self._count(
+            "SELECT COUNT(*) FROM fractionation_pools"
+            " WHERE status = 'assembled' AND hold_until > ?",
+            (format_datetime(at),))
+        shortfall = self._query_one(
+            "SELECT COUNT(*) AS pools,"
+            " COALESCE(SUM(target_volume_ml - total_volume_ml), 0) AS ml"
+            " FROM fractionation_pools"
+            " WHERE status = 'assembled' AND total_volume_ml < target_volume_ml")
+        yields = self._query_one(
+            "SELECT COUNT(*) AS n,"
+            " COALESCE(SUM(standing != 'in_band'), 0) AS out_of_band"
+            " FROM fractionation_yields")
+        return FractionationSummary(
+            at=at, pools=sum(counts.values()),
+            assembled=counts.get("assembled", 0), shipped=counts.get("shipped", 0),
+            quarantined=counts.get("quarantined", 0),
+            recalled=counts.get("recalled", 0),
+            recovered_volume_ml=volumes.get("recovered", 0),
+            source_volume_ml=volumes.get("source", 0), held_pools=held,
+            shortfall_pools=int(shortfall["pools"]) if shortfall else 0,
+            shortfall_ml=int(shortfall["ml"]) if shortfall else 0,
+            yields_recorded=int(yields["n"]) if yields else 0,
+            yields_out_of_band=int(yields["out_of_band"]) if yields else 0,
+            lookback_cases=self._count(
+                "SELECT COUNT(*) FROM fractionation_lookback_cases"))
