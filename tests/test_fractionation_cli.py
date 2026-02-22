@@ -81,3 +81,55 @@ def test_fractionation_input_errors_exit_2(db: Path) -> None:
                        "--id", "SHIP-1", "--pool", "POOL-404",
                        "--fractionator", "Fractionator Ltd", "--celsius", "-25")
     assert missing["error"] == "pool_not_found"
+
+
+def _shipped(db: Path) -> None:
+    _seeded(db)
+    _pool(db)
+    cli_json(db, 0, "--actor", ACTOR, "fractionation", "ship",
+             "--id", "SHIP-1", "--pool", "POOL-1",
+             "--fractionator", "Fractionator Ltd", "--celsius", "-25",
+             "--at", HOLD_ENDS)
+
+
+def test_yield_show_and_pools_commands(db: Path) -> None:
+    _shipped(db)
+    payload = cli_json(db, 0, "--actor", ACTOR, "fractionation", "yield",
+                       "--id", "Y-1", "--pool", "POOL-1", "--product", "albumin",
+                       "--actual", "8.8", "--at", "2027-03-01T09:30")
+    assert payload["in_band"] is True
+    assert payload["yield"]["recovery"] == "4/5"
+    assert payload["yield"]["recovery_fraction"]["decimal"] == "0.8"
+    low = cli_json(db, 1, "--actor", ACTOR, "fractionation", "yield",
+                   "--id", "Y-2", "--pool", "POOL-1",
+                   "--product", "immunoglobulin", "--actual", "1",
+                   "--at", "2027-03-01T09:30")
+    assert low["in_band"] is False and low["yield"]["standing"] == "low"
+    shown = cli_json(db, 0, "fractionation", "show", "POOL-1")
+    assert shown["shipment"]["shipment_id"] == "SHIP-1"
+    assert [item["yield_id"] for item in shown["yields"]] == ["Y-1", "Y-2"]
+    listed = cli_json(db, 0, "fractionation", "pools", "--status", "shipped")
+    assert listed["count"] == 1 and listed["pools"][0]["pool_id"] == "POOL-1"
+    empty = cli_text(db, 0, "fractionation", "pools", "--plasma-class", "source")
+    assert empty.strip() == "no fractionation pools"
+    bad = cli_json(db, 2, "--actor", ACTOR, "fractionation", "yield",
+                   "--id", "Y-3", "--pool", "POOL-1", "--product", "albumin",
+                   "--actual", "lots")
+    assert bad["error"] == "bad_actual"
+
+
+def test_lookback_command_recalls_shipped_pool(db: Path) -> None:
+    _shipped(db)
+    payload = cli_json(db, 1, "--actor", ACTOR, "fractionation", "lookback",
+                       "DON-1", "--at", "2027-02-15T09:30")
+    assert payload["affected"] is True and payload["count"] == 1
+    assert payload["cases"][0]["pool_status"] == "recalled"
+    assert payload["exposures"][0]["implicated_units"] == ["PLS-1"]
+    assert payload["exposures"][0]["exposed_units"] == ["PLS-2"]
+    assert payload["exposures"][0]["exposure_fraction"]["fraction"] == "1/2"
+    with Store(db) as store:
+        seed_plasma(store, 9)
+    clean = cli_json(db, 0, "--actor", ACTOR, "fractionation", "lookback",
+                     "DON-9", "--at", "2027-02-15T09:30")
+    assert clean["affected"] is False and clean["count"] == 0
+    assert_blank_actor(db, "fractionation", "lookback", "DON-2")
