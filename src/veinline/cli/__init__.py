@@ -44,6 +44,7 @@ from veinline.cli import (
     exchange_cli,
     ferritin_cli,
     forecast_adv_cli,
+    fractionation_cli,
     genotype_cli,
     haemoglobin_cli,
     haemovigilance_cli,
@@ -132,6 +133,7 @@ AREAS: tuple[Area, ...] = (
     sla_cli.AREA,
     component_qc_cli.AREA,
     eligibility_cli.AREA,
+    fractionation_cli.AREA,
 )
 
 
