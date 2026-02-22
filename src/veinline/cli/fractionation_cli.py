@@ -104,6 +104,81 @@ def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     return 1 if summary.needs_attention else 0
 
 
+def _yield(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    outcome = FractionationStore(store).record_yield(
+        args.id, args.pool, frac.ProductKind.parse(args.product),
+        cli.exact_fraction(args.actual, "actual"),
+        at=cli.at_moment(args), actor=args.actor, notes=args.notes)
+    record = outcome.record
+    payload: dict[str, object] = {
+        "yield": render_values(
+            record, unit=record.product.unit_label,
+            recovery_fraction=cli.decimal_fraction_payload(record.recovery)),
+        "in_band": outcome.assessment.in_band}
+    text = (f"{record.yield_id}\t{record.pool_id}\t{record.product.value}"
+            f"\t{record.actual}{record.product.unit_label}"
+            f" of {record.expected}{record.product.unit_label} expected"
+            f"\trecovery {record.recovery}\t{record.standing.value}")
+    cli.emit(args, payload, text, out)
+    return 0 if outcome.assessment.in_band else 1
+
+
+def _lookback(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    outcome = FractionationStore(store).lookback(
+        args.donation_id, at=cli.at_moment(args), actor=args.actor,
+        notes=args.notes)
+    payload: dict[str, object] = {
+        "donation_id": outcome.donation_id, "affected": outcome.affected,
+        "cases": [render_values(case) for case in outcome.cases],
+        "exposures": [{
+            "implicated_units": [m.unit_id for m in exposure.implicated],
+            "exposed_units": [m.unit_id for m in exposure.exposed],
+            "implicated_volume_ml": exposure.implicated_volume_ml,
+            "total_volume_ml": exposure.total_volume_ml,
+            "exposure_fraction": cli.decimal_fraction_payload(
+                exposure.exposure_fraction)}
+            for exposure in outcome.exposures],
+        "count": len(outcome.cases)}
+    lines = [f"{case.case_id}\t{case.pool_id}\t{case.pool_status.value}"
+             f"\timplicated {case.implicated_volume_ml}ml"
+             f"\texposure {case.exposure_fraction}"
+             for case in outcome.cases]
+    cli.emit(args, payload,
+             "\n".join(lines) or f"{outcome.donation_id} implicates no pool", out)
+    return 1 if outcome.affected else 0
+
+
+def _pools(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    pools = FractionationStore(store)
+    records = pools.list_pools(
+        status=cli.parse_or_none(frac.PoolStatus, args.status),
+        plasma_class=cli.parse_or_none(frac.PlasmaClass, args.plasma_class),
+        **cli.page_kwargs(args))
+    return cli.emit_listing(
+        args, "pools", [_pool_entry(pools, pool) for pool in records],
+        [_pool_line(pool) for pool in records], "no fractionation pools", out=out)
+
+
+def _show(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    pools = FractionationStore(store)
+    pool = pools.get_pool(args.pool_id)
+    shipment = pools.shipment_for(pool.pool_id)
+    yields = pools.yields_for(pool.pool_id)
+    payload: dict[str, object] = {
+        "pool": _pool_entry(pools, pool),
+        "shipment": render_values(shipment) if shipment is not None else None,
+        "yields": [render_values(item, unit=item.product.unit_label)
+                   for item in yields]}
+    lines = [_pool_line(pool)]
+    if shipment is not None:
+        lines.append(f"shipped {shipment.shipment_id} to {shipment.fractionator}"
+                     f" at {shipment.celsius} C")
+    lines.extend(f"yield {item.product.value} {item.actual}{item.product.unit_label}"
+                 f" recovery {item.recovery} {item.standing.value}"
+                 for item in yields)
+    return cli.emit(args, payload, "\n".join(lines), out)
+
+
 def register_fractionation(sub: cli.SubParsers) -> None:
     commands = cli.command_group(
         sub, "fractionation", "plasma pools for fractionation, shipment, yield")
@@ -122,9 +197,30 @@ def register_fractionation(sub: cli.SubParsers) -> None:
     cli.add_mutation_arguments(ship)
     summary = commands.add_parser("summary", help="fractionation standing")
     cli.add_at_argument(summary)
+    yield_cmd = commands.add_parser("yield", help="record a product yield for a pool")
+    yield_cmd.add_argument("--id", required=True)
+    yield_cmd.add_argument("--pool", required=True)
+    yield_cmd.add_argument("--product", required=True,
+                           help="albumin, immunoglobulin, factor_viii, fibrinogen")
+    yield_cmd.add_argument("--actual", required=True,
+                           help="exact actual yield, e.g. 8.8")
+    cli.add_mutation_arguments(yield_cmd)
+    lookback = commands.add_parser(
+        "lookback", help="implicate pools a reactive donation joined")
+    lookback.add_argument("donation_id")
+    cli.add_mutation_arguments(lookback)
+    pools = commands.add_parser("pools", help="list fractionation pools")
+    pools.add_argument("--status", default=None,
+                       help="assembled, shipped, quarantined, recalled")
+    pools.add_argument("--plasma-class", default=None, help="recovered or source")
+    cli.add_page_arguments(pools)
+    show = commands.add_parser("show", help="one pool with shipment and yields")
+    show.add_argument("pool_id")
 
 
-_HANDLERS = {"pool": _pool, "ship": _ship, "summary": _summary}
+_HANDLERS = {"pool": _pool, "ship": _ship, "summary": _summary,
+             "yield": _yield, "lookback": _lookback, "pools": _pools,
+             "show": _show}
 
 AREA = cli.DbArea("fractionation", register_fractionation,
                   cli.area_run(_HANDLERS, "fractionation_command"))
