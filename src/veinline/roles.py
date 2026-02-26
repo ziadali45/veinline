@@ -163,6 +163,10 @@ READ_VERBS = frozenset({
     "meet", "action",
     # Donor-panel reads: ``coverage`` and ``summary`` above only
     # report; enrol records an audited membership and mutates.
+    # Fractionation reads: ``summary`` and ``show`` above only report;
+    # pool/ship/yield record audited writes and ``lookback`` implicates
+    # pools (area-scoped mutation below, because other lookbacks read).
+    "pools",
 })
 
 # Read verbs whose spelling is a mutation in another area: ``qc``
@@ -198,7 +202,8 @@ MUTATION_VERBS_BY_AREA = {"pbm": frozenset({"screen", "plan", "salvage", "episod
                           "maintenance": frozenset({"plan"}),
                           # Component-QC sample records an audited QC
                           # sample; audit sample only reads a cycle.
-                          "component-qc": frozenset({"sample"})}
+                          "component-qc": frozenset({"sample"}),
+                          "fractionation": frozenset({"lookback"})}
 
 
 def minimum_role(area: str) -> Role:
