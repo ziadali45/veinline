@@ -14,14 +14,12 @@ ASSEMBLED = COLLECTED + timedelta(days=10)
 HOLD_ENDS = COLLECTED + timedelta(days=60)
 
 
-def seed_markers(store: Store, donation_id: str, *, skip: str = "",
-                 reactive: str = "") -> None:
+def seed_markers(store: Store, donation_id: str, *, skip: str = "", reactive: str = "") -> None:
     for code in frac.VIRAL_MARKERS:
         if code.value == skip:
             continue
         result = "reactive" if code.value == reactive else "negative"
-        store.execute(
-            "INSERT INTO test_results (result_id, donation_id, test_code, stage,"
+        store.execute("INSERT INTO test_results (result_id, donation_id, test_code, stage,"
             " result, performed_at, performed_by) VALUES (?, ?, ?, 'initial', ?, ?, ?)",
             (f"TR-{donation_id}-{code.value}", donation_id, code.value, result,
              format_datetime(COLLECTED + timedelta(hours=3)), "tech-1"))
