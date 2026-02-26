@@ -166,6 +166,12 @@ _KEY_COLUMNS = {
     "eligibility_adv_findings": "assessment_id",
     "committee_meetings": "meeting_id", "committee_actions": "action_id",
     "donor_panel_members": "donor_id",
+    "fractionation_pools": "pool_id",
+    # Members are keyed by (pool, unit); pool is the paging key.
+    "fractionation_pool_members": "pool_id",
+    "fractionation_shipments": "shipment_id",
+    "fractionation_yields": "yield_id",
+    "fractionation_lookback_cases": "case_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and
