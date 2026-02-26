@@ -36,7 +36,7 @@ from veinline.donations import DonationType
 from veinline.failures import reject
 from veinline.records import Noted, Reasoned
 from veinline.testing import TestCategory, TestCode
-from veinline.timeutil import require_aware
+from veinline.timeutil import require_all_aware, require_aware
 from veinline.validation import ParseableEnum, require_int_range
 
 # Policy windows, in one place so a revision is one reviewable change.
@@ -70,8 +70,7 @@ def classify(donation_type: DonationType) -> PlasmaClass:
     """
     plasma_class = _CLASS_BY_DONATION.get(donation_type)
     if plasma_class is None:
-        reject(f"{donation_type.value} yields no fractionation plasma",
-               "plasma_class_undefined")
+        reject(f"{donation_type.value} yields no fractionation plasma", "plasma_class_undefined")
     return plasma_class
 
 
@@ -90,10 +89,10 @@ def freeze_grade(collected_at: datetime, frozen_at: datetime | None) -> FreezeGr
     plasma at all. A freeze stamp before collection is a recording
     error and raises instead of grading nonsense.
     """
-    require_aware(collected_at)
     if frozen_at is None:
+        require_aware(collected_at)
         return None
-    require_aware(frozen_at)
+    require_all_aware(collected_at, frozen_at)
     if frozen_at < collected_at:
         reject("plasma cannot freeze before collection", "frozen_before_collection")
     elapsed = frozen_at - collected_at
@@ -107,21 +106,33 @@ def freeze_grade(collected_at: datetime, frozen_at: datetime | None) -> FreezeGr
 # to transfusion compatibility, not to the safety of a manufactured
 # product, so they do not gate a pool; malaria antibody is optional in
 # the panel and gates only when it was performed (the store checks it).
-VIRAL_MARKERS: tuple[TestCode, ...] = tuple(
-    code for code in TestCode
+VIRAL_MARKERS: tuple[TestCode, ...] = tuple(code for code in TestCode
     if code.category is TestCategory.INFECTIOUS and code is not TestCode.MALARIA_ANTIBODY)
 
 
 def hold_until(collected_at: datetime) -> datetime:
     """When one collection's inventory hold ends: collection + 60 days."""
-    require_aware(collected_at)
-    return collected_at + INVENTORY_HOLD
+    return require_aware(collected_at) + INVENTORY_HOLD
 
 
 def on_hold(collected_at: datetime, at: datetime) -> bool:
     """True while ``at`` is before the hold ends; the end instant ships."""
-    require_aware(at)
-    return at < hold_until(collected_at)
+    return require_aware(at) < hold_until(collected_at)
+
+
+@dataclass(frozen=True, kw_only=True)
+class _PoolShape:
+    """Class, exact target/total volumes, and hold end of a pool."""
+
+    plasma_class: PlasmaClass
+    target_volume_ml: int
+    total_volume_ml: int
+    hold_until: datetime
+
+
+@dataclass(frozen=True)
+class _UnitRef:
+    unit_id: str
 
 
 @dataclass(frozen=True)
@@ -135,8 +146,12 @@ class PoolCandidate:
     """
 
     unit: ComponentUnit
-    plasma_class: PlasmaClass
+    donation_type: DonationType
     markers_negative: bool
+
+    @property
+    def plasma_class(self) -> PlasmaClass:
+        return classify(self.donation_type)
 
     @property
     def grade(self) -> FreezeGrade | None:
@@ -145,29 +160,24 @@ class PoolCandidate:
     def refusal_reasons(self, at: datetime) -> tuple[str, ...]:
         """Every reason this unit cannot join a pool assembled at ``at``."""
         unit = self.unit
-        reasons = []
-        if unit.component_type is not ComponentType.PLASMA:
-            reasons.append("not_plasma")
-        if unit.status is not ComponentStatus.QUARANTINED:
-            reasons.append(f"unit_{unit.status.value}")
-        if at >= unit.expires_at:
-            reasons.append("unit_expired")
-        if unit.thawed_at is not None:
-            reasons.append("unit_thawed")
-        elif unit.frozen_at is None:
-            reasons.append("unit_not_frozen")
-        elif self.grade is None:
-            reasons.append("freeze_window_missed")
-        if not self.markers_negative:
-            reasons.append("viral_markers_not_negative")
-        return tuple(reasons)
+        freeze = ("unit_thawed" if unit.thawed_at is not None else
+                  "unit_not_frozen" if unit.frozen_at is None else
+                  "freeze_window_missed" if self.grade is None else "")
+        checks = (
+            (unit.component_type is not ComponentType.PLASMA, "not_plasma"),
+            (unit.status is not ComponentStatus.QUARANTINED,
+             f"unit_{unit.status.value}"),
+            (at >= unit.expires_at, "unit_expired"),
+            (bool(freeze), freeze),
+            (not self.markers_negative, "viral_markers_not_negative"),
+        )
+        return tuple(code for failed, code in checks if failed)
 
 
 @dataclass(frozen=True)
-class CandidateVerdict(Reasoned):
+class CandidateVerdict(_UnitRef, Reasoned):
     """One candidate's eligibility, with its grade when it has one."""
 
-    unit_id: str
     grade: FreezeGrade | None
 
     @property
@@ -176,16 +186,12 @@ class CandidateVerdict(Reasoned):
 
 
 @dataclass(frozen=True)
-class PoolAssessment:
+class PoolAssessment(_PoolShape):
     """A proposed pool judged exactly: volume, fill, hold, verdicts."""
 
-    plasma_class: PlasmaClass
-    target_volume_ml: int
-    total_volume_ml: int
     shortfall_ml: int
     surplus_ml: int
     fill_fraction: Fraction
-    hold_until: datetime
     verdicts: tuple[CandidateVerdict, ...]
 
     @property
@@ -193,12 +199,11 @@ class PoolAssessment:
         return self.shortfall_ml == 0
 
     @property
-    def eligible(self) -> bool:
+    def all_eligible(self) -> bool:
         return all(verdict.eligible for verdict in self.verdicts)
 
     def held_at(self, at: datetime) -> bool:
-        require_aware(at)
-        return at < self.hold_until
+        return require_aware(at) < self.hold_until
 
 
 def assess_pool(candidates: tuple[PoolCandidate, ...], target_volume_ml: int,
@@ -213,8 +218,7 @@ def assess_pool(candidates: tuple[PoolCandidate, ...], target_volume_ml: int,
     that donor has had the least time to seroconvert and return.
     """
     require_aware(at)
-    require_int_range(target_volume_ml, "target_volume_ml", minimum=1,
-                      maximum=MAX_TARGET_VOLUME_ML)
+    require_int_range(target_volume_ml, "target_volume_ml", minimum=1, maximum=MAX_TARGET_VOLUME_ML)
     if not candidates:
         reject("a fractionation pool needs at least one unit", "pool_empty")
     unit_ids = [candidate.unit.unit_id for candidate in candidates]
@@ -222,23 +226,20 @@ def assess_pool(candidates: tuple[PoolCandidate, ...], target_volume_ml: int,
         reject("a unit is offered to the pool twice", "duplicate_pool_unit")
     donation_ids = [candidate.unit.donation_id for candidate in candidates]
     if len(set(donation_ids)) != len(donation_ids):
-        reject("two units from one donation cannot join one pool",
-               "duplicate_pool_donation")
+        reject("two units from one donation cannot join one pool", "duplicate_pool_donation")
     classes = {candidate.plasma_class for candidate in candidates}
     if len(classes) != 1:
-        reject("recovered and source plasma are never pooled together",
-               "mixed_plasma_class")
+        reject("recovered and source plasma are never pooled together", "mixed_plasma_class")
     total = sum(candidate.unit.volume_ml for candidate in candidates)
     verdicts = tuple(CandidateVerdict(candidate.unit.unit_id, candidate.grade,
                                       reason_codes=candidate.refusal_reasons(at))
                      for candidate in candidates)
-    return PoolAssessment(
-        plasma_class=candidates[0].plasma_class, target_volume_ml=target_volume_ml,
+    return PoolAssessment(plasma_class=candidates[0].plasma_class,
+        target_volume_ml=target_volume_ml,
         total_volume_ml=total, shortfall_ml=max(target_volume_ml - total, 0),
         surplus_ml=max(total - target_volume_ml, 0),
         fill_fraction=Fraction(total, target_volume_ml),
-        hold_until=max(hold_until(candidate.unit.collected_at)
-                       for candidate in candidates),
+        hold_until=max(hold_until(candidate.unit.collected_at) for candidate in candidates),
         verdicts=verdicts)
 
 
@@ -271,8 +272,7 @@ class ProductKind(ParseableEnum):
         return _EXPECTED_PER_LITRE[self]
 
 
-_PRODUCT_UNITS = {
-    ProductKind.ALBUMIN: "g", ProductKind.IMMUNOGLOBULIN: "g",
+_PRODUCT_UNITS = { ProductKind.ALBUMIN: "g", ProductKind.IMMUNOGLOBULIN: "g",
     ProductKind.FACTOR_VIII: "IU", ProductKind.FIBRINOGEN: "g",
 }
 _EXPECTED_PER_LITRE = {
@@ -287,25 +287,34 @@ class YieldStanding(ParseableEnum):
     HIGH = "high"
 
 
-@dataclass(frozen=True)
-class YieldAssessment:
-    """One product's yield from one pool, judged exactly."""
+@dataclass(frozen=True, kw_only=True)
+class _VolumeMl:
+    volume_ml: int
+
+
+@dataclass(frozen=True, kw_only=True)
+class _YieldShape:
+    """Product, expected/actual/recovery, and standing of a yield."""
 
     product: ProductKind
-    pool_volume_ml: int
     expected: Fraction
     actual: Fraction
     recovery: Fraction
-    variance: Fraction
     standing: YieldStanding
+
+
+@dataclass(frozen=True)
+class YieldAssessment(_YieldShape, _VolumeMl):
+    """One product's yield from one pool, judged exactly."""
+
+    variance: Fraction
 
     @property
     def in_band(self) -> bool:
         return self.standing is YieldStanding.IN_BAND
 
 
-def assess_yield(product: ProductKind, pool_volume_ml: int,
-                 actual: Fraction) -> YieldAssessment:
+def assess_yield(product: ProductKind, pool_volume_ml: int, actual: Fraction) -> YieldAssessment:
     """Judge an actual yield against the exact expected yield.
 
     Expected is the per-litre rate times the pool's exact litres, so
@@ -314,8 +323,7 @@ def assess_yield(product: ProductKind, pool_volume_ml: int,
     to zero. Recovery and variance keep full precision: 8.8 g from
     that pool is recovery exactly 4/5, in band.
     """
-    require_int_range(pool_volume_ml, "pool_volume_ml", minimum=1,
-                      maximum=MAX_TARGET_VOLUME_ML)
+    require_int_range(pool_volume_ml, "pool_volume_ml", minimum=1, maximum=MAX_TARGET_VOLUME_ML)
     if actual < 0:
         reject("actual yield cannot be negative", "negative_yield")
     expected = product.expected_per_litre * Fraction(pool_volume_ml, 1000)
@@ -323,8 +331,9 @@ def assess_yield(product: ProductKind, pool_volume_ml: int,
     standing = (YieldStanding.LOW if recovery < RECOVERY_LOW else
                 YieldStanding.HIGH if recovery > RECOVERY_HIGH else
                 YieldStanding.IN_BAND)
-    return YieldAssessment(product, pool_volume_ml, expected, actual,
-                           recovery, actual - expected, standing)
+    return YieldAssessment(actual - expected, product=product, expected=expected,
+                           actual=actual, recovery=recovery, standing=standing,
+                           volume_ml=pool_volume_ml)
 
 
 def shipment_temperature_ok(celsius: Fraction) -> bool:
@@ -342,27 +351,45 @@ def shipment_temperature_ok(celsius: Fraction) -> bool:
 # donations contributed, exactly.
 
 
-@dataclass(frozen=True)
-class PoolMember:
-    """One unit's membership of one pool, snapshotting its facts."""
+@dataclass(frozen=True, kw_only=True)
+class _Pooled:
+    """The pool a stored fractionation record belongs to."""
 
     pool_id: str
-    unit_id: str
+
+
+@dataclass(frozen=True, kw_only=True)
+class _Acted:
+    """Operator who recorded a stored fractionation record."""
+
+    actor: str
+
+
+@dataclass(frozen=True, kw_only=True)
+class _DonorRef:
     donation_id: str
     donor_id: str
-    volume_ml: int
+
+
+@dataclass(frozen=True, kw_only=True)
+class _ExposureShape:
+    implicated_volume_ml: int
+    exposure_fraction: Fraction
+
+
+@dataclass(frozen=True)
+class PoolMember(_UnitRef, _Pooled, _DonorRef, _VolumeMl):
+    """One unit's membership of one pool, snapshotting its facts."""
+
     grade: FreezeGrade
 
 
 @dataclass(frozen=True)
-class LookbackExposure:
+class LookbackExposure(_ExposureShape, _VolumeMl):
     """A pool's exposure to reactive donations, by member and volume."""
 
     implicated: tuple[PoolMember, ...]
     exposed: tuple[PoolMember, ...]
-    implicated_volume_ml: int
-    total_volume_ml: int
-    exposure_fraction: Fraction
 
     @property
     def affected(self) -> bool:
@@ -372,14 +399,14 @@ class LookbackExposure:
 def lookback_exposure(members: tuple[PoolMember, ...],
                       reactive_donation_ids: frozenset[str]) -> LookbackExposure:
     """Split a pool's members into implicated and exposed, exactly."""
-    implicated = tuple(member for member in members
-                       if member.donation_id in reactive_donation_ids)
-    exposed = tuple(member for member in members
-                    if member.donation_id not in reactive_donation_ids)
+    implicated = tuple(member for member in members if member.donation_id in reactive_donation_ids)
+    exposed = tuple(member for member in members if member.donation_id not in reactive_donation_ids)
     total = sum(member.volume_ml for member in members)
     implicated_volume = sum(member.volume_ml for member in implicated)
     fraction = Fraction(implicated_volume, total) if total else Fraction(0)
-    return LookbackExposure(implicated, exposed, implicated_volume, total, fraction)
+    return LookbackExposure(implicated, exposed, volume_ml=total,
+                            implicated_volume_ml=implicated_volume,
+                            exposure_fraction=fraction)
 
 
 # --- Stored records -----------------------------------------------------
@@ -393,58 +420,36 @@ class PoolStatus(ParseableEnum):
 
 
 @dataclass(frozen=True)
-class FractionationPool(Noted):
+class FractionationPool(_Pooled, _PoolShape, _Acted, Noted):
     """One assembled pool: class, exact volumes, hold, and standing."""
 
-    pool_id: str
-    plasma_class: PlasmaClass
     status: PoolStatus
-    target_volume_ml: int
-    total_volume_ml: int
     unit_count: int
     assembled_at: datetime
-    hold_until: datetime
-    actor: str
 
 
 @dataclass(frozen=True)
-class FractionationShipment(Noted):
+class FractionationShipment(_Pooled, _VolumeMl, _Acted, Noted):
     """One pool shipped to one fractionator, frozen, after its hold."""
 
     shipment_id: str
-    pool_id: str
     fractionator: str
     shipped_at: datetime
-    volume_ml: int
     celsius: Fraction
-    actor: str
 
 
 @dataclass(frozen=True)
-class YieldRecord(Noted):
+class YieldRecord(_Pooled, _YieldShape, _Acted, Noted):
     """One product yield reported for one pool, with its judgement."""
 
     yield_id: str
-    pool_id: str
-    product: ProductKind
-    expected: Fraction
-    actual: Fraction
-    recovery: Fraction
-    standing: YieldStanding
     recorded_at: datetime
-    actor: str
 
 
 @dataclass(frozen=True)
-class LookbackCase(Noted):
+class LookbackCase(_Pooled, _DonorRef, _ExposureShape, _Acted, Noted):
     """One reactive donation's implication of one pool."""
 
     case_id: str
-    pool_id: str
-    donation_id: str
-    donor_id: str
     pool_status: PoolStatus
-    implicated_volume_ml: int
-    exposure_fraction: Fraction
     opened_at: datetime
-    actor: str

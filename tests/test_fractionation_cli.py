@@ -14,9 +14,28 @@ HOLD_ENDS = "2027-01-30T09:30"
 
 def _seeded(db: Path) -> Path:
     with Store(db) as store:
-        seed_plasma(store, 1)
-        seed_plasma(store, 2)
+        for n in (1, 2):
+            seed_plasma(store, n)
     return db
+
+
+def _seed_one(db: Path, n: int, **kwargs: object) -> None:
+    with Store(db) as store:
+        seed_plasma(store, n, **kwargs)  # type: ignore[arg-type]
+
+
+def _ship(db: Path, expect: int, *, pool: str = "POOL-1",
+          celsius: str = "-25", at: str = HOLD_ENDS) -> dict[str, object]:
+    return cli_json(db, expect, "--actor", ACTOR, "fractionation", "ship",
+                    "--id", "SHIP-1", "--pool", pool,
+                    "--fractionator", "Fractionator Ltd",
+                    "--celsius", celsius, "--at", at)
+
+
+def _entry(payload: dict[str, object]) -> dict[str, object]:
+    pool = payload["pool"]
+    assert isinstance(pool, dict)
+    return pool
 
 
 def _pool(db: Path, target: str = "440") -> dict[str, object]:
@@ -30,9 +49,9 @@ def test_pool_payload_exit_1_on_hold_and_shortfall(db: Path) -> None:
     payload = _pool(db)
     assert payload["held"] is True and payload["meets_target"] is True
     assert payload["reason_codes"] == ["inventory_hold"]
-    pool = payload["pool"]
-    assert isinstance(pool, dict)
-    assert pool["plasma_class"] == "recovered" and pool["total_volume_ml"] == 440
+    pool = _entry(payload)
+    assert pool["plasma_class"] == "recovered"
+    assert pool["total_volume_ml"] == 440
     assert pool["shortfall_ml"] == 0 and pool["hold_until"].startswith("2027-01-30")
     assert [member["unit_id"] for member in pool["members"]] == ["PLS-1", "PLS-2"]
     text = cli_text(db, 0, "fractionation", "summary", "--at", POOL_AT)
@@ -45,26 +64,17 @@ def test_pool_shortfall_and_ship_hold_then_ship(db: Path) -> None:
     _seeded(db)
     payload = _pool(db, target="500")
     assert payload["reason_codes"] == ["pool_shortfall", "inventory_hold"]
-    pool = payload["pool"]
-    assert isinstance(pool, dict) and pool["shortfall_ml"] == 60
+    pool = _entry(payload)
+    assert pool["shortfall_ml"] == 60
     assert pool["fill_fraction"]["fraction"] == "22/25"
     summary = cli_json(db, 1, "fractionation", "summary", "--at", POOL_AT)
     assert summary["needs_attention"] is True and summary["shortfall_ml"] == 60
-    held = cli_json(db, 1, "--actor", ACTOR, "fractionation", "ship",
-                    "--id", "SHIP-1", "--pool", "POOL-1",
-                    "--fractionator", "Fractionator Ltd", "--celsius", "-25",
-                    "--at", "2027-01-30T09:29")
+    held = _ship(db, 1, at="2027-01-30T09:29")
     assert held["shipped"] is False and held["shipment"] is None
     assert held["reason_codes"] == ["inventory_hold"]
-    warm = cli_json(db, 1, "--actor", ACTOR, "fractionation", "ship",
-                    "--id", "SHIP-1", "--pool", "POOL-1",
-                    "--fractionator", "Fractionator Ltd", "--celsius", "-19.9",
-                    "--at", HOLD_ENDS)
+    warm = _ship(db, 1, celsius="-19.9")
     assert warm["error"] == "shipment_too_warm"
-    shipped = cli_json(db, 0, "--actor", ACTOR, "fractionation", "ship",
-                       "--id", "SHIP-1", "--pool", "POOL-1",
-                       "--fractionator", "Fractionator Ltd", "--celsius", "-25.5",
-                       "--at", HOLD_ENDS)
+    shipped = _ship(db, 0, celsius="-25.5")
     assert shipped["shipped"] is True
     assert shipped["shipment"]["celsius"] == "-51/2"
     assert shipped["pool"]["status"] == "shipped"
@@ -72,24 +82,18 @@ def test_pool_shortfall_and_ship_hold_then_ship(db: Path) -> None:
 
 def test_fractionation_input_errors_exit_2(db: Path) -> None:
     _seeded(db)
-    assert_blank_actor(db, "fractionation", "pool", "--id", "POOL-1",
-                       "--target-ml", "440", "PLS-1")
+    assert_blank_actor(db, "fractionation", "pool", "--id", "POOL-1", "--target-ml", "440", "PLS-1")
     bad = cli_json(db, 2, "--actor", ACTOR, "fractionation", "pool",
                    "--id", "POOL-1", "--target-ml", "0", "--at", POOL_AT, "PLS-1")
     assert bad["error"] == "target_volume_ml_out_of_range"
-    missing = cli_json(db, 1, "--actor", ACTOR, "fractionation", "ship",
-                       "--id", "SHIP-1", "--pool", "POOL-404",
-                       "--fractionator", "Fractionator Ltd", "--celsius", "-25")
+    missing = _ship(db, 1, pool="POOL-404")
     assert missing["error"] == "pool_not_found"
 
 
 def _shipped(db: Path) -> None:
     _seeded(db)
     _pool(db)
-    cli_json(db, 0, "--actor", ACTOR, "fractionation", "ship",
-             "--id", "SHIP-1", "--pool", "POOL-1",
-             "--fractionator", "Fractionator Ltd", "--celsius", "-25",
-             "--at", HOLD_ENDS)
+    _ship(db, 0)
 
 
 def test_yield_show_and_pools_commands(db: Path) -> None:
@@ -127,9 +131,20 @@ def test_lookback_command_recalls_shipped_pool(db: Path) -> None:
     assert payload["exposures"][0]["implicated_units"] == ["PLS-1"]
     assert payload["exposures"][0]["exposed_units"] == ["PLS-2"]
     assert payload["exposures"][0]["exposure_fraction"]["fraction"] == "1/2"
-    with Store(db) as store:
-        seed_plasma(store, 9)
+    _seed_one(db, 9)
     clean = cli_json(db, 0, "--actor", ACTOR, "fractionation", "lookback",
                      "DON-9", "--at", "2027-02-15T09:30")
     assert clean["affected"] is False and clean["count"] == 0
     assert_blank_actor(db, "fractionation", "lookback", "DON-2")
+
+
+def test_source_pool_after_hold_exits_zero(db: Path) -> None:
+    _seed_one(db, 1, donation_type="plasma_apheresis", volume_ml=600)
+    payload = cli_json(db, 0, "--actor", ACTOR, "fractionation", "pool",
+                       "--id", "POOL-S", "--target-ml", "600",
+                       "--at", "2027-02-01T09:30", "PLS-1")
+    assert payload["held"] is False and payload["reason_codes"] == []
+    assert payload["pool"]["plasma_class"] == "source"
+    assert payload["pool"]["members"][0]["grade"] == "fresh_frozen"
+    summary = cli_json(db, 0, "fractionation", "summary", "--at", "2027-02-01T09:30")
+    assert summary["source_volume_ml"] == 600 and summary["held_pools"] == 0
