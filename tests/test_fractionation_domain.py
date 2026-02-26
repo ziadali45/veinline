@@ -2,17 +2,16 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from fractions import Fraction
 
 from conftest import refused
+from fractionation_helpers import COLLECTED
 from veinline import fractionation as frac
 from veinline.blood import BloodGroup, ComponentType
 from veinline.components import ComponentStatus, ComponentUnit
 from veinline.donations import DonationType
 from veinline.testing import TestCode
-
-COLLECTED = datetime(2026, 12, 1, 9, 30, tzinfo=timezone.utc)
 
 
 def test_classification_is_exact_by_collection() -> None:
@@ -31,8 +30,7 @@ def test_freeze_grade_boundaries_are_inclusive() -> None:
     assert grade(COLLECTED, just_late) is frac.FreezeGrade.FROZEN
     assert grade(COLLECTED, COLLECTED + timedelta(hours=72)) is frac.FreezeGrade.FROZEN
     assert grade(COLLECTED, COLLECTED + timedelta(hours=72, seconds=1)) is None
-    refused("frozen_before_collection",
-            lambda: grade(COLLECTED, COLLECTED - timedelta(seconds=1)))
+    refused("frozen_before_collection", lambda: grade(COLLECTED, COLLECTED - timedelta(seconds=1)))
 
 
 def test_viral_markers_are_the_infectious_panel() -> None:
@@ -55,8 +53,7 @@ def make_unit(unit_id: str = "PLS-1", donation_id: str = "DON-1", *,
               frozen_at: datetime | None = None,
               thawed_at: datetime | None = None) -> ComponentUnit:
     frozen = COLLECTED + timedelta(hours=6) if frozen_at is None else frozen_at
-    return ComponentUnit(
-        unit_id=unit_id, donation_id=donation_id, parent_unit_id=None,
+    return ComponentUnit(unit_id=unit_id, donation_id=donation_id, parent_unit_id=None,
         component_type=component_type, blood_group=BloodGroup.O_NEG, status=status,
         volume_ml=volume_ml, collected_at=collected_at,
         expires_at=collected_at + timedelta(days=365),
@@ -65,20 +62,19 @@ def make_unit(unit_id: str = "PLS-1", donation_id: str = "DON-1", *,
 
 
 def candidate(unit: ComponentUnit, *, markers: bool = True,
-              plasma_class: frac.PlasmaClass = frac.PlasmaClass.RECOVERED,
+              donation_type: DonationType = DonationType.WHOLE_BLOOD,
               ) -> frac.PoolCandidate:
-    return frac.PoolCandidate(unit, plasma_class, markers)
+    return frac.PoolCandidate(unit, donation_type, markers)
 
 
 AT = COLLECTED + timedelta(days=10)
 
 
 def test_pool_assessment_exact_volume_shortfall_and_hold() -> None:
-    younger = make_unit("PLS-2", "DON-2", volume_ml=250,
-                        collected_at=COLLECTED + timedelta(days=5),
+    younger = make_unit("PLS-2", "DON-2", volume_ml=250, collected_at=COLLECTED + timedelta(days=5),
                         frozen_at=COLLECTED + timedelta(days=5, hours=30))
     pool = frac.assess_pool((candidate(make_unit()), candidate(younger)), 500, AT)
-    assert pool.eligible and pool.plasma_class is frac.PlasmaClass.RECOVERED
+    assert pool.all_eligible and pool.plasma_class is frac.PlasmaClass.RECOVERED
     assert (pool.total_volume_ml, pool.shortfall_ml, pool.surplus_ml) == (470, 30, 0)
     assert pool.fill_fraction == Fraction(47, 50) and not pool.meets_target
     # Hold runs from the youngest collection, not the oldest.
@@ -98,17 +94,14 @@ def test_pool_recording_errors_raise() -> None:
     refused("pool_empty", lambda: frac.assess_pool((), 500, AT))
     refused("duplicate_pool_unit", lambda: frac.assess_pool((unit, unit), 500, AT))
     sibling = candidate(make_unit("PLS-9", "DON-1"))
-    refused("duplicate_pool_donation",
-            lambda: frac.assess_pool((unit, sibling), 500, AT))
-    source = candidate(make_unit("PLS-3", "DON-3"),
-                       plasma_class=frac.PlasmaClass.SOURCE)
+    refused("duplicate_pool_donation", lambda: frac.assess_pool((unit, sibling), 500, AT))
+    source = candidate(make_unit("PLS-3", "DON-3"), donation_type=DonationType.PLASMA_APHERESIS)
     refused("mixed_plasma_class", lambda: frac.assess_pool((unit, source), 500, AT))
     refused("target_volume_ml_out_of_range", lambda: frac.assess_pool((unit,), 0, AT))
 
 
 def test_candidate_refusal_reasons_are_itemised() -> None:
-    cases = [
-        (make_unit(component_type=ComponentType.RED_CELLS), True, ("not_plasma",)),
+    cases = [ (make_unit(component_type=ComponentType.RED_CELLS), True, ("not_plasma",)),
         (make_unit(status=ComponentStatus.AVAILABLE), True, ("unit_available",)),
         (make_unit(), False, ("viral_markers_not_negative",)),
     ]
@@ -145,8 +138,7 @@ def test_yield_recovery_is_exact_with_inclusive_band() -> None:
     fviii = frac.assess_yield(frac.ProductKind.FACTOR_VIII, 500, Fraction(100))
     assert fviii.expected == 100 and frac.ProductKind.FACTOR_VIII.unit_label == "IU"
     refused("negative_yield", lambda: frac.assess_yield(albumin, 440, Fraction(-1)))
-    refused("pool_volume_ml_out_of_range",
-            lambda: frac.assess_yield(albumin, 0, Fraction(1)))
+    refused("pool_volume_ml_out_of_range", lambda: frac.assess_yield(albumin, 0, Fraction(1)))
 
 
 def test_shipment_temperature_boundary() -> None:
@@ -156,15 +148,15 @@ def test_shipment_temperature_boundary() -> None:
 
 
 def test_lookback_exposure_splits_implicated_and_exposed() -> None:
-    members = tuple(
-        frac.PoolMember("POOL-1", f"PLS-{n}", f"DON-{n}", f"D-{n}", volume,
-                        frac.FreezeGrade.FRESH_FROZEN)
+    members = tuple(frac.PoolMember(f"PLS-{n}", frac.FreezeGrade.FRESH_FROZEN,
+                        pool_id="POOL-1", donation_id=f"DON-{n}",
+                        donor_id=f"D-{n}", volume_ml=volume)
         for n, volume in ((1, 220), (2, 250), (3, 230)))
     exposure = frac.lookback_exposure(members, frozenset({"DON-2"}))
     assert exposure.affected
     assert [m.unit_id for m in exposure.implicated] == ["PLS-2"]
     assert [m.unit_id for m in exposure.exposed] == ["PLS-1", "PLS-3"]
-    assert exposure.implicated_volume_ml == 250 and exposure.total_volume_ml == 700
+    assert exposure.implicated_volume_ml == 250 and exposure.volume_ml == 700
     assert exposure.exposure_fraction == Fraction(5, 14)
     clean = frac.lookback_exposure(members, frozenset({"DON-99"}))
     assert not clean.affected and clean.exposure_fraction == 0
