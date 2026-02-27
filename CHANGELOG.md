@@ -5,6 +5,17 @@ Keep a Changelog and versions follow Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-25
+
+### Added
+
+- Hospital transfusion committee (migration v57): meeting
+  cadence, KPI pack, action ageing and escalation.
+- Typed donor panel (migration v58): antigen coverage targets,
+  recruitment need, retention, search readiness.
+- Plasma for fractionation (migration v59): pool assembly,
+  inventory hold, shipment, yields, lookback.
+
 ## [0.18.0] - 2026-12-25
 
 ### Added
