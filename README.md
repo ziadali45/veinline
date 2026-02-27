@@ -114,6 +114,9 @@ written to the audit trail), and `--version`.
 | `sla` | Hospital service levels: windows, fill/on-time rates, credits, at-risk |
 | `component-qc` | Component QC sampling, specification limits, monthly standing |
 | `eligibility` | Advanced donor eligibility: medication database, travel, IRA score |
+| `committee` | Hospital transfusion committee: cadence, KPI pack, actions |
+| `donor-panel` | Typed donor panel: antigen coverage targets, retention, readiness |
+| `fractionation` | Recovered/source plasma pools, inventory hold, shipment, yield, lookback |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -277,6 +280,19 @@ guides live in `docs/`:
   medication washout windows, malaria travel risk by region and
   stay, body-art setting, pregnancy/breastfeeding intervals,
   cardiovascular criteria, and exact IRA questionnaire scoring.
+- `docs/committee.md` — hospital transfusion committee meetings
+  on an exact calendar cadence, standing agenda completeness,
+  KPI pack (wastage, C/T ratio, single-unit rate), and action
+  ageing, escalation and exact closure rates.
+- `docs/donor-panel.md` — typed donor panel management: enrolment
+  depth floor, per-antigen exact coverage against panel-size and
+  negative-count targets, recruitment need at observed yield,
+  retention and activity, and weighted search readiness.
+- `docs/fractionation.md` — plasma for fractionation: recovered vs
+  source classification, freeze grades, viral-marker gating, exact
+  pool assembly against target, the 60-day inventory hold, frozen
+  shipment to a fractionator, exact product-yield recovery, and
+  lookback recall of a reactive pool.
 
 ## Configuration
 
@@ -363,7 +379,13 @@ Exit codes are stable and safe to script against:
   monthly summary with a sampling shortfall or a parameter below
   its pass-rate criterion, or an advanced
   eligibility assessment that defers the donor or needs review, or
-  an eligibility summary whose latest standing defers any donor.
+  an eligibility summary whose latest standing defers any donor, or
+  a typed donor panel below its coverage or readiness targets, or
+  a fractionation pool assembled short of target or inside its
+  inventory hold, a shipment attempted before the hold ends, a
+  product yield outside its recovery band, a lookback that
+  implicates a pool, or a fractionation summary holding a short,
+  quarantined, or recalled pool or an out-of-band yield.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database, or a failed
   health check. The error line
