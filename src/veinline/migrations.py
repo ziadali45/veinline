@@ -2744,4 +2744,154 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
                    "eligibility_adv_findings", "category, code, assessment_id"),
         ),
     ),
+    (
+        57,
+        _migration(
+            # Hospital transfusion committee: sittings with their
+            # standing agenda (JSON identifiers) and presented KPI
+            # counts, and the actions a quorate sitting raises.
+            _table(
+                "committee_meetings",
+                _pk("meeting_id"),
+                _HOSPITAL_REF,
+                _text("held_on"),
+                "cadence_months INTEGER NOT NULL CHECK (cadence_months IN (1, 2, 3, 6))",
+                _text("chair"),
+                _ints("attendees quorum"),
+                _text_default("agenda_items", "[]"),
+                _texts("period_start period_end"),
+                _ints("issued_units wasted_units crossmatched_units transfused_units"),
+                _ints("transfusion_episodes single_unit_episodes"),
+                _ACTOR,
+                _NOTES,
+                "CHECK (attendees >= 0 AND quorum >= 1)",
+                "CHECK (period_start <= period_end AND period_end < held_on)",
+                "CHECK (issued_units >= 0 AND wasted_units BETWEEN 0 AND issued_units)",
+                "CHECK (crossmatched_units >= 0 AND transfused_units >= 0)",
+                "CHECK (single_unit_episodes BETWEEN 0 AND transfusion_episodes)",
+                "CHECK (transfusion_episodes <= transfused_units)",
+            ),
+            _index("committee_meetings_hospital_idx", "committee_meetings",
+                   "hospital_id, held_on, meeting_id"),
+            _table(
+                "committee_actions",
+                _pk("action_id"),
+                _ref("meeting_id", "committee_meetings", "meeting_id"),
+                _HOSPITAL_REF,
+                _texts("title owner priority opened_on due_on status"),
+                _optional_text("closed_on"),
+                _blank_texts("closure_note"),
+                _ACTOR,
+                _NOTES,
+                "CHECK (due_on >= opened_on)",
+                "CHECK (status IN ('open', 'closed'))",
+                "CHECK ((status = 'open' AND closed_on IS NULL)"
+                " OR (status = 'closed' AND closed_on >= opened_on))",
+            ),
+            _index("committee_actions_hospital_idx", "committee_actions",
+                   "hospital_id, status, due_on, action_id"),
+            _index("committee_actions_meeting_idx", "committee_actions",
+                   "meeting_id, due_on, action_id"),
+        ),
+    ),
+    (
+        58,
+        _migration(
+            # Typed donor panel: one membership row per enrolled
+            # donor, freezing how extensively they were typed when
+            # they joined; coverage itself is always derived live
+            # from the current phenotype snapshot, never this row.
+            _table(
+                "donor_panel_members",
+                _ref("donor_id", "donors", "donor_id"),
+                _text("enrolled_on"),
+                _ints("typed_count_at_enrolment negative_count_at_enrolment"),
+                _ACTOR,
+                _NOTES,
+                _composite_pk("donor_id"),
+                "CHECK (typed_count_at_enrolment BETWEEN 0 AND 16)",
+                "CHECK (negative_count_at_enrolment"
+                " BETWEEN 0 AND typed_count_at_enrolment)",
+            ),
+            _index("donor_panel_enrolled_idx", "donor_panel_members",
+                   "enrolled_on, donor_id"),
+        ),
+    ),
+    (
+        59,
+        _migration(
+            # Plasma for fractionation: one pool of one class with its
+            # exact volumes and inventory-hold end, its members (a unit
+            # joins one pool ever, so unit_id is unique), one frozen
+            # shipment per pool, product yields judged exactly
+            # (fractions as text), and lookback cases implicating a
+            # pool when a member donation later tests reactive.
+            _table(
+                "fractionation_pools",
+                _pk("pool_id"),
+                _texts("plasma_class status"),
+                _ints("target_volume_ml total_volume_ml unit_count"),
+                _texts("assembled_at hold_until"),
+                _ACTOR,
+                _NOTES,
+                "CHECK (target_volume_ml > 0 AND total_volume_ml > 0)",
+                "CHECK (unit_count > 0)",
+            ),
+            _index("fractionation_pools_status_idx", "fractionation_pools",
+                   "status, hold_until, pool_id"),
+            _table(
+                "fractionation_pool_members",
+                _ref("pool_id", "fractionation_pools", "pool_id"),
+                _UNIT_REF,
+                _DONATION_REF,
+                _DONOR_REF,
+                _int("volume_ml"),
+                _text("grade"),
+                _composite_pk("pool_id", "unit_id"),
+                "CHECK (volume_ml > 0)",
+            ),
+            "        CREATE UNIQUE INDEX fractionation_members_unit_idx\n"
+            "            ON fractionation_pool_members (unit_id);\n",
+            _index("fractionation_members_donation_idx",
+                   "fractionation_pool_members", "donation_id, pool_id"),
+            _table(
+                "fractionation_shipments",
+                _pk("shipment_id"),
+                _ref("pool_id", "fractionation_pools", "pool_id"),
+                _texts("fractionator shipped_at"),
+                _int("volume_ml"),
+                _text("celsius"),
+                _ACTOR,
+                _NOTES,
+                "CHECK (volume_ml > 0)",
+            ),
+            "        CREATE UNIQUE INDEX fractionation_shipments_pool_idx\n"
+            "            ON fractionation_shipments (pool_id);\n",
+            _table(
+                "fractionation_yields",
+                _pk("yield_id"),
+                _ref("pool_id", "fractionation_pools", "pool_id"),
+                _texts("product expected actual recovery standing recorded_at"),
+                _ACTOR,
+                _NOTES,
+                "UNIQUE (pool_id, product)",
+            ),
+            _table(
+                "fractionation_lookback_cases",
+                _pk("case_id"),
+                _ref("pool_id", "fractionation_pools", "pool_id"),
+                _DONATION_REF,
+                _DONOR_REF,
+                _text("pool_status"),
+                _int("implicated_volume_ml"),
+                _texts("exposure_fraction opened_at"),
+                _ACTOR,
+                _NOTES,
+                "UNIQUE (pool_id, donation_id)",
+                "CHECK (implicated_volume_ml > 0)",
+            ),
+            _index("fractionation_lookback_donation_idx",
+                   "fractionation_lookback_cases", "donation_id, case_id"),
+        ),
+    ),
 )

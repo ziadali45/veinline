@@ -27,6 +27,7 @@ from veinline.cli import (
     backup_cli,
     billing_cli,
     cold_chain_cli,
+    committee_cli,
     compat_cli,
     competency_cli,
     component_cli,
@@ -38,12 +39,14 @@ from veinline.cli import (
     dispatch_cli,
     donation_cli,
     donor_cli,
+    donor_panel_cli,
     donor_safety_cli,
     eligibility_cli,
     eqa_cli,
     exchange_cli,
     ferritin_cli,
     forecast_adv_cli,
+    fractionation_cli,
     genotype_cli,
     haemoglobin_cli,
     haemovigilance_cli,
@@ -132,6 +135,9 @@ AREAS: tuple[Area, ...] = (
     sla_cli.AREA,
     component_qc_cli.AREA,
     eligibility_cli.AREA,
+    committee_cli.AREA,
+    donor_panel_cli.AREA,
+    fractionation_cli.AREA,
 )
 
 

@@ -23,6 +23,7 @@ from veinline.orders import Urgency
 from veinline.records import Noted, Reasoned
 from veinline.timeutil import require_aware
 from veinline.validation import ParseableEnum, require_identifier, require_int_range
+from veinline.validation import exact_rate as _rate
 
 # Delivery windows are whole minutes. The floors stop a promise no
 # transport run could keep; the ceilings stop a window so wide the
@@ -384,8 +385,6 @@ class PerformanceAssessment(_RateCounts, _BreachVerdict, _PeriodOutcome):
     by_urgency: tuple[UrgencyPerformance, ...]
 
 
-def _rate(numerator: int, denominator: int) -> Fraction | None:
-    return Fraction(numerator, denominator) if denominator else None
 
 
 def _urgency_performance(definition: SlaDefinition, urgency: Urgency,
