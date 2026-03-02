@@ -16,10 +16,16 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from fractions import Fraction
-from typing import TypeVar
 
 from veinline.failures import reject
-from veinline.validation import ParseableEnum, cleaned_record, require_int_range, require_text
+from veinline.validation import (
+    ParseableEnum,
+    RecordT,
+    cleaned_record,
+    normalise_names,
+    require_int_range,
+    require_text,
+)
 
 # Extended profile, reporting order; names are case-sensitive.
 RARE_ANTIGEN_ORDER = (
@@ -163,9 +169,6 @@ class PhenotypeClaim:
         return definition_for(self.phenotype_code)
 
 
-RecordT = TypeVar("RecordT")
-
-
 def cleaned_rare_record(record: RecordT, **fields: object) -> RecordT:
     """cleaned_record with the shared actor cleaner spelled once."""
     return cleaned_record(record, actor=(require_text, "actor"), **fields)
@@ -173,16 +176,10 @@ def cleaned_rare_record(record: RecordT, **fields: object) -> RecordT:
 
 def normalise_rare_antigens(names: tuple[str, ...]) -> tuple[str, ...]:
     """Validate an antigen profile, returned in reporting order."""
-    cleaned = tuple(name.strip() for name in names)
-    unknown = [name for name in cleaned if name not in RARE_ANTIGENS]
-    if unknown:
-        known = ", ".join(RARE_ANTIGEN_ORDER)
-        reject(f"unknown rare antigen(s) {unknown}; expected from {known}",
-               "unknown_rare_antigen")
-    if len(set(cleaned)) != len(cleaned):
-        reject("an antigen profile must not repeat an antigen",
-               "duplicate_rare_antigen")
-    return tuple(name for name in RARE_ANTIGEN_ORDER if name in cleaned)
+    return normalise_names(names, RARE_ANTIGENS, label="rare antigen",
+                           unknown_code="unknown_rare_antigen",
+                           duplicate_message="an antigen profile must not repeat an antigen",
+                           duplicate_code="duplicate_rare_antigen", order=RARE_ANTIGEN_ORDER)
 
 
 def require_definition_antigens(code: RarePhenotypeCode,

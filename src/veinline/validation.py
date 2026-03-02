@@ -234,6 +234,29 @@ def parse_weight_grams(text: str, *, minimum: int, maximum: int, outside: str) -
                              message=f"weight {text}kg outside {outside}")
 
 
+def normalise_names(names: tuple[str, ...], allowed: frozenset[str], *, label: str,
+                    unknown_code: str, duplicate_message: str, duplicate_code: str,
+                    order: tuple[str, ...] | None = None) -> tuple[str, ...]:
+    """Validate case-sensitive names against a closed list.
+
+    Names are never upper-cased into each other (``C`` and ``c`` are
+    different antigens); only surrounding whitespace is stripped. An
+    unknown or repeated name is a recording error with the caller's
+    stable codes; ``order`` returns the names in reporting order
+    instead of the order they were cited in.
+    """
+    cleaned = tuple(name.strip() for name in names)
+    unknown = [name for name in cleaned if name not in allowed]
+    if unknown:
+        known = ", ".join(order if order is not None else sorted(allowed))
+        reject(f"unknown {label}(s) {unknown}; expected from {known}", unknown_code)
+    if len(set(cleaned)) != len(cleaned):
+        reject(duplicate_message, duplicate_code)
+    if order is None:
+        return cleaned
+    return tuple(name for name in order if name in cleaned)
+
+
 def normalise_codes(codes: tuple[str, ...], allowed: frozenset[str],
                     noun: str) -> tuple[str, ...]:
     """Validate and de-duplicate codes against a closed set, in order.

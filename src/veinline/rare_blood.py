@@ -139,13 +139,6 @@ def validate_registration(entry: RareDonorRegistration, *,
             entry.consent_contact or entry.consent_international):
         reject("a withdrawn registry entry cannot keep consent flags",
                "withdrawn_with_consent")
-    return cleaned_rare_record(
-        entry, donor_id=require_identifier, centre=require_text,
-        country_code=validate_country_code(entry.country_code),
-        negative_antigens=negatives)
-
-
-
-
-
-
+    return cleaned_rare_record(entry, donor_id=require_identifier, centre=require_text,
+                               country_code=validate_country_code(entry.country_code),
+                               negative_antigens=negatives)

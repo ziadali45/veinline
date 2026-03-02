@@ -8,7 +8,7 @@ cannot release a unit the assessment failed.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from fractions import Fraction
 
@@ -57,9 +57,10 @@ def assess_thaw_wash(*, wash_method: WashMethod, thawed_at: datetime,
     if recovered_rbc_ml > pre_freeze_rbc_ml:
         reject(f"recovered {recovered_rbc_ml} mL exceeds pre-freeze "
                f"{pre_freeze_rbc_ml} mL", "recovery_over_100")
-    require_exact_in_band(haematocrit_pct, "haematocrit_pct", PCT_BAND)
-    require_exact_in_band(haemolysis_pct, "haemolysis_pct", PCT_BAND)
-    require_exact_in_band(residual_glycerol_pct, "residual_glycerol_pct", PCT_BAND)
+    for value, field in ((haematocrit_pct, "haematocrit_pct"),
+                         (haemolysis_pct, "haemolysis_pct"),
+                         (residual_glycerol_pct, "residual_glycerol_pct")):
+        require_exact_in_band(value, field, PCT_BAND)
     recovery = Fraction(recovered_rbc_ml, pre_freeze_rbc_ml) * 100
     reasons: list[str] = []
     if recovery < RECOVERY_FLOOR_PCT:
@@ -120,7 +121,7 @@ def validate_thaw_check(check: ThawWashCheck) -> ThawWashCheck:
         reject("thaw check verdict does not match its measured inputs",
                "thaw_check_verdict_mismatch")
     return cleaned_rare_record(check, check_id=require_identifier,
-                    frozen_unit_id=require_identifier)
+                               frozen_unit_id=require_identifier)
 
 
 def build_thaw_check(check_id: str, frozen_unit_id: str, *, wash_method: WashMethod,
@@ -129,14 +130,15 @@ def build_thaw_check(check_id: str, frozen_unit_id: str, *, wash_method: WashMet
                      haemolysis_pct: Fraction, residual_glycerol_pct: Fraction,
                      actor: str, notes: str = "") -> ThawWashCheck:
     """Assess and package one thaw/wash check in a single step."""
-    draft = ThawWashCheck(
+    assessed = assess_thaw_wash(
+        wash_method=wash_method, thawed_at=thawed_at, pre_freeze_rbc_ml=pre_freeze_rbc_ml,
+        recovered_rbc_ml=recovered_rbc_ml, haematocrit_pct=haematocrit_pct,
+        haemolysis_pct=haemolysis_pct, residual_glycerol_pct=residual_glycerol_pct)
+    return validate_thaw_check(ThawWashCheck(
         check_id=check_id, frozen_unit_id=frozen_unit_id, checked_at=thawed_at,
         wash_method=wash_method, pre_freeze_rbc_ml=pre_freeze_rbc_ml,
-        recovered_rbc_ml=recovered_rbc_ml, recovery_pct=Fraction(0),
+        recovered_rbc_ml=recovered_rbc_ml, recovery_pct=assessed.recovery_pct,
         haematocrit_pct=haematocrit_pct, haemolysis_pct=haemolysis_pct,
-        residual_glycerol_pct=residual_glycerol_pct, passed=False,
-        reason_codes=(), expires_at=thawed_at, actor=actor, notes=notes)
-    assessed = _assess_check(draft)
-    return validate_thaw_check(replace(
-        draft, recovery_pct=assessed.recovery_pct, passed=assessed.passed,
-        reason_codes=assessed.reason_codes, expires_at=assessed.expires_at))
+        residual_glycerol_pct=residual_glycerol_pct, passed=assessed.passed,
+        reason_codes=assessed.reason_codes, expires_at=assessed.expires_at,
+        actor=actor, notes=notes))

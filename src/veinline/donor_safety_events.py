@@ -74,12 +74,10 @@ class DonorSafetyEvent(Noted):
 
 def validate_event(event: DonorSafetyEvent, *, now: datetime) -> DonorSafetyEvent:
     """Return a normalised event, refusing inconsistent records."""
-    require_identifier(event.event_id, "event_id")
-    require_identifier(event.donor_id, "donor_id")
-    require_optional_identifier(event.donation_id, "donation_id")
-    site_name = require_text(event.site_name, "site_name")
-    symptoms = require_text(event.symptoms, "symptoms")
-    require_text(event.actor, "actor")
+    event = cleaned_record(event, event_id=require_identifier, donor_id=require_identifier,
+                           donation_id=require_optional_identifier, site_name=require_text,
+                           symptoms=require_text, treatment=event.treatment.strip(),
+                           actor=require_text)
     require_aware(event.occurred_at, message="occurred_at must carry a timezone")
     require_aware(event.reported_at, message="reported_at must carry a timezone")
     require_aware(event.follow_up_due_at, message="follow_up_due_at must carry a timezone")
@@ -108,11 +106,7 @@ def validate_event(event: DonorSafetyEvent, *, now: datetime) -> DonorSafetyEven
     if event.follow_up_due_at != due:
         reject(f"follow_up_due_at must be {due.isoformat()} by policy",
                "follow_up_due_mismatch")
-    return cleaned_record(event, event_id=require_identifier, donor_id=require_identifier,
-                          donation_id=require_optional_identifier, site_name=site_name,
-                          symptoms=symptoms, treatment=event.treatment.strip(),
-                          evidence=evidence, risk_factors=factors,
-                          actor=event.actor.strip())
+    return cleaned_record(event, evidence=evidence, risk_factors=factors)
 
 
 class FollowUpMethod(ParseableEnum):
@@ -164,11 +158,10 @@ def validate_follow_up(follow_up: DonorSafetyFollowUp, *, event: DonorSafetyEven
     may claim symptoms resolved; every other outcome must name when
     the donor is chased again, after this attempt.
     """
-    require_identifier(follow_up.followup_id, "followup_id")
-    require_identifier(follow_up.event_id, "event_id")
-    require_text(follow_up.actor, "actor")
+    follow_up = cleaned_record(follow_up, followup_id=require_identifier,
+                               event_id=require_identifier, actor=require_text)
     require_aware(follow_up.attempted_at, message="attempted_at must carry a timezone")
-    if follow_up.event_id.strip() != event.event_id:
+    if follow_up.event_id != event.event_id:
         reject(f"follow-up is for {follow_up.event_id}, not {event.event_id}",
                "follow_up_event_mismatch")
     if follow_up.attempted_at < event.occurred_at:
@@ -189,8 +182,7 @@ def validate_follow_up(follow_up: DonorSafetyFollowUp, *, event: DonorSafetyEven
         require_aware(follow_up.next_due_at, message="next_due_at must carry a timezone")
         if follow_up.next_due_at <= follow_up.attempted_at:
             reject("next_due_at must be after the attempt", "next_due_not_after_attempt")
-    return cleaned_record(follow_up, followup_id=require_identifier,
-                          event_id=require_identifier, actor=follow_up.actor.strip())
+    return follow_up
 
 
 @dataclass(frozen=True)
