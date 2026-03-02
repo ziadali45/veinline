@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from fractions import Fraction
 
+from veinline import validation
 from veinline.blood import BloodGroup
 from veinline.failures import reject
 from veinline.rare_phenotypes import (
@@ -22,16 +23,9 @@ from veinline.rare_phenotypes import (
 )
 from veinline.records import Noted
 from veinline.timeutil import require_aware
-from veinline.validation import (
-    ParseableEnum,
-    require_exact_in_band,
-    require_identifier,
-    require_int_range,
-    require_text,
-)
 
 
-class GlycerolMethod(ParseableEnum):
+class GlycerolMethod(validation.ParseableEnum):
     """High-glycerol (40%, -80C) or low-glycerol (20%, nitrogen) freezing."""
 
     HIGH_GLYCEROL = "high_glycerol"
@@ -51,7 +45,7 @@ class GlycerolMethod(ParseableEnum):
         return Fraction(-65) if self is GlycerolMethod.HIGH_GLYCEROL else Fraction(-120)
 
 
-class WashMethod(ParseableEnum):
+class WashMethod(validation.ParseableEnum):
     """Closed automated wash (14 days) or manual open wash (24 hours)."""
 
     AUTOMATED_CLOSED = "automated_closed"
@@ -62,7 +56,7 @@ class WashMethod(ParseableEnum):
         return 14 * 24 if self is WashMethod.AUTOMATED_CLOSED else 24
 
 
-class FrozenUnitStatus(ParseableEnum):
+class FrozenUnitStatus(validation.ParseableEnum):
     FROZEN = "frozen"
     THAWED = "thawed"
     DISCARDED = "discarded"
@@ -118,11 +112,11 @@ def validate_frozen_unit(unit: FrozenRareUnit) -> FrozenRareUnit:
     require_aware(unit.glycerolised_at)
     negatives = require_definition_antigens(unit.phenotype_code,
                                             unit.negative_antigens)
-    require_int_range(unit.volume_ml, "volume_ml", minimum=VOLUME_ML_BAND[0],
+    validation.require_int_range(unit.volume_ml, "volume_ml", minimum=VOLUME_ML_BAND[0],
                       maximum=VOLUME_ML_BAND[1])
-    require_exact_in_band(unit.glycerol_pct, "glycerol_pct",
+    validation.require_exact_in_band(unit.glycerol_pct, "glycerol_pct",
                           unit.glycerol_method.pct_band)
-    require_exact_in_band(unit.storage_celsius, "storage_celsius",
+    validation.require_exact_in_band(unit.storage_celsius, "storage_celsius",
                           (Fraction(-196), unit.glycerol_method.max_storage_celsius))
     latest = derive_frozen_expiry(unit.glycerolised_at)
     if not unit.glycerolised_at.date() < unit.frozen_expires_on <= latest:
@@ -130,9 +124,11 @@ def validate_frozen_unit(unit: FrozenRareUnit) -> FrozenRareUnit:
                f"the ten-year window ending {latest.isoformat()}",
                "implausible_frozen_expiry")
     _require_thaw_state(unit)
-    return cleaned_rare_record(unit, frozen_unit_id=require_identifier,
-                               donor_id=require_identifier, source_unit_id=require_identifier,
-                               storage_location=require_text, negative_antigens=negatives)
+    return cleaned_rare_record(unit, frozen_unit_id=validation.require_identifier,
+                               donor_id=validation.require_identifier,
+                               source_unit_id=validation.require_identifier,
+                               storage_location=validation.require_text,
+                               negative_antigens=negatives)
 
 
 def _require_thaw_state(unit: FrozenRareUnit) -> None:
@@ -154,7 +150,7 @@ def _require_thaw_state(unit: FrozenRareUnit) -> None:
             reject("post-thaw expiry must be after the thaw", "post_thaw_expiry_order")
 
 
-class RareUnitEventKind(ParseableEnum):
+class RareUnitEventKind(validation.ParseableEnum):
     GLYCEROLISATION = "glycerolisation"
     DEGLYCEROLISATION = "deglycerolisation"
 
@@ -187,10 +183,10 @@ def validate_event(event: RareUnitEvent) -> RareUnitEvent:
         allowed = ", ".join(sorted(_EVENT_METHODS[event.kind]))
         reject(f"{event.kind.value} method {event.method!r} is not one of {allowed}",
                "bad_rare_unit_method")
-    require_exact_in_band(event.glycerol_pct, "glycerol_pct",
+    validation.require_exact_in_band(event.glycerol_pct, "glycerol_pct",
                           (Fraction(0), Fraction(50)))
     for field in ("pre_volume_ml", "post_volume_ml"):
-        require_int_range(getattr(event, field), field,
+        validation.require_int_range(getattr(event, field), field,
                           minimum=VOLUME_ML_BAND[0], maximum=VOLUME_ML_BAND[1] + 100)
-    return cleaned_rare_record(event, event_id=require_identifier,
-                          frozen_unit_id=require_identifier)
+    return cleaned_rare_record(event, event_id=validation.require_identifier,
+                          frozen_unit_id=validation.require_identifier)
