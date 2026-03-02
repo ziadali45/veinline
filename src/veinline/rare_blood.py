@@ -12,6 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date
 
+from veinline import validation
 from veinline.blood import BloodGroup
 from veinline.failures import reject
 from veinline.rare_frozen import (
@@ -66,11 +67,6 @@ from veinline.rare_thaw import (
     validate_thaw_check,
 )
 from veinline.records import Noted
-from veinline.validation import (
-    ParseableEnum,
-    require_identifier,
-    require_text,
-)
 
 __all__ = [
     "FROZEN_SHELF_LIFE_YEARS", "HAEMATOCRIT_BAND_PCT", "HAEMOLYSIS_CEILING_PCT", "PCT_BAND",
@@ -88,7 +84,7 @@ __all__ = [
 ]
 
 
-class RegistryStatus(ParseableEnum):
+class RegistryStatus(validation.ParseableEnum):
     ACTIVE = "active"
     PAUSED = "paused"
     WITHDRAWN = "withdrawn"
@@ -139,6 +135,7 @@ def validate_registration(entry: RareDonorRegistration, *,
             entry.consent_contact or entry.consent_international):
         reject("a withdrawn registry entry cannot keep consent flags",
                "withdrawn_with_consent")
-    return cleaned_rare_record(entry, donor_id=require_identifier, centre=require_text,
+    return cleaned_rare_record(entry, donor_id=validation.require_identifier,
+                               centre=validation.require_text,
                                country_code=validate_country_code(entry.country_code),
                                negative_antigens=negatives)

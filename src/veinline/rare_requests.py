@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from fractions import Fraction
 
+from veinline import validation
 from veinline.blood import BloodGroup
 from veinline.failures import reject
 from veinline.rare_phenotypes import (
@@ -24,17 +25,9 @@ from veinline.rare_phenotypes import (
 )
 from veinline.records import Noted
 from veinline.timeutil import require_aware
-from veinline.validation import (
-    ParseableEnum,
-    require_identifier,
-    require_int_range,
-    require_optional_identifier,
-    require_text,
-    transition_refusal,
-)
 
 
-class RequestUrgency(ParseableEnum):
+class RequestUrgency(validation.ParseableEnum):
     ROUTINE = "routine"
     URGENT = "urgent"
     EMERGENCY = "emergency"
@@ -45,7 +38,7 @@ class RequestUrgency(ParseableEnum):
                 RequestUrgency.EMERGENCY: 24}[self]
 
 
-class RequestStatus(ParseableEnum):
+class RequestStatus(validation.ParseableEnum):
     SUBMITTED = "submitted"
     SEARCHING = "searching"
     MATCHED = "matched"
@@ -82,7 +75,7 @@ _REQUEST_TRANSITIONS: dict[RequestStatus, frozenset[RequestStatus]] = {
 def request_transition_refusal(current: RequestStatus,
                                target: RequestStatus) -> str | None:
     """Stable refusal code for a status move, or None when allowed."""
-    return transition_refusal(current, target, _REQUEST_TRANSITIONS,
+    return validation.transition_refusal(current, target, _REQUEST_TRANSITIONS,
                               entity="rare_request")
 
 
@@ -129,7 +122,7 @@ def validate_request(request: InternationalRareRequest) -> InternationalRareRequ
     require_aware(request.needed_by)
     required = require_definition_antigens(request.phenotype_code,
                                            request.required_antigens)
-    require_int_range(request.units_needed, "units_needed", minimum=1, maximum=20)
+    validation.require_int_range(request.units_needed, "units_needed", minimum=1, maximum=20)
     if request.needed_by <= request.requested_at:
         reject("needed_by must be after the request moment", "needed_by_not_future")
     if request.status in (RequestStatus.MATCHED, RequestStatus.SHIPPED,
@@ -141,14 +134,15 @@ def validate_request(request: InternationalRareRequest) -> InternationalRareRequ
             not request.matched_frozen_unit_id):
         reject(f"a {request.status.value} request needs a shipped frozen unit",
                "shipped_without_unit")
-    return cleaned_rare_record(request, request_id=require_identifier,
-                               requesting_centre=require_text, patient_ref=require_identifier,
+    return cleaned_rare_record(request, request_id=validation.require_identifier,
+                               requesting_centre=validation.require_text,
+                               patient_ref=validation.require_identifier,
                                requesting_country=validate_country_code(
                                    request.requesting_country, "requesting_country"),
                                required_antigens=required,
-                               matched_frozen_unit_id=require_optional_identifier(
+                               matched_frozen_unit_id=validation.require_optional_identifier(
                                    request.matched_frozen_unit_id, "matched_frozen_unit_id"),
-                               matched_donor_id=require_optional_identifier(
+                               matched_donor_id=validation.require_optional_identifier(
                                    request.matched_donor_id, "matched_donor_id"))
 
 
@@ -178,9 +172,9 @@ class FulfilmentAssessment:
 def assess_fulfilment(request: InternationalRareRequest, *, frozen_available: int,
                       active_donors: int) -> FulfilmentAssessment:
     """Cover order: frozen stock first, donor recall, then escalation."""
-    require_int_range(frozen_available, "frozen_available", minimum=0,
+    validation.require_int_range(frozen_available, "frozen_available", minimum=0,
                       maximum=100_000)
-    require_int_range(active_donors, "active_donors", minimum=0, maximum=100_000)
+    validation.require_int_range(active_donors, "active_donors", minimum=0, maximum=100_000)
     frozen_cover = min(request.units_needed, frozen_available)
     donor_cover = min(request.units_needed - frozen_cover, active_donors)
     shortfall = request.units_needed - frozen_cover - donor_cover
