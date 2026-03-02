@@ -17,15 +17,8 @@ import re
 from dataclasses import dataclass
 from fractions import Fraction
 
+from veinline import validation
 from veinline.failures import reject
-from veinline.validation import (
-    ParseableEnum,
-    RecordT,
-    cleaned_record,
-    normalise_names,
-    require_int_range,
-    require_text,
-)
 
 # Extended profile, reporting order; names are case-sensitive.
 RARE_ANTIGEN_ORDER = (
@@ -41,7 +34,7 @@ RARE_FREQUENCY_CEILING = Fraction(1, 1000)
 _COUNTRY_CODE = re.compile(r"[A-Z]{2}")
 
 
-class RarePhenotypeCode(ParseableEnum):
+class RarePhenotypeCode(validation.ParseableEnum):
     """Catalogue codes, in reporting order (rarest systems first)."""
 
     RH_NULL = "rh_null"
@@ -94,7 +87,7 @@ class RarePhenotypeDefinition:
 
     def expected_in(self, donors_screened: int) -> Fraction:
         """Exact expected matches among ``donors_screened`` donors."""
-        require_int_range(donors_screened, "donors_screened", minimum=0,
+        validation.require_int_range(donors_screened, "donors_screened", minimum=0,
                           maximum=100_000_000)
         return self.frequency * donors_screened
 
@@ -169,14 +162,14 @@ class PhenotypeClaim:
         return definition_for(self.phenotype_code)
 
 
-def cleaned_rare_record(record: RecordT, **fields: object) -> RecordT:
-    """cleaned_record with the shared actor cleaner spelled once."""
-    return cleaned_record(record, actor=(require_text, "actor"), **fields)
+def cleaned_rare_record(record: validation.RecordT, **fields: object) -> validation.RecordT:
+    """validation.cleaned_record with the shared actor cleaner spelled once."""
+    return validation.cleaned_record(record, actor=(validation.require_text, "actor"), **fields)
 
 
 def normalise_rare_antigens(names: tuple[str, ...]) -> tuple[str, ...]:
     """Validate an antigen profile, returned in reporting order."""
-    return normalise_names(names, RARE_ANTIGENS, label="rare antigen",
+    return validation.normalise_names(names, RARE_ANTIGENS, label="rare antigen",
                            unknown_code="unknown_rare_antigen",
                            duplicate_message="an antigen profile must not repeat an antigen",
                            duplicate_code="duplicate_rare_antigen", order=RARE_ANTIGEN_ORDER)
