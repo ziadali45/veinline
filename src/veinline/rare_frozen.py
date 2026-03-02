@@ -130,10 +130,9 @@ def validate_frozen_unit(unit: FrozenRareUnit) -> FrozenRareUnit:
                f"the ten-year window ending {latest.isoformat()}",
                "implausible_frozen_expiry")
     _require_thaw_state(unit)
-    return cleaned_rare_record(
-        unit, frozen_unit_id=require_identifier, donor_id=require_identifier,
-        source_unit_id=require_identifier, storage_location=require_text,
-        negative_antigens=negatives)
+    return cleaned_rare_record(unit, frozen_unit_id=require_identifier,
+                               donor_id=require_identifier, source_unit_id=require_identifier,
+                               storage_location=require_text, negative_antigens=negatives)
 
 
 def _require_thaw_state(unit: FrozenRareUnit) -> None:

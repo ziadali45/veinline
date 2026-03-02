@@ -175,13 +175,17 @@ def _grade(evidence: tuple[str, ...]) -> tuple[DonorSeverityGrade, tuple[str, ..
         return DonorSeverityGrade.GRADE_5, ("death",)
     if "life_threatening_intervention" in evidence:
         return DonorSeverityGrade.GRADE_4, ("life_threatening_intervention",)
-    severe = tuple(code for code in _GRADE_3_EVIDENCE if code in evidence)
-    if severe:
-        return DonorSeverityGrade.GRADE_3, severe
-    moderate = tuple(code for code in _GRADE_2_EVIDENCE if code in evidence)
-    if moderate:
-        return DonorSeverityGrade.GRADE_2, moderate
+    for grade, codes in ((DonorSeverityGrade.GRADE_3, _GRADE_3_EVIDENCE),
+                         (DonorSeverityGrade.GRADE_2, _GRADE_2_EVIDENCE)):
+        cited = tuple(code for code in codes if code in evidence)
+        if cited:
+            return grade, cited
     return DonorSeverityGrade.GRADE_1, ("symptoms_only",)
+
+
+def _cited(table: dict[DonorEventType, tuple[str, ...]], event_type: DonorEventType,
+           evidence: tuple[str, ...]) -> tuple[str, ...]:
+    return tuple(code for code in table.get(event_type, ()) if code in evidence)
 
 
 def assess_event(event_type: DonorEventType, *, onset_minutes: int,
@@ -200,28 +204,29 @@ def assess_event(event_type: DonorEventType, *, onset_minutes: int,
     severity, severity_reasons = _grade(cited)
     window = definition_for(event_type).onset_window_minutes
     compatible = 0 <= onset_minutes <= window
-    definitive = tuple(c for c in _DEFINITIVE_EVIDENCE.get(event_type, ()) if c in cited)
-    strong = tuple(c for c in _STRONG_EVIDENCE.get(event_type, ()) if c in cited)
+    definitive = _cited(_DEFINITIVE_EVIDENCE, event_type, cited)
+    strong = _cited(_STRONG_EVIDENCE, event_type, cited)
     confirmed_alternative = "alternative_diagnosis_confirmed" in cited
     level: ImputabilityLevel
     reasons: tuple[str, ...]
-    if not compatible:
-        level = ImputabilityLevel.EXCLUDED if confirmed_alternative \
-            or alternative is AlternativeCause.DEFINITE else ImputabilityLevel.UNLIKELY
-        reasons = ("outside_onset_window",)
-    elif confirmed_alternative or alternative is AlternativeCause.DEFINITE:
-        level = ImputabilityLevel.EXCLUDED if confirmed_alternative \
-            else ImputabilityLevel.UNLIKELY
-        reasons = ("alternative_diagnosis_confirmed",) if confirmed_alternative \
-            else ("definite_alternative_cause",)
-    elif definitive and alternative is AlternativeCause.POSSIBLE:
-        level, reasons = ImputabilityLevel.PROBABLE, (*definitive, "possible_alternative_cause")
-    elif definitive:
-        level, reasons = ImputabilityLevel.DEFINITE, definitive
-    elif strong and alternative is AlternativeCause.POSSIBLE:
-        level, reasons = ImputabilityLevel.POSSIBLE, (*strong, "possible_alternative_cause")
-    elif strong:
-        level, reasons = ImputabilityLevel.PROBABLE, strong
+    definite_alternative = alternative is AlternativeCause.DEFINITE
+    if not compatible or confirmed_alternative or definite_alternative:
+        excluded = confirmed_alternative or (not compatible and definite_alternative)
+        level = ImputabilityLevel.EXCLUDED if excluded else ImputabilityLevel.UNLIKELY
+        if not compatible:
+            reasons = ("outside_onset_window",)
+        elif confirmed_alternative:
+            reasons = ("alternative_diagnosis_confirmed",)
+        else:
+            reasons = ("definite_alternative_cause",)
+    elif definitive or strong:
+        cited_evidence = definitive or strong
+        if alternative is AlternativeCause.POSSIBLE:
+            level = ImputabilityLevel.PROBABLE if definitive else ImputabilityLevel.POSSIBLE
+            reasons = (*cited_evidence, "possible_alternative_cause")
+        else:
+            level = ImputabilityLevel.DEFINITE if definitive else ImputabilityLevel.PROBABLE
+            reasons = cited_evidence
     else:
         level, reasons = ImputabilityLevel.POSSIBLE, ("timing_compatible_only",)
     return DonorEventAssessment(severity, severity_reasons, level, reasons, compatible)

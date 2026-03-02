@@ -48,6 +48,10 @@ class RateCell:
     rate: Fraction | None
 
 
+def _severe_count(events: list[DonorSafetyEvent] | tuple[DonorSafetyEvent, ...]) -> int:
+    return sum(1 for event in events if event.is_severe)
+
+
 def rate_cells(events: tuple[DonorSafetyEvent, ...], denominators: Mapping[str, int],
                key_of: Callable[[DonorSafetyEvent], str]) -> tuple[RateCell, ...]:
     """Slice events by ``key_of`` against per-key donation denominators.
@@ -59,15 +63,16 @@ def rate_cells(events: tuple[DonorSafetyEvent, ...], denominators: Mapping[str, 
     grouped: dict[str, list[DonorSafetyEvent]] = {key: [] for key in denominators}
     for event in events:
         grouped.setdefault(key_of(event), []).append(event)
-    cells = []
-    for key in sorted(grouped):
-        slice_events = grouped[key]
-        donations = denominators.get(key, 0)
-        cells.append(RateCell(key=key, events=len(slice_events),
-                              severe_events=sum(1 for e in slice_events if e.is_severe),
-                              donations=donations,
-                              rate=rate_per_10000(len(slice_events), donations)))
-    return tuple(cells)
+    return tuple(_rate_cell(key, grouped[key], denominators.get(key, 0))
+                 for key in sorted(grouped))
+
+
+def _rate_cell(key: str, slice_events: list[DonorSafetyEvent], donations: int) -> RateCell:
+    return RateCell(key=key, events=len(slice_events), severe_events=_severe_count(slice_events),
+                    donations=donations, rate=rate_per_10000(len(slice_events), donations))
+
+
+_TYPE_ORDER = {t.value: index for index, t in enumerate(DonorEventType)}
 
 
 def rates_by_type(events: tuple[DonorSafetyEvent, ...],
@@ -75,8 +80,7 @@ def rates_by_type(events: tuple[DonorSafetyEvent, ...],
     """Per-type rates over all donations, taxonomy order, zeros kept."""
     denominators = {t.value: donations for t in DonorEventType}
     cells = rate_cells(events, denominators, lambda e: e.event_type.value)
-    order = {t.value: index for index, t in enumerate(DonorEventType)}
-    return tuple(sorted(cells, key=lambda cell: order[cell.key]))
+    return tuple(sorted(cells, key=lambda cell: _TYPE_ORDER[cell.key]))
 
 
 def rates_by_site(events: tuple[DonorSafetyEvent, ...],
@@ -93,12 +97,8 @@ def rates_by_experience(events: tuple[DonorSafetyEvent, ...],
 
 def alert_types(cells: tuple[RateCell, ...]) -> tuple[str, ...]:
     """Types whose exact rate exceeds the taxonomy alert threshold."""
-    flagged = []
-    for cell in cells:
-        threshold = definition_for(DonorEventType.parse(cell.key)).alert_per_10000
-        if cell.rate is not None and cell.rate > threshold:
-            flagged.append(cell.key)
-    return tuple(flagged)
+    return tuple(cell.key for cell in cells if cell.rate is not None and cell.rate
+                 > definition_for(DonorEventType.parse(cell.key)).alert_per_10000)
 
 
 @dataclass(frozen=True)
@@ -120,18 +120,20 @@ def risk_factor_cells(events: tuple[DonorSafetyEvent, ...]) -> tuple[RiskFactorC
     is a prevention target even though its per-donation rate is not
     measurable from this record.
     """
-    severe_total = sum(1 for event in events if event.is_severe)
-    cells = []
-    for factor in sorted(RISK_FACTORS):
-        cited = [event for event in events if factor in event.risk_factors]
-        if not cited:
-            continue
-        severe = sum(1 for event in cited if event.is_severe)
-        cells.append(RiskFactorCell(
-            factor=factor, events=len(cited), severe_events=severe,
-            share_of_events=Fraction(len(cited), len(events)) if events else None,
-            share_of_severe=Fraction(severe, severe_total) if severe_total else None))
+    severe_total = _severe_count(events)
+    cells = [_risk_factor_cell(factor, cited, len(events), severe_total)
+             for factor in sorted(RISK_FACTORS)
+             if (cited := [event for event in events if factor in event.risk_factors])]
     return tuple(sorted(cells, key=lambda cell: (-cell.events, cell.factor)))
+
+
+def _risk_factor_cell(factor: str, cited: list[DonorSafetyEvent], total: int,
+                      severe_total: int) -> RiskFactorCell:
+    severe = _severe_count(cited)
+    return RiskFactorCell(
+        factor=factor, events=len(cited), severe_events=severe,
+        share_of_events=Fraction(len(cited), total) if total else None,
+        share_of_severe=Fraction(severe, severe_total) if severe_total else None)
 
 
 @dataclass(frozen=True)
@@ -158,14 +160,14 @@ def follow_up_completion(pairs: tuple[tuple[DonorSafetyEvent, FollowUpState], ..
     """
     due = [(event, state) for event, state in pairs
            if state.completed or event.follow_up_due_at <= now]
-    completed = [(event, state) for event, state in due if state.completed]
-    on_time = sum(1 for event, state in completed
-                  if state.completed_at is not None
-                  and state.completed_at <= event.follow_up_due_at)
+    completed = [(event, completed_at) for event, state in due
+                 if (completed_at := state.completed_at) is not None]
+    on_time = sum(1 for event, completed_at in completed
+                  if completed_at <= event.follow_up_due_at)
     mean_days = None
     if completed:
-        seconds = sum(int((state.completed_at - event.occurred_at).total_seconds())
-                      for event, state in completed if state.completed_at is not None)
+        seconds = sum(int((completed_at - event.occurred_at).total_seconds())
+                      for event, completed_at in completed)
         mean_days = Fraction(seconds, 86400 * len(completed))
     return FollowUpCompletion(
         due_events=len(due), completed=len(completed), completed_on_time=on_time,
@@ -214,15 +216,16 @@ def assess_trend(periods: tuple[PeriodRate, ...]) -> TrendAssessment:
     than two usable periods, or a zero mean with a zero slope, is
     reported plainly instead of dividing by nothing.
     """
-    usable = [(index, p.rate) for index, p in enumerate(periods) if p.rate is not None]
+    usable: list[tuple[int, Fraction]] = [(index, period.rate) for index, period
+                                          in enumerate(periods) if period.rate is not None]
     if len(usable) in (0, 1):
         return TrendAssessment(periods, None, None, None, "insufficient_data")
     count = len(usable)
     mean_x = Fraction(sum(index for index, _ in usable), count)
-    mean_y: Fraction = sum((rate for _, rate in usable if rate is not None), Fraction(0)) / count
+    mean_y = sum((rate for _, rate in usable), Fraction(0)) / count
     spread = sum(((Fraction(index) - mean_x) ** 2 for index, _ in usable), Fraction(0))
     covariance = sum(((Fraction(index) - mean_x) * (rate - mean_y)
-                      for index, rate in usable if rate is not None), Fraction(0))
+                      for index, rate in usable), Fraction(0))
     slope = covariance / spread
     if mean_y == 0:
         verdict = "stable" if slope == 0 else "rising"
