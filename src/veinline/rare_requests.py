@@ -141,16 +141,15 @@ def validate_request(request: InternationalRareRequest) -> InternationalRareRequ
             not request.matched_frozen_unit_id):
         reject(f"a {request.status.value} request needs a shipped frozen unit",
                "shipped_without_unit")
-    return cleaned_rare_record(
-        request, request_id=require_identifier,
-        requesting_centre=require_text, patient_ref=require_identifier,
-        requesting_country=validate_country_code(
-            request.requesting_country, "requesting_country"),
-        required_antigens=required,
-        matched_frozen_unit_id=require_optional_identifier(
-            request.matched_frozen_unit_id, "matched_frozen_unit_id"),
-        matched_donor_id=require_optional_identifier(
-            request.matched_donor_id, "matched_donor_id"))
+    return cleaned_rare_record(request, request_id=require_identifier,
+                               requesting_centre=require_text, patient_ref=require_identifier,
+                               requesting_country=validate_country_code(
+                                   request.requesting_country, "requesting_country"),
+                               required_antigens=required,
+                               matched_frozen_unit_id=require_optional_identifier(
+                                   request.matched_frozen_unit_id, "matched_frozen_unit_id"),
+                               matched_donor_id=require_optional_identifier(
+                                   request.matched_donor_id, "matched_donor_id"))
 
 
 @dataclass(frozen=True)
