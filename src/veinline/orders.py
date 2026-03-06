@@ -20,6 +20,7 @@ from veinline.records import Noted
 from veinline.timeutil import require_all_aware
 from veinline.validation import (
     ParseableEnum,
+    normalise_names,
     require_identifier,
     require_int_range,
     require_text,
@@ -146,14 +147,10 @@ def normalise_antigens(required: tuple[str, ...]) -> tuple[str, ...]:
     antigens), so they are never upper-cased into each other; only
     surrounding whitespace is stripped.
     """
-    cleaned = tuple(name.strip() for name in required)
-    unknown = [name for name in cleaned if name not in KNOWN_ANTIGENS]
-    if unknown:
-        known = ", ".join(sorted(KNOWN_ANTIGENS))
-        reject(f"unknown antigen(s) {unknown}; expected from {known}", "unknown_antigen")
-    if len(set(cleaned)) != len(cleaned):
-        reject("required antigens must not repeat", "duplicate_antigen_requirement")
-    return cleaned
+    return normalise_names(required, KNOWN_ANTIGENS, label="antigen",
+                           unknown_code="unknown_antigen",
+                           duplicate_message="required antigens must not repeat",
+                           duplicate_code="duplicate_antigen_requirement")
 
 
 def validate_order_line(line: OrderLine, *, placed_at: datetime) -> OrderLine:
