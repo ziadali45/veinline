@@ -17,6 +17,16 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from fractions import Fraction
 
+from veinline.eligibility_common import (
+    AdvFinding,
+    FindingKind,
+    catalogue_entry,
+    clean_code,
+    collect_finding,
+    dated_finding,
+    open_ended_finding,
+    require_not_future,
+)
 from veinline.failures import reject
 from veinline.validation import ParseableEnum, require_int_range
 
@@ -24,59 +34,6 @@ CATALOGUE_VERSION = "2026.1"
 # Open-ended findings are reviewed, not left standing.
 REVIEW_DAYS = 28
 
-
-class FindingKind(ParseableEnum):
-    TEMPORARY = "temporary"
-    PERMANENT = "permanent"
-    OPEN_ENDED = "open_ended"
-
-
-@dataclass(frozen=True)
-class AdvFinding:
-    """One triggered rule: what bars donation, and until when.
-
-    ``eligible_on`` is None for permanent and open-ended findings;
-    ``kind`` tells those apart. ``anchor_on`` is the date the window
-    ran from, None when there is no such date (still taking a drug,
-    currently pregnant, a blood-pressure reading today).
-    """
-
-    code: str
-    category: str
-    kind: FindingKind
-    anchor_on: date | None
-    eligible_on: date | None
-    detail: str
-
-
-def _dated(code: str, category: str, anchor: date, days: int, on: date,
-           *, detail: str) -> AdvFinding | None:
-    eligible_on = anchor + timedelta(days=days)
-    if on >= eligible_on:
-        return None
-    return AdvFinding(code, category, FindingKind.TEMPORARY, anchor, eligible_on, detail)
-
-
-def _require_not_future(anchor: date | None, on: date, field: str) -> None:
-    if anchor is not None and anchor > on:
-        reject(f"{field} {anchor} is after the assessment date {on}",
-               "eligibility_date_in_future")
-
-
-def _clean_code(text: str) -> str:
-    """Catalogue code spelling: case, dashes, and spaces forgiven."""
-    return text.strip().lower().replace("-", "_").replace(" ", "_")
-
-
-def _open_ended(code: str, category: str, detail: str) -> AdvFinding:
-    """A finding with no honest eligible date yet; review instead."""
-    return AdvFinding(code, category, FindingKind.OPEN_ENDED, None, None, detail)
-
-
-def _collect(findings: list[AdvFinding], finding: AdvFinding | None) -> None:
-    """Append a dated finding when its window still bars donation."""
-    if finding is not None:
-        findings.append(finding)
 
 
 @dataclass(frozen=True)
@@ -135,19 +92,14 @@ _MEDICATION_INDEX = {medication.code: medication for medication in MEDICATIONS}
 
 def medication_by_code(code: str) -> Medication:
     """One catalogue drug by code; an unknown code refuses (exit 2)."""
-    cleaned = _clean_code(code)
-    medication = _MEDICATION_INDEX.get(cleaned)
-    if medication is None:
-        valid = ", ".join(sorted(_MEDICATION_INDEX))
-        reject(f"unknown medication {code!r}; expected one of {valid}", "unknown_medication")
-    return medication
+    return catalogue_entry(_MEDICATION_INDEX, code, "medication", "unknown_medication")
 
 
 def medications_in_category(category: str | None) -> tuple[Medication, ...]:
     """Catalogue drugs, optionally one category; unknown refuses."""
     if category is None:
         return MEDICATIONS
-    cleaned = _clean_code(category)
+    cleaned = clean_code(category)
     chosen = tuple(med for med in MEDICATIONS if med.category == cleaned)
     if not chosen:
         valid = ", ".join(sorted({med.category for med in MEDICATIONS}))
@@ -188,7 +140,7 @@ def medication_findings(uses: tuple[MedicationUseAdv, ...], *, on: date,
         if not use.still_taking and use.last_taken_on is None:
             reject(f"{medication.code}: give a last-dose date or still taking",
                    "incomplete_medication")
-        _require_not_future(use.last_taken_on, on, "last_taken_on")
+        require_not_future(use.last_taken_on, on, "last_taken_on")
         if medication.platelet_only and not for_platelets:
             continue
         code = f"medication_{medication.code}"
@@ -197,15 +149,15 @@ def medication_findings(uses: tuple[MedicationUseAdv, ...], *, on: date,
                 code, "medication", FindingKind.PERMANENT, use.last_taken_on, None,
                 f"{medication.name}: {medication.basis}; permanent deferral"))
         elif use.still_taking:
-            findings.append(_open_ended(
+            findings.append(open_ended_finding(
                 code, "medication", f"still taking {medication.name}; "
                 f"{medication.washout_days}-day washout has not started"))
         elif use.last_taken_on is not None:
-            finding = _dated(code, "medication", use.last_taken_on,
+            finding = dated_finding(code, "medication", use.last_taken_on,
                              medication.washout_days, on, detail=
                              f"last {medication.name} dose {use.last_taken_on}; "
                              f"{medication.washout_days}-day washout")
-            _collect(findings, finding)
+            collect_finding(findings, finding)
     return tuple(findings)
 
 class MalariaRisk(ParseableEnum):
@@ -261,13 +213,7 @@ _STAY_BAND_STARTS = (7, 28, 183)  # nights where the next band begins
 
 
 def travel_region_by_code(code: str) -> TravelRegion:
-    cleaned = _clean_code(code)
-    region = _REGION_INDEX.get(cleaned)
-    if region is None:
-        valid = ", ".join(sorted(_REGION_INDEX))
-        reject(f"unknown travel region {code!r}; expected one of {valid}",
-               "unknown_travel_region")
-    return region
+    return catalogue_entry(_REGION_INDEX, code, "travel region", "unknown_travel_region")
 
 
 def travel_deferral_days(region: TravelRegion, nights: int, *,
@@ -303,7 +249,7 @@ def travel_findings(trips: tuple[TravelInput, ...], *, on: date) -> tuple[AdvFin
     latest: dict[str, TravelInput] = {}
     for trip in trips:
         region = travel_region_by_code(trip.region)
-        _require_not_future(trip.returned_on, on, "returned_on")
+        require_not_future(trip.returned_on, on, "returned_on")
         current = latest.get(region.code)
         if current is None or (trip.returned_on, trip.nights) > (current.returned_on,
                                                                   current.nights):
@@ -324,9 +270,9 @@ def travel_findings(trips: tuple[TravelInput, ...], *, on: date) -> tuple[AdvFin
             detail += "; fever after return"
         if not trip.prophylaxis_completed:
             detail += "; prophylaxis course incomplete"
-        finding = _dated(f"malaria_travel_{code}", "travel", trip.returned_on, days,
+        finding = dated_finding(f"malaria_travel_{code}", "travel", trip.returned_on, days,
                          on, detail=detail)
-        _collect(findings, finding)
+        collect_finding(findings, finding)
     return tuple(findings)
 
 
@@ -368,13 +314,13 @@ def body_art_findings(entries: tuple[BodyArtInput, ...], *,
     """Latest barring finding per body-art code."""
     latest: dict[str, AdvFinding] = {}
     for entry in entries:
-        _require_not_future(entry.on, on, "body_art_on")
+        require_not_future(entry.on, on, "body_art_on")
         days = body_art_deferral_days(entry)
         if days == 0:
             continue
         suffix = "_mucosal" if entry.mucosal else ""
         setting = "mucosal" if entry.mucosal else "unlicensed or unknown setting"
-        finding = _dated(f"{entry.kind.value}{suffix}_recent", "body_art", entry.on,
+        finding = dated_finding(f"{entry.kind.value}{suffix}_recent", "body_art", entry.on,
                          days, on, detail=f"{entry.kind.value} on {entry.on} "
                          f"({setting}); {days}-day deferral")
         if finding is None:
@@ -442,7 +388,7 @@ def _validate_reproductive(entry: ReproductiveInput, on: date) -> None:
     for field, anchor in (("delivered_on", entry.delivered_on),
                           ("pregnancy_ended_on", entry.pregnancy_ended_on),
                           ("weaned_on", entry.weaned_on)):
-        _require_not_future(anchor, on, field)
+        require_not_future(anchor, on, field)
 
 
 def reproductive_findings(entry: ReproductiveInput, *,
@@ -451,32 +397,32 @@ def reproductive_findings(entry: ReproductiveInput, *,
     _validate_reproductive(entry, on)
     findings: list[AdvFinding] = []
     if entry.pregnant:
-        findings.append(_open_ended("pregnancy_current", "reproductive",
+        findings.append(open_ended_finding("pregnancy_current", "reproductive",
                                     "currently pregnant; re-screen after delivery"))
     if entry.delivered_on is not None:
-        finding = _dated("recent_delivery", "reproductive", entry.delivered_on,
+        finding = dated_finding("recent_delivery", "reproductive", entry.delivered_on,
                          DELIVERY_DEFERRAL_DAYS, on,
                          detail=f"{entry.delivery_mode} delivery on "
                          f"{entry.delivered_on}; {DELIVERY_DEFERRAL_DAYS}-day deferral")
-        _collect(findings, finding)
+        collect_finding(findings, finding)
     if entry.pregnancy_ended_on is not None and entry.gestation_weeks is not None:
         band = (0 if entry.gestation_weeks < _EARLY_END_WEEKS
                 else 1 if entry.gestation_weeks < _LATE_END_WEEKS else 2)
         days = _PREGNANCY_END_DAYS[band]
-        finding = _dated("pregnancy_ended_recent", "reproductive",
+        finding = dated_finding("pregnancy_ended_recent", "reproductive",
                          entry.pregnancy_ended_on, days, on,
                          detail=f"pregnancy ended at {entry.gestation_weeks} weeks "
                          f"on {entry.pregnancy_ended_on}; {days}-day deferral")
-        _collect(findings, finding)
+        collect_finding(findings, finding)
     if entry.breastfeeding:
-        findings.append(_open_ended("breastfeeding_current", "reproductive",
+        findings.append(open_ended_finding("breastfeeding_current", "reproductive",
                                     "currently breastfeeding; re-screen after weaning"))
     if entry.weaned_on is not None:
-        finding = _dated("breastfeeding_recently_ended", "reproductive",
+        finding = dated_finding("breastfeeding_recently_ended", "reproductive",
                          entry.weaned_on, WEANING_DEFERRAL_DAYS, on,
                          detail=f"breastfeeding ended {entry.weaned_on}; "
                          f"{WEANING_DEFERRAL_DAYS}-day deferral")
-        _collect(findings, finding)
+        collect_finding(findings, finding)
     return tuple(findings)
 
 
@@ -547,7 +493,7 @@ def _cardio_vital_findings(entry: CardioInput) -> list[AdvFinding]:
                     and DIASTOLIC_ACCEPT[0] <= diastolic <= DIASTOLIC_ACCEPT[1])
         if severe or not in_range:
             code = "blood_pressure_severe" if severe else "blood_pressure_out_of_range"
-            findings.append(_open_ended(
+            findings.append(open_ended_finding(
                 code, "cardiovascular",
                 f"blood pressure {systolic}/{diastolic} mmHg outside accepted "
                 f"{SYSTOLIC_ACCEPT[0]}-{SYSTOLIC_ACCEPT[1]}/"
@@ -557,7 +503,7 @@ def _cardio_vital_findings(entry: CardioInput) -> list[AdvFinding]:
                           code="implausible_pulse")
         minimum = ATHLETE_PULSE_MINIMUM if entry.athlete else PULSE_ACCEPT[0]
         if not minimum <= entry.pulse_bpm <= PULSE_ACCEPT[1]:
-            findings.append(_open_ended(
+            findings.append(open_ended_finding(
                 "pulse_out_of_range", "cardiovascular",
                 f"pulse {entry.pulse_bpm} bpm outside accepted "
                 f"{minimum}-{PULSE_ACCEPT[1]}; medical review"))
@@ -566,25 +512,21 @@ def _cardio_vital_findings(entry: CardioInput) -> list[AdvFinding]:
 
 def cardio_findings(entry: CardioInput, *, on: date) -> tuple[AdvFinding, ...]:
     """Cardiovascular deferrals from vitals and declared history."""
-    _require_not_future(entry.last_event_on, on, "last_event_on")
+    require_not_future(entry.last_event_on, on, "last_event_on")
     findings = _cardio_vital_findings(entry)
     for code in sorted(set(entry.history)):
-        cleaned = _clean_code(code)
-        catalogue = _CARDIO_HISTORY.get(cleaned)
-        if catalogue is None:
-            valid = ", ".join(sorted(_CARDIO_HISTORY))
-            reject(f"unknown cardiovascular history {code!r}; expected one of {valid}",
-                   "unknown_cardio_history")
-        kind, days, wording = catalogue
+        cleaned = clean_code(code)
+        kind, days, wording = catalogue_entry(
+            _CARDIO_HISTORY, code, "cardiovascular history", "unknown_cardio_history")
         if kind is FindingKind.TEMPORARY:
             if entry.last_event_on is None or days is None:
                 reject(f"{cleaned} needs the date it occurred",
                        "incomplete_cardio_history")
-            finding = _dated(f"cardio_{cleaned}", "cardiovascular",
+            finding = dated_finding(f"cardio_{cleaned}", "cardiovascular",
                              entry.last_event_on, days, on,
                              detail=f"{wording} on {entry.last_event_on}; "
                              f"{days}-day deferral")
-            _collect(findings, finding)
+            collect_finding(findings, finding)
         else:
             findings.append(AdvFinding(f"cardio_{cleaned}", "cardiovascular", kind,
                                        entry.last_event_on, None, wording))
@@ -654,12 +596,7 @@ def score_ira(answers: tuple[str, ...]) -> IraResult:
     """Score the yes-answers; unknown codes refuse, repeats count once."""
     chosen: list[IraQuestion] = []
     for answer in answers:
-        cleaned = _clean_code(answer)
-        question = _IRA_INDEX.get(cleaned)
-        if question is None:
-            valid = ", ".join(sorted(_IRA_INDEX))
-            reject(f"unknown IRA answer {answer!r}; expected one of {valid}",
-                   "unknown_ira_answer")
+        question = catalogue_entry(_IRA_INDEX, answer, "IRA answer", "unknown_ira_answer")
         if question not in chosen:
             chosen.append(question)
     score = sum(question.points for question in chosen)
@@ -684,7 +621,7 @@ def ira_findings(answers: tuple[str, ...], last_exposure_on: date | None, *,
     because inventing the anchor would invent the eligible date.
     """
     result = score_ira(answers)
-    _require_not_future(last_exposure_on, on, "last_exposure_on")
+    require_not_future(last_exposure_on, on, "last_exposure_on")
     if result.deferral_days is None:
         return result, (AdvFinding(
             "ira_injecting_drug_use", "risk_assessment", FindingKind.PERMANENT,
@@ -696,7 +633,7 @@ def ira_findings(answers: tuple[str, ...], last_exposure_on: date | None, *,
     if last_exposure_on is None:
         reject(f"IRA score {result.score} defers; give the last exposure date",
                "incomplete_ira_answer")
-    finding = _dated("ira_risk_score", "risk_assessment", last_exposure_on,
+    finding = dated_finding("ira_risk_score", "risk_assessment", last_exposure_on,
                      result.deferral_days, on,
                      detail=f"IRA score {result.score}/{result.max_score} "
                      f"({result.band}); {result.deferral_days} days from last "
