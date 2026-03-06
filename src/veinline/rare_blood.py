@@ -67,6 +67,7 @@ from veinline.rare_thaw import (
     validate_thaw_check,
 )
 from veinline.records import Noted
+from veinline.validation import RecordT
 
 __all__ = [
     "FROZEN_SHELF_LIFE_YEARS", "HAEMATOCRIT_BAND_PCT", "HAEMOLYSIS_CEILING_PCT", "PCT_BAND",
@@ -74,10 +75,10 @@ __all__ = [
     "RECOVERY_FLOOR_PCT", "RESIDUAL_GLYCEROL_CEILING_PCT", "VOLUME_ML_BAND", "BloodGroup",
     "FrozenRareUnit", "FrozenUnitStatus", "FulfilmentAssessment", "GlycerolMethod",
     "InternationalRareRequest", "PhenotypeClaim", "RareDonorRegistration", "RarePhenotypeCode",
-    "RarePhenotypeDefinition", "RareUnitEvent", "RareUnitEventKind", "RegistryStatus",
-    "RequestStatus", "RequestUrgency", "ThawWashAssessment", "ThawWashCheck", "WashMethod",
-    "assess_fulfilment", "assess_thaw_wash", "build_thaw_check", "definition_for",
-    "derive_frozen_expiry", "extra_negative_count", "frequency_tier",
+    "RarePhenotypeDefinition", "RareUnitEvent", "RareUnitEventKind", "RecordT",
+    "RegistryStatus", "RequestStatus", "RequestUrgency", "ThawWashAssessment", "ThawWashCheck",
+    "WashMethod", "assess_fulfilment", "assess_thaw_wash", "build_thaw_check",
+    "definition_for", "derive_frozen_expiry", "extra_negative_count", "frequency_tier",
     "matches_antigen_profile", "normalise_rare_antigens", "request_transition_refusal",
     "require_definition_antigens", "validate_country_code", "validate_event",
     "validate_frozen_unit", "validate_registration", "validate_request", "validate_thaw_check",
