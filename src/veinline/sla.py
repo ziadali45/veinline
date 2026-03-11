@@ -11,193 +11,46 @@ unit and the penny -- never a float rounding away from the target.
 
 from __future__ import annotations
 
-from calendar import monthrange
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 from fractions import Fraction
 
-from veinline.billing import percent_of, require_minor_units
-from veinline.errors import VeinlineError
+from veinline.billing import percent_of
 from veinline.failures import reject
 from veinline.orders import Urgency
 from veinline.records import Noted, Reasoned
+from veinline.sla_definition import (
+    MAX_CREDIT_PERCENT,
+    MAX_DELIVERY_MINUTES,
+    MAX_PERIOD_DAYS,
+    MIN_DELIVERY_MINUTES,
+    CreditAmount,
+    HospitalContractRef,
+    SlaDefinition,
+    SlaStatus,
+    SlaTargets,
+    month_bounds,
+    parse_month,
+    period_label,
+    previous_month_bounds,
+    validate_definition,
+    validate_period,
+)
 from veinline.timeutil import require_aware
-from veinline.validation import ParseableEnum, require_identifier, require_int_range
 from veinline.validation import exact_rate as _rate
+from veinline.validation import require_identifier, require_int_range
 
-# Delivery windows are whole minutes. The floors stop a promise no
-# transport run could keep; the ceilings stop a window so wide the
-# urgency label means nothing (routine caps at seven days).
-MIN_DELIVERY_MINUTES = {Urgency.EMERGENCY: 15, Urgency.URGENT: 30, Urgency.ROUTINE: 60}
-MAX_DELIVERY_MINUTES = {Urgency.EMERGENCY: 1440, Urgency.URGENT: 4320,
-                        Urgency.ROUTINE: 10080}
-MAX_CREDIT_PERCENT = 100
-MAX_PERIOD_DAYS = 366
-
-
-def _require_rate(value: Fraction, field: str) -> Fraction:
-    """A target rate: an exact fraction in (0, 1], never a float."""
-    if not isinstance(value, Fraction):
-        reject(f"{field} must be an exact fraction, got {value!r}", f"invalid_{field}")
-    if value <= 0 or value > 1:
-        reject(f"{field} {value} outside (0, 1]", f"{field}_out_of_range")
-    return value
-
-
-def _require_percent(value: int, field: str) -> int:
-    if type(value) is not int:
-        reject(f"{field} must be a whole percent, got {value!r}", f"invalid_{field}")
-    return require_int_range(value, field, minimum=0, maximum=MAX_CREDIT_PERCENT)
-
-
-@dataclass(frozen=True, kw_only=True)
-class _Targets:
-    """Exact rate targets a definition promises and a scorecard judges."""
-
-    fill_rate_target: Fraction
-    on_time_target: Fraction
-
-
-@dataclass(frozen=True, kw_only=True)
-class _HospitalContract:
-    """Hospital and billing contract an agreement or entry names."""
-
-    hospital_id: str
-    contract_id: str
-
-
-@dataclass(frozen=True, kw_only=True)
-class _CreditAmount:
-    """Service credit in exact minor units."""
-
-    credit_minor: int
-
-
-@dataclass(frozen=True)
-class SlaDefinition(Noted, _Targets, _HospitalContract):
-    """One hospital's service promise under one billing contract.
-
-    Delivery minutes are per urgency because an emergency order and
-    a routine top-up are different promises; a single blended window
-    would let routine speed hide emergency lateness. The monthly
-    fee is the credit base: each breach kind earns its percent of
-    the fee, and the cap percent bounds the month's total credit.
-    """
-
-    sla_id: str
-    effective_from: date
-    effective_to: date | None
-    emergency_minutes: int
-    urgent_minutes: int
-    routine_minutes: int
-    monthly_fee_minor: int
-    fill_credit_percent: int
-    on_time_credit_percent: int
-    emergency_credit_percent: int
-    credit_cap_percent: int
-    actor: str
-
-    def delivery_minutes(self, urgency: Urgency) -> int:
-        return {Urgency.EMERGENCY: self.emergency_minutes,
-                Urgency.URGENT: self.urgent_minutes,
-                Urgency.ROUTINE: self.routine_minutes}[urgency]
-
-    def deadline(self, urgency: Urgency, placed_at: datetime) -> datetime:
-        """The instant an order of ``urgency`` must be complete by."""
-        require_aware(placed_at)
-        return placed_at + timedelta(minutes=self.delivery_minutes(urgency))
-
-    def covers(self, day: date) -> bool:
-        return self.effective_from <= day and (
-            self.effective_to is None or day <= self.effective_to)
-
-    def covers_period(self, period_start: date, period_end: date) -> bool:
-        """Whether the promise spans a whole measurement period."""
-        return self.covers(period_start) and self.covers(period_end)
-
-    def overlaps(self, start: date, end: date | None) -> bool:
-        """Whether this span shares a day with ``start``..``end``."""
-        starts_before_end = end is None or self.effective_from <= end
-        ends_after_start = self.effective_to is None or self.effective_to >= start
-        return starts_before_end and ends_after_start
-
-
-def validate_definition(definition: SlaDefinition) -> SlaDefinition:
-    if definition.effective_to is not None and definition.effective_to < definition.effective_from:
-        reject("sla effective_to is before effective_from", "sla_end_before_start")
-    windows = {urgency: definition.delivery_minutes(urgency) for urgency in Urgency}
-    for urgency, minutes in windows.items():
-        field = f"{urgency.value}_minutes"
-        if type(minutes) is not int:
-            reject(f"{field} must be whole minutes, got {minutes!r}", f"invalid_{field}")
-        require_int_range(minutes, field, minimum=MIN_DELIVERY_MINUTES[urgency],
-                          maximum=MAX_DELIVERY_MINUTES[urgency])
-    if not (windows[Urgency.EMERGENCY] <= windows[Urgency.URGENT]
-            <= windows[Urgency.ROUTINE]):
-        reject("delivery windows must not shrink as urgency falls",
-               "sla_windows_out_of_order")
-    percents = {field: _require_percent(getattr(definition, field), field)
-                for field in ("fill_credit_percent", "on_time_credit_percent",
-                              "emergency_credit_percent", "credit_cap_percent")}
-    return replace(
-        definition, sla_id=require_identifier(definition.sla_id, "sla_id"),
-        hospital_id=require_identifier(definition.hospital_id, "hospital_id"),
-        contract_id=require_identifier(definition.contract_id, "contract_id"),
-        fill_rate_target=_require_rate(definition.fill_rate_target, "fill_rate_target"),
-        on_time_target=_require_rate(definition.on_time_target, "on_time_target"),
-        monthly_fee_minor=require_minor_units(definition.monthly_fee_minor,
-                                              "monthly_fee_minor"),
-        actor=definition.actor.strip(), notes=definition.notes.strip(),
-        **percents)  # type: ignore[arg-type]
-
-
-class SlaStatus(ParseableEnum):
-    COMPLIANT = "compliant"
-    BREACHED = "breached"
-    NO_ACTIVITY = "no_activity"
-
-
-def month_bounds(year: int, month: int) -> tuple[date, date]:
-    """First and last calendar day of a month, leap years included."""
-    require_int_range(year, "year", minimum=2000, maximum=2100)
-    require_int_range(month, "month", minimum=1, maximum=12)
-    return date(year, month, 1), date(year, month, monthrange(year, month)[1])
-
-
-def previous_month_bounds(month_start: date) -> tuple[date, date]:
-    """Bounds of the month before ``month_start``'s month."""
-    last_day_before = month_start - timedelta(days=1)
-    return month_bounds(last_day_before.year, last_day_before.month)
-
-
-def parse_month(text: str) -> tuple[date, date]:
-    """``YYYY-MM`` as its month bounds; anything else is refused."""
-    year_text, dash, month_text = text.strip().partition("-")
-    if dash and year_text.isdigit() and month_text.isdigit():
-        try:
-            return month_bounds(int(year_text), int(month_text))
-        except VeinlineError:
-            pass
-    return reject(f"month {text!r} is not spelled YYYY-MM", "bad_month")
-
-
-def period_label(period_start: date, period_end: date) -> str:
-    """``YYYY-MM-DD..YYYY-MM-DD`` for messages and audit details."""
-    return f"{period_start.isoformat()}..{period_end.isoformat()}"
-
-
-def validate_period(definition: SlaDefinition, period_start: date,
-                    period_end: date) -> None:
-    """A measurement period: ordered, bounded, inside the promise."""
-    if period_end < period_start:
-        reject("measurement period_end is before period_start", "sla_period_inverted")
-    if (period_end - period_start).days + 1 > MAX_PERIOD_DAYS:
-        reject(f"measurement period exceeds {MAX_PERIOD_DAYS} days", "sla_period_too_long")
-    if not definition.covers_period(period_start, period_end):
-        reject(f"sla {definition.sla_id} does not cover "
-               f"{period_label(period_start, period_end)}",
-               "sla_period_outside_definition")
-
+__all__ = [
+    "MAX_CREDIT_PERCENT", "MAX_DELIVERY_MINUTES", "MAX_PERIOD_DAYS",
+    "MIN_DELIVERY_MINUTES", "AtRiskOrder", "CreditBreakdown", "CreditLine",
+    "MonthlyScorecard", "OrderPerformance", "PerformanceAssessment",
+    "ScorecardEntry", "SlaDefinition", "SlaMeasurement", "SlaStatus",
+    "UrgencyMeasurement", "UrgencyPerformance", "assess_at_risk",
+    "assess_performance", "build_scorecard", "credit_breakdown", "credit_for",
+    "measurement_from_assessment", "month_bounds", "parse_month", "period_label",
+    "previous_month_bounds", "scorecard_entry", "urgency_measurements",
+    "validate_definition", "validate_order_performance", "validate_period",
+]
 
 @dataclass(frozen=True)
 class CreditLine:
@@ -209,7 +62,7 @@ class CreditLine:
 
 
 @dataclass(frozen=True)
-class CreditBreakdown(_CreditAmount):
+class CreditBreakdown(CreditAmount):
     """How a month's service credit was earned and bounded."""
 
     lines: tuple[CreditLine, ...]
@@ -366,7 +219,7 @@ class UrgencyPerformance(_RateCounts, _DeliveryStats):
 
 
 @dataclass(frozen=True, kw_only=True)
-class _PeriodOutcome(_CreditAmount):
+class _PeriodOutcome(CreditAmount):
     """Identity, shortfalls, and credit a period verdict carries."""
 
     sla_id: str
@@ -541,8 +394,8 @@ class _MonthScope:
 
 
 @dataclass(frozen=True)
-class ScorecardEntry(Reasoned, _MonthScope, _Targets, _RatePair, _HospitalContract,
-                     _CreditAmount):
+class ScorecardEntry(Reasoned, _MonthScope, SlaTargets, _RatePair, HospitalContractRef,
+                     CreditAmount):
     """One SLA's standing for one month; unmeasured is its own flag."""
 
     sla_id: str
