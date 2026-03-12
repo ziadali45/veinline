@@ -15,10 +15,10 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 from fractions import Fraction
 
-from veinline.billing import percent_of
 from veinline.failures import reject
 from veinline.orders import Urgency
 from veinline.records import Noted, Reasoned
+from veinline.sla_credit import CreditBreakdown, CreditLine, credit_breakdown, credit_for
 from veinline.sla_definition import (
     MAX_CREDIT_PERCENT,
     MAX_DELIVERY_MINUTES,
@@ -51,55 +51,6 @@ __all__ = [
     "previous_month_bounds", "scorecard_entry", "urgency_measurements",
     "validate_definition", "validate_order_performance", "validate_period",
 ]
-
-@dataclass(frozen=True)
-class CreditLine:
-    """One breach kind's earned credit before the cap applies."""
-
-    breach_code: str
-    percent: int
-    amount_minor: int
-
-
-@dataclass(frozen=True)
-class CreditBreakdown(CreditAmount):
-    """How a month's service credit was earned and bounded."""
-
-    lines: tuple[CreditLine, ...]
-    earned_minor: int
-    cap_minor: int
-
-    @property
-    def capped(self) -> bool:
-        return self.earned_minor > self.cap_minor
-
-
-def credit_breakdown(definition: SlaDefinition,
-                     breach_codes: tuple[str, ...]) -> CreditBreakdown:
-    """Itemised service credit in exact minor units per breach kind.
-
-    Each breach kind earns its percent of the monthly fee (round
-    half up once per kind, the billing area's one rounding rule);
-    the cap percent of the fee bounds the total, so a catastrophic
-    month cannot credit more than the contract agreed. The lines
-    stay itemised so a hospital can see which promise cost what,
-    even when the cap then trims the total.
-    """
-    percents = {"fill_rate_breach": definition.fill_credit_percent,
-                "on_time_breach": definition.on_time_credit_percent,
-                "emergency_delivery_breach": definition.emergency_credit_percent}
-    lines = tuple(CreditLine(code, percents[code],
-                             percent_of(definition.monthly_fee_minor, percents[code]))
-                  for code in breach_codes if code in percents)
-    earned = sum(line.amount_minor for line in lines)
-    cap = percent_of(definition.monthly_fee_minor, definition.credit_cap_percent)
-    return CreditBreakdown(lines, earned, cap, credit_minor=min(earned, cap))
-
-
-def credit_for(definition: SlaDefinition, breach_codes: tuple[str, ...]) -> int:
-    """Total service credit; see ``credit_breakdown`` for the lines."""
-    return credit_breakdown(definition, breach_codes).credit_minor
-
 
 @dataclass(frozen=True, kw_only=True)
 class _OrderCore:
