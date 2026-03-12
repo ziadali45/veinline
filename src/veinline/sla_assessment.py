@@ -38,6 +38,13 @@ class OrderCore:
     issued_units: int
 
 
+def exact_minutes(delta: timedelta) -> Fraction:
+    """Exact elapsed minutes, microseconds kept; negative when overdue."""
+    micros = (delta.days * 86_400_000_000 + delta.seconds * 1_000_000
+              + delta.microseconds)
+    return Fraction(micros, 60_000_000)
+
+
 @dataclass(frozen=True)
 class OrderPerformance(OrderCore):
     """One order's outcome inside a measurement period.
@@ -58,9 +65,7 @@ class OrderPerformance(OrderCore):
         """Exact elapsed minutes to completion, microseconds kept."""
         if self.completed_at is None:
             return None
-        elapsed = self.completed_at - self.placed_at
-        micros = elapsed.days * 86_400_000_000 + elapsed.seconds * 1_000_000
-        return Fraction(micros + elapsed.microseconds, 60_000_000)
+        return exact_minutes(self.completed_at - self.placed_at)
 
 
 def validate_order_performance(order: OrderPerformance) -> OrderPerformance:
