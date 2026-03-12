@@ -17,19 +17,14 @@ from fractions import Fraction
 
 from veinline.failures import reject
 from veinline.orders import Urgency
-from veinline.records import Noted, Reasoned
+from veinline.records import Reasoned
 from veinline.sla_assessment import (
-    BreachVerdict,
-    DeliveryStats,
     OrderCore,
     OrderPerformance,
     PerformanceAssessment,
-    PeriodOutcome,
-    RateCounts,
     RatePair,
     UrgencyPerformance,
     assess_performance,
-    counts_of,
     validate_order_performance,
     validated_orders,
 )
@@ -51,8 +46,14 @@ from veinline.sla_definition import (
     validate_definition,
     validate_period,
 )
+from veinline.sla_measurement import (
+    SlaMeasurement,
+    UrgencyMeasurement,
+    measurement_from_assessment,
+    urgency_measurements,
+)
 from veinline.timeutil import require_aware
-from veinline.validation import require_identifier, require_int_range
+from veinline.validation import require_int_range
 
 __all__ = [
     "MAX_CREDIT_PERCENT", "MAX_DELIVERY_MINUTES", "MAX_PERIOD_DAYS",
@@ -65,58 +66,6 @@ __all__ = [
     "previous_month_bounds", "scorecard_entry", "urgency_measurements",
     "validate_definition", "validate_order_performance", "validate_period",
 ]
-
-@dataclass(frozen=True, kw_only=True)
-class _MeasurementRef:
-    """Stored measurement identifier a record or urgency row names."""
-
-    measurement_id: str
-
-
-@dataclass(frozen=True)
-class SlaMeasurement(RateCounts, BreachVerdict, Noted, PeriodOutcome,
-                     _MeasurementRef):
-    """A stored period verdict: the assessment, snapshotted whole.
-
-    Rates and shortfalls are stored as exact fraction text, so the
-    scorecard a hospital disputes next quarter reads back the same
-    numbers the credit was computed from.
-    """
-
-    measured_at: datetime
-    actor: str
-
-
-@dataclass(frozen=True)
-class UrgencyMeasurement(RateCounts, DeliveryStats, _MeasurementRef):
-    """One urgency row of a stored measurement."""
-
-
-def measurement_from_assessment(measurement_id: str, assessment: PerformanceAssessment,
-                                measured_at: datetime, *, actor: str,
-                                notes: str = "") -> SlaMeasurement:
-    require_aware(measured_at)
-    return SlaMeasurement(
-        assessment.status, measured_at, actor.strip(), notes=notes.strip(),
-        measurement_id=require_identifier(measurement_id, "measurement_id"),
-        reason_codes=assessment.reason_codes, sla_id=assessment.sla_id,
-        hospital_id=assessment.hospital_id, period_start=assessment.period_start,
-        period_end=assessment.period_end, fill_shortfall=assessment.fill_shortfall,
-        on_time_shortfall=assessment.on_time_shortfall,
-        credit_minor=assessment.credit_minor,
-        monthly_fee_minor=assessment.monthly_fee_minor,
-        **counts_of(assessment))  # type: ignore[arg-type]
-
-
-def urgency_measurements(measurement_id: str,
-                         assessment: PerformanceAssessment) -> tuple[UrgencyMeasurement, ...]:
-    return tuple(UrgencyMeasurement(
-        measurement_id=measurement_id, urgency=part.urgency,
-        mean_delivery_minutes=part.mean_delivery_minutes,
-        worst_delivery_minutes=part.worst_delivery_minutes,
-        **counts_of(part))  # type: ignore[arg-type]
-        for part in assessment.by_urgency)
-
 
 @dataclass(frozen=True, kw_only=True)
 class _MonthScope:
