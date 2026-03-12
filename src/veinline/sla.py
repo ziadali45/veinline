@@ -7,6 +7,9 @@ fraction of orders must land inside their delivery window. Rates
 are exact ``Fraction`` values and money is integer minor units, so
 a breach verdict and its service credit are reproducible to the
 unit and the penny -- never a float rounding away from the target.
+The work lives in ``sla_definition``, ``sla_credit``,
+``sla_assessment``, ``sla_measurement``, ``sla_scorecard``, and
+``sla_at_risk``; this module is the public facade re-exporting them.
 """
 
 from __future__ import annotations
