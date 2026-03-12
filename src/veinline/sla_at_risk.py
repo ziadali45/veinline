@@ -12,12 +12,7 @@ from datetime import datetime, timedelta
 from fractions import Fraction
 
 from veinline.orders import Urgency
-from veinline.sla_assessment import (
-    OrderCore,
-    OrderPerformance,
-    exact_minutes,
-    validated_orders,
-)
+from veinline.sla_assessment import OrderCore, OrderPerformance, exact_minutes, validated_orders
 from veinline.sla_definition import MAX_DELIVERY_MINUTES, SlaDefinition
 from veinline.timeutil import require_aware
 from veinline.validation import require_int_range
