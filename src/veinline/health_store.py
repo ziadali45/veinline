@@ -148,4 +148,6 @@ class HealthStore:
                 conn, "SELECT COUNT(*)" + pending, quarantined),
             open_lookbacks=_scalar_int(
                 conn, "SELECT COUNT(*) FROM lookback_cases WHERE status = 'open'"),
-            audit_rows=_scalar_int(conn, "SELECT COUNT(*) FROM audit_log"))
+            audit_rows=_scalar_int(conn, "SELECT COUNT(*) FROM audit_log"),
+            schema_version=_scalar_int(
+                conn, "SELECT COALESCE(MAX(version), 0) FROM schema_migrations"))

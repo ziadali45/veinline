@@ -64,6 +64,7 @@ def test_metrics_exact_counts_on_seeded_database(store: Store) -> None:
     assert snapshot.pending_recall_units == 1
     assert snapshot.open_lookbacks == 1
     assert snapshot.audit_rows == 2  # the two donor.add rows
+    assert snapshot.schema_version == CURRENT_SCHEMA_VERSION
 
 
 def test_check_ok_after_backup_and_degraded_before(store: Store, tmp_path: Path) -> None:

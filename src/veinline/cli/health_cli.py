@@ -16,8 +16,10 @@ from pathlib import Path
 from typing import TextIO
 
 from veinline.cli import common as cli
+from veinline.errors import ValidationError
 from veinline.health import HealthReport, MetricsSnapshot
 from veinline.health_store import HealthStore
+from veinline.observability import prometheus_exposition
 from veinline.records import render_values
 
 
@@ -27,6 +29,9 @@ def register(sub: cli.SubParsers) -> None:
     metrics = commands.add_parser("metrics", help="exact operational counts snapshot")
     for parser in (check, metrics):
         cli.add_at_argument(parser)
+    metrics.add_argument(
+        "--prometheus", action="store_true",
+        help="emit Prometheus text exposition instead of text/JSON")
 
 
 def _check_payload(report: HealthReport) -> dict[str, object]:
@@ -84,6 +89,13 @@ def run(args: argparse.Namespace, out: TextIO) -> int:
         cli.emit(args, _check_payload(report), _check_text(report), out)
         return report.status.exit_code
     snapshot = store.metrics(now=cli.at_moment(args))
+    if args.prometheus:
+        if args.json:
+            raise ValidationError(
+                "--prometheus and --json are mutually exclusive output formats",
+                code="conflicting_output_format")
+        out.write(prometheus_exposition(snapshot))
+        return 0
     return cli.emit(args, _metrics_payload(snapshot), _metrics_text(snapshot), out)
 
 

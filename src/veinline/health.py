@@ -188,6 +188,7 @@ class MetricsSnapshot:
     pending_recall_units: int
     open_lookbacks: int
     audit_rows: int
+    schema_version: int
 
     @property
     def total_units(self) -> int:
