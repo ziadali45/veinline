@@ -10,16 +10,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date
 
-from veinline.eligibility_common import (
-    AdvFinding,
-    FindingKind,
-    catalogue_entry,
-    clean_code,
-    collect_finding,
-    dated_finding,
-    open_ended_finding,
-    require_not_future,
-)
+from veinline.eligibility_finding import AdvFinding, FindingKind, collect_dated, collect_open
+from veinline.eligibility_guards import catalogue_entry, clean_code, require_not_future
 from veinline.failures import reject
 
 
@@ -136,13 +128,11 @@ def medication_findings(uses: tuple[MedicationUseAdv, ...], *, on: date,
                 code, "medication", FindingKind.PERMANENT, use.last_taken_on, None,
                 f"{medication.name}: {medication.basis}; permanent deferral"))
         elif use.still_taking:
-            findings.append(open_ended_finding(
-                code, "medication", f"still taking {medication.name}; "
-                f"{medication.washout_days}-day washout has not started"))
+            collect_open(findings, code, "medication", f"still taking {medication.name}; "
+                f"{medication.washout_days}-day washout has not started")
         elif use.last_taken_on is not None:
-            finding = dated_finding(code, "medication", use.last_taken_on,
-                             medication.washout_days, on, detail=
+            collect_dated(findings, code, "medication", use.last_taken_on,
+                             medication.washout_days, on=on, detail=
                              f"last {medication.name} dose {use.last_taken_on}; "
                              f"{medication.washout_days}-day washout")
-            collect_finding(findings, finding)
     return tuple(findings)
