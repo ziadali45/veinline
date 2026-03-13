@@ -11,13 +11,8 @@ from dataclasses import dataclass
 from datetime import date
 from fractions import Fraction
 
-from veinline.eligibility_common import (
-    AdvFinding,
-    FindingKind,
-    catalogue_entry,
-    dated_finding,
-    require_not_future,
-)
+from veinline.eligibility_finding import AdvFinding, FindingKind, dated_finding
+from veinline.eligibility_guards import catalogue_entry, require_not_future
 from veinline.failures import reject
 
 
@@ -122,7 +117,7 @@ def ira_findings(answers: tuple[str, ...], last_exposure_on: date | None, *,
         reject(f"IRA score {result.score} defers; give the last exposure date",
                "incomplete_ira_answer")
     finding = dated_finding("ira_risk_score", "risk_assessment", last_exposure_on,
-                     result.deferral_days, on,
+                     result.deferral_days, on=on,
                      detail=f"IRA score {result.score}/{result.max_score} "
                      f"({result.band}); {result.deferral_days} days from last "
                      f"exposure {last_exposure_on}")

@@ -10,16 +10,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date
 
-from veinline.eligibility_common import (
-    AdvFinding,
-    FindingKind,
-    catalogue_entry,
-    clean_code,
-    collect_finding,
-    dated_finding,
-    open_ended_finding,
-    require_not_future,
-)
+from veinline.eligibility_finding import AdvFinding, FindingKind, collect_dated, collect_open
+from veinline.eligibility_guards import catalogue_entry, clean_code, require_not_future
 from veinline.failures import reject
 from veinline.validation import require_int_range
 
@@ -90,20 +82,18 @@ def _cardio_vital_findings(entry: CardioInput) -> list[AdvFinding]:
                     and DIASTOLIC_ACCEPT[0] <= diastolic <= DIASTOLIC_ACCEPT[1])
         if severe or not in_range:
             code = "blood_pressure_severe" if severe else "blood_pressure_out_of_range"
-            findings.append(open_ended_finding(
-                code, "cardiovascular",
+            collect_open(findings, code, "cardiovascular",
                 f"blood pressure {systolic}/{diastolic} mmHg outside accepted "
                 f"{SYSTOLIC_ACCEPT[0]}-{SYSTOLIC_ACCEPT[1]}/"
-                f"{DIASTOLIC_ACCEPT[0]}-{DIASTOLIC_ACCEPT[1]}; medical review"))
+                f"{DIASTOLIC_ACCEPT[0]}-{DIASTOLIC_ACCEPT[1]}; medical review")
     if entry.pulse_bpm is not None:
         require_int_range(entry.pulse_bpm, "pulse_bpm", minimum=30, maximum=200,
                           code="implausible_pulse")
         minimum = ATHLETE_PULSE_MINIMUM if entry.athlete else PULSE_ACCEPT[0]
         if not minimum <= entry.pulse_bpm <= PULSE_ACCEPT[1]:
-            findings.append(open_ended_finding(
-                "pulse_out_of_range", "cardiovascular",
+            collect_open(findings, "pulse_out_of_range", "cardiovascular",
                 f"pulse {entry.pulse_bpm} bpm outside accepted "
-                f"{minimum}-{PULSE_ACCEPT[1]}; medical review"))
+                f"{minimum}-{PULSE_ACCEPT[1]}; medical review")
     return findings
 
 
@@ -119,11 +109,10 @@ def cardio_findings(entry: CardioInput, *, on: date) -> tuple[AdvFinding, ...]:
             if entry.last_event_on is None or days is None:
                 reject(f"{cleaned} needs the date it occurred",
                        "incomplete_cardio_history")
-            finding = dated_finding(f"cardio_{cleaned}", "cardiovascular",
-                             entry.last_event_on, days, on,
+            collect_dated(findings, f"cardio_{cleaned}", "cardiovascular",
+                             entry.last_event_on, days, on=on,
                              detail=f"{wording} on {entry.last_event_on}; "
                              f"{days}-day deferral")
-            collect_finding(findings, finding)
         else:
             findings.append(AdvFinding(f"cardio_{cleaned}", "cardiovascular", kind,
                                        entry.last_event_on, None, wording))

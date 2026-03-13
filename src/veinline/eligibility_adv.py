@@ -8,7 +8,11 @@ are whole days from a named anchor; a dated finding bars donation
 strictly before ``anchor + days``. Permanent findings dominate;
 open-ended ones (pregnant now, drug still taken) carry a review date
 instead of an earliest date. Durations are conservative policy
-defaults in catalogues below; assessments keep the catalogue version.
+defaults in the area catalogues (``eligibility_medication``,
+``eligibility_travel``, ``eligibility_screening``,
+``eligibility_cardio``, ``eligibility_ira``, sharing
+``eligibility_finding``); this module keeps the one decision and
+re-exports the area names, and assessments keep the catalogue version.
 """
 
 from __future__ import annotations
@@ -26,10 +30,7 @@ from veinline.eligibility_cardio import (
     CardioInput,
     cardio_findings,
 )
-from veinline.eligibility_common import (
-    AdvFinding,
-    FindingKind,
-)
+from veinline.eligibility_finding import AdvFinding, FindingKind
 from veinline.eligibility_ira import (
     IRA_MAX_SCORE,
     IRA_QUESTIONS,

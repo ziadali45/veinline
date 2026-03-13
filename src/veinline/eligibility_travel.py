@@ -11,13 +11,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date
 
-from veinline.eligibility_common import (
-    AdvFinding,
-    catalogue_entry,
-    collect_finding,
-    dated_finding,
-    require_not_future,
-)
+from veinline.eligibility_finding import AdvFinding, collect_dated
+from veinline.eligibility_guards import catalogue_entry, require_not_future
 from veinline.failures import reject
 from veinline.validation import ParseableEnum, require_int_range
 
@@ -132,7 +127,6 @@ def travel_findings(trips: tuple[TravelInput, ...], *, on: date) -> tuple[AdvFin
             detail += "; fever after return"
         if not trip.prophylaxis_completed:
             detail += "; prophylaxis course incomplete"
-        finding = dated_finding(f"malaria_travel_{code}", "travel", trip.returned_on, days,
-                         on, detail=detail)
-        collect_finding(findings, finding)
+        collect_dated(findings, f"malaria_travel_{code}", "travel", trip.returned_on, days,
+                         on=on, detail=detail)
     return tuple(findings)
