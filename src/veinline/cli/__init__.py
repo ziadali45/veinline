@@ -88,6 +88,7 @@ from veinline.cli import (
 )
 from veinline.cli.common import Area, PureArea, emit
 from veinline.errors import StorageError, VeinlineError
+from veinline.observability import capture_unhandled, init_error_tracking
 from veinline.roles import enforce_cli_mutation
 from veinline.store import Store
 
@@ -168,6 +169,9 @@ def main(argv: Sequence[str] | None = None, *, out: TextIO | None = None) -> int
     stream = out if out is not None else sys.stdout
     errors = stream if out is not None else sys.stderr
     try:
+        # Opt-in via VEINLINE_SENTRY_DSN; a no-op when unset, and a
+        # coded error when set to a malformed DSN.
+        init_error_tracking()
         if args.command == "init":
             with Store(Path(args.db)) as store:
                 return _run_init(args, store, stream)
@@ -186,6 +190,14 @@ def main(argv: Sequence[str] | None = None, *, out: TextIO | None = None) -> int
         # never a traceback: the operator gets the stable code and the
         # database's own message.
         return _report_error(args, StorageError(f"database error: {exc}"), stream, errors)
+    except Exception as exc:  # unhandled: a bug, not a coded answer
+        # Captured to Sentry only when the operator opted in via
+        # VEINLINE_SENTRY_DSN; either way the operator gets a stable
+        # coded exit instead of a raw traceback.
+        capture_unhandled(exc)
+        unexpected = VeinlineError(
+            f"unexpected {type(exc).__name__}: {exc}", code="internal_error")
+        return _report_error(args, unexpected, stream, errors)
 
 
 def _report_error(args: argparse.Namespace, exc: VeinlineError, stream: TextIO,

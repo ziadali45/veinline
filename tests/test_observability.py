@@ -1,14 +1,33 @@
-"""Observability: Prometheus gauges counted from the real database."""
+"""Observability: Prometheus gauges counted from the real database,
+plus opt-in Sentry capture of unhandled exceptions."""
 
 from __future__ import annotations
 
+import io
+import json
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
+
+import pytest
+from sentry_sdk.envelope import Envelope
+from sentry_sdk.transport import Transport
 
 from conftest import NOW, cli_json, register_donor, run_cli
 from test_health_store import seed_service
+from veinline import cli as cli_package
 from veinline.backup import CURRENT_SCHEMA_VERSION
+from veinline.cli import main
+from veinline.errors import ValidationError
 from veinline.health_store import HealthStore
-from veinline.observability import prometheus_exposition
+from veinline.observability import (
+    SENTRY_DSN_ENV,
+    capture_unhandled,
+    disable_error_tracking,
+    error_tracking_active,
+    init_error_tracking,
+    prometheus_exposition,
+)
 from veinline.store import Store
 
 
@@ -71,3 +90,121 @@ def test_prometheus_on_missing_database_invents_no_zeros(tmp_path: Path) -> None
     assert code == 2
     assert "error [database_missing]:" in text
     assert "veinline_donors" not in text
+
+
+# --- Sentry error tracking: opt-in, scrubbed, unhandled only ---
+
+
+DSN = "https://public@example.invalid/1"
+
+
+class FakeTransport(Transport):
+    """Captures real Sentry envelopes in memory; no network."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.envelopes: list[Envelope] = []
+
+    def capture_envelope(self, envelope: Envelope) -> None:
+        self.envelopes.append(envelope)
+
+    def event_payloads(self) -> list[dict[str, Any]]:
+        return [item.payload.json for envelope in self.envelopes
+                for item in envelope.items if item.type == "event"]
+
+
+@pytest.fixture(autouse=True)
+def _tracking_off(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    monkeypatch.delenv(SENTRY_DSN_ENV, raising=False)
+    disable_error_tracking()
+    yield
+    disable_error_tracking()
+
+
+def test_unset_or_blank_dsn_creates_no_client() -> None:
+    assert init_error_tracking({}) is False
+    assert init_error_tracking({SENTRY_DSN_ENV: "  "}) is False
+    assert error_tracking_active() is False
+    assert capture_unhandled(RuntimeError("boom")) is None
+
+
+def test_malformed_dsn_is_a_coded_error_not_silence() -> None:
+    with pytest.raises(ValidationError) as caught:
+        init_error_tracking({SENTRY_DSN_ENV: "not-a-dsn"})
+    assert caught.value.code == "invalid_sentry_dsn"
+    assert error_tracking_active() is False
+
+
+def test_set_dsn_captures_scrubbed_event_payload() -> None:
+    transport = FakeTransport()
+    assert init_error_tracking({SENTRY_DSN_ENV: DSN}, transport=transport) is True
+    assert error_tracking_active() is True
+    donor_secret = "D-SECRET-1"  # a local that must never be sent
+    try:
+        _explode(donor_secret)
+    except RuntimeError as exc:
+        event_id = capture_unhandled(exc)
+    assert event_id
+    (payload,) = transport.event_payloads()
+    assert payload["event_id"] == event_id
+    assert payload["release"].startswith("veinline@")
+    (value,) = payload["exception"]["values"]
+    assert value["type"] == "RuntimeError"
+    assert "boom near" in value["value"]
+    assert "extra" not in payload  # sys.argv carries actor/donor ids
+    assert "breadcrumbs" not in payload
+    assert all("vars" not in frame
+               for frame in value["stacktrace"]["frames"])
+
+
+def _explode(secret: str) -> None:
+    raise RuntimeError(f"boom near {secret}")
+
+
+def _boom_store(*_args: object, **_kwargs: object) -> object:
+    raise RuntimeError("store exploded")
+
+
+def test_cli_unhandled_without_dsn_is_coded_and_uncaptured(
+        monkeypatch: pytest.MonkeyPatch, db: Path) -> None:
+    monkeypatch.setattr(cli_package, "Store", _boom_store)
+    out = io.StringIO()
+    assert main(["--db", str(db), "--json", "init"], out=out) == 2
+    assert json.loads(out.getvalue())["error"] == "internal_error"
+    assert error_tracking_active() is False
+
+
+def test_cli_unhandled_with_dsn_is_captured_and_coded(
+        monkeypatch: pytest.MonkeyPatch, db: Path) -> None:
+    transport = FakeTransport()
+    monkeypatch.setattr(
+        cli_package, "init_error_tracking",
+        lambda: init_error_tracking({SENTRY_DSN_ENV: DSN}, transport=transport))
+    monkeypatch.setattr(cli_package, "Store", _boom_store)
+    out = io.StringIO()
+    assert main(["--db", str(db), "--json", "init"], out=out) == 2
+    payload = json.loads(out.getvalue())
+    assert payload["error"] == "internal_error"
+    assert "store exploded" in payload["message"]
+    (event,) = transport.event_payloads()
+    assert event["exception"]["values"][0]["value"] == "store exploded"
+
+
+def test_cli_coded_errors_are_not_captured(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    transport = FakeTransport()
+    monkeypatch.setattr(
+        cli_package, "init_error_tracking",
+        lambda: init_error_tracking({SENTRY_DSN_ENV: DSN}, transport=transport))
+    code, text = run_cli(tmp_path / "absent.db", "--json", "health", "metrics")
+    assert code == 2
+    assert json.loads(text)["error"] == "database_missing"
+    assert transport.envelopes == []
+
+
+def test_cli_malformed_dsn_env_exits_coded(
+        monkeypatch: pytest.MonkeyPatch, db: Path) -> None:
+    monkeypatch.setenv(SENTRY_DSN_ENV, "not-a-dsn")
+    out = io.StringIO()
+    assert main(["--db", str(db), "--json", "init"], out=out) == 2
+    assert json.loads(out.getvalue())["error"] == "invalid_sentry_dsn"
