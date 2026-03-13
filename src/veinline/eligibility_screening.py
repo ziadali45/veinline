@@ -10,13 +10,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date
 
-from veinline.eligibility_common import (
-    AdvFinding,
-    collect_finding,
-    dated_finding,
-    open_ended_finding,
-    require_not_future,
-)
+from veinline.eligibility_finding import AdvFinding, collect_dated, collect_open, dated_finding
+from veinline.eligibility_guards import require_not_future
 from veinline.failures import reject
 from veinline.validation import ParseableEnum, require_int_range
 
@@ -66,7 +61,7 @@ def body_art_findings(entries: tuple[BodyArtInput, ...], *,
         suffix = "_mucosal" if entry.mucosal else ""
         setting = "mucosal" if entry.mucosal else "unlicensed or unknown setting"
         finding = dated_finding(f"{entry.kind.value}{suffix}_recent", "body_art", entry.on,
-                         days, on, detail=f"{entry.kind.value} on {entry.on} "
+                         days, on=on, detail=f"{entry.kind.value} on {entry.on} "
                          f"({setting}); {days}-day deferral")
         if finding is None:
             continue
@@ -142,30 +137,27 @@ def reproductive_findings(entry: ReproductiveInput, *,
     _validate_reproductive(entry, on)
     findings: list[AdvFinding] = []
     if entry.pregnant:
-        findings.append(open_ended_finding("pregnancy_current", "reproductive",
-                                    "currently pregnant; re-screen after delivery"))
+        collect_open(findings, "pregnancy_current", "reproductive",
+                                    "currently pregnant; re-screen after delivery")
     if entry.delivered_on is not None:
-        finding = dated_finding("recent_delivery", "reproductive", entry.delivered_on,
-                         DELIVERY_DEFERRAL_DAYS, on,
+        collect_dated(findings, "recent_delivery", "reproductive", entry.delivered_on,
+                         DELIVERY_DEFERRAL_DAYS, on=on,
                          detail=f"{entry.delivery_mode} delivery on "
                          f"{entry.delivered_on}; {DELIVERY_DEFERRAL_DAYS}-day deferral")
-        collect_finding(findings, finding)
     if entry.pregnancy_ended_on is not None and entry.gestation_weeks is not None:
         band = (0 if entry.gestation_weeks < _EARLY_END_WEEKS
                 else 1 if entry.gestation_weeks < _LATE_END_WEEKS else 2)
         days = _PREGNANCY_END_DAYS[band]
-        finding = dated_finding("pregnancy_ended_recent", "reproductive",
-                         entry.pregnancy_ended_on, days, on,
+        collect_dated(findings, "pregnancy_ended_recent", "reproductive",
+                         entry.pregnancy_ended_on, days, on=on,
                          detail=f"pregnancy ended at {entry.gestation_weeks} weeks "
                          f"on {entry.pregnancy_ended_on}; {days}-day deferral")
-        collect_finding(findings, finding)
     if entry.breastfeeding:
-        findings.append(open_ended_finding("breastfeeding_current", "reproductive",
-                                    "currently breastfeeding; re-screen after weaning"))
+        collect_open(findings, "breastfeeding_current", "reproductive",
+                                    "currently breastfeeding; re-screen after weaning")
     if entry.weaned_on is not None:
-        finding = dated_finding("breastfeeding_recently_ended", "reproductive",
-                         entry.weaned_on, WEANING_DEFERRAL_DAYS, on,
+        collect_dated(findings, "breastfeeding_recently_ended", "reproductive",
+                         entry.weaned_on, WEANING_DEFERRAL_DAYS, on=on,
                          detail=f"breastfeeding ended {entry.weaned_on}; "
                          f"{WEANING_DEFERRAL_DAYS}-day deferral")
-        collect_finding(findings, finding)
     return tuple(findings)
