@@ -13,9 +13,16 @@ Veinline stores donor health records, so the defaults are conservative:
   who can run the CLI against it as a trusted operator.
 - All SQL values are bound parameters; identifiers come only from
   closed allowlists in code.
-- The application reads no environment variables and holds no
-  secrets. There are no credentials in the repository; `.env` files
-  are git-ignored and a hygiene test fails if one is ever tracked.
+- The application reads exactly one environment variable,
+  `VEINLINE_SENTRY_DSN`, and only to opt in to Sentry capture of
+  unhandled exceptions; unset or blank, no Sentry client is created
+  and nothing leaves the machine. Captured events are scrubbed of
+  frame variables, `sys.argv`, breadcrumbs, and user info before
+  sending, because CLI locals and arguments can carry donor
+  identifiers. The DSN is a credential: keep it in the operator
+  environment, never in the repository. `.env.example` documents
+  that single variable with a placeholder; real `.env` files are
+  git-ignored and a hygiene test fails if one is ever tracked.
 - Dependencies are pinned in `uv.lock`, installed in CI with
   `uv sync --locked`, audited with `pip-audit`, and kept current by
   Dependabot.
