@@ -5,6 +5,17 @@ Keep a Changelog and versions follow Semantic Versioning.
 
 ## [Unreleased]
 
+### Added
+
+- Real observability: `health metrics --prometheus` exposition
+  (`prometheus-client`) with gauges counted from the live database,
+  including units by status and schema version; opt-in Sentry
+  capture (`sentry-sdk`) of unhandled exceptions via
+  `VEINLINE_SENTRY_DSN`, scrubbed of frame variables/argv/
+  breadcrumbs, with coded `internal_error` exits; `.env.example`
+  and `docs/observability.md`. Health checks now report tampered
+  contents (garbage audit timestamps) as failed instead of raising.
+
 ## [0.19.0] - 2024-12-25
 
 ### Added
