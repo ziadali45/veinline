@@ -24,7 +24,7 @@ from pathlib import Path
 
 from veinline.backup import CURRENT_SCHEMA_VERSION, table_counts
 from veinline.components import ComponentStatus
-from veinline.errors import StorageError
+from veinline.errors import StorageError, VeinlineError
 from veinline.health import (
     HealthFacts,
     HealthReport,
@@ -79,7 +79,11 @@ class HealthStore:
         try:
             with _read_only(self._path) as conn:
                 facts = self._gather(conn, checked_at)
-        except sqlite3.Error as exc:
+        except (sqlite3.Error, VeinlineError, ValueError) as exc:
+            # Tampered contents (a garbage audit timestamp, a text
+            # schema version) are a failed health answer too, never
+            # an exception escaping the check that exists to report
+            # exactly this state.
             return self._failed(checked_at, f"database_unreadable: {exc}")
         return classify_health(facts)
 
