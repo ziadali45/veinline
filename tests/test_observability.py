@@ -67,29 +67,33 @@ def test_prometheus_exposition_is_repeatable_in_one_process(store: Store) -> Non
     assert prometheus_exposition(snapshot) == prometheus_exposition(snapshot)
 
 
-def test_health_metrics_prometheus_flag_over_cli(db: Path) -> None:
+@pytest.fixture()
+def registered_db(db: Path) -> Path:
     register_donor(db)
+    return db
+
+
+def test_health_metrics_prometheus_flag_over_cli(registered_db: Path) -> None:
+    db = registered_db
     code, text = run_cli(db, "health", "metrics", "--prometheus")
     assert code == 0
     samples = sample_lines(text)
-    assert samples["veinline_donors"] == 1
-    assert samples["veinline_donations"] == 0
-    assert samples['veinline_units{status="available"}'] == 0
-    assert samples["veinline_schema_version"] == CURRENT_SCHEMA_VERSION
-    assert samples["veinline_audit_rows"] == 1
+    expected = {"veinline_donors": 1, "veinline_donations": 0,
+                'veinline_units{status="available"}': 0,
+                "veinline_schema_version": CURRENT_SCHEMA_VERSION,
+                "veinline_audit_rows": 1}
+    assert {name: samples[name] for name in expected} == expected
 
 
-def test_prometheus_and_json_conflict_is_a_coded_error(db: Path) -> None:
-    register_donor(db)
-    payload = cli_json(db, 2, "health", "metrics", "--prometheus")
+def test_prometheus_and_json_conflict_is_a_coded_error(registered_db: Path) -> None:
+    payload = cli_json(registered_db, 2, "health", "metrics", "--prometheus")
     assert payload["error"] == "conflicting_output_format"
 
 
 def test_prometheus_on_missing_database_invents_no_zeros(tmp_path: Path) -> None:
     code, text = run_cli(tmp_path / "absent.db", "health", "metrics", "--prometheus")
-    assert code == 2
-    assert "error [database_missing]:" in text
-    assert "veinline_donors" not in text
+    assert (code, "error [database_missing]:" in text,
+            "veinline_donors" in text) == (2, True, False)
 
 
 # --- Sentry error tracking: opt-in, scrubbed, unhandled only ---
@@ -116,27 +120,27 @@ class FakeTransport(Transport):
 @pytest.fixture(autouse=True)
 def _tracking_off(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.delenv(SENTRY_DSN_ENV, raising=False)
-    disable_error_tracking()
     yield
     disable_error_tracking()
 
 
 def test_unset_or_blank_dsn_creates_no_client() -> None:
-    assert init_error_tracking({}) is False
-    assert init_error_tracking({SENTRY_DSN_ENV: "  "}) is False
-    assert error_tracking_active() is False
-    assert capture_unhandled(RuntimeError("boom")) is None
+    outcomes = (init_error_tracking({}),
+                init_error_tracking({SENTRY_DSN_ENV: "  "}),
+                error_tracking_active(),
+                capture_unhandled(RuntimeError("boom")))
+    assert outcomes == (False, False, False, None)
 
 
 def test_malformed_dsn_is_a_coded_error_not_silence() -> None:
     with pytest.raises(ValidationError) as caught:
         init_error_tracking({SENTRY_DSN_ENV: "not-a-dsn"})
-    assert caught.value.code == "invalid_sentry_dsn"
-    assert error_tracking_active() is False
+    assert (caught.value.code, error_tracking_active()) == (
+        "invalid_sentry_dsn", False)
 
 
 def test_set_dsn_captures_scrubbed_event_payload() -> None:
-    transport = FakeTransport()
+    transport = _fake_transport()
     assert init_error_tracking({SENTRY_DSN_ENV: DSN}, transport=transport) is True
     assert error_tracking_active() is True
     donor_secret = "D-SECRET-1"  # a local that must never be sent
@@ -165,46 +169,50 @@ def _boom_store(*_args: object, **_kwargs: object) -> object:
     raise RuntimeError("store exploded")
 
 
-def test_cli_unhandled_without_dsn_is_coded_and_uncaptured(
-        monkeypatch: pytest.MonkeyPatch, db: Path) -> None:
-    monkeypatch.setattr(cli_package, "Store", _boom_store)
-    out = io.StringIO()
-    assert main(["--db", str(db), "--json", "init"], out=out) == 2
-    assert json.loads(out.getvalue())["error"] == "internal_error"
-    assert error_tracking_active() is False
+def _fake_transport() -> FakeTransport:
+    return FakeTransport()
 
 
-def test_cli_unhandled_with_dsn_is_captured_and_coded(
-        monkeypatch: pytest.MonkeyPatch, db: Path) -> None:
-    transport = FakeTransport()
+def _fake_tracking(monkeypatch: pytest.MonkeyPatch) -> FakeTransport:
+    """Route the CLI's Sentry init to an in-memory transport."""
+    transport = _fake_transport()
     monkeypatch.setattr(
         cli_package, "init_error_tracking",
         lambda: init_error_tracking({SENTRY_DSN_ENV: DSN}, transport=transport))
-    monkeypatch.setattr(cli_package, "Store", _boom_store)
+    return transport
+
+
+def _init_error_payload(db: Path) -> dict[str, Any]:
     out = io.StringIO()
     assert main(["--db", str(db), "--json", "init"], out=out) == 2
-    payload = json.loads(out.getvalue())
-    assert payload["error"] == "internal_error"
-    assert "store exploded" in payload["message"]
-    (event,) = transport.event_payloads()
-    assert event["exception"]["values"][0]["value"] == "store exploded"
+    payload: dict[str, Any] = json.loads(out.getvalue())
+    return payload
+
+
+@pytest.mark.parametrize("tracked", [False, True], ids=["no-dsn", "with-dsn"])
+def test_cli_unhandled_is_coded_and_captured_only_when_opted_in(
+        monkeypatch: pytest.MonkeyPatch, db: Path, tracked: bool) -> None:
+    transport = _fake_tracking(monkeypatch) if tracked else None
+    monkeypatch.setattr(cli_package, "Store", _boom_store)
+    payload = _init_error_payload(db)
+    assert (payload["error"], "store exploded" in payload["message"]) == (
+        "internal_error", True)
+    if transport is None:
+        assert error_tracking_active() is False
+    else:
+        (event,) = transport.event_payloads()
+        assert event["exception"]["values"][0]["value"] == "store exploded"
 
 
 def test_cli_coded_errors_are_not_captured(
         monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    transport = FakeTransport()
-    monkeypatch.setattr(
-        cli_package, "init_error_tracking",
-        lambda: init_error_tracking({SENTRY_DSN_ENV: DSN}, transport=transport))
+    transport = _fake_tracking(monkeypatch)
     code, text = run_cli(tmp_path / "absent.db", "--json", "health", "metrics")
-    assert code == 2
-    assert json.loads(text)["error"] == "database_missing"
-    assert transport.envelopes == []
+    assert (code, json.loads(text)["error"], transport.envelopes) == (
+        2, "database_missing", [])
 
 
 def test_cli_malformed_dsn_env_exits_coded(
         monkeypatch: pytest.MonkeyPatch, db: Path) -> None:
     monkeypatch.setenv(SENTRY_DSN_ENV, "not-a-dsn")
-    out = io.StringIO()
-    assert main(["--db", str(db), "--json", "init"], out=out) == 2
-    assert json.loads(out.getvalue())["error"] == "invalid_sentry_dsn"
+    assert _init_error_payload(db)["error"] == "invalid_sentry_dsn"

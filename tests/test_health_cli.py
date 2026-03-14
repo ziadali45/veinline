@@ -16,6 +16,12 @@ def health_of(payload: dict[str, object]) -> dict[str, object]:
     return health
 
 
+def backup_service(db: Path, tmp_path: Path) -> None:
+    code, _ = run_cli(db, "--actor", "admin-1", "backup", "create",
+                      str(tmp_path / "backup.db"))
+    assert code == 0
+
+
 def first_reason(health: dict[str, object]) -> str:
     reasons = health["reasons"]
     assert isinstance(reasons, list) and reasons
@@ -35,9 +41,7 @@ def test_check_degraded_then_ok_after_backup(db: Path, tmp_path: Path) -> None:
     assert health["reasons"] == ["backup_never_recorded"]
     assert health["journal_mode"] == "wal"
     assert health["schema_version"] == health["build_schema_version"]
-    code, _ = run_cli(db, "--actor", "admin-1", "backup", "create",
-                      str(tmp_path / "backup.db"))
-    assert code == 0
+    backup_service(db, tmp_path)
     payload = cli_json(db, 0, "health", "check")
     health = health_of(payload)
     assert health["status"] == "ok"
@@ -97,14 +101,10 @@ def test_check_on_corrupt_database_reports_failed_exit_2(tmp_path: Path) -> None
 def test_check_degraded_payload_on_schema_behind_database(
         db: Path, tmp_path: Path) -> None:
     register_donor(db)
-    code, _ = run_cli(db, "--actor", "admin-1", "backup", "create",
-                      str(tmp_path / "backup.db"))
-    assert code == 0
-    conn = sqlite3.connect(db)
-    conn.execute("DELETE FROM schema_migrations WHERE version ="
-                 " (SELECT MAX(version) FROM schema_migrations)")
-    conn.commit()
-    conn.close()
+    backup_service(db, tmp_path)
+    with sqlite3.connect(db) as conn:
+        conn.execute("DELETE FROM schema_migrations WHERE version ="
+                     " (SELECT MAX(version) FROM schema_migrations)")
     health = health_of(cli_json(db, 1, "health", "check"))
     assert health["status"] == "degraded"
     assert health["schema_version"] == CURRENT_SCHEMA_VERSION - 1
