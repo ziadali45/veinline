@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import sqlite3
 from pathlib import Path
 
 from conftest import cli_json, cli_text, register_donor, run_cli
+from veinline.backup import CURRENT_SCHEMA_VERSION
 from veinline.roles import is_mutation
 
 
@@ -90,3 +92,23 @@ def test_check_on_corrupt_database_reports_failed_exit_2(tmp_path: Path) -> None
     assert "reason: database_unreadable: " in text
     payload = cli_json(corrupt, 2, "health", "metrics")
     assert payload["error"] == "database_unusable"
+
+
+def test_check_degraded_payload_on_schema_behind_database(
+        db: Path, tmp_path: Path) -> None:
+    register_donor(db)
+    code, _ = run_cli(db, "--actor", "admin-1", "backup", "create",
+                      str(tmp_path / "backup.db"))
+    assert code == 0
+    conn = sqlite3.connect(db)
+    conn.execute("DELETE FROM schema_migrations WHERE version ="
+                 " (SELECT MAX(version) FROM schema_migrations)")
+    conn.commit()
+    conn.close()
+    health = health_of(cli_json(db, 1, "health", "check"))
+    assert health["status"] == "degraded"
+    assert health["schema_version"] == CURRENT_SCHEMA_VERSION - 1
+    assert health["build_schema_version"] == CURRENT_SCHEMA_VERSION
+    assert health["reasons"] == [
+        f"schema_behind_build: {CURRENT_SCHEMA_VERSION - 1}"
+        f" < {CURRENT_SCHEMA_VERSION}"]
