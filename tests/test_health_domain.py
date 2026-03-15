@@ -102,7 +102,8 @@ def test_metrics_ratios_are_exact_fractions() -> None:
     snapshot = MetricsSnapshot(
         taken_at=NOW, donors=4, donations=6,
         units_by_status={"available": 3, "issued": 1}, open_orders=1, total_orders=4,
-        pending_recalls=1, pending_recall_units=2, open_lookbacks=3, audit_rows=9)
+        pending_recalls=1, pending_recall_units=2, open_lookbacks=3, audit_rows=9,
+        schema_version=59)
     assert snapshot.total_units == 4
     assert snapshot.available_share == Fraction(3, 4)
     assert snapshot.open_order_share == Fraction(1, 4)
@@ -113,7 +114,7 @@ def test_metrics_ratios_are_none_on_empty_service() -> None:
     snapshot = MetricsSnapshot(
         taken_at=NOW, donors=0, donations=0, units_by_status={}, open_orders=0,
         total_orders=0, pending_recalls=0, pending_recall_units=0,
-        open_lookbacks=0, audit_rows=0)
+        open_lookbacks=0, audit_rows=0, schema_version=59)
     assert snapshot.total_units == 0
     assert snapshot.available_share is None
     assert snapshot.open_order_share is None

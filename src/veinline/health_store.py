@@ -24,7 +24,7 @@ from pathlib import Path
 
 from veinline.backup import CURRENT_SCHEMA_VERSION, table_counts
 from veinline.components import ComponentStatus
-from veinline.errors import StorageError
+from veinline.errors import StorageError, VeinlineError
 from veinline.health import (
     HealthFacts,
     HealthReport,
@@ -45,15 +45,25 @@ def _read_only(path: Path) -> Iterator[sqlite3.Connection]:
         conn.close()
 
 
+def _first_value(conn: sqlite3.Connection, sql: str,
+                 params: tuple[object, ...] = ()) -> object:
+    row = conn.execute(sql, params).fetchone()
+    return row[0] if row is not None else None
+
+
 def _scalar_int(conn: sqlite3.Connection, sql: str,
                 params: tuple[object, ...] = ()) -> int:
-    row = conn.execute(sql, params).fetchone()
-    return int(row[0]) if row is not None and row[0] is not None else 0
+    value = _first_value(conn, sql, params)
+    return int(str(value)) if value is not None else 0
+
+
+def _schema_version(conn: sqlite3.Connection) -> int:
+    return _scalar_int(
+        conn, "SELECT COALESCE(MAX(version), 0) FROM schema_migrations")
 
 
 def _pragma(conn: sqlite3.Connection, name: str) -> object:
-    row = conn.execute(f"PRAGMA {name}").fetchone()
-    return row[0] if row is not None else None
+    return _first_value(conn, f"PRAGMA {name}")
 
 
 def _last_audit(conn: sqlite3.Connection, action: str | None) -> datetime | None:
@@ -62,8 +72,8 @@ def _last_audit(conn: sqlite3.Connection, action: str | None) -> datetime | None
     if action is not None:
         sql += " WHERE action = ?"
         params = (action,)
-    row = conn.execute(sql, params).fetchone()
-    return stored_datetime(str(row[0])) if row is not None and row[0] else None
+    value = _first_value(conn, sql, params)
+    return stored_datetime(str(value)) if value else None
 
 
 class HealthStore:
@@ -72,14 +82,26 @@ class HealthStore:
     def __init__(self, path: Path) -> None:
         self._path = path
 
+    @contextmanager
+    def _existing(self) -> Iterator[sqlite3.Connection]:
+        if not self._path.is_file():
+            raise StorageError(f"database_missing: {self._path}",
+                               code="database_missing")
+        with _read_only(self._path) as conn:
+            yield conn
+
     def check(self, *, now: datetime | None = None) -> HealthReport:
         checked_at = now or utc_now()
-        if not self._path.is_file():
-            return self._failed(checked_at, f"database_missing: {self._path}")
         try:
-            with _read_only(self._path) as conn:
+            with self._existing() as conn:
                 facts = self._gather(conn, checked_at)
-        except sqlite3.Error as exc:
+        except StorageError as exc:
+            return self._failed(checked_at, exc.message)
+        except (sqlite3.Error, VeinlineError, ValueError) as exc:
+            # Tampered contents (a garbage audit timestamp, a text
+            # schema version) are a failed health answer too, never
+            # an exception escaping the check that exists to report
+            # exactly this state.
             return self._failed(checked_at, f"database_unreadable: {exc}")
         return classify_health(facts)
 
@@ -93,8 +115,7 @@ class HealthStore:
         counts = table_counts(conn)
         schema_version: int | None = None
         if "schema_migrations" in counts:
-            schema_version = _scalar_int(
-                conn, "SELECT COALESCE(MAX(version), 0) FROM schema_migrations")
+            schema_version = _schema_version(conn)
         audit_last = backup_last = None
         if "audit_log" in counts:
             audit_last = _last_audit(conn, None)
@@ -114,11 +135,8 @@ class HealthStore:
             table_counts=counts, audit_last_at=audit_last, backup_last_at=backup_last)
 
     def metrics(self, *, now: datetime | None = None) -> MetricsSnapshot:
-        if not self._path.is_file():
-            raise StorageError(f"database {self._path} does not exist",
-                               code="database_missing")
         try:
-            with _read_only(self._path) as conn:
+            with self._existing() as conn:
                 return self._snapshot(conn, now or utc_now())
         except sqlite3.Error as exc:
             raise StorageError(f"database {self._path} is unusable: {exc}",
@@ -148,4 +166,5 @@ class HealthStore:
                 conn, "SELECT COUNT(*)" + pending, quarantined),
             open_lookbacks=_scalar_int(
                 conn, "SELECT COUNT(*) FROM lookback_cases WHERE status = 'open'"),
-            audit_rows=_scalar_int(conn, "SELECT COUNT(*) FROM audit_log"))
+            audit_rows=_scalar_int(conn, "SELECT COUNT(*) FROM audit_log"),
+            schema_version=_schema_version(conn))

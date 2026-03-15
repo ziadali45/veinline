@@ -5,6 +5,33 @@ Keep a Changelog and versions follow Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.20.0] - 2024-12-26
+
+### Added
+
+- Real observability: opt-in Sentry error tracking
+  (`VEINLINE_SENTRY_DSN`, scrubbed events, no-op unset),
+  Prometheus exposition from live database counts
+  (`health metrics --prometheus`), strengthened health verdicts
+  on tampered databases, `docs/observability.md`, `.env.example`.
+
+### Changed
+
+- Split god modules at real seams with matching deletions:
+  eligibility_adv 804→226, sla 663→64, rare_blood 745→141,
+  donor_safety 682→74; public imports unchanged.
+
+### Added
+
+- Real observability: `health metrics --prometheus` exposition
+  (`prometheus-client`) with gauges counted from the live database,
+  including units by status and schema version; opt-in Sentry
+  capture (`sentry-sdk`) of unhandled exceptions via
+  `VEINLINE_SENTRY_DSN`, scrubbed of frame variables/argv/
+  breadcrumbs, with coded `internal_error` exits; `.env.example`
+  and `docs/observability.md`. Health checks now report tampered
+  contents (garbage audit timestamps) as failed instead of raising.
+
 ## [0.19.0] - 2024-12-25
 
 ### Added
