@@ -65,3 +65,11 @@ uv run veinline --db service.db --json health metrics
 Metrics on a missing or corrupt database cannot invent counts, so
 it exits 2 with `database_missing` / `database_unusable` instead of
 printing zeros that look like an empty service.
+
+`health metrics --prometheus` renders the same live counts (plus
+the applied schema version) as Prometheus text exposition —
+`veinline_donors`, `veinline_units{status="…"}`,
+`veinline_open_orders`, `veinline_audit_rows`,
+`veinline_schema_version`, and companions — for a scheduled
+textfile-collector or Pushgateway feed. See
+`docs/observability.md`.

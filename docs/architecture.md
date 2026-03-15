@@ -43,8 +43,10 @@ fail loudly.
 Configuration is injected as policy objects (for example
 `EligibilityPolicy`) rather than read from the environment inside the
 domain layer, so a service can tighten thresholds without code
-changes and tests can pin exact behaviour. The application reads no
-environment variables at all.
+changes and tests can pin exact behaviour. The application reads
+exactly one environment variable, `VEINLINE_SENTRY_DSN`, at the CLI
+boundary only (`observability.py`), to opt in to Sentry capture of
+unhandled exceptions; the domain layer stays environment-free.
 
 Quality gates run in CI and locally: ruff lint, mypy
 strict on `src/veinline`, pytest with branch coverage, a duplication

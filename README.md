@@ -8,8 +8,10 @@ transport, returns, transfusion, and vein-to-vein traceability — with an audit
 
 ## Install
 
-Veinline needs Python 3.10 or newer. The only runtime dependency is
-`structlog`; storage is SQLite from the standard library.
+Veinline needs Python 3.10 or newer. Runtime dependencies are
+`structlog` (structured mutation logs), `prometheus-client`
+(metrics exposition), and `sentry-sdk` (opt-in error tracking);
+storage is SQLite from the standard library.
 
 ```bash
 uv sync --locked
@@ -92,7 +94,7 @@ written to the audit trail), and `--version`.
 | `mtp`       | Massive transfusion protocol: criteria, packs, ratios       |
 | `eqa` | External quality assessment schemes, distributions, z-scores |
 | `custody`   | Lab sample chain of custody, acceptance, aliquots, disposal |
-| `health`    | Read-only health check (integrity/schema/recency), metrics  |
+| `health`    | Read-only health check (integrity/schema/recency), metrics, Prometheus exposition |
 | `counselling` | Donor notification, attempts, counselling, partner tasks, overdue |
 | `pathogen`  | Pathogen reduction treatment, quality checks, release state |
 | `accreditation` | Standards catalogue, clause evidence, assessment, readiness |
@@ -201,6 +203,9 @@ guides live in `docs/`:
   aliquot derivation, retention and disposal.
 - `docs/health.md` — read-only operational health check
   (ok/degraded/failed with exact reasons) and exact metrics snapshot.
+- `docs/observability.md` — health verdicts, Prometheus exposition
+  counted from the live database, and opt-in Sentry capture of
+  unhandled exceptions.
 - `docs/counselling.md` — donor notification triggers and deadlines,
   attempt escalation, counselling checklists, partner-notification
   tasks, overdue chase, exact completion rates.
@@ -296,11 +301,16 @@ guides live in `docs/`:
 
 ## Configuration
 
-There is no environment-variable or config-file configuration. The
+There is no config-file configuration, and exactly one environment
+variable: `VEINLINE_SENTRY_DSN` opts in to Sentry capture of
+unhandled exceptions (unset or blank disables it entirely; see
+`docs/observability.md` and `.env.example`, which documents only
+that variable — Veinline does not load a `.env` file itself). The
 database path is the `--db` flag; clinical thresholds are policy
 objects in code (`EligibilityPolicy`), injected rather than read from
-the environment, so behaviour is identical on every machine. The
-database file and its WAL sidecars are created owner-only (`0600`).
+the environment, so clinical behaviour is identical on every machine.
+The database file and its WAL sidecars are created owner-only
+(`0600`).
 
 ## Exit codes
 
@@ -387,8 +397,9 @@ Exit codes are stable and safe to script against:
   implicates a pool, or a fractionation summary holding a short,
   quarantined, or recalled pool or an out-of-band yield.
 - `2` — unusable input or environment: unknown identifiers, invalid
-  values, missing `--actor`, unreadable database, or a failed
-  health check. The error line
+  values, missing `--actor`, unreadable database, a failed
+  health check, a malformed `VEINLINE_SENTRY_DSN`, or an unexpected
+  internal error (`internal_error`, captured to Sentry when opted in). The error line
   carries a stable machine-readable code, for example
   `error [donor_not_found]: ...`.
 
@@ -432,4 +443,14 @@ opening a database written by a newer build is refused with a typed
 error instead of guessing. Every mutation is attributable: the
 `--actor` value and an audit row are written in the same transaction
 as the change itself, so the audit trail cannot drift from the data.
+
+Monitor the service with the read-only health verdict and
+Prometheus exposition, both computed from the live database file;
+schedule them (cron/systemd timer) and alert on a non-zero health
+exit or feed the exposition to a textfile collector/Pushgateway —
+Veinline is a one-shot CLI with no scrape endpoint of its own. Set
+`VEINLINE_SENTRY_DSN` to capture unhandled exceptions in Sentry
+(scrubbed of frame variables, argv, and breadcrumbs); coded domain
+errors are answers and are never captured. Full details in
+`docs/observability.md`.
 

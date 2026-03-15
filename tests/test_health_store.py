@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import sqlite3
 from datetime import timedelta
 from fractions import Fraction
 from pathlib import Path
 
 from conftest import ACTOR, NOW, TODAY, make_donor, refused, seed_donation, seed_unit
 from veinline.backup import CURRENT_SCHEMA_VERSION, create_backup
-from veinline.health import HealthStatus
+from veinline.health import HealthReport, HealthStatus
 from veinline.health_store import HealthStore
 from veinline.store import Store
 from veinline.timeutil import format_datetime
@@ -64,6 +65,7 @@ def test_metrics_exact_counts_on_seeded_database(store: Store) -> None:
     assert snapshot.pending_recall_units == 1
     assert snapshot.open_lookbacks == 1
     assert snapshot.audit_rows == 2  # the two donor.add rows
+    assert snapshot.schema_version == CURRENT_SCHEMA_VERSION
 
 
 def test_check_ok_after_backup_and_degraded_before(store: Store, tmp_path: Path) -> None:
@@ -118,3 +120,84 @@ def test_missing_and_corrupt_databases_fail_cleanly(tmp_path: Path) -> None:
     assert report.status is HealthStatus.FAILED
     assert report.reasons[0].startswith("database_unreadable: ")
     refused("database_unusable", lambda: corrupt.metrics(now=NOW))
+
+
+# --- Tampered or stale databases: degraded/failed, never a crash ---
+
+
+
+def _backed_up(store: Store, tmp_path: Path) -> None:
+    store.add_donor(make_donor(), actor=ACTOR, today=TODAY)
+    create_backup(store, tmp_path / "backup.db", actor=ACTOR)
+    assert HealthStore(store.path).check().status is HealthStatus.OK
+
+
+def _tamper(path: Path, sql: str) -> None:
+    conn = sqlite3.connect(path)
+    try:
+        conn.execute("PRAGMA foreign_keys = OFF")
+        conn.execute(sql)
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _tampered_report(store: Store, tmp_path: Path, sql: str, *,
+                     now: object = None) -> HealthReport:
+    """Back up a healthy service, tamper with it, then check health."""
+    _backed_up(store, tmp_path)
+    _tamper(store.path, sql)
+    return HealthStore(store.path).check(now=now)  # type: ignore[arg-type]
+
+
+def test_stale_audit_and_backup_degrade_with_exact_reasons(
+        store: Store, tmp_path: Path) -> None:
+    report = _tampered_report(
+        store, tmp_path,
+        "UPDATE audit_log SET occurred_at = '2026-12-01T09:30:00+00:00'", now=NOW)
+    assert (report.status, report.status.exit_code, report.reasons) == (
+        HealthStatus.DEGRADED, 1,
+        ("audit_stale: last 2026-12-01T09:30:00+00:00, limit 7 days",
+         "backup_stale: last 2026-12-01T09:30:00+00:00, limit 7 days"))
+    assert (report.integrity_messages, report.schema_version) == (
+        ("ok",), CURRENT_SCHEMA_VERSION)
+
+
+def test_schema_behind_build_degrades(store: Store, tmp_path: Path) -> None:
+    report = _tampered_report(
+        store, tmp_path, "DELETE FROM schema_migrations WHERE version ="
+        " (SELECT MAX(version) FROM schema_migrations)")
+    assert (report.status, report.schema_version, report.reasons) == (
+        HealthStatus.DEGRADED, CURRENT_SCHEMA_VERSION - 1,
+        (f"schema_behind_build: {CURRENT_SCHEMA_VERSION - 1}"
+         f" < {CURRENT_SCHEMA_VERSION}",))
+
+
+def test_foreign_key_tampering_fails_integrity_still_ok(
+        store: Store, tmp_path: Path) -> None:
+    report = _tampered_report(
+        store, tmp_path,
+        "INSERT INTO recall_units (recall_id, unit_id, previous_status,"
+        " quarantined_at) VALUES ('R-X', 'U-X', 'available',"
+        " '2026-12-24T09:30:00+00:00')")
+    assert (report.status, report.foreign_key_violations,
+            report.integrity_messages, report.reasons) == (
+        HealthStatus.FAILED, 2, ("ok",), ("foreign_key_violations: 2",))
+
+
+def test_garbage_audit_timestamp_fails_not_crashes(
+        store: Store, tmp_path: Path) -> None:
+    report = _tampered_report(
+        store, tmp_path, "UPDATE audit_log SET occurred_at = 'garbage'", now=NOW)
+    assert (report.status, report.reasons[0].startswith(
+        "database_unreadable: stored timestamp must be an ISO datetime")) == (
+        HealthStatus.FAILED, True)
+
+
+def test_empty_file_fails_with_schema_missing(tmp_path: Path) -> None:
+    empty = tmp_path / "empty.db"
+    empty.write_bytes(b"")
+    report = HealthStore(empty).check(now=NOW)
+    assert (report.status, report.schema_version) == (HealthStatus.FAILED, None)
+    assert {"schema_version_missing: no migrations applied",
+            "database_has_no_pages"} <= set(report.reasons)
