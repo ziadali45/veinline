@@ -23,124 +23,41 @@ from datetime import date
 from fractions import Fraction
 
 from veinline.failures import reject
+from veinline.haemoglobin_indices import (
+    FRACTION_BAND_PCT,
+    HB_BAND_G_DL,
+    HBA2_RAISED_ABOVE_PCT,
+    HBF_RAISED_ABOVE_PCT,
+    HCT_BAND_PCT,
+    HYPERCHROMIC_ABOVE_PG,
+    HYPOCHROMIC_BELOW_PG,
+    MACROCYTIC_ABOVE_FL,
+    MCH_BAND_PG,
+    MCHC_BAND_G_DL,
+    MCV_BAND_FL,
+    MENTZER_LINE,
+    MICROCYTIC_BELOW_FL,
+    RBC_BAND,
+    MentzerReading,
+    RedCellIndices,
+    derive_indices,
+    mentzer_reading,
+    parse_exact,
+    require_in_band,
+    validate_indices,
+)
 from veinline.haemoglobin_variants import HbVariant
 from veinline.records import Noted, Reasoned, RecordedBy
 from veinline.validation import ParseableEnum, require_identifier, require_text
-from veinline.validation import require_exact_in_band as require_in_band
 
-__all__ = ["HbVariant"]
-
-# Recordable bands: outside them a value is a wrong unit or a
-# misplaced decimal, refused rather than screened.
-MCV_BAND_FL, MCH_BAND_PG = (Fraction(40), Fraction(140)), (Fraction(10), Fraction(50))
-MCHC_BAND_G_DL, RBC_BAND = (Fraction(20), Fraction(45)), (Fraction(1), Fraction(9))
-HB_BAND_G_DL, HCT_BAND_PCT = (Fraction(3), Fraction(22)), (Fraction(10), Fraction(70))
-FRACTION_BAND_PCT = (Fraction(0), Fraction(100))
-MICROCYTIC_BELOW_FL, MACROCYTIC_ABOVE_FL = Fraction(80), Fraction(100)
-HYPOCHROMIC_BELOW_PG, HYPERCHROMIC_ABOVE_PG = Fraction(27), Fraction(33)
-MENTZER_LINE, HBF_RAISED_ABOVE_PCT = Fraction(13), Fraction(2)
-HBA2_RAISED_ABOVE_PCT = Fraction(7, 2)  # 3.5%: beta-thal trait line
-
-
-def parse_exact(text: str, field: str, band: tuple[Fraction, Fraction]) -> Fraction:
-    """Parse one exact decimal inside ``band``; floats never enter."""
-    try:
-        value = Fraction(text.strip())
-    except (ValueError, ZeroDivisionError):
-        reject(f"{field} {text!r} is not a number", f"bad_{field}")
-    return require_in_band(value, field, band)
-
-
-@dataclass(frozen=True)
-class RedCellIndices:
-    """One FBC's red-cell indices, exact: MCV fL, MCH pg, MCHC and
-    haemoglobin g/dL, RBC x10^12/L, haematocrit percent."""
-
-    mcv_fl: Fraction
-    mch_pg: Fraction
-    mchc_g_dl: Fraction
-    rbc_10e12_l: Fraction
-    haemoglobin_g_dl: Fraction
-    haematocrit_pct: Fraction
-
-    @property
-    def mentzer_index(self) -> Fraction:
-        """MCV / RBC: below 13 favours thalassaemia trait over iron
-        deficiency in a microcytic donor; above 13 favours iron."""
-        return self.mcv_fl / self.rbc_10e12_l
-
-    @property
-    def england_fraser(self) -> Fraction:
-        """MCV - RBC - 5*Hb - 3.4; negative favours thalassaemia."""
-        return (self.mcv_fl - self.rbc_10e12_l
-                - 5 * self.haemoglobin_g_dl - Fraction(17, 5))
-
-    @property
-    def shine_lal(self) -> Fraction:
-        """MCV^2 * MCH / 100; below 1530 favours thalassaemia trait."""
-        return self.mcv_fl * self.mcv_fl * self.mch_pg / 100
-
-    @property
-    def size_class(self) -> str:
-        if self.mcv_fl < MICROCYTIC_BELOW_FL:
-            return "microcytic"
-        return "macrocytic" if self.mcv_fl > MACROCYTIC_ABOVE_FL else "normocytic"
-
-    @property
-    def chromia_class(self) -> str:
-        if self.mch_pg < HYPOCHROMIC_BELOW_PG:
-            return "hypochromic"
-        return "hyperchromic" if self.mch_pg > HYPERCHROMIC_ABOVE_PG else "normochromic"
-
-    @property
-    def microcytic_hypochromic(self) -> bool:
-        return self.size_class == "microcytic" and self.chromia_class == "hypochromic"
-
-
-def validate_indices(indices: RedCellIndices) -> RedCellIndices:
-    require_in_band(indices.mcv_fl, "mcv", MCV_BAND_FL)
-    require_in_band(indices.mch_pg, "mch", MCH_BAND_PG)
-    require_in_band(indices.mchc_g_dl, "mchc", MCHC_BAND_G_DL)
-    require_in_band(indices.rbc_10e12_l, "rbc", RBC_BAND)
-    require_in_band(indices.haemoglobin_g_dl, "haemoglobin", HB_BAND_G_DL)
-    require_in_band(indices.haematocrit_pct, "haematocrit", HCT_BAND_PCT)
-    return indices
-
-
-def derive_indices(*, haemoglobin_g_dl: Fraction, haematocrit_pct: Fraction,
-                   rbc_10e12_l: Fraction) -> RedCellIndices:
-    """MCV/MCH/MCHC from Hb, haematocrit and RBC count, exactly.
-
-    MCV = Hct(%) x 10 / RBC, MCH = Hb x 10 / RBC,
-    MCHC = Hb x 100 / Hct(%). The derived triple is then held to
-    the same recordable bands as a measured one, so inconsistent
-    inputs (a haematocrit typed as a proportion) refuse here.
-    """
-    require_in_band(haemoglobin_g_dl, "haemoglobin", HB_BAND_G_DL)
-    require_in_band(haematocrit_pct, "haematocrit", HCT_BAND_PCT)
-    require_in_band(rbc_10e12_l, "rbc", RBC_BAND)
-    return validate_indices(RedCellIndices(
-        mcv_fl=haematocrit_pct * 10 / rbc_10e12_l,
-        mch_pg=haemoglobin_g_dl * 10 / rbc_10e12_l,
-        mchc_g_dl=haemoglobin_g_dl * 100 / haematocrit_pct,
-        rbc_10e12_l=rbc_10e12_l, haemoglobin_g_dl=haemoglobin_g_dl,
-        haematocrit_pct=haematocrit_pct))
-
-
-class MentzerReading(ParseableEnum):
-    THALASSAEMIA_LIKELY = "thalassaemia_likely"
-    IRON_DEFICIENCY_LIKELY = "iron_deficiency_likely"
-    INDETERMINATE = "indeterminate"  # exactly on the 13 line
-
-
-def mentzer_reading(indices: RedCellIndices) -> MentzerReading:
-    """Read the Mentzer index; exactly 13 decides nothing."""
-    if indices.mentzer_index < MENTZER_LINE:
-        return MentzerReading.THALASSAEMIA_LIKELY
-    if indices.mentzer_index > MENTZER_LINE:
-        return MentzerReading.IRON_DEFICIENCY_LIKELY
-    return MentzerReading.INDETERMINATE
-
+__all__ = [
+    "FRACTION_BAND_PCT", "HBA2_RAISED_ABOVE_PCT", "HBF_RAISED_ABOVE_PCT",
+    "HB_BAND_G_DL", "HCT_BAND_PCT", "HYPERCHROMIC_ABOVE_PG", "HYPOCHROMIC_BELOW_PG",
+    "MACROCYTIC_ABOVE_FL", "MCHC_BAND_G_DL", "MCH_BAND_PG", "MCV_BAND_FL",
+    "MENTZER_LINE", "MICROCYTIC_BELOW_FL", "RBC_BAND", "HbVariant", "MentzerReading",
+    "RedCellIndices", "derive_indices", "mentzer_reading", "parse_exact",
+    "require_in_band", "validate_indices",
+]
 
 @dataclass(frozen=True)
 class HplcFractions:
