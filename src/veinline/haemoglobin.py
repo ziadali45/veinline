@@ -43,12 +43,12 @@ from veinline.haemoglobin_indices import (
     derive_indices,
     mentzer_reading,
     parse_exact,
-    require_in_band,
     validate_indices,
 )
 from veinline.haemoglobin_variants import HbVariant
 from veinline.records import Noted, Reasoned, RecordedBy
 from veinline.validation import ParseableEnum, require_identifier, require_text
+from veinline.validation import require_exact_in_band as require_in_band
 
 __all__ = [
     "FRACTION_BAND_PCT", "HBA2_RAISED_ABOVE_PCT", "HBF_RAISED_ABOVE_PCT",
