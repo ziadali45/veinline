@@ -51,127 +51,35 @@ from veinline.haemoglobin_indices import (
     parse_exact,
     validate_indices,
 )
+from veinline.haemoglobin_labelling import (
+    HB_FLOOR_G_DL,
+    LabelDecision,
+    LabelPurpose,
+    VariantEligibility,
+    unit_label,
+    variant_eligibility,
+)
 from veinline.haemoglobin_screening import (
     ScreeningDecision,
     ScreeningStep,
     screen_donor,
 )
 from veinline.haemoglobin_variants import HbVariant
-from veinline.records import Noted, Reasoned, RecordedBy
+from veinline.records import Noted, RecordedBy
 from veinline.validation import ParseableEnum, require_identifier, require_text
 from veinline.validation import require_exact_in_band as require_in_band
 
 __all__ = [
     "FRACTION_BAND_PCT", "HBA2_RAISED_ABOVE_PCT", "HBF_RAISED_ABOVE_PCT",
-    "HB_BAND_G_DL", "HCT_BAND_PCT", "HYPERCHROMIC_ABOVE_PG", "HYPOCHROMIC_BELOW_PG",
-    "MACROCYTIC_ABOVE_FL", "MCHC_BAND_G_DL", "MCH_BAND_PG", "MCV_BAND_FL",
-    "MENTZER_LINE", "MICROCYTIC_BELOW_FL", "RBC_BAND", "HbVariant", "HplcFractions",
-    "HplcInterpretation", "MentzerReading", "RedCellIndices", "ScreeningDecision",
-    "ScreeningStep", "derive_indices", "interpret_hplc", "mentzer_reading",
-    "parse_exact", "require_in_band", "screen_donor", "validate_hplc",
-    "validate_indices",
+    "HB_BAND_G_DL", "HB_FLOOR_G_DL", "HCT_BAND_PCT", "HYPERCHROMIC_ABOVE_PG",
+    "HYPOCHROMIC_BELOW_PG", "MACROCYTIC_ABOVE_FL", "MCHC_BAND_G_DL", "MCH_BAND_PG",
+    "MCV_BAND_FL", "MENTZER_LINE", "MICROCYTIC_BELOW_FL", "RBC_BAND", "HbVariant",
+    "HplcFractions", "HplcInterpretation", "LabelDecision", "LabelPurpose",
+    "MentzerReading", "RedCellIndices", "ScreeningDecision", "ScreeningStep",
+    "VariantEligibility", "derive_indices", "interpret_hplc", "mentzer_reading",
+    "parse_exact", "require_in_band", "screen_donor", "unit_label", "validate_hplc",
+    "validate_indices", "variant_eligibility",
 ]
-
-
-# Donor haemoglobin floors in g/dL, mirroring the g/L policy in
-# donors.EligibilityPolicy (125 female / 135 male); unspecified
-# takes the male floor, the cautious reading.
-HB_FLOOR_G_DL = {"female": Fraction(25, 2), "male": Fraction(27, 2),
-                 "unspecified": Fraction(27, 2)}
-
-
-@dataclass(frozen=True)
-class VariantEligibility(Reasoned):
-    """Whether this variant may donate, and how its units may label."""
-
-    variant: HbVariant
-    eligible: bool  # may donate at the measured haemoglobin
-    sickle_negative: bool
-    neonatal_label: bool
-    exchange_label: bool  # red-cell exchange labelling
-
-
-def variant_eligibility(variant: HbVariant, *, haemoglobin_g_dl: Fraction,
-                        sex: str = "unspecified") -> VariantEligibility:
-    """Eligibility by variant at the donor's measured haemoglobin.
-
-    Trait is not a deferral: carriers donate at the ordinary floor
-    and their units serve general recipients. Disease defers
-    outright, whatever today's haemoglobin reads, because donation
-    on top of chronic haemolysis harms the donor. Only a confirmed
-    normal pattern earns the neonatal/exchange label; a non-sickle
-    trait unit is sickle-negative in fact but is not labelled so
-    for those recipients, whose units must be variant-free, not
-    merely S-free.
-    """
-    require_in_band(haemoglobin_g_dl, "haemoglobin", HB_BAND_G_DL)
-    floor = HB_FLOOR_G_DL.get(sex)
-    if floor is None:
-        reject(f"sex {sex!r} is not female, male, or unspecified", "bad_sex")
-    reasons: list[str] = []
-    if variant.is_disease:
-        reasons.append("variant_disease_defers")
-    if haemoglobin_g_dl < floor:
-        reasons.append("haemoglobin_below_donor_floor")
-    if variant.is_trait:
-        reasons.append("trait_may_donate_general_use_only")
-    return VariantEligibility(
-        variant=variant, eligible=not (variant.is_disease or haemoglobin_g_dl < floor),
-        sickle_negative=not variant.carries_sickle,
-        neonatal_label=variant is HbVariant.AA,
-        exchange_label=variant is HbVariant.AA, reason_codes=tuple(reasons))
-
-
-class LabelPurpose(ParseableEnum):
-    GENERAL = "general"
-    NEONATAL = "neonatal"
-    EXCHANGE = "exchange"  # red-cell exchange transfusion
-    INTRAUTERINE = "intrauterine"
-
-    @property
-    def needs_sickle_negative(self) -> bool:
-        return self is not LabelPurpose.GENERAL
-
-
-@dataclass(frozen=True)
-class LabelDecision(Reasoned):
-    purpose: LabelPurpose
-    allowed: bool
-    sickle_negative: bool | None  # None: never tested, unknown
-    label_text: str
-
-
-def unit_label(variant: HbVariant | None, purpose: LabelPurpose) -> LabelDecision:
-    """May a unit from this donor carry the label ``purpose`` needs?
-
-    Untested is not negative: a donor with no confirmed pattern
-    supplies general units labelled as untested, and neonatal,
-    exchange, and intrauterine units never come from them. A
-    disease-pattern unit should not exist -- the donor was
-    deferred -- so it is refused for every purpose and quarantined
-    by the caller, not quietly issued to a general recipient.
-    """
-    if variant is None:
-        allowed = not purpose.needs_sickle_negative
-        return LabelDecision(purpose, allowed, None,
-                             "haemoglobin variant not tested",
-                             reason_codes=() if allowed else ("variant_untested",))
-    if variant.is_disease:
-        return LabelDecision(purpose, False, not variant.carries_sickle,
-                             f"{variant.label} - do not issue",
-                             reason_codes=("variant_disease_unit",))
-    if variant is HbVariant.AA:
-        return LabelDecision(purpose, True, True,
-                             "sickle-negative (HbAA confirmed)", reason_codes=())
-    if purpose.needs_sickle_negative:
-        return LabelDecision(purpose, False, not variant.carries_sickle,
-                             f"{variant.label} - not for {purpose.value} use",
-                             reason_codes=("variant_present",) if not variant.carries_sickle
-                             else ("sickle_trait_present",))
-    text = (f"{variant.label} - not sickle-negative" if variant.carries_sickle
-            else f"{variant.label} - sickle-negative, variant present")
-    return LabelDecision(purpose, True, not variant.carries_sickle, text,
-                         reason_codes=("trait_general_use_only",))
 
 
 class ConfirmationMethod(ParseableEnum):
