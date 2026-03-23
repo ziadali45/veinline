@@ -3,23 +3,17 @@
 The shared foundation for retention judging: lifecycle and distance
 bands, the risk-band thresholds, one donor's recorded history with
 its deferral episodes, and the validation that history must pass
-before any score, cohort, or campaign reads it. Split from
-``veinline.retention``, which re-exports these names.
+before any score, cohort, or campaign reads it.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from datetime import date
-from fractions import Fraction
 
 from veinline.failures import reject
 from veinline.timeutil import age_on
-from veinline.validation import (
-    ParseableEnum,
-    require_identifier,
-    require_int_range,
-)
+from veinline.validation import ParseableEnum, require_identifier, require_int_range
 
 ACTIVE_DAYS = 365
 RETIRED_DAYS = 1825
@@ -159,11 +153,6 @@ def _validate_episode(episode: DeferralEpisode, as_of: date) -> None:
         reject("a return donation precedes the deferral ending", "return_before_deferral_end")
     if episode.returned_on > as_of:
         reject("a return donation is after the as-of date", "future_donation")
-
-
-def _exact_rate(part: int, whole: int) -> Fraction | None:
-    """Exact rate; an empty denominator has no rate, not zero."""
-    return Fraction(part, whole) if whole else None
 
 
 def require_score_floor(min_score: int) -> int:

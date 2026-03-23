@@ -2,8 +2,7 @@
 
 One donor's confirmed pattern with the indices and HPLC summary
 fractions behind it, validated against itself, and exact prevalence
-over screened donors. Split from ``veinline.haemoglobin``, which
-re-exports these names.
+over screened donors.
 """
 
 from __future__ import annotations
@@ -15,15 +14,14 @@ from fractions import Fraction
 
 from veinline.failures import reject
 from veinline.haemoglobin_indices import (
-    FRACTION_BAND_PCT,
     HBA2_RAISED_ABOVE_PCT,
     RedCellIndices,
+    require_fraction_fields,
     validate_indices,
 )
 from veinline.haemoglobin_variants import HbVariant
 from veinline.records import Noted, RecordedBy
 from veinline.validation import ParseableEnum, require_identifier, require_text
-from veinline.validation import require_exact_in_band as require_in_band
 
 
 class ConfirmationMethod(ParseableEnum):
@@ -82,11 +80,9 @@ def _pattern_refusal(record: VariantRecord) -> str | None:
 def validate_record(record: VariantRecord, *, today: date) -> VariantRecord:
     """Normalise a record, refusing captures that contradict themselves."""
     validate_indices(record.indices)
-    for field in ("hba2", "hbf", "variant"):
-        require_in_band(getattr(record, f"{field}_pct"), field, FRACTION_BAND_PCT)
+    require_fraction_fields(record, ("hba2", "hbf", "variant"))
     if record.tested_on > today:
-        reject(f"tested_on {record.tested_on.isoformat()} is in the future",
-               "future_tested_on")
+        reject(f"tested_on {record.tested_on.isoformat()} is in the future", "future_tested_on")
     refusal = _pattern_refusal(record)
     if refusal is not None:
         reject(f"{record.variant.label}: {refusal}", "variant_pattern_mismatch")
@@ -136,8 +132,7 @@ def prevalence(counts: Mapping[HbVariant, int], screened: int) -> tuple[Prevalen
             reject(f"count for {variant.value} is negative", "negative_variant_count")
     if sum(counts.values()) > screened:
         reject("variant counts exceed donors screened", "counts_exceed_screened")
-    rates = [PrevalenceRate(variant, counts.get(variant, 0), screened)
-             for variant in HbVariant]
+    rates = [PrevalenceRate(variant, counts.get(variant, 0), screened) for variant in HbVariant]
     rates.sort(key=lambda rate: (-rate.donors, rate.variant.value))
     return tuple(rates)
 
