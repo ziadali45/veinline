@@ -2,8 +2,7 @@
 
 Microcytic-hypochromic indices split on the Mentzer line, an HPLC
 suggestion always needs confirmation before it is recorded as the
-donor's variant, and a confirmed disease pattern refers. Split from
-``veinline.haemoglobin``, which re-exports these names.
+donor's variant, and a confirmed disease pattern refers.
 """
 
 from __future__ import annotations
@@ -12,11 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from fractions import Fraction
 
-from veinline.haemoglobin_hplc import (
-    HplcFractions,
-    HplcInterpretation,
-    interpret_hplc,
-)
+from veinline.haemoglobin_hplc import HplcFractions, HplcInterpretation, interpret_hplc
 from veinline.haemoglobin_indices import (
     MentzerReading,
     RedCellIndices,
@@ -74,8 +69,7 @@ def screen_donor(indices: RedCellIndices, *, ferritin_ng_ml: Fraction | None = N
 
     def decide(step: ScreeningStep, suggested: HbVariant | None,
                reasons: tuple[str, ...], tests: tuple[str, ...]) -> ScreeningDecision:
-        return ScreeningDecision(step, indices.mentzer_index, reading,
-                                 suggested, reasons, tests)
+        return ScreeningDecision(step, indices.mentzer_index, reading, suggested, reasons, tests)
 
     if confirmed is not None:
         step = (ScreeningStep.REFER_HAEMATOLOGY if confirmed.is_disease
@@ -116,19 +110,19 @@ def _hplc_decision(decide: _Decide, indices: RedCellIndices, reading: MentzerRea
 def _indices_decision(decide: _Decide, reading: MentzerReading,
                       ferritin_ng_ml: Fraction | None) -> ScreeningDecision:
     """Microcytic-hypochromic, no HPLC yet: split on Mentzer/ferritin."""
-    if reading is MentzerReading.THALASSAEMIA_LIKELY:
-        return decide(ScreeningStep.HPLC_REQUIRED, None,
-                    ("microcytic_hypochromic", "mentzer_below_13"), ("hplc",))
-    if reading is MentzerReading.INDETERMINATE:
-        return decide(ScreeningStep.HPLC_REQUIRED, None,
-                    ("microcytic_hypochromic", "mentzer_on_13"), ("hplc", "ferritin"))
-    if ferritin_ng_ml is None:
-        return decide(ScreeningStep.IRON_STUDIES_FIRST, None,
-                    ("microcytic_hypochromic", "mentzer_above_13"), ("ferritin",))
-    if ferritin_ng_ml < Fraction(15):
-        return decide(ScreeningStep.IRON_STUDIES_FIRST, None,
-                    ("iron_deficient", "mentzer_above_13"),
-                    ("iron_repletion", "repeat_indices"))
-    return decide(ScreeningStep.HPLC_REQUIRED, None,
-                ("microcytic_hypochromic", "iron_replete"), ("hplc",))
+    rows = (
+        (reading is MentzerReading.THALASSAEMIA_LIKELY, ScreeningStep.HPLC_REQUIRED,
+         ("microcytic_hypochromic", "mentzer_below_13"), ("hplc",)),
+        (reading is MentzerReading.INDETERMINATE, ScreeningStep.HPLC_REQUIRED,
+         ("microcytic_hypochromic", "mentzer_on_13"), ("hplc", "ferritin")),
+        (ferritin_ng_ml is None, ScreeningStep.IRON_STUDIES_FIRST,
+         ("microcytic_hypochromic", "mentzer_above_13"), ("ferritin",)),
+        (ferritin_ng_ml is not None and ferritin_ng_ml < Fraction(15),
+         ScreeningStep.IRON_STUDIES_FIRST, ("iron_deficient", "mentzer_above_13"),
+         ("iron_repletion", "repeat_indices")),
+        (True, ScreeningStep.HPLC_REQUIRED,
+         ("microcytic_hypochromic", "iron_replete"), ("hplc",)),
+    )
+    step, reasons, tests = next((s, r, t) for hit, s, r, t in rows if hit)
+    return decide(step, None, reasons, tests)
 

@@ -2,8 +2,7 @@
 
 Exact retention rates by first-donation cohort, return-after-deferral
 rates, and the ranked selection of lapsed donors a reactivation
-campaign may target (consent and safety refusals first). Split from
-``veinline.retention``, which re-exports these names.
+campaign may target (consent and safety refusals first).
 """
 
 from __future__ import annotations
@@ -22,12 +21,12 @@ from veinline.retention_history import (
     CohortGrain,
     DonorHistory,
     LifecycleState,
-    _exact_rate,
     require_score_floor,
     require_target_limit,
     validate_history,
 )
 from veinline.retention_risk import RetentionAssessment, assess_donor
+from veinline.validation import exact_rate as _exact_rate
 
 
 @dataclass(frozen=True)
@@ -98,8 +97,7 @@ def cohort_curves(histories: tuple[DonorHistory, ...], *, as_of: date,
     grouped: dict[str, list[DonorHistory]] = {}
     for checked in _validated(histories, as_of):
         if checked.first_donation_on is not None:
-            grouped.setdefault(cohort_key(checked.first_donation_on, grain),
-                               []).append(checked)
+            grouped.setdefault(cohort_key(checked.first_donation_on, grain), []).append(checked)
     curves = []
     for key in sorted(grouped):
         members = grouped[key]
@@ -179,7 +177,6 @@ def select_targets(histories: tuple[DonorHistory, ...], *, as_of: date,
     judged = [(history, assess_donor(history, as_of=as_of)) for history in histories]
     ranked = [assessment for history, assessment in judged
               if target_refusal(history, assessment, min_score=min_score) is None]
-    ranked.sort(key=lambda item: (-item.risk_score, -(item.recency_days or 0),
-                                  item.donor_id))
+    ranked.sort(key=lambda item: (-item.risk_score, -(item.recency_days or 0), item.donor_id))
     return tuple(ranked[:limit])
 

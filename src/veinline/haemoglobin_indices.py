@@ -3,8 +3,7 @@
 Every index is an exact ``Fraction`` so a Mentzer index on 13 or an
 MCV on 80 fL lands on the same side of its line on every machine.
 Values outside their recordable band are refused, never clamped: a
-misplaced decimal is a data-entry error. Split from
-``veinline.haemoglobin``, which re-exports these names.
+misplaced decimal is a data-entry error.
 """
 
 from __future__ import annotations
@@ -58,8 +57,7 @@ class RedCellIndices:
     @property
     def england_fraser(self) -> Fraction:
         """MCV - RBC - 5*Hb - 3.4; negative favours thalassaemia."""
-        return (self.mcv_fl - self.rbc_10e12_l
-                - 5 * self.haemoglobin_g_dl - Fraction(17, 5))
+        return (self.mcv_fl - self.rbc_10e12_l - 5 * self.haemoglobin_g_dl - Fraction(17, 5))
 
     @property
     def shine_lal(self) -> Fraction:
@@ -81,6 +79,12 @@ class RedCellIndices:
     @property
     def microcytic_hypochromic(self) -> bool:
         return self.size_class == "microcytic" and self.chromia_class == "hypochromic"
+
+
+def require_fraction_fields(record: object, names: tuple[str, ...]) -> None:
+    """Each named ``<name>_pct`` fraction inside 0-100 percent."""
+    for name in names:
+        require_in_band(getattr(record, f"{name}_pct"), name, FRACTION_BAND_PCT)
 
 
 def validate_indices(indices: RedCellIndices) -> RedCellIndices:

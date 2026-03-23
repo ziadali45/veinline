@@ -2,8 +2,7 @@
 
 One HPLC run's exact fractions and what pattern they suggest; a
 suggestion is never a confirmation alone, and ambiguous patterns
-stay unsuggested for the laboratory. Split from
-``veinline.haemoglobin``, which re-exports these names.
+stay unsuggested for the laboratory.
 """
 
 from __future__ import annotations
@@ -13,12 +12,11 @@ from fractions import Fraction
 
 from veinline.failures import reject
 from veinline.haemoglobin_indices import (
-    FRACTION_BAND_PCT,
     HBA2_RAISED_ABOVE_PCT,
     HBF_RAISED_ABOVE_PCT,
+    require_fraction_fields,
 )
 from veinline.haemoglobin_variants import HbVariant
-from veinline.validation import require_exact_in_band as require_in_band
 
 
 @dataclass(frozen=True)
@@ -49,13 +47,11 @@ class HplcFractions:
 
 
 def validate_hplc(fractions: HplcFractions) -> HplcFractions:
-    for name in ("hba", "hba2", "hbf", "hbs", "hbc", "hbe", "hbd"):
-        require_in_band(getattr(fractions, f"{name}_pct"), name, FRACTION_BAND_PCT)
+    require_fraction_fields(fractions, ("hba", "hba2", "hbf", "hbs", "hbc", "hbe", "hbd"))
     # Fractions of one run must account for the whole sample; a
     # total far from 100 means a peak was dropped or double-counted.
     if not Fraction(95) <= fractions.total_pct <= Fraction(105):
-        reject(f"HPLC fractions total {fractions.total_pct}%, not ~100%",
-               "hplc_total_implausible")
+        reject(f"HPLC fractions total {fractions.total_pct}%, not ~100%", "hplc_total_implausible")
     return fractions
 
 
@@ -108,8 +104,7 @@ def _single_peak_read(trait: HbVariant, pct: Fraction, f: HplcFractions,
         return HplcInterpretation(trait, (f"{trait.value}_peak_with_hba",))
     if disease is not None and not a_present and pct >= Fraction(60):
         if trait is HbVariant.AS and f.hba2_pct > HBA2_RAISED_ABOVE_PCT:
-            return HplcInterpretation(HbVariant.S_BETA_THAL,
-                                      ("hbs_dominant", "hba2_raised"))
+            return HplcInterpretation(HbVariant.S_BETA_THAL, ("hbs_dominant", "hba2_raised"))
         return HplcInterpretation(disease, (f"{trait.value}_peak_without_hba",))
     return HplcInterpretation(None, ("variant_peak_pattern_ambiguous",))
 

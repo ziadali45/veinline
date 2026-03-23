@@ -69,11 +69,7 @@ from veinline.haemoglobin_records import (
     prevalence,
     validate_record,
 )
-from veinline.haemoglobin_screening import (
-    ScreeningDecision,
-    ScreeningStep,
-    screen_donor,
-)
+from veinline.haemoglobin_screening import ScreeningDecision, ScreeningStep, screen_donor
 from veinline.haemoglobin_variants import HbVariant
 from veinline.validation import require_exact_in_band as require_in_band
 

@@ -2,8 +2,7 @@
 
 Trait carriers donate at the ordinary haemoglobin floor for general
 use; only a confirmed normal pattern earns neonatal, exchange, or
-intrauterine labelling, and untested is never negative. Split from
-``veinline.haemoglobin``, which re-exports these names.
+intrauterine labelling, and untested is never negative.
 """
 
 from __future__ import annotations
@@ -21,8 +20,7 @@ from veinline.validation import require_exact_in_band as require_in_band
 # Donor haemoglobin floors in g/dL, mirroring the g/L policy in
 # donors.EligibilityPolicy (125 female / 135 male); unspecified
 # takes the male floor, the cautious reading.
-HB_FLOOR_G_DL = {"female": Fraction(25, 2), "male": Fraction(27, 2),
-                 "unspecified": Fraction(27, 2)}
+HB_FLOOR_G_DL = {"female": Fraction(25, 2), "male": Fraction(27, 2), "unspecified": Fraction(27, 2)}
 
 
 @dataclass(frozen=True)
@@ -53,18 +51,15 @@ def variant_eligibility(variant: HbVariant, *, haemoglobin_g_dl: Fraction,
     floor = HB_FLOOR_G_DL.get(sex)
     if floor is None:
         reject(f"sex {sex!r} is not female, male, or unspecified", "bad_sex")
-    reasons: list[str] = []
-    if variant.is_disease:
-        reasons.append("variant_disease_defers")
-    if haemoglobin_g_dl < floor:
-        reasons.append("haemoglobin_below_donor_floor")
-    if variant.is_trait:
-        reasons.append("trait_may_donate_general_use_only")
+    checks = ((variant.is_disease, "variant_disease_defers"),
+              (haemoglobin_g_dl < floor, "haemoglobin_below_donor_floor"),
+              (variant.is_trait, "trait_may_donate_general_use_only"))
+    reasons = tuple(code for hit, code in checks if hit)
     return VariantEligibility(
         variant=variant, eligible=not (variant.is_disease or haemoglobin_g_dl < floor),
         sickle_negative=not variant.carries_sickle,
         neonatal_label=variant is HbVariant.AA,
-        exchange_label=variant is HbVariant.AA, reason_codes=tuple(reasons))
+        exchange_label=variant is HbVariant.AA, reason_codes=reasons)
 
 
 class LabelPurpose(ParseableEnum):
@@ -96,25 +91,25 @@ def unit_label(variant: HbVariant | None, purpose: LabelPurpose) -> LabelDecisio
     deferred -- so it is refused for every purpose and quarantined
     by the caller, not quietly issued to a general recipient.
     """
+    def decide(allowed: bool, sickle_negative: bool | None, text: str,
+               reasons: tuple[str, ...]) -> LabelDecision:
+        return LabelDecision(purpose, allowed, sickle_negative, text, reason_codes=reasons)
+
     if variant is None:
         allowed = not purpose.needs_sickle_negative
-        return LabelDecision(purpose, allowed, None,
-                             "haemoglobin variant not tested",
-                             reason_codes=() if allowed else ("variant_untested",))
+        return decide(allowed, None, "haemoglobin variant not tested",
+                      () if allowed else ("variant_untested",))
     if variant.is_disease:
-        return LabelDecision(purpose, False, not variant.carries_sickle,
-                             f"{variant.label} - do not issue",
-                             reason_codes=("variant_disease_unit",))
+        return decide(False, not variant.carries_sickle,
+                      f"{variant.label} - do not issue", ("variant_disease_unit",))
     if variant is HbVariant.AA:
-        return LabelDecision(purpose, True, True,
-                             "sickle-negative (HbAA confirmed)", reason_codes=())
+        return decide(True, True, "sickle-negative (HbAA confirmed)", ())
     if purpose.needs_sickle_negative:
-        return LabelDecision(purpose, False, not variant.carries_sickle,
-                             f"{variant.label} - not for {purpose.value} use",
-                             reason_codes=("variant_present",) if not variant.carries_sickle
-                             else ("sickle_trait_present",))
+        return decide(False, not variant.carries_sickle,
+                      f"{variant.label} - not for {purpose.value} use",
+                      ("sickle_trait_present",) if variant.carries_sickle
+                      else ("variant_present",))
     text = (f"{variant.label} - not sickle-negative" if variant.carries_sickle
             else f"{variant.label} - sickle-negative, variant present")
-    return LabelDecision(purpose, True, not variant.carries_sickle, text,
-                         reason_codes=("trait_general_use_only",))
+    return decide(True, not variant.carries_sickle, text, ("trait_general_use_only",))
 
