@@ -3,8 +3,7 @@
 Trait carriers may donate whole blood at the ordinary haemoglobin
 floor, but their red cells are never sickle-negative nor labelled
 for neonatal/exchange use; homozygous and compound disease states
-do not donate. Split from ``veinline.haemoglobin``, which
-re-exports these names.
+do not donate..
 """
 
 from __future__ import annotations
@@ -34,8 +33,7 @@ class HbVariant(ParseableEnum):
     @property
     def carries_sickle(self) -> bool:
         """Any HbS at all disqualifies a unit as sickle-negative."""
-        return self in (HbVariant.AS, HbVariant.SS, HbVariant.SC,
-                        HbVariant.S_BETA_THAL)
+        return self in (HbVariant.AS, HbVariant.SS, HbVariant.SC, HbVariant.S_BETA_THAL)
 
     @property
     def is_trait(self) -> bool:

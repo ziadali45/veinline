@@ -2,8 +2,7 @@
 
 The exact integer lapse score (recency, frequency, deferral history,
 distance band), the lifecycle state, lifetime totals, and the
-assessment that explains every point with reason codes. Split from
-``veinline.retention``, which re-exports these names.
+assessment that explains every point with reason codes.
 """
 
 from __future__ import annotations
@@ -90,13 +89,11 @@ _FREQUENCY_TABLE = ((0, 25), (1, 20), (2, 14), (4, 8), (9, 4))
 def _recency_points(recency_days: int | None) -> int:
     if recency_days is None:
         return 25
-    return next((points for ceiling, points in _RECENCY_TABLE
-                 if recency_days <= ceiling), 40)
+    return next((points for ceiling, points in _RECENCY_TABLE if recency_days <= ceiling), 40)
 
 
 def _frequency_points(donations: int) -> int:
-    return next((points for ceiling, points in _FREQUENCY_TABLE
-                 if donations <= ceiling), 0)
+    return next((points for ceiling, points in _FREQUENCY_TABLE if donations <= ceiling), 0)
 
 
 def _deferral_points(history: DonorHistory) -> int:
@@ -154,24 +151,17 @@ class RetentionAssessment(Reasoned):
 
 def _reason_codes(checked: DonorHistory, state: LifecycleState,
                   recency: int | None) -> tuple[str, ...]:
-    reasons: list[str] = []
-    if checked.donation_count == 0:
-        reasons.append("never_donated")
-    elif checked.donation_count == 1:
-        reasons.append("first_time_donor")
-    if state is LifecycleState.LAPSED:
-        reasons.append("lapsed_over_a_year")
-    if state is LifecycleState.RETIRED:
-        reasons.append("retired")
-    if recency is not None and QUIET_DAYS <= recency <= ACTIVE_DAYS:
-        reasons.append("going_quiet")
-    if checked.deferral_count:
-        reasons.append("deferral_history")
-    if checked.distance_band is DistanceBand.FAR:
-        reasons.append("far_distance")
-    if checked.opted_out:
-        reasons.append("opted_out")
-    return tuple(reasons)
+    checks = (
+        (checked.donation_count == 0, "never_donated"),
+        (checked.donation_count == 1, "first_time_donor"),
+        (state is LifecycleState.LAPSED, "lapsed_over_a_year"),
+        (state is LifecycleState.RETIRED, "retired"),
+        (recency is not None and QUIET_DAYS <= recency <= ACTIVE_DAYS, "going_quiet"),
+        (bool(checked.deferral_count), "deferral_history"),
+        (checked.distance_band is DistanceBand.FAR, "far_distance"),
+        (checked.opted_out, "opted_out"),
+    )
+    return tuple(code for hit, code in checks if hit)
 
 
 def assess_donor(history: DonorHistory, *, as_of: date) -> RetentionAssessment:

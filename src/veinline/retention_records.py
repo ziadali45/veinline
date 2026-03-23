@@ -2,8 +2,7 @@
 
 The records retention stores: a donor's distance profile, a frozen
 assessment snapshot for audit, and a reactivation campaign with its
-ranked targets, each with its validation. Split from
-``veinline.retention``, which re-exports these names.
+ranked targets, each with its validation.
 """
 
 from __future__ import annotations
@@ -21,12 +20,7 @@ from veinline.retention_history import (
 )
 from veinline.retention_risk import RetentionAssessment
 from veinline.timeutil import require_aware
-from veinline.validation import (
-    cleaned_record,
-    require_identifier,
-    require_int_range,
-    require_text,
-)
+from veinline.validation import cleaned_record, require_identifier, require_int_range, require_text
 
 
 @dataclass(frozen=True)
@@ -41,11 +35,9 @@ class DistanceProfile(Noted):
 
 def validate_profile(profile: DistanceProfile) -> DistanceProfile:
     if profile.distance_band is DistanceBand.UNKNOWN:
-        reject("recording an unknown distance band records nothing",
-               "unknown_distance_band")
+        reject("recording an unknown distance band records nothing", "unknown_distance_band")
     require_aware(profile.updated_at)
-    return cleaned_record(profile, donor_id=require_identifier,
-                          actor=(require_text, "actor"))
+    return cleaned_record(profile, donor_id=require_identifier, actor=(require_text, "actor"))
 
 
 @dataclass(frozen=True)
@@ -102,12 +94,10 @@ def validate_snapshot(snapshot: RetentionSnapshot) -> RetentionSnapshot:
     if sum(points) != snapshot.risk_score:
         reject("snapshot score must equal its factor points", "snapshot_score_mismatch")
     for field in ("donation_count", "component_count", "deferral_count"):
-        require_int_range(getattr(snapshot, field), field,
-                          minimum=0, maximum=MAX_RECORDED_COUNT)
+        require_int_range(getattr(snapshot, field), field, minimum=0, maximum=MAX_RECORDED_COUNT)
     first, last = snapshot.first_donation_on, snapshot.last_donation_on
     if bool(snapshot.donation_count) != (first is not None and last is not None):
-        reject("snapshot donation dates disagree with its count",
-               "snapshot_dates_mismatch")
+        reject("snapshot donation dates disagree with its count", "snapshot_dates_mismatch")
     if first is not None and last is not None and not first <= last <= snapshot.as_of:
         reject("snapshot donation dates are out of order", "snapshot_dates_mismatch")
     require_aware(snapshot.created_at)
@@ -131,8 +121,7 @@ class ReactivationCampaign(Noted):
 
 def validate_campaign(campaign: ReactivationCampaign) -> ReactivationCampaign:
     require_score_floor(campaign.min_score)
-    require_int_range(campaign.target_limit, "target_limit",
-                      minimum=1, maximum=1000)
+    require_int_range(campaign.target_limit, "target_limit", minimum=1, maximum=1000)
     require_int_range(campaign.target_count, "target_count",
                       minimum=0, maximum=campaign.target_limit)
     require_aware(campaign.created_at)
