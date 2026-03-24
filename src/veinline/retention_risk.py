@@ -12,7 +12,7 @@ from datetime import date
 from fractions import Fraction
 
 from veinline.records import Reasoned
-from veinline.retention_history import (
+from veinline.retention_assessment import (
     ACTIVE_DAYS,
     MAX_DONATION_AGE,
     QUIET_DAYS,
