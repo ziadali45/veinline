@@ -12,7 +12,7 @@ from datetime import date, datetime
 
 from veinline.failures import reject
 from veinline.records import Noted
-from veinline.retention_history import (
+from veinline.retention_assessment import (
     MAX_RECORDED_COUNT,
     DistanceBand,
     LifecycleState,
