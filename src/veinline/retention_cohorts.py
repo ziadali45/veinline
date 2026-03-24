@@ -21,11 +21,12 @@ from veinline.retention_assessment import (
     CohortGrain,
     DonorHistory,
     LifecycleState,
+    RetentionAssessment,
+    assess_donor,
     require_score_floor,
     require_target_limit,
     validate_history,
 )
-from veinline.retention_risk import RetentionAssessment, assess_donor
 from veinline.validation import exact_rate as _exact_rate
 
 
