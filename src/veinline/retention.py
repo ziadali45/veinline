@@ -17,16 +17,6 @@ here so existing ``veinline.retention`` callers keep working.
 
 from __future__ import annotations
 
-from veinline.retention_cohorts import (
-    CohortCurve,
-    CohortPoint,
-    ReturnAfterDeferral,
-    cohort_curves,
-    cohort_key,
-    return_after_deferral,
-    select_targets,
-    target_refusal,
-)
 from veinline.retention_assessment import (
     ACTIVE_DAYS,
     COHORT_HORIZONS,
@@ -44,10 +34,27 @@ from veinline.retention_assessment import (
     DistanceBand,
     DonorHistory,
     LifecycleState,
+    LifetimeValue,
+    RetentionAssessment,
     RiskBand,
+    RiskFactors,
+    assess_donor,
+    lifecycle_state,
+    lifetime_value,
     require_score_floor,
     require_target_limit,
+    risk_factors,
     validate_history,
+)
+from veinline.retention_cohorts import (
+    CohortCurve,
+    CohortPoint,
+    ReturnAfterDeferral,
+    cohort_curves,
+    cohort_key,
+    return_after_deferral,
+    select_targets,
+    target_refusal,
 )
 from veinline.retention_records import (
     CampaignTarget,
@@ -59,15 +66,6 @@ from veinline.retention_records import (
     validate_profile,
     validate_snapshot,
     validate_target,
-)
-from veinline.retention_risk import (
-    LifetimeValue,
-    RetentionAssessment,
-    RiskFactors,
-    assess_donor,
-    lifecycle_state,
-    lifetime_value,
-    risk_factors,
 )
 
 __all__ = [
