@@ -16,9 +16,9 @@ from veinline.retention_assessment import (
     MAX_RECORDED_COUNT,
     DistanceBand,
     LifecycleState,
+    RetentionAssessment,
     require_score_floor,
 )
-from veinline.retention_risk import RetentionAssessment
 from veinline.timeutil import require_aware
 from veinline.validation import cleaned_record, require_identifier, require_int_range, require_text
 
