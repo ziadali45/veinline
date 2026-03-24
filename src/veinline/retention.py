@@ -8,8 +8,8 @@ rates are exact fractions, never floats. A donor who has not given
 for five years, is permanently deferred, or is past the maximum
 donation age is retired, not merely lapsed, and is never targeted.
 
-History and vocabulary live in ``veinline.retention_history``, lapse
-risk in ``veinline.retention_risk``, cohorts and targeting in
+History and lapse risk live in ``veinline.retention_assessment``,
+cohorts and targeting in
 ``veinline.retention_cohorts``, and persisted records in
 ``veinline.retention_records``; their public names are re-exported
 here so existing ``veinline.retention`` callers keep working.
@@ -27,7 +27,7 @@ from veinline.retention_cohorts import (
     select_targets,
     target_refusal,
 )
-from veinline.retention_history import (
+from veinline.retention_assessment import (
     ACTIVE_DAYS,
     COHORT_HORIZONS,
     CRITICAL_SCORE,

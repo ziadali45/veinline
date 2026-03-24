@@ -13,7 +13,7 @@ from fractions import Fraction
 
 from veinline.failures import reject
 from veinline.forecasting import median_fraction
-from veinline.retention_history import (
+from veinline.retention_assessment import (
     COHORT_HORIZONS,
     DEFAULT_AT_RISK_SCORE,
     MAX_DONATION_AGE,
