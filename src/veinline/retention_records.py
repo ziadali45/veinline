@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime
+from typing import TypeVar
 
 from veinline.failures import reject
 from veinline.records import Noted
@@ -21,6 +22,13 @@ from veinline.retention_assessment import (
 )
 from veinline.timeutil import require_aware
 from veinline.validation import cleaned_record, require_identifier, require_int_range, require_text
+
+RecordT = TypeVar("RecordT")
+
+
+def _cleaned_aware(record: RecordT, moment: datetime, **fields: object) -> RecordT:
+    require_aware(moment)
+    return cleaned_record(record, **fields)
 
 
 @dataclass(frozen=True)
@@ -36,8 +44,8 @@ class DistanceProfile(Noted):
 def validate_profile(profile: DistanceProfile) -> DistanceProfile:
     if profile.distance_band is DistanceBand.UNKNOWN:
         reject("recording an unknown distance band records nothing", "unknown_distance_band")
-    require_aware(profile.updated_at)
-    return cleaned_record(profile, donor_id=require_identifier, actor=(require_text, "actor"))
+    return _cleaned_aware(profile, profile.updated_at, donor_id=require_identifier,
+                          actor=(require_text, "actor"))
 
 
 @dataclass(frozen=True)
@@ -86,11 +94,10 @@ def snapshot_from(assessment: RetentionAssessment, *, snapshot_id: str,
 def validate_snapshot(snapshot: RetentionSnapshot) -> RetentionSnapshot:
     points = (snapshot.recency_points, snapshot.frequency_points,
               snapshot.deferral_points, snapshot.distance_points)
-    caps = (40, 25, 20, 15)
-    for value, cap, field in zip(points, caps,
-                                 ("recency", "frequency", "deferral", "distance"),
-                                 strict=True):
-        require_int_range(value, f"{field}_points", minimum=0, maximum=cap)
+    for field, cap in (("recency", 40), ("frequency", 25),
+                       ("deferral", 20), ("distance", 15)):
+        require_int_range(getattr(snapshot, f"{field}_points"), f"{field}_points",
+                          minimum=0, maximum=cap)
     if sum(points) != snapshot.risk_score:
         reject("snapshot score must equal its factor points", "snapshot_score_mismatch")
     for field in ("donation_count", "component_count", "deferral_count"):
@@ -100,8 +107,7 @@ def validate_snapshot(snapshot: RetentionSnapshot) -> RetentionSnapshot:
         reject("snapshot donation dates disagree with its count", "snapshot_dates_mismatch")
     if first is not None and last is not None and not first <= last <= snapshot.as_of:
         reject("snapshot donation dates are out of order", "snapshot_dates_mismatch")
-    require_aware(snapshot.created_at)
-    return cleaned_record(snapshot, snapshot_id=require_identifier,
+    return _cleaned_aware(snapshot, snapshot.created_at, snapshot_id=require_identifier,
                           donor_id=require_identifier, actor=(require_text, "actor"))
 
 
@@ -124,8 +130,7 @@ def validate_campaign(campaign: ReactivationCampaign) -> ReactivationCampaign:
     require_int_range(campaign.target_limit, "target_limit", minimum=1, maximum=1000)
     require_int_range(campaign.target_count, "target_count",
                       minimum=0, maximum=campaign.target_limit)
-    require_aware(campaign.created_at)
-    return cleaned_record(campaign, campaign_id=require_identifier,
+    return _cleaned_aware(campaign, campaign.created_at, campaign_id=require_identifier,
                           name=require_text, created_by=(require_text, "actor"))
 
 

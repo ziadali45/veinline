@@ -36,6 +36,13 @@ def parse_exact(text: str, field: str, band: tuple[Fraction, Fraction]) -> Fract
     return require_in_band(value, field, band)
 
 
+def _band_class(value: Fraction, below: Fraction, above: Fraction,
+                names: tuple[str, str, str]) -> str:
+    if value < below:
+        return names[0]
+    return names[2] if value > above else names[1]
+
+
 @dataclass(frozen=True)
 class RedCellIndices:
     """One FBC's red-cell indices, exact: MCV fL, MCH pg, MCHC and
@@ -66,15 +73,13 @@ class RedCellIndices:
 
     @property
     def size_class(self) -> str:
-        if self.mcv_fl < MICROCYTIC_BELOW_FL:
-            return "microcytic"
-        return "macrocytic" if self.mcv_fl > MACROCYTIC_ABOVE_FL else "normocytic"
+        return _band_class(self.mcv_fl, MICROCYTIC_BELOW_FL, MACROCYTIC_ABOVE_FL,
+                           ("microcytic", "normocytic", "macrocytic"))
 
     @property
     def chromia_class(self) -> str:
-        if self.mch_pg < HYPOCHROMIC_BELOW_PG:
-            return "hypochromic"
-        return "hyperchromic" if self.mch_pg > HYPERCHROMIC_ABOVE_PG else "normochromic"
+        return _band_class(self.mch_pg, HYPOCHROMIC_BELOW_PG, HYPERCHROMIC_ABOVE_PG,
+                           ("hypochromic", "normochromic", "hyperchromic"))
 
     @property
     def microcytic_hypochromic(self) -> bool:
