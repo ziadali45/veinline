@@ -8,7 +8,7 @@ over screened donors.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import date
 from fractions import Fraction
 
@@ -21,7 +21,7 @@ from veinline.haemoglobin_indices import (
 )
 from veinline.haemoglobin_variants import HbVariant
 from veinline.records import Noted, RecordedBy
-from veinline.validation import ParseableEnum, require_identifier, require_text
+from veinline.validation import ParseableEnum, cleaned_record, require_identifier, require_text
 
 
 class ConfirmationMethod(ParseableEnum):
@@ -58,23 +58,23 @@ class VariantRecord(Noted, RecordedBy):
 def _pattern_refusal(record: VariantRecord) -> str | None:
     """Why the fractions contradict the claimed variant, if they do."""
     variant, peak = record.variant, record.variant_pct
-    if variant is HbVariant.AA and peak >= Fraction(10):
-        return "normal pattern cannot carry a variant peak"
-    if variant.is_trait and variant not in (HbVariant.BETA_THAL_TRAIT,
-                                            HbVariant.ALPHA_THAL_TRAIT) \
-            and not Fraction(10) <= peak <= Fraction(55):
-        return "trait peak outside 10-55%"
-    if variant.is_disease and peak < Fraction(40) \
-            and variant not in (HbVariant.BETA_THAL_MAJOR,
-                                HbVariant.BETA_THAL_INTERMEDIA, HbVariant.HBH):
-        return "disease pattern needs a dominant variant peak"
-    if variant is HbVariant.BETA_THAL_TRAIT \
-            and record.hba2_pct <= HBA2_RAISED_ABOVE_PCT:
-        return "beta-thalassaemia trait needs raised HbA2"
-    if variant is HbVariant.ALPHA_THAL_TRAIT \
-            and record.hba2_pct > HBA2_RAISED_ABOVE_PCT:
-        return "raised HbA2 points at beta, not alpha, trait"
-    return None
+    thal_traits = (HbVariant.BETA_THAL_TRAIT, HbVariant.ALPHA_THAL_TRAIT)
+    checks = (
+        (variant is HbVariant.AA and peak >= Fraction(10),
+         "normal pattern cannot carry a variant peak"),
+        (variant.is_trait and variant not in thal_traits
+         and not Fraction(10) <= peak <= Fraction(55), "trait peak outside 10-55%"),
+        (variant.is_disease and peak < Fraction(40) and variant not in
+         (HbVariant.BETA_THAL_MAJOR, HbVariant.BETA_THAL_INTERMEDIA, HbVariant.HBH),
+         "disease pattern needs a dominant variant peak"),
+        (variant is HbVariant.BETA_THAL_TRAIT
+         and record.hba2_pct <= HBA2_RAISED_ABOVE_PCT,
+         "beta-thalassaemia trait needs raised HbA2"),
+        (variant is HbVariant.ALPHA_THAL_TRAIT
+         and record.hba2_pct > HBA2_RAISED_ABOVE_PCT,
+         "raised HbA2 points at beta, not alpha, trait"),
+    )
+    return next((message for hit, message in checks if hit), None)
 
 
 def validate_record(record: VariantRecord, *, today: date) -> VariantRecord:
@@ -86,10 +86,9 @@ def validate_record(record: VariantRecord, *, today: date) -> VariantRecord:
     refusal = _pattern_refusal(record)
     if refusal is not None:
         reject(f"{record.variant.label}: {refusal}", "variant_pattern_mismatch")
-    return replace(record, record_id=require_identifier(record.record_id, "record_id"),
-                   donor_id=require_identifier(record.donor_id, "donor_id"),
-                   recorded_by=require_text(record.recorded_by, "actor"),
-                   notes=record.notes.strip())
+    return cleaned_record(record, record_id=require_identifier,
+                          donor_id=require_identifier,
+                          recorded_by=(require_text, "actor"))
 
 
 @dataclass(frozen=True)
@@ -125,6 +124,13 @@ def prevalence(counts: Mapping[HbVariant, int], screened: int) -> tuple[Prevalen
     dividing by positives would inflate every rate and hide how
     much of the panel the screening actually covered.
     """
+    _validate_counts(counts, screened)
+    rates = [PrevalenceRate(variant, counts.get(variant, 0), screened) for variant in HbVariant]
+    rates.sort(key=lambda rate: (-rate.donors, rate.variant.value))
+    return tuple(rates)
+
+
+def _validate_counts(counts: Mapping[HbVariant, int], screened: int) -> None:
     if screened <= 0:
         reject("prevalence needs at least one screened donor", "no_screened_donors")
     for variant, count in counts.items():
@@ -132,14 +138,11 @@ def prevalence(counts: Mapping[HbVariant, int], screened: int) -> tuple[Prevalen
             reject(f"count for {variant.value} is negative", "negative_variant_count")
     if sum(counts.values()) > screened:
         reject("variant counts exceed donors screened", "counts_exceed_screened")
-    rates = [PrevalenceRate(variant, counts.get(variant, 0), screened) for variant in HbVariant]
-    rates.sort(key=lambda rate: (-rate.donors, rate.variant.value))
-    return tuple(rates)
 
 
 def carrier_rate(counts: Mapping[HbVariant, int], screened: int) -> Fraction:
     """Exact share of screened donors carrying any trait pattern."""
+    _validate_counts(counts, screened)  # same refusals as the per-variant rates
     traits = sum(count for variant, count in counts.items() if variant.is_trait)
-    prevalence(counts, screened)  # same refusals as the per-variant rates
     return Fraction(traits, screened)
 

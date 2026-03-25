@@ -36,14 +36,13 @@ class HplcFractions:
     hbd_pct: Fraction = Fraction(0)
 
     @property
-    def total_pct(self) -> Fraction:
-        return (self.hba_pct + self.hba2_pct + self.hbf_pct + self.hbs_pct
-                + self.hbc_pct + self.hbe_pct + self.hbd_pct)
-
-    @property
     def variant_pct(self) -> Fraction:
         """S+C+E+D: everything that is not A, A2, or F."""
         return self.hbs_pct + self.hbc_pct + self.hbe_pct + self.hbd_pct
+
+    @property
+    def total_pct(self) -> Fraction:
+        return self.hba_pct + self.hba2_pct + self.hbf_pct + self.variant_pct
 
 
 def validate_hplc(fractions: HplcFractions) -> HplcFractions:

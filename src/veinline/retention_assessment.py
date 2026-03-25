@@ -15,7 +15,7 @@ from fractions import Fraction
 from veinline.failures import reject
 from veinline.records import Reasoned
 from veinline.timeutil import age_on
-from veinline.validation import ParseableEnum, require_identifier, require_int_range
+from veinline.validation import ParseableEnum, exact_rate, require_identifier, require_int_range
 
 ACTIVE_DAYS = 365
 RETIRED_DAYS = 1825
@@ -60,11 +60,11 @@ class RiskBand(ParseableEnum):
     @classmethod
     def for_score(cls, score: int) -> RiskBand:
         require_int_range(score, "risk_score", minimum=0, maximum=100)
-        if score >= CRITICAL_SCORE:
-            return cls.CRITICAL
-        if score >= HIGH_SCORE:
-            return cls.HIGH
-        return cls.MODERATE if score >= MODERATE_SCORE else cls.LOW
+        for floor, band in ((CRITICAL_SCORE, cls.CRITICAL), (HIGH_SCORE, cls.HIGH),
+                            (MODERATE_SCORE, cls.MODERATE)):
+            if score >= floor:
+                return band
+        return cls.LOW
 
 
 class CohortGrain(ParseableEnum):
@@ -179,16 +179,12 @@ class LifetimeValue:
 
     @property
     def components_per_donation(self) -> Fraction | None:
-        if not self.donations:
-            return None
-        return Fraction(self.components, self.donations)
+        return exact_rate(self.components, self.donations)
 
     @property
     def donations_per_year(self) -> Fraction | None:
         """Exact annualised pace over tenure; a same-day donor has none."""
-        if not self.tenure_days:
-            return None
-        return Fraction(self.donations * 365, self.tenure_days)
+        return exact_rate(self.donations * 365, self.tenure_days)
 
     @property
     def tier(self) -> str:
