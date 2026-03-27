@@ -17,224 +17,31 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 from fractions import Fraction
-from typing import TypeVar
 
 from veinline.competency import StaffMember, StandingStatus
-from veinline.failures import reject
-from veinline.records import Noted
-from veinline.timeutil import require_all_aware
-from veinline.validation import cleaned_record, require_identifier, require_int_range, require_text
+from veinline.rostering_model import (
+    MAX_ROSTER_DAYS,
+    MAX_SHIFT_MINUTES,
+    Roster,
+    RosterAssignment,
+    RosterBundle,
+    RosterShift,
+    ShiftRequirement,
+    StaffAvailability,
+    WorkingTimeRules,
+    shift_minutes,
+    validate_bundle,
+    validate_rules,
+)
 
-MAX_ROSTER_DAYS = 366
-MAX_SHIFT_MINUTES = 24 * 60
-
-
-@dataclass(frozen=True)
-class WorkingTimeRules:
-    """The limits one roster is judged against, in whole minutes."""
-
-    max_weekly_minutes: int = 48 * 60
-    min_rest_minutes: int = 11 * 60
-    max_shift_minutes: int = 12 * 60
-    max_night_shifts_per_week: int = 3
-    max_consecutive_nights: int = 3
-    max_consecutive_days: int = 6
-
-
-def validate_rules(rules: WorkingTimeRules) -> WorkingTimeRules:
-    """Bound every limit; zero nights means no night work at all."""
-    bounds = (
-        ("max_weekly_minutes", rules.max_weekly_minutes, 60, 7 * 24 * 60),
-        ("min_rest_minutes", rules.min_rest_minutes, 0, 48 * 60),
-        ("max_shift_minutes", rules.max_shift_minutes, 30, MAX_SHIFT_MINUTES),
-        ("max_night_shifts_per_week", rules.max_night_shifts_per_week, 0, 7),
-        ("max_consecutive_nights", rules.max_consecutive_nights, 0, 14),
-        ("max_consecutive_days", rules.max_consecutive_days, 1, 14),
-    )
-    for field, value, low, high in bounds:
-        require_int_range(value, field, minimum=low, maximum=high)
-    return rules
-
-
-@dataclass(frozen=True)
-class Roster(Noted):
-    """One recorded planning period and the rules it is judged by."""
-
-    roster_id: str
-    name: str
-    starts_on: date
-    ends_on: date
-    rules: WorkingTimeRules
-    actor: str
-    created_at: datetime
-
-
-@dataclass(frozen=True)
-class _RosterScoped:
-    """A row belonging to one roster; the roster id leads."""
-
-    roster_id: str
-
-
-@dataclass(frozen=True)
-class _ShiftScoped(_RosterScoped):
-    shift_id: str
-
-
-@dataclass(frozen=True)
-class RosterShift(_ShiftScoped):
-    starts_at: datetime
-    ends_at: datetime
-
-
-@dataclass(frozen=True)
-class ShiftRequirement(_ShiftScoped):
-    """How many holders of one competency one shift needs."""
-    competency_id: str
-    required_count: int
-
-
-@dataclass(frozen=True)
-class StaffAvailability(_RosterScoped):
-    """One window a staff member declared themselves available in."""
-
-    staff_id: str
-    starts_at: datetime
-    ends_at: datetime
-
-
-@dataclass(frozen=True)
-class RosterAssignment(_ShiftScoped):
-    """One planner decision: this person fills this skill slot."""
-
-    assignment_id: str
-    staff_id: str
-    competency_id: str
-
-
-@dataclass(frozen=True)
-class RosterBundle:
-    """Everything recorded for one roster, judged as a whole."""
-
-    roster: Roster
-    shifts: tuple[RosterShift, ...]
-    requirements: tuple[ShiftRequirement, ...]
-    availability: tuple[StaffAvailability, ...]
-    assignments: tuple[RosterAssignment, ...]
-
-
-def _whole_minutes(start: datetime, end: datetime, label: str) -> int:
-    """Exact minutes between aware instants; seconds are refused."""
-    require_all_aware(start, end, message=f"{label} times must carry a timezone")
-    if start.second or start.microsecond or end.second or end.microsecond:
-        reject(f"{label} times must be whole minutes", "sub_minute_time")
-    if end <= start:
-        reject(f"{label} must end after it starts", "window_inverted")
-    return int((end - start).total_seconds()) // 60
-
-
-def shift_minutes(shift: RosterShift) -> int:
-    return _whole_minutes(shift.starts_at, shift.ends_at, f"shift {shift.shift_id}")
-
-
-def validate_bundle(bundle: RosterBundle) -> RosterBundle:
-    """Normalise a bundle, refusing only unusable input.
-
-    Feasibility is not judged here: a roster that breaks working-time
-    or coverage rules still validates, records, and reports its
-    violations. What cannot be recorded is a bundle that does not
-    describe a roster at all — no shifts, a shift with no skill
-    requirement, references to shifts the bundle never declared.
-    """
-    # Actor and created_at are stamped by the store from the audited
-    # mutation, so a bundle may carry placeholders for both.
-    roster = cleaned_record(bundle.roster, roster_id=require_identifier, name=require_text,
-                            actor=bundle.roster.actor.strip(),
-                            rules=validate_rules(bundle.roster.rules))
-    require_all_aware(roster.created_at, message="roster created_at must carry a timezone")
-    if roster.ends_on < roster.starts_on:
-        reject("roster ends_on must not precede starts_on", "roster_period_inverted")
-    if (roster.ends_on - roster.starts_on).days + 1 > MAX_ROSTER_DAYS:
-        reject(f"a roster spans at most {MAX_ROSTER_DAYS} days", "roster_period_too_long")
-    if not bundle.shifts:
-        reject("a roster needs at least one shift", "no_shifts")
-    if not bundle.requirements:
-        reject("a roster needs at least one skill requirement", "no_requirements")
-    shifts = tuple(_validate_shift(roster, shift) for shift in bundle.shifts)
-    shift_ids = [shift.shift_id for shift in shifts]
-    if len(set(shift_ids)) != len(shift_ids):
-        reject("shift identifiers must not repeat within a roster", "duplicate_shift")
-    known = set(shift_ids)
-    requirements = tuple(_validate_requirement(roster, item, known)
-                         for item in bundle.requirements)
-    slots = [(item.shift_id, item.competency_id) for item in requirements]
-    if len(set(slots)) != len(slots):
-        reject("one requirement per shift and competency", "duplicate_requirement")
-    unrequired = known - {item.shift_id for item in requirements}
-    if unrequired:
-        reject(f"shift {sorted(unrequired)[0]} has no skill requirement",
-               "shift_without_requirement")
-    availability = tuple(_validate_availability(roster, item) for item in bundle.availability)
-    windows = [(item.staff_id, item.starts_at, item.ends_at) for item in availability]
-    if len(set(windows)) != len(windows):
-        reject("an availability window must not repeat", "duplicate_availability")
-    assignments = tuple(_validate_assignment(roster, item, known) for item in bundle.assignments)
-    return RosterBundle(roster, shifts, requirements, availability, assignments)
-
-
-def _validate_shift(roster: Roster, shift: RosterShift) -> RosterShift:
-    checked_shift = cleaned_record(shift, roster_id=require_identifier,
-                                   shift_id=require_identifier)
-    if checked_shift.roster_id != roster.roster_id:
-        reject(f"shift {checked_shift.shift_id} belongs to another roster", "roster_mismatch")
-    minutes = shift_minutes(checked_shift)
-    if minutes > MAX_SHIFT_MINUTES:
-        reject(f"shift {checked_shift.shift_id} runs {minutes} minutes;"
-               " a shift is at most a day", "shift_too_long_input")
-    if not roster.starts_on <= checked_shift.starts_at.date() <= roster.ends_on:
-        reject(f"shift {checked_shift.shift_id} starts outside the roster period",
-               "shift_outside_roster")
-    if checked_shift.ends_at.date() > roster.ends_on + timedelta(days=1):
-        reject(f"shift {checked_shift.shift_id} ends after the roster period",
-               "shift_outside_roster")
-    return checked_shift
-
-
-ScopedT = TypeVar("ScopedT", bound=_RosterScoped)
-
-
-def _scoped(roster: Roster, item: ScopedT, known: set[str], noun: str,
-            **cleaners: object) -> ScopedT:
-    """Clean a shift-scoped row and refuse foreign or unknown shifts."""
-    cleaned = cleaned_record(item, roster_id=require_identifier, **cleaners)
-    if cleaned.roster_id != roster.roster_id or cleaned.shift_id not in known:  # type: ignore[attr-defined]
-        reject(f"{noun} names unknown shift {cleaned.shift_id}", "unknown_shift")  # type: ignore[attr-defined]
-    return cleaned
-
-
-def _validate_requirement(
-    roster: Roster, item: ShiftRequirement, known: set[str],
-) -> ShiftRequirement:
-    requirement = _scoped(roster, item, known, "requirement",
-                          shift_id=require_identifier, competency_id=require_identifier)
-    require_int_range(requirement.required_count, "required_count", minimum=1, maximum=50)
-    return requirement
-
-
-def _validate_availability(roster: Roster, item: StaffAvailability) -> StaffAvailability:
-    window = cleaned_record(item, roster_id=require_identifier, staff_id=require_identifier)
-    if window.roster_id != roster.roster_id:
-        reject("availability belongs to another roster", "roster_mismatch")
-    _whole_minutes(window.starts_at, window.ends_at, f"availability for {window.staff_id}")
-    return window
-
-
-def _validate_assignment(
-    roster: Roster, item: RosterAssignment, known: set[str],
-) -> RosterAssignment:
-    return _scoped(roster, item, known, "assignment",
-                   assignment_id=require_identifier, shift_id=require_identifier,
-                   staff_id=require_identifier, competency_id=require_identifier)
+__all__ = [
+    "MAX_ROSTER_DAYS", "MAX_SHIFT_MINUTES", "NIGHT_SHIFT_MINUTES", "Fairness",
+    "RequirementCoverage", "Roster", "RosterAssignment", "RosterBundle", "RosterEvaluation",
+    "RosterShift", "ShiftCoverage", "ShiftRequirement", "StaffAvailability", "StaffLoad",
+    "Violation", "WorkingTimeRules", "evaluate_roster", "fairness_of", "is_night_shift",
+    "night_date", "night_minutes", "requirement_coverage", "shift_coverage", "shift_minutes",
+    "staff_loads", "validate_bundle", "validate_rules",
+]
 
 
 NIGHT_SHIFT_MINUTES = 60
