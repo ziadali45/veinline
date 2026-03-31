@@ -4,13 +4,14 @@ only what cannot describe a roster; feasibility is judged separately."""
 
 from __future__ import annotations
 
+from collections.abc import Hashable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import TypeVar
 
 from veinline.failures import reject
 from veinline.records import Noted
-from veinline.timeutil import require_all_aware
+from veinline.timeutil import elapsed_minutes, require_all_aware
 from veinline.validation import cleaned_record, require_identifier, require_int_range, require_text
 
 MAX_ROSTER_DAYS = 366
@@ -118,11 +119,17 @@ def _whole_minutes(start: datetime, end: datetime, label: str) -> int:
         reject(f"{label} times must be whole minutes", "sub_minute_time")
     if end <= start:
         reject(f"{label} must end after it starts", "window_inverted")
-    return int((end - start).total_seconds()) // 60
+    return elapsed_minutes(start, end)
 
 
 def shift_minutes(shift: RosterShift) -> int:
     return _whole_minutes(shift.starts_at, shift.ends_at, f"shift {shift.shift_id}")
+
+
+def _require_unique(values: Sequence[Hashable], message: str, code: str) -> None:
+    """Refuse a repeated entry in one bundle section, naming the section."""
+    if len(set(values)) != len(values):
+        reject(message, code)
 
 
 def validate_bundle(bundle: RosterBundle) -> RosterBundle:
@@ -150,22 +157,20 @@ def validate_bundle(bundle: RosterBundle) -> RosterBundle:
         reject("a roster needs at least one skill requirement", "no_requirements")
     shifts = tuple(_validate_shift(roster, shift) for shift in bundle.shifts)
     shift_ids = [shift.shift_id for shift in shifts]
-    if len(set(shift_ids)) != len(shift_ids):
-        reject("shift identifiers must not repeat within a roster", "duplicate_shift")
+    _require_unique(shift_ids, "shift identifiers must not repeat within a roster",
+                    "duplicate_shift")
     known = set(shift_ids)
     requirements = tuple(_validate_requirement(roster, item, known)
                          for item in bundle.requirements)
-    slots = [(item.shift_id, item.competency_id) for item in requirements]
-    if len(set(slots)) != len(slots):
-        reject("one requirement per shift and competency", "duplicate_requirement")
+    _require_unique([(item.shift_id, item.competency_id) for item in requirements],
+                    "one requirement per shift and competency", "duplicate_requirement")
     unrequired = known - {item.shift_id for item in requirements}
     if unrequired:
         reject(f"shift {sorted(unrequired)[0]} has no skill requirement",
                "shift_without_requirement")
     availability = tuple(_validate_availability(roster, item) for item in bundle.availability)
-    windows = [(item.staff_id, item.starts_at, item.ends_at) for item in availability]
-    if len(set(windows)) != len(windows):
-        reject("an availability window must not repeat", "duplicate_availability")
+    _require_unique([(item.staff_id, item.starts_at, item.ends_at) for item in availability],
+                    "an availability window must not repeat", "duplicate_availability")
     assignments = tuple(_validate_assignment(roster, item, known) for item in bundle.assignments)
     return RosterBundle(roster, shifts, requirements, availability, assignments)
 
@@ -188,15 +193,15 @@ def _validate_shift(roster: Roster, shift: RosterShift) -> RosterShift:
     return checked_shift
 
 
-ScopedT = TypeVar("ScopedT", bound=_RosterScoped)
+ScopedT = TypeVar("ScopedT", bound=_ShiftScoped)
 
 
 def _scoped(roster: Roster, item: ScopedT, known: set[str], noun: str,
             **cleaners: object) -> ScopedT:
     """Clean a shift-scoped row and refuse foreign or unknown shifts."""
     cleaned = cleaned_record(item, roster_id=require_identifier, **cleaners)
-    if cleaned.roster_id != roster.roster_id or cleaned.shift_id not in known:  # type: ignore[attr-defined]
-        reject(f"{noun} names unknown shift {cleaned.shift_id}", "unknown_shift")  # type: ignore[attr-defined]
+    if cleaned.roster_id != roster.roster_id or cleaned.shift_id not in known:
+        reject(f"{noun} names unknown shift {cleaned.shift_id}", "unknown_shift")
     return cleaned
 
 
