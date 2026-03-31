@@ -8,6 +8,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from fractions import Fraction
 
 from veinline.rostering_model import RosterBundle, RosterShift, shift_minutes
+from veinline.timeutil import elapsed_minutes
 
 NIGHT_SHIFT_MINUTES = 60
 
@@ -68,8 +69,8 @@ def _night_overlap(shift: RosterShift) -> tuple[int, date | None]:
         window_start = datetime.combine(day, time(23, 0), tzinfo=timezone.utc)
         window_end = datetime.combine(day + timedelta(days=1), time(6, 0),
                                       tzinfo=timezone.utc)
-        overlap = min(shift.ends_at, window_end) - max(shift.starts_at, window_start)
-        minutes = max(0, int(overlap.total_seconds()) // 60)
+        minutes = max(0, elapsed_minutes(max(shift.starts_at, window_start),
+                                         min(shift.ends_at, window_end)))
         if minutes > best_minutes:
             best_minutes, best_night = minutes, day
         day += timedelta(days=1)
