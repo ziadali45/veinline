@@ -25,6 +25,17 @@ def _peak_overlap(intervals: tuple[tuple[datetime, datetime], ...],
                 for probe in probes), default=0)
 
 
+def _confirmed(booked: tuple[Appointment, ...]) -> tuple[Appointment, ...]:
+    """Bookings holding a confirmed place, in the order given."""
+    return tuple(item for item in booked if item.status is AppointmentStatus.BOOKED)
+
+
+def _nurse_interval(item: Appointment) -> tuple[datetime, datetime]:
+    """When a nurse is occupied by one booking, start to nurse-free."""
+    return (item.starts_at,
+            item.starts_at + timedelta(minutes=kind_policy(item.kind).nurse_minutes))
+
+
 @dataclass(frozen=True)
 class ConcurrencyState:
     chair_peak: int
@@ -45,31 +56,22 @@ def check_concurrency(plan: SessionPlan, booked: tuple[Appointment, ...],
     for the kind's nurse minutes from the start, and starts in one
     slot are capped by screening throughput (``slot_capacity``).
     """
-    confirmed = tuple(item for item in booked if item.status is AppointmentStatus.BOOKED)
+    confirmed = _confirmed(booked)
     chair_peak = _peak_overlap(tuple((item.starts_at, item.ends_at) for item in confirmed),
                                candidate.starts_at, candidate.ends_at)
-    nurse_end = candidate.starts_at + timedelta(
-        minutes=kind_policy(candidate.kind).nurse_minutes)
-    nurse_intervals = tuple(
-        (item.starts_at,
-         item.starts_at + timedelta(minutes=kind_policy(item.kind).nurse_minutes))
-        for item in confirmed)
-    nurse_peak = _peak_overlap(nurse_intervals, candidate.starts_at, nurse_end)
+    nurse_peak = _peak_overlap(tuple(_nurse_interval(item) for item in confirmed),
+                               candidate.starts_at, _nurse_interval(candidate)[1])
     same_slot = sum(1 for item in confirmed if item.starts_at == candidate.starts_at)
-    clashes: list[str] = []
-    if chair_peak >= plan.effective_chairs:
-        clashes.append("chair_capacity_full_at_slot")
-    if nurse_peak >= plan.nurses:
-        clashes.append("nurse_capacity_full_at_slot")
-    if same_slot >= slot_capacity(plan):
-        clashes.append("slot_start_capacity_full")
-    return ConcurrencyState(chair_peak, nurse_peak, same_slot, tuple(clashes))
+    clashes = tuple(code for peak, limit, code in (
+        (chair_peak, plan.effective_chairs, "chair_capacity_full_at_slot"),
+        (nurse_peak, plan.nurses, "nurse_capacity_full_at_slot"),
+        (same_slot, slot_capacity(plan), "slot_start_capacity_full")) if peak >= limit)
+    return ConcurrencyState(chair_peak, nurse_peak, same_slot, clashes)
 
 
 def confirmed_weight(booked: tuple[Appointment, ...]) -> Fraction:
     """Weighted baseline places confirmed bookings already consume."""
-    return sum((item.weight for item in booked
-                if item.status is AppointmentStatus.BOOKED), Fraction(0))
+    return sum((item.weight for item in _confirmed(booked)), Fraction(0))
 
 
 def remaining_places(plan: SessionPlan, booked: tuple[Appointment, ...]) -> Fraction:
@@ -79,13 +81,12 @@ def remaining_places(plan: SessionPlan, booked: tuple[Appointment, ...]) -> Frac
 
 def expected_attendance(booked: tuple[Appointment, ...]) -> Fraction:
     """Exact expected attendees: sum of (100 - score) / 100, confirmed."""
-    return sum((Fraction(100 - item.no_show_score, 100) for item in booked
-                if item.status is AppointmentStatus.BOOKED), Fraction(0))
+    return sum((Fraction(100 - item.no_show_score, 100)
+                for item in _confirmed(booked)), Fraction(0))
 
 
 def expected_no_shows(booked: tuple[Appointment, ...]) -> Fraction:
-    confirmed = sum(1 for item in booked if item.status is AppointmentStatus.BOOKED)
-    return Fraction(confirmed) - expected_attendance(booked)
+    return Fraction(len(_confirmed(booked))) - expected_attendance(booked)
 
 
 def waitlist_order(appointments: tuple[Appointment, ...]) -> tuple[Appointment, ...]:
@@ -99,10 +100,8 @@ def waitlist_order(appointments: tuple[Appointment, ...]) -> tuple[Appointment, 
 def waitlist_position(appointments: tuple[Appointment, ...],
                       appointment_id: str) -> int | None:
     """1-based waitlist position, or None when not waitlisted."""
-    for position, item in enumerate(waitlist_order(appointments), start=1):
-        if item.appointment_id == appointment_id:
-            return position
-    return None
+    return next((position for position, item in enumerate(waitlist_order(appointments), 1)
+                 if item.appointment_id == appointment_id), None)
 
 
 class BookingOutcomeKind(ParseableEnum):

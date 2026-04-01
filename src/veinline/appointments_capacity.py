@@ -12,7 +12,7 @@ from fractions import Fraction
 
 from veinline.donations import DonationType
 from veinline.failures import reject
-from veinline.timeutil import require_all_aware, require_ordered
+from veinline.timeutil import elapsed_minutes, require_all_aware, require_ordered
 from veinline.validation import require_identifier, require_int_range, require_text
 
 MAX_CHAIRS = 60
@@ -75,7 +75,7 @@ class SessionPlan:
 
     @property
     def window_minutes(self) -> int:
-        return int((self.ends_at - self.starts_at).total_seconds()) // 60
+        return elapsed_minutes(self.starts_at, self.ends_at)
 
     @property
     def effective_chairs(self) -> int:
@@ -88,14 +88,15 @@ def validate_session_plan(plan: SessionPlan) -> SessionPlan:
     plan_id = require_identifier(plan.plan_id, "plan_id")
     site_name = require_text(plan.site_name, "site_name")
     actor = require_text(plan.actor, "actor")
-    require_int_range(plan.chairs, "chairs", minimum=1, maximum=MAX_CHAIRS)
-    require_int_range(plan.nurses, "nurses", minimum=1, maximum=MAX_NURSES)
-    require_int_range(plan.screeners, "screeners", minimum=1, maximum=MAX_SCREENERS)
-    require_int_range(plan.medical_officers, "medical_officers",
-                      minimum=1, maximum=MAX_MEDICAL_OFFICERS)
-    require_int_range(plan.slot_minutes, "slot_minutes", minimum=5, maximum=60)
-    require_int_range(plan.overbook_percent, "overbook_percent",
-                      minimum=0, maximum=MAX_OVERBOOK_PERCENT)
+    bounds = (
+        ("chairs", plan.chairs, 1, MAX_CHAIRS), ("nurses", plan.nurses, 1, MAX_NURSES),
+        ("screeners", plan.screeners, 1, MAX_SCREENERS),
+        ("medical_officers", plan.medical_officers, 1, MAX_MEDICAL_OFFICERS),
+        ("slot_minutes", plan.slot_minutes, 5, 60),
+        ("overbook_percent", plan.overbook_percent, 0, MAX_OVERBOOK_PERCENT),
+    )
+    for field, value, low, high in bounds:
+        require_int_range(value, field, minimum=low, maximum=high)
     require_all_aware(plan.starts_at, plan.ends_at,
                       message="session plan times must carry a timezone")
     require_ordered(plan.starts_at, plan.ends_at,
@@ -178,5 +179,6 @@ def slot_starts(plan: SessionPlan) -> tuple[datetime, ...]:
 
 def slot_capacity(plan: SessionPlan) -> int:
     """Starts allowed per slot: chairs, and screeners clearing intake."""
-    screening = plan.screeners * plan.slot_minutes // 10
+    screener_minutes = kind_policy(DonationType.WHOLE_BLOOD).screener_minutes
+    screening = plan.screeners * plan.slot_minutes // screener_minutes
     return min(plan.effective_chairs, screening)

@@ -9,17 +9,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from veinline.appointments_booking import ReminderChannel
+from veinline.appointments_booking import ReminderChannel, check_no_show_score, check_prior_counts
 from veinline.retention import DistanceBand
 from veinline.timeutil import require_all_aware
 from veinline.validation import ParseableEnum, require_int_range
 
 NO_SHOW_MODERATE_SCORE, NO_SHOW_HIGH_SCORE, NO_SHOW_CRITICAL_SCORE = 25, 50, 75
 EARLY_START_HOUR, LATE_START_HOUR = 8, 17
-
-
-def _require_no_show_score(score: int) -> int:
-    return require_int_range(score, "no_show_score", minimum=0, maximum=100)
 
 
 class NoShowBand(ParseableEnum):
@@ -30,12 +26,13 @@ class NoShowBand(ParseableEnum):
 
     @classmethod
     def for_score(cls, score: int) -> NoShowBand:
-        _require_no_show_score(score)
-        if score >= NO_SHOW_CRITICAL_SCORE:
-            return cls.CRITICAL
-        if score >= NO_SHOW_HIGH_SCORE:
-            return cls.HIGH
-        return cls.MODERATE if score >= NO_SHOW_MODERATE_SCORE else cls.LOW
+        check_no_show_score(score)
+        for band, threshold in ((cls.CRITICAL, NO_SHOW_CRITICAL_SCORE),
+                                (cls.HIGH, NO_SHOW_HIGH_SCORE),
+                                (cls.MODERATE, NO_SHOW_MODERATE_SCORE)):
+            if score >= threshold:
+                return band
+        return cls.LOW
 
 
 @dataclass(frozen=True)
@@ -72,8 +69,7 @@ def assess_no_show(*, prior_no_shows: int, prior_attended: int, first_time: bool
     rate (floored), then first-time status, booking lead, distance,
     reminder channel, and start timing on a 10-point base.
     """
-    require_int_range(prior_no_shows, "prior_no_shows", minimum=0, maximum=10_000)
-    require_int_range(prior_attended, "prior_attended", minimum=0, maximum=10_000)
+    check_prior_counts(prior_no_shows, prior_attended)
     require_int_range(lead_days, "lead_days", minimum=0, maximum=366)
     history_total = prior_no_shows + prior_attended
     history = 40 * prior_no_shows // history_total if history_total else 0
@@ -116,7 +112,7 @@ def reminder_schedule(booked_at: datetime, starts_at: datetime,
     """
     require_all_aware(booked_at, starts_at,
                       message="reminder times must carry a timezone")
-    _require_no_show_score(score)
+    check_no_show_score(score)
     if channel is ReminderChannel.NONE:
         return ()
     candidates = [(ReminderKind.CONFIRMATION, booked_at),

@@ -109,6 +109,17 @@ class Appointment:
         return place_weight(self.kind)
 
 
+def check_prior_counts(prior_no_shows: int, prior_attended: int) -> None:
+    """Bound the stored no-show history counts a booking snapshots."""
+    require_int_range(prior_no_shows, "prior_no_shows", minimum=0, maximum=10_000)
+    require_int_range(prior_attended, "prior_attended", minimum=0, maximum=10_000)
+
+
+def check_no_show_score(score: int) -> int:
+    """Bound a no-show score to the exact 0-100 scale it is stored on."""
+    return require_int_range(score, "no_show_score", minimum=0, maximum=100)
+
+
 def validate_appointment(appointment: Appointment) -> Appointment:
     """Normalise a booking, refusing an inconsistent factor snapshot."""
     appointment_id = require_identifier(appointment.appointment_id, "appointment_id")
@@ -121,9 +132,8 @@ def validate_appointment(appointment: Appointment) -> Appointment:
         reject("booking time is after the appointment start", "booked_after_start")
     if appointment.lead_days != lead_days_between(appointment.booked_at, appointment.starts_at):
         reject("lead_days does not match booked_at and starts_at", "lead_days_mismatch")
-    require_int_range(appointment.prior_no_shows, "prior_no_shows", minimum=0, maximum=10_000)
-    require_int_range(appointment.prior_attended, "prior_attended", minimum=0, maximum=10_000)
-    require_int_range(appointment.no_show_score, "no_show_score", minimum=0, maximum=100)
+    check_prior_counts(appointment.prior_no_shows, appointment.prior_attended)
+    check_no_show_score(appointment.no_show_score)
     return replace(appointment, appointment_id=appointment_id, plan_id=plan_id,
                    donor_id=donor_id, actor=actor, notes=appointment.notes.strip())
 
