@@ -15,6 +15,7 @@ from veinline import rostering
 from veinline.competency import StaffMember, StandingStatus, standing_for
 from veinline.competency_store import CompetencyStore
 from veinline.repository import Repository
+from veinline.rostering_coverage import shift_map, staff_pool
 from veinline.timeutil import utc_now
 
 
@@ -62,9 +63,8 @@ class RosteringStore(Repository):
         return RosterAssessment(checked, evaluation)
 
     def _resolve_staff(self, bundle: rostering.RosterBundle) -> dict[str, StaffMember]:
-        ids = sorted({item.staff_id for item in bundle.availability}
-                     | {item.staff_id for item in bundle.assignments})
-        return {staff_id: CompetencyStore(self._store).get_staff(staff_id) for staff_id in ids}
+        return {staff_id: CompetencyStore(self._store).get_staff(staff_id)
+                for staff_id in staff_pool(bundle)}
 
     def _resolve_competencies(self, bundle: rostering.RosterBundle) -> None:
         ids = sorted({item.competency_id for item in bundle.requirements}
@@ -81,7 +81,7 @@ class RosteringStore(Repository):
                        for item in competency.list_definitions(limit=1000)}
         trainings = competency.list_training()
         assessments = competency.list_assessments()
-        shifts = {shift.shift_id: shift for shift in bundle.shifts}
+        shifts = shift_map(bundle)
         standings: dict[tuple[str, str, str], StandingStatus] = {}
         for item in bundle.assignments:
             key = (item.staff_id, item.competency_id, item.shift_id)

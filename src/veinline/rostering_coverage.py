@@ -140,14 +140,19 @@ def shift_coverage(
                  for shift_id, counts in sorted(totals.items()))
 
 
+def staff_pool(bundle: RosterBundle) -> tuple[str, ...]:
+    """Every staff id the roster mentions: available or assigned."""
+    return tuple(sorted({item.staff_id for item in bundle.availability}
+                        | {item.staff_id for item in bundle.assignments}))
+
+
 def staff_loads(bundle: RosterBundle) -> tuple[StaffLoad, ...]:
     """Load per person in the pool: available or assigned, zeros kept.
 
     Keeping an available-but-unassigned person at zero is what makes
     the fairness variance honest; dropping them would flatter it.
     """
-    pool = sorted({item.staff_id for item in bundle.availability}
-                  | {item.staff_id for item in bundle.assignments})
+    pool = staff_pool(bundle)
     worked = staff_shifts(bundle)
     loads = []
     for staff_id in pool:
