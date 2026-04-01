@@ -63,10 +63,10 @@ def _is_available(bundle: RosterBundle, staff_id: str, shift: RosterShift) -> bo
                for start, end in merged)
 
 
-def _record(found: list[Violation], code: str, message: str,
-            where: tuple[str, str, str] = ("", "", "")) -> None:
-    """Append a violation located at (staff, shift, competency)."""
-    found.append(Violation(code, message, *where))
+def _record(found: list[Violation], code: str, message: str, *, staff_id: str = "",
+            shift_id: str = "", competency_id: str = "") -> None:
+    """Append a violation, located by whichever ids the breach names."""
+    found.append(Violation(code, message, staff_id, shift_id, competency_id))
 
 
 def _coverage_violations(
@@ -79,20 +79,20 @@ def _coverage_violations(
             _record(found, code,
                     f"shift {row.shift_id} needs {row.required_count} x {row.competency_id},"
                     f" {row.assigned_count} assigned",
-                    ("", row.shift_id, row.competency_id))
+                    shift_id=row.shift_id, competency_id=row.competency_id)
     counts = Counter((item.shift_id, item.staff_id, item.competency_id)
                      for item in bundle.assignments)
     for (shift_id, staff_id, skill), count in sorted(counts.items()):
         if count > 1:
             _record(found, "duplicate_assignment",
                     f"{staff_id} is assigned {count} times to {skill} on {shift_id}",
-                    (staff_id, shift_id, skill))
+                    staff_id=staff_id, shift_id=shift_id, competency_id=skill)
     required = {(item.shift_id, item.competency_id) for item in bundle.requirements}
     for shift_id, staff_id, skill in slots:
         if (shift_id, skill) not in required:
             _record(found, "unrequired_competency",
                     f"shift {shift_id} does not require {skill}",
-                    (staff_id, shift_id, skill))
+                    staff_id=staff_id, shift_id=shift_id, competency_id=skill)
 
 
 def _person_violations(
@@ -105,23 +105,23 @@ def _person_violations(
         member = staff.get(staff_id)
         if member is None:
             _record(found, "unknown_staff", f"staff {staff_id} is not registered",
-                    (staff_id, shift_id, skill))
+                    staff_id=staff_id, shift_id=shift_id, competency_id=skill)
             continue
         if (staff_id, shift_id) not in checked_pairs:
             checked_pairs.add((staff_id, shift_id))
             if not member.active:
                 _record(found, "staff_inactive", f"{staff_id} is inactive",
-                                       (staff_id, shift_id, ""))
+                        staff_id=staff_id, shift_id=shift_id)
             if not _is_available(bundle, staff_id, by_id[shift_id]):
                 _record(found, "unavailable",
                     f"{staff_id} declared no availability covering {shift_id}",
-                    (staff_id, shift_id, ""))
+                    staff_id=staff_id, shift_id=shift_id)
         status = standings.get((staff_id, skill, shift_id), StandingStatus.UNTRAINED)
         if not status.is_current:
             _record(found, f"competency_{status.value}",
                     f"{staff_id} is {status.value} in {skill} on"
                     f" {by_id[shift_id].starts_at.date().isoformat()}",
-                    (staff_id, shift_id, skill))
+                    staff_id=staff_id, shift_id=shift_id, competency_id=skill)
 
 
 def _iso_week(day: date) -> tuple[int, int]:
@@ -164,7 +164,7 @@ def _limit_violations(
         if minutes > rules.max_weekly_minutes:
             _record(found, "weekly_hours_exceeded",
                 f"{staff_id} works {minutes} minutes in ISO week {year}-W{week:02d},"
-                f" over {rules.max_weekly_minutes}", (staff_id, "", ""))
+                f" over {rules.max_weekly_minutes}", staff_id=staff_id)
     nights = [day for shift in shifts if (day := night_date(shift)) is not None]
     per_week = Counter(_iso_week(day) for day in nights)
     for (year, week), count in sorted(per_week.items()):
@@ -172,7 +172,7 @@ def _limit_violations(
             _record(found, "night_shifts_exceeded",
                 f"{staff_id} works {count} night shifts in ISO week"
                 f" {year}-W{week:02d}, over {rules.max_night_shifts_per_week}",
-                (staff_id, "", ""))
+                staff_id=staff_id)
     for code, days, limit, label in (
             ("consecutive_nights_exceeded", set(nights),
              rules.max_consecutive_nights, "night shifts"),
@@ -183,7 +183,7 @@ def _limit_violations(
             _record(found, code,
                 f"{staff_id} works {length} consecutive {label}"
                 f" {first.isoformat()} to {last.isoformat()}, over {limit}",
-                (staff_id, "", ""))
+                staff_id=staff_id)
 
 
 def _working_time_violations(found: list[Violation], bundle: RosterBundle) -> None:
@@ -196,18 +196,18 @@ def _working_time_violations(found: list[Violation], bundle: RosterBundle) -> No
                 _record(found, "shift_too_long",
                     f"{staff_id} works {minutes} minutes on {shift.shift_id},"
                     f" over the {rules.max_shift_minutes} minute limit",
-                    (staff_id, shift.shift_id, ""))
+                    staff_id=staff_id, shift_id=shift.shift_id)
             if latest is not None and shift.starts_at < latest.ends_at:
                 _record(found, "overlapping_shifts",
                     f"{staff_id} is on {latest.shift_id} and {shift.shift_id} at once",
-                    (staff_id, shift.shift_id, ""))
+                    staff_id=staff_id, shift_id=shift.shift_id)
             elif latest is not None:
                 rest = elapsed_minutes(latest.ends_at, shift.starts_at)
                 if rest < rules.min_rest_minutes:
                     _record(found, "insufficient_rest",
                         f"{staff_id} rests {rest} minutes between {latest.shift_id}"
                         f" and {shift.shift_id}, under {rules.min_rest_minutes}",
-                        (staff_id, shift.shift_id, ""))
+                        staff_id=staff_id, shift_id=shift.shift_id)
             if latest is None or shift.ends_at > latest.ends_at:
                 latest = shift
         _limit_violations(found, staff_id, shifts, rules)
