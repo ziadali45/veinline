@@ -12,22 +12,8 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 from fractions import Fraction
 
+from veinline import rostering_coverage as cov
 from veinline.competency import StaffMember, StandingStatus
-from veinline.rostering_coverage import (
-    Fairness,
-    RequirementCoverage,
-    ShiftCoverage,
-    StaffLoad,
-    Violation,
-    distinct_slots,
-    fairness_of,
-    night_date,
-    requirement_coverage,
-    shift_coverage,
-    shift_map,
-    staff_loads,
-    staff_shifts,
-)
 from veinline.rostering_model import RosterBundle, RosterShift, WorkingTimeRules, shift_minutes
 from veinline.timeutil import elapsed_minutes
 
@@ -38,15 +24,15 @@ Slots = tuple[tuple[str, str, str], ...]
 @dataclass(frozen=True)
 class RosterEvaluation:
     feasible: bool
-    violations: tuple[Violation, ...]
+    violations: tuple[cov.Violation, ...]
     coverage: Fraction
     required_slots: int
     filled_slots: int
     assigned_slots: int
-    requirement_coverage: tuple[RequirementCoverage, ...]
-    shift_coverage: tuple[ShiftCoverage, ...]
-    staff_loads: tuple[StaffLoad, ...]
-    fairness: Fairness
+    requirement_coverage: tuple[cov.RequirementCoverage, ...]
+    shift_coverage: tuple[cov.ShiftCoverage, ...]
+    staff_loads: tuple[cov.StaffLoad, ...]
+    fairness: cov.Fairness
 
 
 def _is_available(bundle: RosterBundle, staff_id: str, shift: RosterShift) -> bool:
@@ -63,15 +49,15 @@ def _is_available(bundle: RosterBundle, staff_id: str, shift: RosterShift) -> bo
                for start, end in merged)
 
 
-def _record(found: list[Violation], code: str, message: str, *, staff_id: str = "",
+def _record(found: list[cov.Violation], code: str, message: str, *, staff_id: str = "",
             shift_id: str = "", competency_id: str = "") -> None:
     """Append a violation, located by whichever ids the breach names."""
-    found.append(Violation(code, message, staff_id, shift_id, competency_id))
+    found.append(cov.Violation(code, message, staff_id, shift_id, competency_id))
 
 
 def _coverage_violations(
-    found: list[Violation], bundle: RosterBundle,
-    rows: tuple[RequirementCoverage, ...], slots: Slots,
+    found: list[cov.Violation], bundle: RosterBundle,
+    rows: tuple[cov.RequirementCoverage, ...], slots: Slots,
 ) -> None:
     for row in rows:
         if row.assigned_count != row.required_count:
@@ -96,10 +82,10 @@ def _coverage_violations(
 
 
 def _person_violations(
-    found: list[Violation], bundle: RosterBundle, slots: Slots,
+    found: list[cov.Violation], bundle: RosterBundle, slots: Slots,
     staff: Mapping[str, StaffMember], standings: Standings,
 ) -> None:
-    by_id = shift_map(bundle)
+    by_id = cov.shift_map(bundle)
     checked_pairs: set[tuple[str, str]] = set()
     for shift_id, staff_id, skill in slots:
         member = staff.get(staff_id)
@@ -157,7 +143,7 @@ def _long_runs(days: set[date], limit: int) -> list[tuple[date, date, int]]:
 
 
 def _limit_violations(
-    found: list[Violation], staff_id: str,
+    found: list[cov.Violation], staff_id: str,
     shifts: tuple[RosterShift, ...], rules: WorkingTimeRules,
 ) -> None:
     for (year, week), minutes in sorted(_weekly_minutes(shifts).items()):
@@ -165,7 +151,7 @@ def _limit_violations(
             _record(found, "weekly_hours_exceeded",
                 f"{staff_id} works {minutes} minutes in ISO week {year}-W{week:02d},"
                 f" over {rules.max_weekly_minutes}", staff_id=staff_id)
-    nights = [day for shift in shifts if (day := night_date(shift)) is not None]
+    nights = [day for shift in shifts if (day := cov.night_date(shift)) is not None]
     per_week = Counter(_iso_week(day) for day in nights)
     for (year, week), count in sorted(per_week.items()):
         if count > rules.max_night_shifts_per_week:
@@ -186,9 +172,9 @@ def _limit_violations(
                 staff_id=staff_id)
 
 
-def _working_time_violations(found: list[Violation], bundle: RosterBundle) -> None:
+def _working_time_violations(found: list[cov.Violation], bundle: RosterBundle) -> None:
     rules = bundle.roster.rules
-    for staff_id, shifts in sorted(staff_shifts(bundle).items()):
+    for staff_id, shifts in sorted(cov.staff_shifts(bundle).items()):
         latest: RosterShift | None = None
         for shift in shifts:
             minutes = shift_minutes(shift)
@@ -222,17 +208,17 @@ def evaluate_roster(
     competency status on that shift's start date; a missing entry
     reads as untrained, never as competent by silence.
     """
-    rows = requirement_coverage(bundle)
-    slots = tuple(sorted(distinct_slots(bundle)))
-    collected: list[Violation] = []
+    rows = cov.requirement_coverage(bundle)
+    slots = tuple(sorted(cov.distinct_slots(bundle)))
+    collected: list[cov.Violation] = []
     _coverage_violations(collected, bundle, rows, slots)
     _person_violations(collected, bundle, slots, staff, standings)
     _working_time_violations(collected, bundle)
     violations = tuple(collected)
     required = sum(row.required_count for row in rows)
     filled = sum(row.filled_count for row in rows)
-    loads = staff_loads(bundle)
+    loads = cov.staff_loads(bundle)
     return RosterEvaluation(
         not violations, violations, Fraction(filled, required), required, filled,
-        sum(row.assigned_count for row in rows), rows, shift_coverage(rows),
-        loads, fairness_of(loads))
+        sum(row.assigned_count for row in rows), rows, cov.shift_coverage(rows),
+        loads, cov.fairness_of(loads))
