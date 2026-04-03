@@ -16,18 +16,10 @@ import argparse
 from datetime import datetime
 from typing import TextIO
 
+from veinline import rostering
 from veinline.cli import common as cli
 from veinline.failures import reject
 from veinline.records import render_values
-from veinline.rostering import (
-    Roster,
-    RosterAssignment,
-    RosterBundle,
-    RosterShift,
-    ShiftRequirement,
-    StaffAvailability,
-    WorkingTimeRules,
-)
 from veinline.rostering_store import RosterAssessment, RosteringStore
 from veinline.store import Store
 from veinline.timeutil import parse_date, parse_datetime
@@ -50,31 +42,31 @@ def _window(spec: str, help_text: str, code: str) -> tuple[str, datetime, dateti
     return first, parse_datetime(start, "starts_at"), parse_datetime(end, "ends_at")
 
 
-def parse_shift_spec(roster_id: str, spec: str) -> RosterShift:
+def parse_shift_spec(roster_id: str, spec: str) -> rostering.RosterShift:
     shift_id, start, end = _window(spec, SHIFT_HELP, "bad_shift_spec")
-    return RosterShift(roster_id, shift_id, start, end)
+    return rostering.RosterShift(roster_id, shift_id, start, end)
 
 
-def parse_requirement_spec(roster_id: str, spec: str) -> ShiftRequirement:
+def parse_requirement_spec(roster_id: str, spec: str) -> rostering.ShiftRequirement:
     shift_id, competency_id, count = _parts(spec, 3, REQUIRE_HELP, "bad_requirement_spec")
     try:
         required = int(count)
     except ValueError:
         reject(f"requirement {spec!r} has a non-numeric count; {REQUIRE_HELP}",
                "bad_requirement_spec")
-    return ShiftRequirement(roster_id, shift_id, competency_id, required)
+    return rostering.ShiftRequirement(roster_id, shift_id, competency_id, required)
 
 
-def parse_availability_spec(roster_id: str, spec: str) -> StaffAvailability:
+def parse_availability_spec(roster_id: str, spec: str) -> rostering.StaffAvailability:
     staff_id, start, end = _window(spec, AVAILABLE_HELP, "bad_availability_spec")
-    return StaffAvailability(roster_id, staff_id, start, end)
+    return rostering.StaffAvailability(roster_id, staff_id, start, end)
 
 
 def parse_assignment_spec(
     roster_id: str, index: int, spec: str,
-) -> RosterAssignment:
+) -> rostering.RosterAssignment:
     shift_id, staff_id, competency_id = _parts(spec, 3, ASSIGN_HELP, "bad_assignment_spec")
-    return RosterAssignment(roster_id, shift_id, f"{roster_id}-A{index:03d}",
+    return rostering.RosterAssignment(roster_id, shift_id, f"{roster_id}-A{index:03d}",
                             staff_id, competency_id)
 
 
@@ -161,17 +153,17 @@ def _emit_assessment(
 
 def _plan(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     at = cli.at_moment(args)
-    rules = WorkingTimeRules(
+    rules = rostering.WorkingTimeRules(
         max_weekly_minutes=args.max_weekly_minutes,
         min_rest_minutes=args.min_rest_minutes,
         max_shift_minutes=args.max_shift_minutes,
         max_night_shifts_per_week=args.max_night_shifts_per_week,
         max_consecutive_nights=args.max_consecutive_nights,
         max_consecutive_days=args.max_consecutive_days)
-    roster = Roster(args.id, args.name, parse_date(args.starts_on, "starts_on"),
+    roster = rostering.Roster(args.id, args.name, parse_date(args.starts_on, "starts_on"),
                     parse_date(args.ends_on, "ends_on"), rules, args.actor, at,
                     notes=args.notes)
-    bundle = RosterBundle(
+    bundle = rostering.RosterBundle(
         roster,
         tuple(parse_shift_spec(args.id, spec) for spec in args.shift),
         tuple(parse_requirement_spec(args.id, spec) for spec in args.require),

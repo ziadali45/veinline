@@ -2,6 +2,10 @@
 
 Chairs, nurses, and screeners each bound the places a session window
 supports; the smallest bound is the capacity bookings weigh against.
+Ties name the earlier resource in chair, nurse, screener order, so
+the reported bottleneck is stable for a given roster. Overbooking
+is a stated percentage of baseline places, floored, and bookings
+consume exact fractional places against the whole-blood baseline.
 """
 
 from __future__ import annotations

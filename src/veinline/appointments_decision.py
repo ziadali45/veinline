@@ -1,5 +1,12 @@
 """Booking decisions: concurrency, remaining places, expected
-attendance, waitlist order, and confirm/waitlist/refuse verdicts."""
+attendance, waitlist order, and confirm/waitlist/refuse verdicts.
+
+Ineligibility always refuses: a waitlist place cannot cure an
+interval that has not run by the session date. Capacity reasons --
+weighted places exhausted under the overbooking limit, or a chair,
+nurse, or slot-start clash -- waitlist when the donor asked for
+that and refuse otherwise. Expected attendance is exact fractions
+of confirmed bookings, never a rounded headcount."""
 
 from __future__ import annotations
 
