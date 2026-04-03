@@ -1,6 +1,12 @@
 """Roster records and bundle validation: the planning period, shifts,
 skill requirements, availability, and assignments. Validation refuses
-only what cannot describe a roster; feasibility is judged separately."""
+only what cannot describe a roster; feasibility is judged separately.
+
+A bundle is the unit of recording: every shift needs at least one
+skill requirement, identifiers must not repeat inside the bundle,
+and shift/availability windows are whole minutes inside the period.
+Actor and creation time may be placeholders here; the store stamps
+both from the audited mutation that records the roster."""
 
 from __future__ import annotations
 

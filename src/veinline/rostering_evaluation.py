@@ -2,6 +2,10 @@
 
 Coverage, availability, competency standing, and working-time limits
 are judged together; every breach is reported once, never refused.
+Violations are ordered coverage first, then per-person standing and
+availability, then working-time limits, so reports read stably.
+Competency is judged on each shift's start date; a missing standing
+reads as untrained, never as competent by silence.
 """
 
 from __future__ import annotations
