@@ -7,13 +7,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from fractions import Fraction
 
+from veinline import appointments_capacity as capacity
 from veinline.appointments_booking import Appointment, AppointmentStatus, BookingEligibility
-from veinline.appointments_capacity import (
-    SessionPlan,
-    booking_limit_places,
-    kind_policy,
-    slot_capacity,
-)
 from veinline.validation import ParseableEnum
 
 
@@ -33,7 +28,7 @@ def _confirmed(booked: tuple[Appointment, ...]) -> tuple[Appointment, ...]:
 def _nurse_interval(item: Appointment) -> tuple[datetime, datetime]:
     """When a nurse is occupied by one booking, start to nurse-free."""
     return (item.starts_at,
-            item.starts_at + timedelta(minutes=kind_policy(item.kind).nurse_minutes))
+            item.starts_at + timedelta(minutes=capacity.kind_policy(item.kind).nurse_minutes))
 
 
 @dataclass(frozen=True)
@@ -48,7 +43,7 @@ class ConcurrencyState:
         return not self.reason_codes
 
 
-def check_concurrency(plan: SessionPlan, booked: tuple[Appointment, ...],
+def check_concurrency(plan: capacity.SessionPlan, booked: tuple[Appointment, ...],
                       candidate: Appointment) -> ConcurrencyState:
     """Whether one more booking fits chairs, nurses, and slot starts.
 
@@ -65,7 +60,7 @@ def check_concurrency(plan: SessionPlan, booked: tuple[Appointment, ...],
     clashes = tuple(code for peak, limit, code in (
         (chair_peak, plan.effective_chairs, "chair_capacity_full_at_slot"),
         (nurse_peak, plan.nurses, "nurse_capacity_full_at_slot"),
-        (same_slot, slot_capacity(plan), "slot_start_capacity_full")) if peak >= limit)
+        (same_slot, capacity.slot_capacity(plan), "slot_start_capacity_full")) if peak >= limit)
     return ConcurrencyState(chair_peak, nurse_peak, same_slot, clashes)
 
 
@@ -74,9 +69,9 @@ def confirmed_weight(booked: tuple[Appointment, ...]) -> Fraction:
     return sum((item.weight for item in _confirmed(booked)), Fraction(0))
 
 
-def remaining_places(plan: SessionPlan, booked: tuple[Appointment, ...]) -> Fraction:
+def remaining_places(plan: capacity.SessionPlan, booked: tuple[Appointment, ...]) -> Fraction:
     """Exact places left under the booking limit, overbooking included."""
-    return Fraction(booking_limit_places(plan)) - confirmed_weight(booked)
+    return Fraction(capacity.booking_limit_places(plan)) - confirmed_weight(booked)
 
 
 def expected_attendance(booked: tuple[Appointment, ...]) -> Fraction:
@@ -118,7 +113,7 @@ class BookingDecision:
     concurrency: ConcurrencyState
 
 
-def decide_booking(plan: SessionPlan, booked: tuple[Appointment, ...],
+def decide_booking(plan: capacity.SessionPlan, booked: tuple[Appointment, ...],
                    candidate: Appointment, eligibility: BookingEligibility,
                    *, allow_waitlist: bool) -> BookingDecision:
     """Confirm, waitlist, or refuse one candidate, with every reason.
