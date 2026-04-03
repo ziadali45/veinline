@@ -7,22 +7,16 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from fractions import Fraction
 
+from veinline import validation
 from veinline.appointments_capacity import kind_policy, place_weight
 from veinline.donations import DonationType
 from veinline.donors import Donor, EligibilityPolicy
 from veinline.failures import reject
 from veinline.retention import DistanceBand
 from veinline.timeutil import require_all_aware
-from veinline.validation import (
-    ParseableEnum,
-    ensure_transition,
-    require_identifier,
-    require_int_range,
-    require_text,
-)
 
 
-class ReminderChannel(ParseableEnum):
+class ReminderChannel(validation.ParseableEnum):
     """How the donor asked to be reminded; ``none`` means no reminders."""
 
     NONE = "none"
@@ -38,7 +32,7 @@ class ReminderChannel(ParseableEnum):
                 ReminderChannel.EMAIL: 0}[self]
 
 
-class AppointmentStatus(ParseableEnum):
+class AppointmentStatus(validation.ParseableEnum):
     BOOKED = "booked"
     WAITLISTED = "waitlisted"  # in the promotion queue
     CANCELLED = "cancelled"
@@ -65,7 +59,7 @@ APPOINTMENT_TRANSITIONS: dict[AppointmentStatus, frozenset[AppointmentStatus]] =
 
 def ensure_appointment_transition(current: AppointmentStatus,
                                   target: AppointmentStatus) -> None:
-    ensure_transition(current, target, APPOINTMENT_TRANSITIONS, entity="appointment")
+    validation.ensure_transition(current, target, APPOINTMENT_TRANSITIONS, entity="appointment")
 
 
 def lead_days_between(booked_at: datetime, starts_at: datetime) -> int:
@@ -111,21 +105,21 @@ class Appointment:
 
 def check_prior_counts(prior_no_shows: int, prior_attended: int) -> None:
     """Bound the stored no-show history counts a booking snapshots."""
-    require_int_range(prior_no_shows, "prior_no_shows", minimum=0, maximum=10_000)
-    require_int_range(prior_attended, "prior_attended", minimum=0, maximum=10_000)
+    validation.require_int_range(prior_no_shows, "prior_no_shows", minimum=0, maximum=10_000)
+    validation.require_int_range(prior_attended, "prior_attended", minimum=0, maximum=10_000)
 
 
 def check_no_show_score(score: int) -> int:
     """Bound a no-show score to the exact 0-100 scale it is stored on."""
-    return require_int_range(score, "no_show_score", minimum=0, maximum=100)
+    return validation.require_int_range(score, "no_show_score", minimum=0, maximum=100)
 
 
 def validate_appointment(appointment: Appointment) -> Appointment:
     """Normalise a booking, refusing an inconsistent factor snapshot."""
-    appointment_id = require_identifier(appointment.appointment_id, "appointment_id")
-    plan_id = require_identifier(appointment.plan_id, "plan_id")
-    donor_id = require_identifier(appointment.donor_id, "donor_id")
-    actor = require_text(appointment.actor, "actor")
+    appointment_id = validation.require_identifier(appointment.appointment_id, "appointment_id")
+    plan_id = validation.require_identifier(appointment.plan_id, "plan_id")
+    donor_id = validation.require_identifier(appointment.donor_id, "donor_id")
+    actor = validation.require_text(appointment.actor, "actor")
     require_all_aware(appointment.starts_at, appointment.booked_at,
                       message="appointment times must carry a timezone")
     if appointment.booked_at > appointment.starts_at:
