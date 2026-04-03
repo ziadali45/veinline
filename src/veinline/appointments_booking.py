@@ -1,5 +1,12 @@
 """Donor bookings: appointment records, status transitions, and the
-booking-time eligibility check (interval, deferral, age, weight)."""
+booking-time eligibility check (interval, deferral, age, weight).
+
+The no-show factor snapshot stored with each booking keeps the
+score that justified any overbooking decision auditable afterwards.
+Eligibility here is for booking, not collection: haemoglobin is
+measured at the session, so it is deliberately not a booking reason.
+Only a confirmed booking can be attended; a waitlisted donor is
+promoted, cancels, or is closed as a no-show when the session passes."""
 
 from __future__ import annotations
 

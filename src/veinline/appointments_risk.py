@@ -2,6 +2,10 @@
 
 The score is exact integer points, every factor named; reminders
 follow from the score band and the donor's chosen channel.
+History dominates the score, then first-time status, booking lead,
+distance, reminder channel, and start timing on a ten-point base.
+A reminder that would land at or before booking, or at/after the
+start, is dropped rather than sent late; channel ``none`` is silent.
 """
 
 from __future__ import annotations

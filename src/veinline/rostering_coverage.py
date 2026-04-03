@@ -1,5 +1,12 @@
 """Roster coverage measurement: night work, filled slots, staff load,
-and load fairness, all in exact minutes and ``Fraction`` shares."""
+and load fairness, all in exact minutes and ``Fraction`` shares.
+
+Assignments collapse to distinct (shift, staff, competency) slots
+before anything is counted, so a duplicated assignment fills no
+extra place. The staff pool keeps available-but-unassigned people
+at zero load, which is what makes the fairness variance honest.
+A night shift holds at least sixty minutes inside 23:00-06:00 UTC,
+attributed to the date that night began."""
 
 from __future__ import annotations
 
