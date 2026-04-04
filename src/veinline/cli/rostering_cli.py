@@ -77,12 +77,17 @@ def register(sub: cli.SubParsers) -> None:
     plan.add_argument("--name", required=True, help="what this roster covers")
     plan.add_argument("--starts-on", required=True, help="first day, YYYY-MM-DD")
     plan.add_argument("--ends-on", required=True, help="last day, YYYY-MM-DD")
-    plan.add_argument("--max-weekly-minutes", type=int, default=48 * 60)
-    plan.add_argument("--min-rest-minutes", type=int, default=11 * 60)
-    plan.add_argument("--max-shift-minutes", type=int, default=12 * 60)
-    plan.add_argument("--max-night-shifts-per-week", type=int, default=3)
-    plan.add_argument("--max-consecutive-nights", type=int, default=3)
-    plan.add_argument("--max-consecutive-days", type=int, default=6)
+    rule_defaults = rostering.WorkingTimeRules()
+    plan.add_argument("--max-weekly-minutes", type=int,
+                      default=rule_defaults.max_weekly_minutes)
+    plan.add_argument("--min-rest-minutes", type=int, default=rule_defaults.min_rest_minutes)
+    plan.add_argument("--max-shift-minutes", type=int, default=rule_defaults.max_shift_minutes)
+    plan.add_argument("--max-night-shifts-per-week", type=int,
+                      default=rule_defaults.max_night_shifts_per_week)
+    plan.add_argument("--max-consecutive-nights", type=int,
+                      default=rule_defaults.max_consecutive_nights)
+    plan.add_argument("--max-consecutive-days", type=int,
+                      default=rule_defaults.max_consecutive_days)
     plan.add_argument("--shift", action="append", required=True, help=SHIFT_HELP)
     plan.add_argument("--require", action="append", required=True, help=REQUIRE_HELP)
     plan.add_argument("--available", action="append", default=[], help=AVAILABLE_HELP)

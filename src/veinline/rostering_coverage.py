@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 from fractions import Fraction
 
-from veinline.rostering_model import RosterBundle, RosterShift, shift_minutes
+from veinline.rostering_model import RosterBundle, RosterShift, ShiftRequirement, shift_minutes
 from veinline.timeutil import elapsed_minutes
 
 NIGHT_SHIFT_MINUTES = 60
@@ -74,8 +74,7 @@ def _night_overlap(shift: RosterShift) -> tuple[int, date | None]:
     day = shift.starts_at.date() - timedelta(days=1)
     while day <= shift.ends_at.date():
         window_start = datetime.combine(day, time(23, 0), tzinfo=timezone.utc)
-        window_end = datetime.combine(day + timedelta(days=1), time(6, 0),
-                                      tzinfo=timezone.utc)
+        window_end = window_start + timedelta(hours=7)  # 23:00 to 06:00 UTC
         minutes = max(0, elapsed_minutes(max(shift.starts_at, window_start),
                                          min(shift.ends_at, window_end)))
         if minutes > best_minutes:
@@ -121,16 +120,18 @@ def staff_shifts(bundle: RosterBundle) -> dict[str, tuple[RosterShift, ...]]:
 
 def requirement_coverage(bundle: RosterBundle) -> tuple[RequirementCoverage, ...]:
     """Filled slots per requirement; duplicates and excess cap out."""
-    slots = distinct_slots(bundle)
-    rows = []
-    for item in bundle.requirements:
-        assigned = len({staff for shift, staff, skill in slots
-                        if shift == item.shift_id and skill == item.competency_id})
+    assigned_staff: dict[tuple[str, str], set[str]] = {}
+    for shift_id, staff_id, skill in distinct_slots(bundle):
+        assigned_staff.setdefault((shift_id, skill), set()).add(staff_id)
+
+    def coverage_row(item: ShiftRequirement) -> RequirementCoverage:
+        assigned = len(assigned_staff.get((item.shift_id, item.competency_id), ()))
         filled = min(assigned, item.required_count)
-        rows.append(RequirementCoverage(
+        return RequirementCoverage(
             item.shift_id, item.required_count, assigned, filled,
-            Fraction(filled, item.required_count), item.competency_id))
-    return tuple(rows)
+            Fraction(filled, item.required_count), item.competency_id)
+
+    return tuple(coverage_row(item) for item in bundle.requirements)
 
 
 def shift_coverage(
@@ -151,6 +152,12 @@ def staff_pool(bundle: RosterBundle) -> tuple[str, ...]:
     """Every staff id the roster mentions: available or assigned."""
     return tuple(sorted({item.staff_id for item in bundle.availability}
                         | {item.staff_id for item in bundle.assignments}))
+
+
+def competency_pool(bundle: RosterBundle) -> tuple[str, ...]:
+    """Every competency id the roster mentions: required or assigned."""
+    return tuple(sorted({item.competency_id for item in bundle.requirements}
+                        | {item.competency_id for item in bundle.assignments}))
 
 
 def staff_loads(bundle: RosterBundle) -> tuple[StaffLoad, ...]:

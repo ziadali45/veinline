@@ -10,7 +10,7 @@ promoted, cancels, or is closed as a no-show when the session passes."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from fractions import Fraction
 
@@ -19,6 +19,7 @@ from veinline.appointments_capacity import kind_policy, place_weight
 from veinline.donations import DonationType
 from veinline.donors import Donor, EligibilityPolicy
 from veinline.failures import reject
+from veinline.records import Noted
 from veinline.retention import DistanceBand
 from veinline.timeutil import require_all_aware
 
@@ -75,7 +76,7 @@ def lead_days_between(booked_at: datetime, starts_at: datetime) -> int:
 
 
 @dataclass(frozen=True)
-class Appointment:
+class Appointment(Noted):
     """One donor booking, mirroring ``donor_appointments`` columns.
 
     The no-show factor snapshot (prior counts, lead days, distance,
@@ -98,7 +99,6 @@ class Appointment:
     first_time: bool
     no_show_score: int
     actor: str
-    notes: str = field(default="")  # free-text booking note
 
     @property
     def ends_at(self) -> datetime:
@@ -162,29 +162,33 @@ def check_booking_eligibility(
     limits = policy or EligibilityPolicy()
     reasons: list[str] = []
     reassess: list[date] = []
+
+    def add(code: str, reassess_on: date | None = None) -> None:
+        reasons.append(code)
+        if reassess_on is not None:
+            reassess.append(reassess_on)
+
     if donor.permanently_deferred:
-        reasons.append("permanently_deferred")
+        add("permanently_deferred")
     if donor.deferred_until is not None and on < donor.deferred_until:
-        reasons.append("temporarily_deferred")
-        reassess.append(donor.deferred_until)
+        add("temporarily_deferred", donor.deferred_until)
     age = donor.age_on(on)
     if age < limits.min_age_years:
-        reasons.append("under_minimum_age")
+        add("under_minimum_age")
     elif age > limits.max_age_years:
-        reasons.append("over_maximum_age")
+        add("over_maximum_age")
     if donor.weight_kg is None:
-        reasons.append("weight_not_recorded")
+        add("weight_not_recorded")
     elif donor.weight_kg < limits.min_weight_kg:
-        reasons.append("under_minimum_weight")
+        add("under_minimum_weight")
     earliest: date | None = None
     if last_relevant_on is not None:
         earliest = last_relevant_on + timedelta(days=kind_policy(kind).interval_days)
         if on < earliest:
-            reasons.append("interval_not_met")
-            reassess.append(earliest)
+            add("interval_not_met", earliest)
     if kind is DonationType.PLATELET_APHERESIS and \
             platelet_donations_last_year >= limits.max_platelet_donations_per_year:
-        reasons.append("platelet_annual_limit_reached")
+        add("platelet_annual_limit_reached")
     return BookingEligibility(
         eligible=not reasons, reason_codes=tuple(reasons),
         reassess_on=max(reassess) if reassess and not donor.permanently_deferred else None,

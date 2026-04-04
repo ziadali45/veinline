@@ -92,8 +92,8 @@ def stored_datetime(text: str) -> datetime:
 def elapsed_minutes(start: datetime, end: datetime) -> int:
     """Whole minutes from ``start`` to ``end``, truncating seconds.
 
-    Negative spans truncate toward zero before the floor division,
-    matching the arithmetic callers used inline before this helper.
+    Seconds truncate first, then the division floors, matching the
+    arithmetic callers used inline before this helper existed.
     """
     return int((end - start).total_seconds()) // 60
 
