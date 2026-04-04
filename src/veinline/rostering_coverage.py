@@ -179,11 +179,10 @@ def staff_loads(bundle: RosterBundle) -> tuple[StaffLoad, ...]:
 
 
 def _mean_variance(values: list[int]) -> tuple[Fraction, Fraction]:
-    if not values:
-        return Fraction(0), Fraction(0)
-    mean = Fraction(sum(values), len(values))
-    variance = sum(((Fraction(value) - mean) ** 2 for value in values),
-                   Fraction(0)) / len(values)
+    """Exact population mean/variance; an empty pool reads as zero."""
+    mean = Fraction(sum(values), len(values)) if values else Fraction(0)
+    variance = (sum(((Fraction(value) - mean) ** 2 for value in values), Fraction(0))
+                / len(values) if values else Fraction(0))
     return mean, variance
 
 

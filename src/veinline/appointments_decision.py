@@ -45,10 +45,6 @@ class ConcurrencyState(Reasoned):
     nurse_peak: int
     slot_starts: int
 
-    @property
-    def fits(self) -> bool:
-        return not self.reason_codes
-
 
 def check_concurrency(plan: capacity.SessionPlan, booked: tuple[Appointment, ...],
                       candidate: Appointment) -> ConcurrencyState:
