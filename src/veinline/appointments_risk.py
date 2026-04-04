@@ -116,13 +116,13 @@ def reminder_schedule(booked_at: datetime, starts_at: datetime,
     """
     require_all_aware(booked_at, starts_at,
                       message="reminder times must carry a timezone")
-    check_no_show_score(score)
+    band = NoShowBand.for_score(score)  # also bounds the score
     if channel is ReminderChannel.NONE:
         return ()
     candidates = [(ReminderKind.CONFIRMATION, booked_at),
                   (ReminderKind.WEEK_BEFORE, starts_at - timedelta(days=7)),
                   (ReminderKind.TWO_DAYS_BEFORE, starts_at - timedelta(days=2))]
-    if NoShowBand.for_score(score) in (NoShowBand.HIGH, NoShowBand.CRITICAL):
+    if band in (NoShowBand.HIGH, NoShowBand.CRITICAL):
         candidates.append((ReminderKind.DAY_BEFORE, starts_at - timedelta(days=1)))
     candidates.append((ReminderKind.DAY_OF, starts_at - timedelta(hours=3)))
     return tuple(ReminderSlot(kind, moment, channel) for kind, moment in candidates

@@ -16,6 +16,7 @@ from fractions import Fraction
 
 from veinline import appointments_capacity as capacity
 from veinline.appointments_booking import Appointment, AppointmentStatus, BookingEligibility
+from veinline.records import Reasoned
 from veinline.validation import ParseableEnum
 
 
@@ -39,11 +40,10 @@ def _nurse_interval(item: Appointment) -> tuple[datetime, datetime]:
 
 
 @dataclass(frozen=True)
-class ConcurrencyState:
+class ConcurrencyState(Reasoned):
     chair_peak: int
     nurse_peak: int
     slot_starts: int
-    reason_codes: tuple[str, ...]
 
     @property
     def fits(self) -> bool:
@@ -68,7 +68,7 @@ def check_concurrency(plan: capacity.SessionPlan, booked: tuple[Appointment, ...
         (chair_peak, plan.effective_chairs, "chair_capacity_full_at_slot"),
         (nurse_peak, plan.nurses, "nurse_capacity_full_at_slot"),
         (same_slot, capacity.slot_capacity(plan), "slot_start_capacity_full")) if peak >= limit)
-    return ConcurrencyState(chair_peak, nurse_peak, same_slot, clashes)
+    return ConcurrencyState(chair_peak, nurse_peak, same_slot, reason_codes=clashes)
 
 
 def confirmed_weight(booked: tuple[Appointment, ...]) -> Fraction:
@@ -133,13 +133,16 @@ def decide_booking(plan: capacity.SessionPlan, booked: tuple[Appointment, ...],
     """
     remaining = remaining_places(plan, booked)
     concurrency = check_concurrency(plan, booked, candidate)
+
+    def decision(outcome: BookingOutcomeKind, reasons: tuple[str, ...]) -> BookingDecision:
+        return BookingDecision(outcome, reasons, remaining, concurrency)
+
     if not eligibility.eligible:
-        return BookingDecision(BookingOutcomeKind.REFUSED, eligibility.reason_codes,
-                               remaining, concurrency)
+        return decision(BookingOutcomeKind.REFUSED, eligibility.reason_codes)
     reasons = list(concurrency.reason_codes)
     if candidate.weight > remaining:
         reasons.append("session_full")
     if not reasons:
-        return BookingDecision(BookingOutcomeKind.CONFIRMED, (), remaining, concurrency)
+        return decision(BookingOutcomeKind.CONFIRMED, ())
     outcome = BookingOutcomeKind.WAITLISTED if allow_waitlist else BookingOutcomeKind.REFUSED
-    return BookingDecision(outcome, tuple(reasons), remaining, concurrency)
+    return decision(outcome, tuple(reasons))
