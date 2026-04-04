@@ -16,6 +16,7 @@ from fractions import Fraction
 
 from veinline.donations import DonationType
 from veinline.failures import reject
+from veinline.records import Noted
 from veinline.timeutil import elapsed_minutes, require_all_aware, require_ordered
 from veinline.validation import require_identifier, require_int_range, require_text
 
@@ -50,6 +51,9 @@ KIND_POLICIES: dict[DonationType, KindPolicy] = {
 }
 
 
+_BASELINE_SCREENER_MINUTES = KIND_POLICIES[DonationType.WHOLE_BLOOD].screener_minutes
+
+
 def kind_policy(kind: DonationType) -> KindPolicy:
     return KIND_POLICIES[kind]
 
@@ -60,7 +64,7 @@ def place_weight(kind: DonationType) -> Fraction:
 
 
 @dataclass(frozen=True)
-class SessionPlan:
+class SessionPlan(Noted):
     """One planned appointment session, mirroring its stored row."""
 
     plan_id: str
@@ -75,7 +79,6 @@ class SessionPlan:
     slot_minutes: int
     overbook_percent: int
     actor: str
-    notes: str = ""
 
     @property
     def window_minutes(self) -> int:
@@ -115,7 +118,7 @@ def validate_session_plan(plan: SessionPlan) -> SessionPlan:
                       minimum=MIN_WINDOW_MINUTES, maximum=MAX_WINDOW_MINUTES)
     if plan.slot_minutes > plan.window_minutes:
         reject("slot length exceeds the session window", "slot_exceeds_window")
-    if plan.screeners * plan.slot_minutes < kind_policy(DonationType.WHOLE_BLOOD).screener_minutes:
+    if plan.screeners * plan.slot_minutes < _BASELINE_SCREENER_MINUTES:
         reject("screeners cannot clear one donor per slot", "screening_throughput_zero")
     return replace(plan, plan_id=plan_id, site_name=site_name, actor=actor,
                    notes=plan.notes.strip())
@@ -183,6 +186,5 @@ def slot_starts(plan: SessionPlan) -> tuple[datetime, ...]:
 
 def slot_capacity(plan: SessionPlan) -> int:
     """Starts allowed per slot: chairs, and screeners clearing intake."""
-    screener_minutes = kind_policy(DonationType.WHOLE_BLOOD).screener_minutes
-    screening = plan.screeners * plan.slot_minutes // screener_minutes
+    screening = plan.screeners * plan.slot_minutes // _BASELINE_SCREENER_MINUTES
     return min(plan.effective_chairs, screening)

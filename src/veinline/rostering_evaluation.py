@@ -78,11 +78,12 @@ def _coverage_violations(
                     f"{staff_id} is assigned {count} times to {skill} on {shift_id}",
                     staff_id=staff_id, shift_id=shift_id, competency_id=skill)
     required = {(item.shift_id, item.competency_id) for item in bundle.requirements}
-    for shift_id, staff_id, skill in slots:
-        if (shift_id, skill) not in required:
+    for assigned_shift, assigned_staff, assigned_skill in slots:
+        if (assigned_shift, assigned_skill) not in required:
             _record(found, "unrequired_competency",
-                    f"shift {shift_id} does not require {skill}",
-                    staff_id=staff_id, shift_id=shift_id, competency_id=skill)
+                    f"shift {assigned_shift} does not require {assigned_skill}",
+                    staff_id=assigned_staff, shift_id=assigned_shift,
+                    competency_id=assigned_skill)
 
 
 def _person_violations(
@@ -163,14 +164,14 @@ def _limit_violations(
                 f"{staff_id} works {count} night shifts in ISO week"
                 f" {year}-W{week:02d}, over {rules.max_night_shifts_per_week}",
                 staff_id=staff_id)
-    for code, days, limit, label in (
+    for breach_code, days, limit, label in (
             ("consecutive_nights_exceeded", set(nights),
              rules.max_consecutive_nights, "night shifts"),
             ("consecutive_days_exceeded",
              {shift.starts_at.date() for shift in shifts},
              rules.max_consecutive_days, "working days")):
         for first, last, length in _long_runs(days, limit):
-            _record(found, code,
+            _record(found, breach_code,
                 f"{staff_id} works {length} consecutive {label}"
                 f" {first.isoformat()} to {last.isoformat()}, over {limit}",
                 staff_id=staff_id)
