@@ -4,8 +4,8 @@ Coverage, availability, competency standing, and working-time limits
 are judged together; every breach is reported once, never refused.
 Violations are ordered coverage first, then per-person standing and
 availability, then working-time limits, so reports read stably.
-Competency is judged on each shift's start date; a missing standing
-reads as untrained, never as competent by silence.
+Competency is judged on each shift's start date, and silence in
+the standings map never counts as competence.
 """
 
 from __future__ import annotations
@@ -101,8 +101,8 @@ def _person_violations(
         if (staff_id, shift_id) not in checked_pairs:
             checked_pairs.add((staff_id, shift_id))
             if not member.active:
-                _record(found, "staff_inactive", f"{staff_id} is inactive",
-                        staff_id=staff_id, shift_id=shift_id)
+                _record(found, "staff_inactive", f"{staff_id} is inactive", staff_id=staff_id,
+                        shift_id=shift_id)
             if not _is_available(bundle, staff_id, by_id[shift_id]):
                 _record(found, "unavailable",
                     f"{staff_id} declared no availability covering {shift_id}",
@@ -111,8 +111,8 @@ def _person_violations(
         if not status.is_current:
             _record(found, f"competency_{status.value}",
                     f"{staff_id} is {status.value} in {skill} on"
-                    f" {by_id[shift_id].starts_at.date().isoformat()}",
-                    staff_id=staff_id, shift_id=shift_id, competency_id=skill)
+                    f" {by_id[shift_id].starts_at.date().isoformat()}", staff_id=staff_id,
+                    shift_id=shift_id, competency_id=skill)
 
 
 def _iso_week(day: date) -> tuple[int, int]:
@@ -162,8 +162,7 @@ def _limit_violations(
         if count > rules.max_night_shifts_per_week:
             _record(found, "night_shifts_exceeded",
                 f"{staff_id} works {count} night shifts in ISO week"
-                f" {year}-W{week:02d}, over {rules.max_night_shifts_per_week}",
-                staff_id=staff_id)
+                f" {year}-W{week:02d}, over {rules.max_night_shifts_per_week}", staff_id=staff_id)
     for breach_code, days, limit, label in (
             ("consecutive_nights_exceeded", set(nights),
              rules.max_consecutive_nights, "night shifts"),
@@ -173,8 +172,7 @@ def _limit_violations(
         for first, last, length in _long_runs(days, limit):
             _record(found, breach_code,
                 f"{staff_id} works {length} consecutive {label}"
-                f" {first.isoformat()} to {last.isoformat()}, over {limit}",
-                staff_id=staff_id)
+                f" {first.isoformat()} to {last.isoformat()}, over {limit}", staff_id=staff_id)
 
 
 def _working_time_violations(found: list[cov.Violation], bundle: RosterBundle) -> None:
@@ -186,8 +184,8 @@ def _working_time_violations(found: list[cov.Violation], bundle: RosterBundle) -
             if minutes > rules.max_shift_minutes:
                 _record(found, "shift_too_long",
                     f"{staff_id} works {minutes} minutes on {shift.shift_id},"
-                    f" over the {rules.max_shift_minutes} minute limit",
-                    staff_id=staff_id, shift_id=shift.shift_id)
+                    f" over the {rules.max_shift_minutes} minute limit", staff_id=staff_id,
+                    shift_id=shift.shift_id)
             if latest is not None and shift.starts_at < latest.ends_at:
                 _record(found, "overlapping_shifts",
                     f"{staff_id} is on {latest.shift_id} and {shift.shift_id} at once",

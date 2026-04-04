@@ -79,7 +79,7 @@ class RosteringStore(Repository):
                        for item in competency.list_definitions(limit=1000)}
         trainings = competency.list_training()
         assessments = competency.list_assessments()
-        shifts = shift_map(bundle)
+        by_shift_id = shift_map(bundle)
         standings: dict[tuple[str, str, str], StandingStatus] = {}
         for item in bundle.assignments:
             key = (item.staff_id, item.competency_id, item.shift_id)
@@ -88,7 +88,7 @@ class RosteringStore(Repository):
             standings[key] = standing_for(
                 staff[item.staff_id], definitions[item.competency_id],
                 trainings, assessments,
-                shifts[item.shift_id].starts_at.date()).status
+                by_shift_id[item.shift_id].starts_at.date()).status
         return standings
 
     def get_roster(self, roster_id: str) -> rostering.Roster:
