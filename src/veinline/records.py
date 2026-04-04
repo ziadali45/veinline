@@ -40,6 +40,11 @@ class Reasoned:
 
     reason_codes: tuple[str, ...]
 
+    @property
+    def fits(self) -> bool:
+        """True when no reason code stands against the verdict."""
+        return not self.reason_codes
+
 
 @dataclass(frozen=True, kw_only=True)
 class RecordedBy:
