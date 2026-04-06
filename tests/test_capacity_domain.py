@@ -6,9 +6,9 @@ from dataclasses import replace
 from fractions import Fraction
 
 import pytest
+
 from capacity_helpers import make_inputs, make_plan, make_scenario
 from conftest import refused
-
 from veinline.capacity import (
     assess,
     assess_scenario,
