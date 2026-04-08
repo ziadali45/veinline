@@ -27,9 +27,11 @@ def make_inputs(**changes: object) -> CapacityInputs:
     return replace(inputs, **changes)  # type: ignore[arg-type]
 
 
-def make_plan(plan_id: str = "CAP-1", **changes: object) -> CapacityPlan:
-    return CapacityPlan(plan_id=plan_id, centre_name="Central Donor Centre",
-                        inputs=make_inputs(**changes), recorded_at=AT, actor="ops-1")
+def make_plan(plan_id: str = "CAP-1", *, centre_name: str = "Central Donor Centre",
+              actor: str = "ops-1", notes: str = "", **changes: object) -> CapacityPlan:
+    return CapacityPlan(plan_id=plan_id, centre_name=centre_name,
+                        inputs=make_inputs(**changes), recorded_at=AT, actor=actor,
+                        notes=notes)
 
 
 def make_scenario(scenario_id: str = "SCN-1", plan_id: str = "CAP-1",
