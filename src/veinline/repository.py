@@ -172,6 +172,7 @@ _KEY_COLUMNS = {
     "fractionation_shipments": "shipment_id",
     "fractionation_yields": "yield_id",
     "fractionation_lookback_cases": "case_id",
+    "capacity_plans": "plan_id", "capacity_scenarios": "scenario_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and
