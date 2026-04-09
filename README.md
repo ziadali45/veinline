@@ -446,6 +446,29 @@ docker build -t veinline .
 docker run --rm -v veinline-data:/data veinline donor list
 ```
 
+`docker-compose.yml` wraps the same image for sites that prefer
+Compose. Veinline is a one-shot CLI, so each service runs one
+command against the database on the `veinline-data` volume and exits
+with that command's exit code; an `init` service creates/migrates
+the database first, and the containers are read-only apart from the
+volume:
+
+```sh
+docker compose run --rm metrics
+docker compose run --rm health
+docker compose run --rm veinline donor list
+```
+
+`metrics` prints the JSON health counts and exits `0`. `health`
+exits `1` (degraded) on a fresh database until the first backup is
+recorded — that is the check doing its job, not a Compose failure.
+Record one into the volume, then health passes:
+
+```sh
+docker compose run --rm veinline --actor ops backup create /data/backup.db
+docker compose run --rm health
+```
+
 Schema migrations are append-only and run automatically on open;
 opening a database written by a newer build is refused with a typed
 error instead of guessing. Every mutation is attributable: the
