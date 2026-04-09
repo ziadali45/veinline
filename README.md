@@ -119,6 +119,7 @@ written to the audit trail), and `--version`.
 | `committee` | Hospital transfusion committee: cadence, KPI pack, actions |
 | `donor-panel` | Typed donor panel: antigen coverage targets, retention, readiness |
 | `fractionation` | Recovered/source plasma pools, inventory hold, shipment, yield, lookback |
+| `capacity` | Donor centre capacity plans, scenarios, demand-gap summary |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -298,6 +299,11 @@ guides live in `docs/`:
   pool assembly against target, the 60-day inventory hold, frozen
   shipment to a fractionator, exact product-yield recovery, and
   lookback recall of a reactive pool.
+- `docs/capacity.md` — donor centre capacity planning: exact
+  chair/bed throughput with turnaround, staff-to-station ratios,
+  demand-versus-capacity gap as exact fractions, bottleneck
+  identification, and extra-session/extended-hours scenarios with
+  exact yield gain.
 
 ## Configuration
 
@@ -395,7 +401,9 @@ Exit codes are stable and safe to script against:
   inventory hold, a shipment attempted before the hold ends, a
   product yield outside its recovery band, a lookback that
   implicates a pool, or a fractionation summary holding a short,
-  quarantined, or recalled pool or an out-of-band yield.
+  quarantined, or recalled pool or an out-of-band yield, or a
+  capacity plan, scenario, or summary whose effective capacity
+  falls short of demand.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database, a failed
   health check, a malformed `VEINLINE_SENTRY_DSN`, or an unexpected
