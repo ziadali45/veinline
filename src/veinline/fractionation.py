@@ -182,7 +182,7 @@ class CandidateVerdict(_UnitRef, Reasoned):
 
     @property
     def eligible(self) -> bool:
-        return not self.reason_codes
+        return self.fits
 
 
 @dataclass(frozen=True)

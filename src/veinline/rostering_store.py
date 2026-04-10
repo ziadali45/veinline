@@ -15,6 +15,7 @@ from veinline import rostering
 from veinline.competency import StaffMember, StandingStatus, standing_for
 from veinline.competency_store import CompetencyStore
 from veinline.repository import Repository
+from veinline.rostering_coverage import competency_pool, shift_map, staff_pool
 from veinline.timeutil import utc_now
 
 
@@ -62,14 +63,11 @@ class RosteringStore(Repository):
         return RosterAssessment(checked, evaluation)
 
     def _resolve_staff(self, bundle: rostering.RosterBundle) -> dict[str, StaffMember]:
-        ids = sorted({item.staff_id for item in bundle.availability}
-                     | {item.staff_id for item in bundle.assignments})
-        return {staff_id: CompetencyStore(self._store).get_staff(staff_id) for staff_id in ids}
+        return {staff_id: CompetencyStore(self._store).get_staff(staff_id)
+                for staff_id in staff_pool(bundle)}
 
     def _resolve_competencies(self, bundle: rostering.RosterBundle) -> None:
-        ids = sorted({item.competency_id for item in bundle.requirements}
-                     | {item.competency_id for item in bundle.assignments})
-        for competency_id in ids:
+        for competency_id in competency_pool(bundle):
             CompetencyStore(self._store).get_definition(competency_id)
 
     def _standings(
@@ -81,7 +79,7 @@ class RosteringStore(Repository):
                        for item in competency.list_definitions(limit=1000)}
         trainings = competency.list_training()
         assessments = competency.list_assessments()
-        shifts = {shift.shift_id: shift for shift in bundle.shifts}
+        by_shift_id = shift_map(bundle)
         standings: dict[tuple[str, str, str], StandingStatus] = {}
         for item in bundle.assignments:
             key = (item.staff_id, item.competency_id, item.shift_id)
@@ -90,7 +88,7 @@ class RosteringStore(Repository):
             standings[key] = standing_for(
                 staff[item.staff_id], definitions[item.competency_id],
                 trainings, assessments,
-                shifts[item.shift_id].starts_at.date()).status
+                by_shift_id[item.shift_id].starts_at.date()).status
         return standings
 
     def get_roster(self, roster_id: str) -> rostering.Roster:

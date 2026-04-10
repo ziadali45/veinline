@@ -89,6 +89,15 @@ def stored_datetime(text: str) -> datetime:
     return parse_datetime(text, "stored timestamp")
 
 
+def elapsed_minutes(start: datetime, end: datetime) -> int:
+    """Whole minutes from ``start`` to ``end``, truncating seconds.
+
+    Seconds truncate first, then the division floors, matching the
+    arithmetic callers used inline before this helper existed.
+    """
+    return int((end - start).total_seconds()) // 60
+
+
 def require_ordered(start: datetime, end: datetime, *, start_field: str, end_field: str) -> None:
     if end <= start:
         reject(f"{end_field} must be after {start_field}", "end_not_after_start")
