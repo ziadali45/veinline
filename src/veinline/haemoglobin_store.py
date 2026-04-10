@@ -38,10 +38,10 @@ class ScreeningRecord(Noted):
 
     @property
     def action_needed(self) -> bool:
-        if self.step not in (hb.ScreeningStep.NO_FURTHER_ACTION,
-                             hb.ScreeningStep.CONFIRMED):
-            return True
-        return self.suggested_variant not in (None, hb.HbVariant.AA)
+        decision = hb.ScreeningDecision(self.step, self.mentzer_index,
+                                        self.mentzer_reading, self.suggested_variant,
+                                        self.reasons, self.next_tests)
+        return decision.action_needed
 
 
 class HaemoglobinStore(Repository):
