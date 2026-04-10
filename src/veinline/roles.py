@@ -203,7 +203,10 @@ MUTATION_VERBS_BY_AREA = {"pbm": frozenset({"screen", "plan", "salvage", "episod
                           # Component-QC sample records an audited QC
                           # sample; audit sample only reads a cycle.
                           "component-qc": frozenset({"sample"}),
-                          "fractionation": frozenset({"lookback"})}
+                          "fractionation": frozenset({"lookback"}),
+                          # Capacity plan/scenario record audited plans
+                          # and deltas; summary above only reads.
+                          "capacity": frozenset({"plan", "scenario"})}
 
 
 def minimum_role(area: str) -> Role:

@@ -2894,4 +2894,51 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
                    "fractionation_lookback_cases", "donation_id, case_id"),
         ),
     ),
+    (
+        60,
+        _migration(
+            # Donor centre capacity planning: one plan freezing a
+            # centre's sessions, stations, staff, demand, and exact
+            # yield fraction (text), plus recorded scenario deltas
+            # against it. Throughput and gaps are always derived
+            # from these inputs, never stored.
+            _table(
+                "capacity_plans",
+                _pk("plan_id"),
+                _text("centre_name"),
+                _ints("period_days sessions session_minutes chairs beds"
+                      " chair_minutes bed_minutes turnaround_minutes"
+                      " nurses screeners medical_officers nurse_minutes"
+                      " screener_minutes medical_officer_minutes"
+                      " demand_donations"),
+                _texts("yield_fraction recorded_at"),
+                _ACTOR,
+                _NOTES,
+                "CHECK (period_days BETWEEN 1 AND 366)",
+                "CHECK (sessions BETWEEN 1 AND 1464)",
+                "CHECK (session_minutes BETWEEN 30 AND 960)",
+                "CHECK (chairs BETWEEN 0 AND 200 AND beds BETWEEN 0 AND 200)",
+                "CHECK (chairs + beds >= 1)",
+                "CHECK (demand_donations >= 0)",
+            ),
+            _index("capacity_plans_centre_idx", "capacity_plans",
+                   "centre_name, recorded_at, plan_id"),
+            _table(
+                "capacity_scenarios",
+                _pk("scenario_id"),
+                _ref("plan_id", "capacity_plans", "plan_id"),
+                _ints("extra_sessions extended_minutes extra_chairs extra_beds"
+                      " extra_nurses extra_screeners extra_medical_officers"),
+                _text("recorded_at"),
+                _ACTOR,
+                _NOTES,
+                "CHECK (extra_sessions >= 0 AND extended_minutes >= 0)",
+                "CHECK (extra_chairs >= 0 AND extra_beds >= 0)",
+                "CHECK (extra_nurses >= 0 AND extra_screeners >= 0"
+                " AND extra_medical_officers >= 0)",
+            ),
+            _index("capacity_scenarios_plan_idx", "capacity_scenarios",
+                   "plan_id, recorded_at, scenario_id"),
+        ),
+    ),
 )
