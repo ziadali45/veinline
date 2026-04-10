@@ -5,6 +5,20 @@ Keep a Changelog and versions follow Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.21.0] - 2024-12-26
+
+### Added
+
+- Donor centre capacity planning (migration v60): chair
+  throughput, staff ceilings, bottleneck, scenario gains.
+- `docker-compose.yml` one-shot init/health/metrics services
+  over a data volume.
+
+### Changed
+
+- Split retention 628, haemoglobin 614, rostering 613, and
+  appointments 598 at real seams; public imports unchanged.
+
 ## [0.20.0] - 2024-12-26
 
 ### Added
