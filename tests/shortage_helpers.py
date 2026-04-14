@@ -14,7 +14,9 @@ from fractions import Fraction
 
 from veinline.blood import BloodGroup, ComponentType
 from veinline.shortage import (
+    ActionKind,
     AlertLevel,
+    ShortageAction,
     ShortageAssessment,
     cover_days,
     effective_level,
@@ -43,3 +45,13 @@ def make_assessment(assessment_id: str = "SH-1", *, available_units: int = 40,
 
 def changed(record: ShortageAssessment, **changes: object) -> ShortageAssessment:
     return replace(record, **changes)  # type: ignore[arg-type]
+
+
+def make_action(action_id: str = "ACT-1", assessment_id: str = "SH-1",
+                **changes: object) -> ShortageAction:
+
+    action = ShortageAction(
+        action_id=action_id, assessment_id=assessment_id,
+        kind=ActionKind.TARGETED_GROUP_APPEAL, units=10,
+        recorded_at=AT, actor="ops-1")
+    return replace(action, **changes)  # type: ignore[arg-type]

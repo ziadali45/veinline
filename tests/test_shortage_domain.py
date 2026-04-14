@@ -7,16 +7,23 @@ from fractions import Fraction
 import pytest
 
 from conftest import refused
-from shortage_helpers import changed, make_assessment
+from shortage_helpers import changed, make_action, make_assessment
 from veinline.blood import ComponentType
 from veinline.shortage import (
+    ActionKind,
     AlertLevel,
     cover_days,
     effective_level,
+    elective_guidance,
     exit_threshold,
+    missing_actions,
+    playbook_for,
+    prescribed_kinds,
     raw_level,
+    standing,
     thresholds_for,
     units_to_reach,
+    validate_action,
     validate_assessment,
 )
 
@@ -108,3 +115,78 @@ def test_validate_assessment_proves_frozen_levels() -> None:
             lambda: validate_assessment(make_assessment("bad id!")))
     refused("blank_site_name",
             lambda: validate_assessment(make_assessment(site_name=" ")))
+
+
+def test_standing_gaps_are_exact_whole_units() -> None:
+    amber = standing(make_assessment())  # 40 units, 10/day, 4 days
+    assert amber.cover == Fraction(4) and amber.cover_ratio == Fraction(4, 5)
+    assert (amber.units_to_amber, amber.units_to_green) == (0, 10)
+    assert amber.units_to_exit == 20  # exit amber at 6 days = 60 units
+    assert amber.surplus_above_green == 0 and amber.direction == "first"
+    assert amber.alerting
+    red = standing(make_assessment(available_units=25))
+    assert red.cover == Fraction(5, 2) and red.level is AlertLevel.RED
+    assert (red.units_to_amber, red.units_to_green, red.units_to_exit) == (5, 25, 15)
+    green = standing(make_assessment(available_units=75))
+    assert green.surplus_above_green == 25 and green.units_to_exit == 0
+    assert not green.alerting
+    unbounded = standing(make_assessment(daily_use=Fraction(0)))
+    assert unbounded.cover is None and unbounded.cover_ratio is None
+    assert unbounded.level is AlertLevel.GREEN
+
+
+def test_standing_direction_names_hysteresis() -> None:
+    cases = [
+        (20, AlertLevel.GREEN, "escalated", AlertLevel.RED),
+        (55, AlertLevel.AMBER, "held", AlertLevel.AMBER),
+        (60, AlertLevel.AMBER, "de-escalated", AlertLevel.GREEN),
+        (40, AlertLevel.AMBER, "unchanged", AlertLevel.AMBER),
+        (200, AlertLevel.RED, "de-escalated", AlertLevel.AMBER),
+    ]
+    for units, previous, direction, level in cases:
+        result = standing(make_assessment(available_units=units, previous=previous))
+        assert (result.direction, result.level) == (direction, level)
+
+
+def test_playbook_prescribes_actions_per_level() -> None:
+    assert prescribed_kinds(AlertLevel.GREEN) == (
+        ActionKind.ROUTINE_STOCKTAKE, ActionKind.STAND_DOWN_NOTICE)
+    amber = prescribed_kinds(AlertLevel.AMBER)
+    assert ActionKind.TARGETED_GROUP_APPEAL in amber
+    assert ActionKind.INTER_SITE_TRANSFER in amber
+    assert ActionKind.ELECTIVE_TRIAGE_REVIEW in amber
+    assert ActionKind.DONOR_APPEAL not in amber
+    red = prescribed_kinds(AlertLevel.RED)
+    assert ActionKind.DONOR_APPEAL in red and ActionKind.ELECTIVE_DEFERRAL in red
+    assert ActionKind.EMERGENCY_STOCK_REVIEW in red
+    steps = {step.kind: step for step in playbook_for(AlertLevel.RED)}
+    assert steps[ActionKind.INTER_SITE_TRANSFER].cadence_hours == 6
+    assert steps[ActionKind.HOSPITAL_NOTIFICATION].owner == "transfusion manager"
+    assert missing_actions(AlertLevel.AMBER, (ActionKind.HOSPITAL_NOTIFICATION,)) == tuple(
+        kind for kind in amber if kind is not ActionKind.HOSPITAL_NOTIFICATION)
+    assert missing_actions(AlertLevel.GREEN, prescribed_kinds(AlertLevel.GREEN)) == ()
+    assert elective_guidance(AlertLevel.GREEN).decision == "proceed"
+    assert elective_guidance(AlertLevel.GREEN).review_above_units is None
+    assert elective_guidance(AlertLevel.AMBER).review_above_units == 2
+    assert elective_guidance(AlertLevel.RED).decision == "defer_non_urgent"
+
+
+def test_validate_action_cross_field_rules() -> None:
+    appeal = validate_action(make_action(notes=" recall "))
+    assert appeal.units == 10 and appeal.notes == "recall"
+    comm = validate_action(make_action(
+        kind=ActionKind.HOSPITAL_NOTIFICATION, units=0,
+        hospital_name=" General ", channel="PHONE", acknowledged=True))
+    assert (comm.hospital_name, comm.channel, comm.acknowledged) == (
+        "General", "phone", True)
+    refused("units_required", lambda: validate_action(make_action(units=0)))
+    refused("units_not_applicable", lambda: validate_action(make_action(
+        kind=ActionKind.ROUTINE_STOCKTAKE, units=3)))
+    refused("hospital_required", lambda: validate_action(make_action(
+        kind=ActionKind.HOSPITAL_NOTIFICATION, units=0, channel="email")))
+    refused("unknown_channel", lambda: validate_action(make_action(
+        kind=ActionKind.HOSPITAL_NOTIFICATION, units=0,
+        hospital_name="General", channel="fax")))
+    refused("communication_fields_not_applicable", lambda: validate_action(
+        make_action(hospital_name="General")))
+    refused("units_out_of_range", lambda: validate_action(make_action(units=-1)))
