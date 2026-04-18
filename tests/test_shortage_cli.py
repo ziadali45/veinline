@@ -12,6 +12,14 @@ ASSESS = ("--actor", ACTOR, "shortage", "assess", "--id", "SH-1",
           "--blood-group", "O-", "--available", "40", "--daily-use", "10",
           "--at", "2026-12-26T09:00")
 
+def assess_cli(db: Path, expect: int, assessment_id: str, units: str, *,
+               group: str = "O-", at: str = "2026-12-26T09:00") -> dict[str, object]:
+    """Record one Central red-cell cell through the real CLI."""
+    return cli_json(db, expect, "--actor", ACTOR, "shortage", "assess",
+                    "--id", assessment_id, "--site", "Central",
+                    "--component-type", "red_cells", "--blood-group", group,
+                    "--available", units, "--daily-use", "10", "--at", at)
+
 
 def test_assess_amber_exits_1_with_exact_payload(db: Path) -> None:
     payload = cli_json(db, 1, *ASSESS)
@@ -39,10 +47,7 @@ def test_assess_amber_exits_1_with_exact_payload(db: Path) -> None:
 
 def test_assess_green_exits_0_and_hysteresis_holds_amber(db: Path) -> None:
     cli_json(db, 1, *ASSESS)
-    held = cli_json(db, 1, "--actor", ACTOR, "shortage", "assess", "--id", "SH-2",
-                    "--site", "Central", "--component-type", "red_cells",
-                    "--blood-group", "O-", "--available", "55", "--daily-use", "10",
-                    "--at", "2026-12-26T15:00")
+    held = assess_cli(db, 1, "SH-2", "55", at="2026-12-26T15:00")
     assert held["raw_level"] == "green" and held["level"] == "amber"
     assert held["direction"] == "held" and held["previous_level"] == "amber"
     text = cli_text(db, 0, "--actor", ACTOR, "shortage", "assess", "--id", "SH-3",
@@ -80,10 +85,7 @@ def test_summary_current_standing(db: Path) -> None:
     empty = cli_json(db, 0, "shortage", "summary")
     assert empty["total_cells"] == 0 and empty["worst_level"] is None
     cli_json(db, 1, *ASSESS)
-    cli_json(db, 1, "--actor", ACTOR, "shortage", "assess", "--id", "SH-2",
-             "--site", "Central", "--component-type", "red_cells",
-             "--blood-group", "A+", "--available", "20", "--daily-use", "10",
-             "--at", "2026-12-26T09:00")
+    assess_cli(db, 1, "SH-2", "20", group="A+")
     payload = cli_json(db, 1, "shortage", "summary")
     assert (payload["total_cells"], payload["amber_cells"],
             payload["red_cells"]) == (2, 1, 1)

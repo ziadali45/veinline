@@ -171,9 +171,7 @@ def validate_assessment(record: ShortageAssessment) -> ShortageAssessment:
     level is refused, so a hand-built or corrupted row cannot claim
     green over an empty shelf.
     """
-    require_int_range(record.available_units, "available_units",
-                      minimum=0, maximum=MAX_AVAILABLE_UNITS)
-    require_exact_in_band(record.daily_use, "daily_use", (Fraction(0), MAX_DAILY_USE))
+    _checked_inputs(record.available_units, record.daily_use)
     if record.previous_level and record.previous_level not in {
             level.value for level in AlertLevel}:
         reject(f"previous_level {record.previous_level!r} is not an alert level",
@@ -190,10 +188,36 @@ def validate_assessment(record: ShortageAssessment) -> ShortageAssessment:
 
 def cover_days(available_units: int, daily_use: Fraction) -> Fraction | None:
     """Exact days the cell lasts; None when daily use is zero."""
+    _checked_inputs(available_units, daily_use)
+    return None if daily_use == 0 else Fraction(available_units) / daily_use
+
+
+def _checked_inputs(available_units: int, daily_use: Fraction) -> None:
     require_int_range(available_units, "available_units",
                       minimum=0, maximum=MAX_AVAILABLE_UNITS)
     require_exact_in_band(daily_use, "daily_use", (Fraction(0), MAX_DAILY_USE))
-    return None if daily_use == 0 else Fraction(available_units) / daily_use
+
+
+def judge_assessment(assessment_id: str, site_name: str, *,
+                     component_type: ComponentType, blood_group: BloodGroup,
+                     available_units: int, daily_use: Fraction,
+                     previous: AlertLevel | None, recorded_at: datetime,
+                     actor: str, notes: str = "") -> ShortageAssessment:
+    """Build an assessment with levels hysteresis decides, validated.
+
+    The one construction path for a judged cell: the store supplies
+    the chained previous level, tests supply theirs, and neither
+    can freeze a level the cover does not support.
+    """
+    cover = cover_days(available_units, daily_use)
+    return validate_assessment(ShortageAssessment(
+        assessment_id=assessment_id, site_name=site_name,
+        component_type=component_type, blood_group=blood_group,
+        available_units=available_units, daily_use=daily_use,
+        previous_level=previous.value if previous else "",
+        raw_level=raw_level(component_type, cover),
+        level=effective_level(component_type, cover, previous),
+        recorded_at=recorded_at, actor=actor, notes=notes))
 
 
 def units_to_reach(available_units: int, daily_use: Fraction,
@@ -225,10 +249,6 @@ class CellStanding:
     def level(self) -> AlertLevel:
         return self.record.level
 
-    @property
-    def alerting(self) -> bool:
-        return self.level.alerting
-
 
 def standing(record: ShortageAssessment) -> CellStanding:
     """Judge a validated assessment; every gap is whole units."""
@@ -248,14 +268,14 @@ def standing(record: ShortageAssessment) -> CellStanding:
     else:
         direction = "unchanged"
     green_units = ceil(bands.amber_below * checked.daily_use)
+
+    def to_floor(floor: Fraction) -> int:
+        return units_to_reach(checked.available_units, checked.daily_use, floor)
+
     return CellStanding(
-        record=checked, cover=cover,
-        units_to_amber=units_to_reach(checked.available_units, checked.daily_use,
-                                      bands.red_below),
-        units_to_green=units_to_reach(checked.available_units, checked.daily_use,
-                                      bands.amber_below),
-        units_to_exit=(0 if exit_floor is None else units_to_reach(
-            checked.available_units, checked.daily_use, exit_floor)),
+        record=checked, cover=cover, units_to_amber=to_floor(bands.red_below),
+        units_to_green=to_floor(bands.amber_below),
+        units_to_exit=0 if exit_floor is None else to_floor(exit_floor),
         surplus_above_green=max(0, checked.available_units - green_units),
         cover_ratio=None if cover is None else cover / bands.amber_below,
         direction=direction)

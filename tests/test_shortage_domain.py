@@ -123,13 +123,13 @@ def test_standing_gaps_are_exact_whole_units() -> None:
     assert (amber.units_to_amber, amber.units_to_green) == (0, 10)
     assert amber.units_to_exit == 20  # exit amber at 6 days = 60 units
     assert amber.surplus_above_green == 0 and amber.direction == "first"
-    assert amber.alerting
+    assert amber.level.alerting
     red = standing(make_assessment(available_units=25))
     assert red.cover == Fraction(5, 2) and red.level is AlertLevel.RED
     assert (red.units_to_amber, red.units_to_green, red.units_to_exit) == (5, 25, 15)
     green = standing(make_assessment(available_units=75))
     assert green.surplus_above_green == 25 and green.units_to_exit == 0
-    assert not green.alerting
+    assert not green.level.alerting
     unbounded = standing(make_assessment(daily_use=Fraction(0)))
     assert unbounded.cover is None and unbounded.cover_ratio is None
     assert unbounded.level is AlertLevel.GREEN
