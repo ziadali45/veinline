@@ -120,6 +120,7 @@ written to the audit trail), and `--version`.
 | `donor-panel` | Typed donor panel: antigen coverage targets, retention, readiness |
 | `fractionation` | Recovered/source plasma pools, inventory hold, shipment, yield, lookback |
 | `capacity` | Donor centre capacity plans, scenarios, demand-gap summary |
+| `shortage` | Blood shortage playbook: days of cover, alert levels, actions |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -304,6 +305,10 @@ guides live in `docs/`:
   demand-versus-capacity gap as exact fractions, bottleneck
   identification, and extra-session/extended-hours scenarios with
   exact yield gain.
+- `docs/shortage.md` — blood shortage playbook: exact days of
+  cover per component/group cell, green/amber/red thresholds,
+  escalation and hysteresis de-escalation, prescribed appeals,
+  transfers, hospital communication log, and elective triage.
 
 ## Configuration
 
@@ -403,7 +408,8 @@ Exit codes are stable and safe to script against:
   implicates a pool, or a fractionation summary holding a short,
   quarantined, or recalled pool or an out-of-band yield, or a
   capacity plan, scenario, or summary whose effective capacity
-  falls short of demand.
+  falls short of demand, or a shortage assessment, action, or
+  summary whose cell stands at amber or red.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database, a failed
   health check, a malformed `VEINLINE_SENTRY_DSN`, or an unexpected
