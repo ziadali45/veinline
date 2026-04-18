@@ -25,14 +25,11 @@ from veinline.shortage import (
     CellStanding,
     ShortageAction,
     ShortageAssessment,
-    cover_days,
-    effective_level,
+    judge_assessment,
     missing_actions,
     prescribed_kinds,
-    raw_level,
     standing,
     validate_action,
-    validate_assessment,
 )
 from veinline.validation import validate_page
 
@@ -95,16 +92,13 @@ class ShortageStore(Repository):
                 block(f"assessment at {at.isoformat()} predates the cell's latest "
                       f"{previous.assessment_id} at {previous.recorded_at.isoformat()}",
                       "assessment_out_of_order")
-            cover = cover_days(available_units, daily_use)
-            prior = previous.level if previous is not None else None
-            record = validate_assessment(ShortageAssessment(
-                assessment_id=assessment_id, site_name=site_name,
-                component_type=component_type, blood_group=blood_group,
-                available_units=available_units, daily_use=daily_use,
-                previous_level=prior.value if prior else "",
-                raw_level=raw_level(component_type, cover),
-                level=effective_level(component_type, cover, prior),
-                recorded_at=at, actor=recorder, notes=notes))
+            record = judge_assessment(
+                assessment_id, site_name, component_type=component_type,
+                blood_group=blood_group, available_units=available_units,
+                daily_use=daily_use,
+                previous=previous.level if previous is not None else None,
+                recorded_at=at, actor=recorder, notes=notes)
+            cover = standing(record).cover
             self._insert("shortage_assessments", record)
             result = standing(record)
             detail = (f"{record.site_name} {component_type.value} {blood_group.value}"
@@ -224,19 +218,7 @@ class ShortageStore(Repository):
                                    blood_group=blood_group)
         counts = {level: sum(1 for c in cells if c.level is level) for level in AlertLevel}
         by_component = tuple(
-            ComponentStanding(
-                component_type=component,
-                cells=sum(1 for c in cells if c.record.component_type is component),
-                worst_level=max((c.level for c in cells
-                                 if c.record.component_type is component),
-                                key=lambda level: level.severity),
-                available_units=sum(c.record.available_units for c in cells
-                                    if c.record.component_type is component),
-                daily_use=sum((c.record.daily_use for c in cells
-                               if c.record.component_type is component), Fraction(0)),
-                units_to_green=sum(c.units_to_green for c in cells
-                                   if c.record.component_type is component))
-            for component in ComponentType
+            _component_rollup(cells, component) for component in ComponentType
             if any(c.record.component_type is component for c in cells))
         unacknowledged = self._count(
             "SELECT COUNT(*) FROM shortage_actions WHERE acknowledged = 0"
@@ -246,7 +228,20 @@ class ShortageStore(Repository):
             green_cells=counts[AlertLevel.GREEN], amber_cells=counts[AlertLevel.AMBER],
             red_cells=counts[AlertLevel.RED],
             worst_level=cells[0].level if cells else None,
-            available_units=sum(c.record.available_units for c in cells),
-            daily_use=sum((c.record.daily_use for c in cells), Fraction(0)),
-            units_to_green=sum(c.units_to_green for c in cells),
+            available_units=sum(item.available_units for item in by_component),
+            daily_use=sum((item.daily_use for item in by_component), Fraction(0)),
+            units_to_green=sum(item.units_to_green for item in by_component),
             by_component=by_component, unacknowledged_communications=unacknowledged)
+
+
+def _component_rollup(cells: tuple[CellStanding, ...],
+                      component: ComponentType) -> ComponentStanding:
+    """Roll one component's current cells into its summary row."""
+    own = [cell for cell in cells if cell.record.component_type is component]
+    return ComponentStanding(
+        component_type=component, cells=len(own),
+        worst_level=max((cell.level for cell in own),
+                        key=lambda level: level.severity),
+        available_units=sum(cell.record.available_units for cell in own),
+        daily_use=sum((cell.record.daily_use for cell in own), Fraction(0)),
+        units_to_green=sum(cell.units_to_green for cell in own))

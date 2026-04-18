@@ -82,7 +82,7 @@ def _cell_payload(cell: CellStanding) -> dict[str, object]:
         "cover_ratio": _fraction(cell.cover_ratio),
         "level": cell.level.value, "raw_level": record.raw_level.value,
         "previous_level": record.previous_level or None,
-        "direction": cell.direction, "alerting": cell.alerting,
+        "direction": cell.direction, "alerting": cell.level.alerting,
         "red_below_days": _fraction(bands.red_below),
         "amber_below_days": _fraction(bands.amber_below),
         "exit_threshold_days": _fraction(
@@ -121,7 +121,7 @@ def _assess(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         daily_use=cli.exact_fraction(args.daily_use, "daily_use"),
         at=cli.at_moment(args), notes=args.notes, actor=args.actor)
     cli.emit(args, _cell_payload(cell), _cell_text(cell), out)
-    return 1 if cell.alerting else 0
+    return 1 if cell.level.alerting else 0
 
 
 def _action_payload(recorded: RecordedAction) -> dict[str, object]:
@@ -146,7 +146,7 @@ def _action(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         text += (f"\t{recorded.action.hospital_name} via {recorded.action.channel}"
                  f"\tacknowledged {recorded.action.acknowledged}")
     cli.emit(args, _action_payload(recorded), text, out)
-    return 1 if recorded.cell.alerting else 0
+    return 1 if recorded.cell.level.alerting else 0
 
 
 def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -167,7 +167,7 @@ def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:
                f"\tacknowledged {a.acknowledged}" if a.kind.is_communication else "")
             for a in actions]
         cli.emit(args, payload, "\n".join(lines), out)
-        return 1 if cell.alerting else 0
+        return 1 if cell.level.alerting else 0
     summary = shortage.summary(
         site_name=args.site,
         component_type=cli.parse_or_none(ComponentType, args.component_type),

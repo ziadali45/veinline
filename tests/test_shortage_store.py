@@ -5,6 +5,8 @@ from __future__ import annotations
 from datetime import timedelta
 from fractions import Fraction
 
+import pytest
+
 from conftest import ACTOR, refused
 from shortage_helpers import AT, make_action
 from veinline.blood import BloodGroup, ComponentType
@@ -13,6 +15,11 @@ from veinline.shortage_store import ShortageStore
 from veinline.store import Store
 
 RC = ComponentType.RED_CELLS
+
+
+@pytest.fixture()
+def shortage(store: Store) -> ShortageStore:
+    return ShortageStore(store)
 
 
 def assess(shortage: ShortageStore, assessment_id: str = "SH-1", *,
@@ -25,8 +32,8 @@ def assess(shortage: ShortageStore, assessment_id: str = "SH-1", *,
         actor=ACTOR)
 
 
-def test_record_assessment_round_trips_and_audits(store: Store) -> None:
-    shortage = ShortageStore(store)
+def test_record_assessment_round_trips_and_audits(
+        store: Store, shortage: ShortageStore) -> None:
     result = assess(shortage)
     assert result.level is AlertLevel.AMBER  # type: ignore[attr-defined]
     assert result.cover == Fraction(4)  # type: ignore[attr-defined]
@@ -44,8 +51,8 @@ def test_record_assessment_round_trips_and_audits(store: Store) -> None:
         available_units=40, daily_use=Fraction(10), at=AT, actor=" "))
 
 
-def test_hysteresis_chains_from_latest_cell_assessment(store: Store) -> None:
-    shortage = ShortageStore(store)
+def test_hysteresis_chains_from_latest_cell_assessment(
+        store: Store, shortage: ShortageStore) -> None:
     assess(shortage, "SH-1", units=20)  # red, 2 days
     held = assess(shortage, "SH-2", units=35, hours=6)  # raw amber, exit is 4 days
     assert held.level is AlertLevel.RED and held.direction == "held"  # type: ignore[attr-defined]
@@ -62,16 +69,15 @@ def test_hysteresis_chains_from_latest_cell_assessment(store: Store) -> None:
             lambda: assess(shortage, "SH-6", units=200, hours=1))
 
 
-def test_invalid_assessment_stores_nothing(store: Store) -> None:
-    shortage = ShortageStore(store)
+def test_invalid_assessment_stores_nothing(store: Store, shortage: ShortageStore) -> None:
     refused("available_units_out_of_range", lambda: assess(shortage, units=-1))
     refused("implausible_daily_use", lambda: assess(shortage, daily=Fraction(-1)))
     assert shortage.list_assessments() == ()
     assert store.scalar("SELECT COUNT(*) FROM audit_log") == 0
 
 
-def test_actions_must_fit_playbook_and_log_communications(store: Store) -> None:
-    shortage = ShortageStore(store)
+def test_actions_must_fit_playbook_and_log_communications(
+        store: Store, shortage: ShortageStore) -> None:
     assess(shortage)  # amber
     appeal = shortage.record_action(make_action(units=10), at=AT, actor=ACTOR)
     assert ActionKind.TARGETED_GROUP_APPEAL not in appeal.missing_after
@@ -96,8 +102,7 @@ def test_actions_must_fit_playbook_and_log_communications(store: Store) -> None:
     assert actions == ["shortage.assessment", "shortage.action", "shortage.action"]
 
 
-def test_summary_current_cells_worst_first(store: Store) -> None:
-    shortage = ShortageStore(store)
+def test_summary_current_cells_worst_first(store: Store, shortage: ShortageStore) -> None:
     assess(shortage, "SH-1", units=40)  # amber O- red cells
     assess(shortage, "SH-2", units=20, group=BloodGroup.A_POS)  # red
     assess(shortage, "SH-3", units=100, component=ComponentType.PLATELETS,
@@ -125,8 +130,7 @@ def test_summary_current_cells_worst_first(store: Store) -> None:
     assert only_platelets.total_cells == 1 and not only_platelets.alerting
 
 
-def test_empty_summary_and_listing_filters(store: Store) -> None:
-    shortage = ShortageStore(store)
+def test_empty_summary_and_listing_filters(store: Store, shortage: ShortageStore) -> None:
     summary = shortage.summary()
     assert summary.cells == () and summary.worst_level is None
     assert not summary.alerting and summary.by_component == ()

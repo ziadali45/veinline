@@ -18,9 +18,7 @@ from veinline.shortage import (
     AlertLevel,
     ShortageAction,
     ShortageAssessment,
-    cover_days,
-    effective_level,
-    raw_level,
+    judge_assessment,
 )
 
 AT = datetime(2026, 12, 26, 9, 0, tzinfo=timezone.utc)
@@ -32,15 +30,11 @@ def make_assessment(assessment_id: str = "SH-1", *, available_units: int = 40,
                     blood_group: BloodGroup = BloodGroup.O_NEG,
                     site_name: str = "Central", previous: AlertLevel | None = None,
                     actor: str = "ops-1", notes: str = "") -> ShortageAssessment:
-    cover = cover_days(available_units, daily_use)
-    return ShortageAssessment(
-        assessment_id=assessment_id, site_name=site_name,
-        component_type=component_type, blood_group=blood_group,
-        available_units=available_units, daily_use=daily_use,
-        previous_level=previous.value if previous else "",
-        raw_level=raw_level(component_type, cover),
-        level=effective_level(component_type, cover, previous),
-        recorded_at=AT, actor=actor, notes=notes)
+    return judge_assessment(
+        assessment_id, site_name, component_type=component_type,
+        blood_group=blood_group, available_units=available_units,
+        daily_use=daily_use, previous=previous, recorded_at=AT,
+        actor=actor, notes=notes)
 
 
 def changed(record: ShortageAssessment, **changes: object) -> ShortageAssessment:
