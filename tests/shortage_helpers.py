@@ -12,14 +12,8 @@ from dataclasses import replace
 from datetime import datetime, timezone
 from fractions import Fraction
 
+from veinline import shortage as sh
 from veinline.blood import BloodGroup, ComponentType
-from veinline.shortage import (
-    ActionKind,
-    AlertLevel,
-    ShortageAction,
-    ShortageAssessment,
-    judge_assessment,
-)
 
 AT = datetime(2026, 12, 26, 9, 0, tzinfo=timezone.utc)
 
@@ -28,24 +22,24 @@ def make_assessment(assessment_id: str = "SH-1", *, available_units: int = 40,
                     daily_use: Fraction = Fraction(10),
                     component_type: ComponentType = ComponentType.RED_CELLS,
                     blood_group: BloodGroup = BloodGroup.O_NEG,
-                    site_name: str = "Central", previous: AlertLevel | None = None,
-                    actor: str = "ops-1", notes: str = "") -> ShortageAssessment:
-    return judge_assessment(
+                    site_name: str = "Central", previous: sh.AlertLevel | None = None,
+                    actor: str = "ops-1", notes: str = "") -> sh.ShortageAssessment:
+    return sh.judge_assessment(
         assessment_id, site_name, component_type=component_type,
         blood_group=blood_group, available_units=available_units,
         daily_use=daily_use, previous=previous, recorded_at=AT,
         actor=actor, notes=notes)
 
 
-def changed(record: ShortageAssessment, **changes: object) -> ShortageAssessment:
+def changed(record: sh.ShortageAssessment, **changes: object) -> sh.ShortageAssessment:
     return replace(record, **changes)  # type: ignore[arg-type]
 
 
 def make_action(action_id: str = "ACT-1", assessment_id: str = "SH-1",
-                **changes: object) -> ShortageAction:
+                **changes: object) -> sh.ShortageAction:
 
-    action = ShortageAction(
+    action = sh.ShortageAction(
         action_id=action_id, assessment_id=assessment_id,
-        kind=ActionKind.TARGETED_GROUP_APPEAL, units=10,
+        kind=sh.ActionKind.TARGETED_GROUP_APPEAL, units=10,
         recorded_at=AT, actor="ops-1")
     return replace(action, **changes)  # type: ignore[arg-type]

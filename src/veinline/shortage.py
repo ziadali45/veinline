@@ -26,22 +26,9 @@ from datetime import datetime
 from fractions import Fraction
 from math import ceil
 
-from veinline.blood import (
-    BloodGroup,
-    ComponentType,
-    compatible_donor_groups,
-    is_universal_donor,
-)
+from veinline import blood, validation
 from veinline.failures import reject
 from veinline.records import Noted
-from veinline.validation import (
-    ParseableEnum,
-    cleaned_record,
-    require_exact_in_band,
-    require_identifier,
-    require_int_range,
-    require_text,
-)
 
 MAX_AVAILABLE_UNITS = 1_000_000
 MAX_ACTION_UNITS = 1_000_000
@@ -50,7 +37,7 @@ MAX_ACTION_UNITS = 1_000_000
 MAX_DAILY_USE = Fraction(100_000)
 
 
-class AlertLevel(ParseableEnum):
+class AlertLevel(validation.ParseableEnum):
     GREEN = "green"
     AMBER = "amber"
     RED = "red"
@@ -85,35 +72,35 @@ class CoverThresholds:
     exit_margin: Fraction
 
 
-THRESHOLDS: dict[ComponentType, CoverThresholds] = {
+THRESHOLDS: dict[blood.ComponentType, CoverThresholds] = {
     # Red cells and whole blood: under 3 days red, under 5 amber.
-    ComponentType.WHOLE_BLOOD: CoverThresholds(Fraction(3), Fraction(5), Fraction(1)),
-    ComponentType.RED_CELLS: CoverThresholds(Fraction(3), Fraction(5), Fraction(1)),
+    blood.ComponentType.WHOLE_BLOOD: CoverThresholds(Fraction(3), Fraction(5), Fraction(1)),
+    blood.ComponentType.RED_CELLS: CoverThresholds(Fraction(3), Fraction(5), Fraction(1)),
     # Platelets turn over in days: under 2 red, under 3 amber, and
     # only half a day of margin or the shelf expires inside it.
-    ComponentType.PLATELETS: CoverThresholds(Fraction(2), Fraction(3), Fraction(1, 2)),
+    blood.ComponentType.PLATELETS: CoverThresholds(Fraction(2), Fraction(3), Fraction(1, 2)),
     # Frozen components are a buffer stock: under a week red,
     # under a fortnight amber, two days to stand down.
-    ComponentType.PLASMA: CoverThresholds(Fraction(7), Fraction(14), Fraction(2)),
-    ComponentType.CRYOPRECIPITATE: CoverThresholds(Fraction(7), Fraction(14), Fraction(2)),
+    blood.ComponentType.PLASMA: CoverThresholds(Fraction(7), Fraction(14), Fraction(2)),
+    blood.ComponentType.CRYOPRECIPITATE: CoverThresholds(Fraction(7), Fraction(14), Fraction(2)),
 }
 
 
-def thresholds_for(component_type: ComponentType) -> CoverThresholds:
+def thresholds_for(component_type: blood.ComponentType) -> CoverThresholds:
     return THRESHOLDS[component_type]
 
 
-def raw_level(component_type: ComponentType, cover: Fraction | None) -> AlertLevel:
+def raw_level(component_type: blood.ComponentType, cover: Fraction | None) -> AlertLevel:
     """Band for ``cover`` alone, before hysteresis; None is unbounded."""
     if cover is None:
         return AlertLevel.GREEN
-    bands = thresholds_for(component_type)
-    if cover < bands.red_below:
+    cover_bands = thresholds_for(component_type)
+    if cover < cover_bands.red_below:
         return AlertLevel.RED
-    return AlertLevel.AMBER if cover < bands.amber_below else AlertLevel.GREEN
+    return AlertLevel.AMBER if cover < cover_bands.amber_below else AlertLevel.GREEN
 
 
-def exit_threshold(component_type: ComponentType, level: AlertLevel) -> Fraction | None:
+def exit_threshold(component_type: blood.ComponentType, level: AlertLevel) -> Fraction | None:
     """Cover needed to step down out of ``level``; green has no exit."""
     bands = thresholds_for(component_type)
     floors = {AlertLevel.RED: bands.red_below, AlertLevel.AMBER: bands.amber_below}
@@ -121,7 +108,7 @@ def exit_threshold(component_type: ComponentType, level: AlertLevel) -> Fraction
     return None if floor is None else floor + bands.exit_margin
 
 
-def effective_level(component_type: ComponentType, cover: Fraction | None,
+def effective_level(component_type: blood.ComponentType, cover: Fraction | None,
                     previous: AlertLevel | None) -> AlertLevel:
     """Level after hysteresis against the cell's previous level.
 
@@ -154,8 +141,8 @@ class ShortageAssessment(Noted):
 
     assessment_id: str
     site_name: str
-    component_type: ComponentType
-    blood_group: BloodGroup
+    component_type: blood.ComponentType
+    blood_group: blood.BloodGroup
     available_units: int  # issuable now; reserved/quarantined excluded
     daily_use: Fraction  # exact units issued per day for this cell
     previous_level: str  # AlertLevel value, or "" for a first assessment
@@ -187,8 +174,8 @@ def validate_assessment(record: ShortageAssessment) -> ShortageAssessment:
     if effective_level(record.component_type, cover, record.previous) is not record.level:
         reject("level does not match cover and previous level hysteresis",
                "level_mismatch")
-    return cleaned_record(record, assessment_id=require_identifier,
-                          site_name=require_text, actor=require_text)
+    return validation.cleaned_record(record, assessment_id=validation.require_identifier,
+                          site_name=validation.require_text, actor=validation.require_text)
 
 
 def cover_days(available_units: int, daily_use: Fraction) -> Fraction | None:
@@ -198,13 +185,13 @@ def cover_days(available_units: int, daily_use: Fraction) -> Fraction | None:
 
 
 def _checked_inputs(available_units: int, daily_use: Fraction) -> None:
-    require_int_range(available_units, "available_units",
+    validation.require_int_range(available_units, "available_units",
                       minimum=0, maximum=MAX_AVAILABLE_UNITS)
-    require_exact_in_band(daily_use, "daily_use", (Fraction(0), MAX_DAILY_USE))
+    validation.require_exact_in_band(daily_use, "daily_use", (Fraction(0), MAX_DAILY_USE))
 
 
 def judge_assessment(assessment_id: str, site_name: str, *,
-                     component_type: ComponentType, blood_group: BloodGroup,
+                     component_type: blood.ComponentType, blood_group: blood.BloodGroup,
                      available_units: int, daily_use: Fraction,
                      previous: AlertLevel | None, recorded_at: datetime,
                      actor: str, notes: str = "") -> ShortageAssessment:
@@ -249,7 +236,7 @@ class CellStanding:
     surplus_above_green: int  # whole units beyond the green floor
     cover_ratio: Fraction | None  # cover / amber floor; 1 is green
     direction: str  # escalated, de-escalated, held, unchanged, first
-    substitutes: tuple[BloodGroup, ...]  # compatible groups besides its own
+    substitutes: tuple[blood.BloodGroup, ...]  # compatible groups besides its own
     universal_donor: bool  # this cell can supply every recipient group
     units_after_one_day: Fraction  # exact stock after one day at daily use
 
@@ -261,7 +248,7 @@ class CellStanding:
 def standing(record: ShortageAssessment) -> CellStanding:
     """Judge a validated assessment; every gap is whole units."""
     checked = validate_assessment(record)
-    bands = thresholds_for(checked.component_type)
+    cell_bands = thresholds_for(checked.component_type)
     cover = cover_days(checked.available_units, checked.daily_use)
     exit_floor = exit_threshold(checked.component_type, checked.level)
     previous = checked.previous
@@ -275,25 +262,25 @@ def standing(record: ShortageAssessment) -> CellStanding:
         direction = "held"  # raw band improved, hysteresis kept the level
     else:
         direction = "unchanged"
-    green_units = ceil(bands.amber_below * checked.daily_use)
+    green_units = ceil(cell_bands.amber_below * checked.daily_use)
 
     def to_floor(floor: Fraction) -> int:
         return units_to_reach(checked.available_units, checked.daily_use, floor)
 
     return CellStanding(
-        record=checked, cover=cover, units_to_amber=to_floor(bands.red_below),
-        units_to_green=to_floor(bands.amber_below),
+        record=checked, cover=cover, units_to_amber=to_floor(cell_bands.red_below),
+        units_to_green=to_floor(cell_bands.amber_below),
         units_to_exit=0 if exit_floor is None else to_floor(exit_floor),
         surplus_above_green=max(0, checked.available_units - green_units),
-        cover_ratio=None if cover is None else cover / bands.amber_below,
+        cover_ratio=None if cover is None else cover / cell_bands.amber_below,
         direction=direction,
         substitutes=substitute_groups(checked.component_type, checked.blood_group),
-        universal_donor=is_universal_donor(checked.blood_group,
+        universal_donor=blood.is_universal_donor(checked.blood_group,
                                            checked.component_type),
         units_after_one_day=projected_units(checked, Fraction(1)))
 
 
-class ActionKind(ParseableEnum):
+class ActionKind(validation.ParseableEnum):
     ROUTINE_STOCKTAKE = "routine_stocktake"
     TARGETED_GROUP_APPEAL = "targeted_group_appeal"
     DONOR_APPEAL = "donor_appeal"
@@ -434,7 +421,7 @@ CHANNELS = frozenset({"phone", "email", "portal", "meeting"})
 
 def validate_action(action: ShortageAction) -> ShortageAction:
     """Cross-field rules for one action; level fit is the store's."""
-    require_int_range(action.units, "units", minimum=0, maximum=MAX_ACTION_UNITS)
+    validation.require_int_range(action.units, "units", minimum=0, maximum=MAX_ACTION_UNITS)
     hospital = action.hospital_name.strip()
     channel = action.channel.strip().lower()
     if action.kind.moves_units and action.units < 1:
@@ -451,13 +438,14 @@ def validate_action(action: ShortageAction) -> ShortageAction:
     elif hospital or channel or action.acknowledged:
         reject("only hospital communication carries hospital/channel/acknowledged",
                "communication_fields_not_applicable")
-    return cleaned_record(action, action_id=require_identifier,
-                          assessment_id=require_identifier, actor=require_text,
-                          hospital_name=hospital, channel=channel)
+    return validation.cleaned_record(
+        action, action_id=validation.require_identifier,
+        assessment_id=validation.require_identifier,
+        actor=validation.require_text, hospital_name=hospital, channel=channel)
 
 
-def substitute_groups(component_type: ComponentType,
-                      blood_group: BloodGroup) -> tuple[BloodGroup, ...]:
+def substitute_groups(component_type: blood.ComponentType,
+                      blood_group: blood.BloodGroup) -> tuple[blood.BloodGroup, ...]:
     """Compatible donor groups besides the cell's own, in group order.
 
     A shortage plan that only appeals for the exact group misses
@@ -465,7 +453,7 @@ def substitute_groups(component_type: ComponentType,
     O-, O+, and A- units, while an O- cell has no substitute at
     all, which is exactly why its cover is guarded hardest.
     """
-    return tuple(group for group in compatible_donor_groups(blood_group, component_type)
+    return tuple(group for group in blood.compatible_donor_groups(blood_group, component_type)
                  if group is not blood_group)
 
 
@@ -476,14 +464,14 @@ def projected_units(record: ShortageAssessment, days: Fraction) -> Fraction:
     never clamped to zero, because a plan covering a 10-unit hole
     differs from one covering a 1-unit hole.
     """
-    require_exact_in_band(days, "projection_days", (Fraction(0), Fraction(366)))
+    validation.require_exact_in_band(days, "projection_days", (Fraction(0), Fraction(366)))
     return Fraction(record.available_units) - record.daily_use * days
 
 
 def cover_after_delivery(record: ShortageAssessment,
                          added_units: int) -> Fraction | None:
     """Exact cover if ``added_units`` arrive before the next assessment."""
-    require_int_range(added_units, "added_units", minimum=0,
+    validation.require_int_range(added_units, "added_units", minimum=0,
                       maximum=MAX_ACTION_UNITS)
     return cover_days(record.available_units + added_units, record.daily_use)
 
@@ -505,7 +493,7 @@ class TransferOffer:
     """Units one donor site can send without leaving green itself."""
 
     site_name: str
-    blood_group: BloodGroup
+    blood_group: blood.BloodGroup
     units: int
     surplus_above_green: int
 
