@@ -7,10 +7,6 @@ from pathlib import Path
 from conftest import ACTOR, assert_blank_actor, cli_json, cli_text
 from veinline.roles import is_mutation
 
-ASSESS = ("--actor", ACTOR, "shortage", "assess", "--id", "SH-1",
-          "--site", "Central", "--component-type", "red_cells",
-          "--blood-group", "O-", "--available", "40", "--daily-use", "10",
-          "--at", "2026-12-26T09:00")
 
 def assess_cli(db: Path, expect: int, assessment_id: str, units: str, *,
                group: str = "O-", at: str = "2026-12-26T09:00") -> dict[str, object]:
@@ -22,7 +18,7 @@ def assess_cli(db: Path, expect: int, assessment_id: str, units: str, *,
 
 
 def test_assess_amber_exits_1_with_exact_payload(db: Path) -> None:
-    payload = cli_json(db, 1, *ASSESS)
+    payload = assess_cli(db, 1, "SH-1", "40")
     assert payload["level"] == "amber" and payload["raw_level"] == "amber"
     assert payload["previous_level"] is None and payload["direction"] == "first"
     assert payload["cover_days"]["fraction"] == "4"  # type: ignore[index]
@@ -46,7 +42,7 @@ def test_assess_amber_exits_1_with_exact_payload(db: Path) -> None:
 
 
 def test_assess_green_exits_0_and_hysteresis_holds_amber(db: Path) -> None:
-    cli_json(db, 1, *ASSESS)
+    assess_cli(db, 1, "SH-1", "40")
     held = assess_cli(db, 1, "SH-2", "55", at="2026-12-26T15:00")
     assert held["raw_level"] == "green" and held["level"] == "amber"
     assert held["direction"] == "held" and held["previous_level"] == "amber"
@@ -58,7 +54,7 @@ def test_assess_green_exits_0_and_hysteresis_holds_amber(db: Path) -> None:
 
 
 def test_action_and_communication_log(db: Path) -> None:
-    cli_json(db, 1, *ASSESS)
+    assess_cli(db, 1, "SH-1", "40")
     appeal = cli_json(db, 1, "--actor", ACTOR, "shortage", "action", "SH-1",
                       "--id", "ACT-1", "--kind", "targeted_group_appeal",
                       "--units", "10", "--at", "2026-12-26T10:00")
@@ -84,7 +80,7 @@ def test_action_and_communication_log(db: Path) -> None:
 def test_summary_current_standing(db: Path) -> None:
     empty = cli_json(db, 0, "shortage", "summary")
     assert empty["total_cells"] == 0 and empty["worst_level"] is None
-    cli_json(db, 1, *ASSESS)
+    assess_cli(db, 1, "SH-1", "40")
     assess_cli(db, 1, "SH-2", "20", group="A+")
     payload = cli_json(db, 1, "shortage", "summary")
     assert (payload["total_cells"], payload["amber_cells"],
@@ -100,21 +96,31 @@ def test_summary_current_standing(db: Path) -> None:
     assert by_component[0]["units_to_green"] == 40  # type: ignore[index]
     text = cli_text(db, 1, "shortage", "summary", "--blood-group", "O-")
     assert "amber 1" in text and "red 0" in text
+    assert payload["incomplete_cells"] == 2
+    red_only = cli_json(db, 1, "shortage", "summary", "--level", "red")
+    assert red_only["total_cells"] == 1 and red_only["amber_cells"] == 0
+    cell = red_only["cells"][0]  # type: ignore[index]
+    assert cell["substitute_groups"] == ["O-", "O+", "A-"]  # type: ignore[index]
+    assert cell["universal_donor"] is False  # type: ignore[index]
+    assert cell["units_after_one_day"]["fraction"] == "10"  # type: ignore[index]
 
 
 def test_bad_input_exits_2(db: Path) -> None:
     assert_blank_actor(db, "shortage", "assess", "--id", "SH-1", "--site", "C",
                        "--component-type", "red_cells", "--blood-group", "O-",
                        "--available", "40", "--daily-use", "10")
-    bad_use = cli_json(db, 2, *ASSESS[:-2], "--daily-use", "-1")
+    bad_use = cli_json(db, 2, "--actor", ACTOR, "shortage", "assess",
+                       "--id", "SH-1", "--site", "Central",
+                       "--component-type", "red_cells", "--blood-group", "O-",
+                       "--available", "40", "--daily-use", "-1")
     assert bad_use["error"] == "implausible_daily_use"
     bad_group = cli_json(db, 2, "--actor", ACTOR, "shortage", "assess",
                          "--id", "SH-9", "--site", "C",
                          "--component-type", "red_cells", "--blood-group", "Z+",
                          "--available", "40", "--daily-use", "10")
     assert bad_group["error"] == "unknown_blood_group"
-    cli_json(db, 1, *ASSESS)
-    duplicate = cli_json(db, 1, *ASSESS)
+    assess_cli(db, 1, "SH-1", "40")
+    duplicate = assess_cli(db, 1, "SH-1", "40")
     assert duplicate["error"] == "duplicate_assessment"
     off_playbook = cli_json(db, 1, "--actor", ACTOR, "shortage", "action", "SH-1",
                             "--id", "ACT-9", "--kind", "elective_deferral")

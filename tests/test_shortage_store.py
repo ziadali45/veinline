@@ -14,8 +14,6 @@ from veinline.shortage import ActionKind, AlertLevel
 from veinline.shortage_store import ShortageStore
 from veinline.store import Store
 
-RC = ComponentType.RED_CELLS
-
 
 @pytest.fixture()
 def shortage(store: Store) -> ShortageStore:
@@ -24,7 +22,7 @@ def shortage(store: Store) -> ShortageStore:
 
 def assess(shortage: ShortageStore, assessment_id: str = "SH-1", *,
            units: int = 40, daily: Fraction = Fraction(10), site: str = "Central",
-           component: ComponentType = RC, group: BloodGroup = BloodGroup.O_NEG,
+           component: ComponentType = ComponentType.RED_CELLS, group: BloodGroup = BloodGroup.O_NEG,
            hours: int = 0) -> object:
     return shortage.record_assessment(
         assessment_id, site, component_type=component, blood_group=group,
@@ -47,7 +45,7 @@ def test_record_assessment_round_trips_and_audits(
     refused("duplicate_assessment", lambda: assess(shortage))
     refused("assessment_not_found", lambda: shortage.get_assessment("SH-404"))
     refused("blank_actor", lambda: shortage.record_assessment(
-        "SH-2", "Central", component_type=RC, blood_group=BloodGroup.O_NEG,
+        "SH-2", "Central", component_type=ComponentType.RED_CELLS, blood_group=BloodGroup.O_NEG,
         available_units=40, daily_use=Fraction(10), at=AT, actor=" "))
 
 
@@ -121,7 +119,8 @@ def test_summary_current_cells_worst_first(store: Store, shortage: ShortageStore
     assert summary.units_to_green == 30 + 5 + 0
     assert summary.unacknowledged_communications == 1
     by_component = {item.component_type: item for item in summary.by_component}
-    assert by_component[RC].cells == 2 and by_component[RC].units_to_green == 35
+    red_cells = by_component[ComponentType.RED_CELLS]
+    assert red_cells.cells == 2 and red_cells.units_to_green == 35
     assert by_component[ComponentType.PLATELETS].worst_level is AlertLevel.GREEN
     page = shortage.summary(limit=1, offset=1)
     assert [c.record.assessment_id for c in page.cells] == ["SH-4"]
@@ -142,3 +141,30 @@ def test_empty_summary_and_listing_filters(store: Store, shortage: ShortageStore
     assert [c.record.assessment_id for c in
             shortage.list_assessments(site_name="North")] == ["SH-2"]
     assert shortage.current_cells(site_name="North")[0].level is AlertLevel.GREEN
+
+
+def test_summary_level_filter_and_incomplete_playbooks(
+        shortage: ShortageStore) -> None:
+    assess(shortage, "SH-1", units=40)  # amber, no actions recorded
+    assess(shortage, "SH-2", units=20, group=BloodGroup.A_POS)  # red
+    assess(shortage, "SH-3", units=100, group=BloodGroup.B_POS)  # green
+    summary = shortage.summary()
+    assert summary.incomplete_cells == 2  # green never counts
+    for index, kind in enumerate(
+            ["targeted_group_appeal", "inter_site_transfer",
+             "elective_triage_review", "routine_stocktake"]):
+        shortage.record_action(make_action(
+            f"ACT-{index}", "SH-1", kind=ActionKind(kind),
+            units=10 if kind in ("targeted_group_appeal",
+                                 "inter_site_transfer") else 0),
+            at=AT, actor=ACTOR)
+    shortage.record_action(make_action(
+        "ACT-9", "SH-1", kind=ActionKind.HOSPITAL_NOTIFICATION, units=0,
+        hospital_name="General", channel="portal", acknowledged=True),
+        at=AT, actor=ACTOR)
+    assert shortage.summary().incomplete_cells == 1  # only the red cell
+    amber_only = shortage.summary(level=AlertLevel.AMBER)
+    assert [c.record.assessment_id for c in amber_only.cells] == ["SH-1"]
+    assert amber_only.incomplete_cells == 0 and amber_only.alerting
+    green_only = shortage.summary(level=AlertLevel.GREEN)
+    assert green_only.total_cells == 1 and not green_only.alerting
