@@ -8,19 +8,23 @@ import pytest
 
 from conftest import refused
 from shortage_helpers import changed, make_action, make_assessment
-from veinline.blood import ComponentType
+from veinline.blood import BloodGroup, ComponentType
 from veinline.shortage import (
     ActionKind,
     AlertLevel,
+    cover_after_delivery,
     cover_days,
     effective_level,
     elective_guidance,
     exit_threshold,
+    level_after_delivery,
     missing_actions,
     playbook_for,
     prescribed_kinds,
+    projected_units,
     raw_level,
     standing,
+    substitute_groups,
     thresholds_for,
     units_to_reach,
     validate_action,
@@ -190,3 +194,33 @@ def test_validate_action_cross_field_rules() -> None:
     refused("communication_fields_not_applicable", lambda: validate_action(
         make_action(hospital_name="General")))
     refused("units_out_of_range", lambda: validate_action(make_action(units=-1)))
+
+
+def test_substitutes_and_universal_cells() -> None:
+    assert substitute_groups(RC, BloodGroup.O_NEG) == ()
+    assert [g.value for g in substitute_groups(RC, BloodGroup.A_POS)] == [
+        "O-", "O+", "A-"]
+    assert [g.value for g in substitute_groups(
+        ComponentType.PLASMA, BloodGroup.O_NEG)] == [
+        "O+", "A-", "A+", "B-", "B+", "AB-", "AB+"]  # O recipient: all plasma fits
+    assert standing(make_assessment()).universal_donor  # O- red cells
+    assert not standing(make_assessment(
+        component_type=ComponentType.PLASMA)).universal_donor
+    assert standing(make_assessment(
+        component_type=ComponentType.PLASMA,
+        blood_group=BloodGroup.AB_POS)).universal_donor
+
+
+def test_projection_and_delivery_levels_are_exact() -> None:
+    record = make_assessment(available_units=25)  # red, 5/2 days
+    assert projected_units(record, Fraction(1)) == Fraction(15)
+    assert projected_units(record, Fraction(7, 2)) == Fraction(-10)
+    assert standing(record).units_after_one_day == Fraction(15)
+    refused("implausible_projection_days",
+            lambda: projected_units(record, Fraction(-1)))
+    assert cover_after_delivery(record, 25) == Fraction(5)
+    # Raw green after delivery, but red steps down only to amber.
+    assert level_after_delivery(record, 175) is AlertLevel.AMBER
+    assert level_after_delivery(record, 0) is AlertLevel.RED
+    refused("added_units_out_of_range",
+            lambda: cover_after_delivery(record, -1))

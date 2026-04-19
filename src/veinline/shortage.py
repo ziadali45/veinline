@@ -26,7 +26,12 @@ from datetime import datetime
 from fractions import Fraction
 from math import ceil
 
-from veinline.blood import BloodGroup, ComponentType
+from veinline.blood import (
+    BloodGroup,
+    ComponentType,
+    compatible_donor_groups,
+    is_universal_donor,
+)
 from veinline.failures import reject
 from veinline.records import Noted
 from veinline.validation import (
@@ -244,6 +249,9 @@ class CellStanding:
     surplus_above_green: int  # whole units beyond the green floor
     cover_ratio: Fraction | None  # cover / amber floor; 1 is green
     direction: str  # escalated, de-escalated, held, unchanged, first
+    substitutes: tuple[BloodGroup, ...]  # compatible groups besides its own
+    universal_donor: bool  # this cell can supply every recipient group
+    units_after_one_day: Fraction  # exact stock after one day at daily use
 
     @property
     def level(self) -> AlertLevel:
@@ -278,7 +286,11 @@ def standing(record: ShortageAssessment) -> CellStanding:
         units_to_exit=0 if exit_floor is None else to_floor(exit_floor),
         surplus_above_green=max(0, checked.available_units - green_units),
         cover_ratio=None if cover is None else cover / bands.amber_below,
-        direction=direction)
+        direction=direction,
+        substitutes=substitute_groups(checked.component_type, checked.blood_group),
+        universal_donor=is_universal_donor(checked.blood_group,
+                                           checked.component_type),
+        units_after_one_day=projected_units(checked, Fraction(1)))
 
 
 class ActionKind(ParseableEnum):
@@ -442,3 +454,47 @@ def validate_action(action: ShortageAction) -> ShortageAction:
     return cleaned_record(action, action_id=require_identifier,
                           assessment_id=require_identifier, actor=require_text,
                           hospital_name=hospital, channel=channel)
+
+
+def substitute_groups(component_type: ComponentType,
+                      blood_group: BloodGroup) -> tuple[BloodGroup, ...]:
+    """Compatible donor groups besides the cell's own, in group order.
+
+    A shortage plan that only appeals for the exact group misses
+    stock already on the shelf: an A+ red-cell cell can draw on
+    O-, O+, and A- units, while an O- cell has no substitute at
+    all, which is exactly why its cover is guarded hardest.
+    """
+    return tuple(group for group in compatible_donor_groups(blood_group, component_type)
+                 if group is not blood_group)
+
+
+def projected_units(record: ShortageAssessment, days: Fraction) -> Fraction:
+    """Exact units left after ``days`` at daily use, before arrivals.
+
+    Negative is a real answer -- the shortfall by that horizon --
+    never clamped to zero, because a plan covering a 10-unit hole
+    differs from one covering a 1-unit hole.
+    """
+    require_exact_in_band(days, "projection_days", (Fraction(0), Fraction(366)))
+    return Fraction(record.available_units) - record.daily_use * days
+
+
+def cover_after_delivery(record: ShortageAssessment,
+                         added_units: int) -> Fraction | None:
+    """Exact cover if ``added_units`` arrive before the next assessment."""
+    require_int_range(added_units, "added_units", minimum=0,
+                      maximum=MAX_ACTION_UNITS)
+    return cover_days(record.available_units + added_units, record.daily_use)
+
+
+def level_after_delivery(record: ShortageAssessment,
+                         added_units: int) -> AlertLevel:
+    """Level the next assessment would record after a delivery.
+
+    Hysteresis applies against the current level, so a delivery
+    taking a red cell to raw green still records amber; the
+    playbook can promise hospitals a step down, never a jump.
+    """
+    return effective_level(record.component_type,
+                           cover_after_delivery(record, added_units), record.level)
