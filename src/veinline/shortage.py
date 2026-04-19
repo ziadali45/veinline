@@ -498,3 +498,72 @@ def level_after_delivery(record: ShortageAssessment,
     """
     return effective_level(record.component_type,
                            cover_after_delivery(record, added_units), record.level)
+
+
+@dataclass(frozen=True)
+class TransferOffer:
+    """Units one donor site can send without leaving green itself."""
+
+    site_name: str
+    blood_group: BloodGroup
+    units: int
+    surplus_above_green: int
+
+
+@dataclass(frozen=True)
+class TransferPlan:
+    """How inter-site transfers would close a cell's green gap."""
+
+    needed_units: int
+    offers: tuple[TransferOffer, ...]
+    offered_units: int
+    remaining_gap: int
+    resulting_level: AlertLevel
+
+    @property
+    def closes_gap(self) -> bool:
+        return self.remaining_gap == 0
+
+
+def plan_transfer(recipient: CellStanding,
+                  donors: tuple[CellStanding, ...]) -> TransferPlan:
+    """Allocate donor surplus to ``recipient``'s units-to-green gap.
+
+    A donor may only send its surplus above its own green floor,
+    so helping never pushes the donor into amber; exact-group and
+    compatible substitute cells both count, other components are a
+    recording error, and the recipient's own site never donates to
+    itself. Largest surplus first, site name breaking ties, so the
+    plan is reproducible and asks the fewest sites.
+    """
+    record = recipient.record
+    eligible: list[CellStanding] = []
+    for donor in donors:
+        if donor.record.component_type is not record.component_type:
+            reject("transfer donors must hold the same component type",
+                   "transfer_component_mismatch")
+        if donor.record.site_name == record.site_name:
+            continue
+        if donor.record.blood_group not in (record.blood_group, *recipient.substitutes):
+            continue
+        if donor.surplus_above_green > 0:
+            eligible.append(donor)
+    eligible.sort(key=lambda donor: (-donor.surplus_above_green,
+                                     donor.record.site_name,
+                                     donor.record.blood_group.value))
+    offers: list[TransferOffer] = []
+    remaining = recipient.units_to_green
+    for donor in eligible:
+        if remaining == 0:
+            break
+        units = min(donor.surplus_above_green, remaining)
+        offers.append(TransferOffer(
+            site_name=donor.record.site_name,
+            blood_group=donor.record.blood_group, units=units,
+            surplus_above_green=donor.surplus_above_green))
+        remaining -= units
+    offered = recipient.units_to_green - remaining
+    return TransferPlan(
+        needed_units=recipient.units_to_green, offers=tuple(offers),
+        offered_units=offered, remaining_gap=remaining,
+        resulting_level=level_after_delivery(record, offered))

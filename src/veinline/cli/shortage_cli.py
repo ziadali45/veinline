@@ -20,6 +20,7 @@ from veinline.cli import common as cli
 from veinline.records import render_values
 from veinline.shortage import (
     ActionKind,
+    AlertLevel,
     CellStanding,
     ShortageAction,
     elective_guidance,
@@ -68,6 +69,8 @@ def register(sub: cli.SubParsers) -> None:
     summary.add_argument("--site", default=None, help="only this site's cells")
     cli.add_component_type_argument(summary)
     summary.add_argument("--blood-group", default=None)
+    summary.add_argument("--level", default=None,
+                         help="only cells currently at green, amber, or red")
     cli.add_page_arguments(summary)
 
 
@@ -158,7 +161,19 @@ def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         cell = shortage.standing_of(args.assessment_id)
         actions = shortage.list_actions(args.assessment_id, **cli.page_kwargs(args))
         communications = [a for a in actions if a.kind.is_communication]
+        plan = shortage.transfer_plan_for(args.assessment_id)
         payload = {**_cell_payload(cell),
+                   "transfer_plan": {
+                       "needed_units": plan.needed_units,
+                       "offers": [{"site_name": offer.site_name,
+                                   "blood_group": offer.blood_group.value,
+                                   "units": offer.units,
+                                   "surplus_above_green": offer.surplus_above_green}
+                                  for offer in plan.offers],
+                       "offered_units": plan.offered_units,
+                       "remaining_gap": plan.remaining_gap,
+                       "closes_gap": plan.closes_gap,
+                       "resulting_level": plan.resulting_level.value},
                    "actions": [render_values(a) for a in actions],
                    "action_count": len(actions),
                    "communications": [render_values(a) for a in communications],
@@ -175,6 +190,7 @@ def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         site_name=args.site,
         component_type=cli.parse_or_none(ComponentType, args.component_type),
         blood_group=(BloodGroup.parse(args.blood_group) if args.blood_group else None),
+        level=cli.parse_or_none(AlertLevel, args.level),
         **cli.page_kwargs(args))
     payload = {
         "cells": [_cell_payload(cell) for cell in summary.cells],
@@ -193,11 +209,13 @@ def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:
              "units_to_green": item.units_to_green}
             for item in summary.by_component],
         "unacknowledged_communications": summary.unacknowledged_communications,
+        "incomplete_cells": summary.incomplete_cells,
     }
     header = (f"cells {summary.total_cells}\tgreen {summary.green_cells}"
               f"\tamber {summary.amber_cells}\tred {summary.red_cells}"
               f"\tunits to green {summary.units_to_green}"
-              f"\tunacknowledged {summary.unacknowledged_communications}")
+              f"\tunacknowledged {summary.unacknowledged_communications}"
+              f"\tincomplete {summary.incomplete_cells}")
     lines = [header, *[_cell_text(cell) for cell in summary.cells]]
     cli.emit(args, payload,
              "\n".join(lines) if summary.cells else "no shortage assessments", out)

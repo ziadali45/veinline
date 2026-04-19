@@ -25,8 +25,10 @@ from veinline.shortage import (
     CellStanding,
     ShortageAction,
     ShortageAssessment,
+    TransferPlan,
     judge_assessment,
     missing_actions,
+    plan_transfer,
     prescribed_kinds,
     standing,
     validate_action,
@@ -70,10 +72,17 @@ class ShortageSummary:
     units_to_green: int
     by_component: tuple[ComponentStanding, ...]
     unacknowledged_communications: int
+    incomplete_cells: int  # alerting cells missing prescribed actions
 
     @property
     def alerting(self) -> bool:
         return self.amber_cells + self.red_cells > 0
+
+
+# Optional summary/listing filters, spelled once for every query.
+SiteFilter = str | None
+ComponentFilter = ComponentType | None
+GroupFilter = BloodGroup | None
 
 
 class ShortageStore(Repository):
@@ -125,9 +134,9 @@ class ShortageStore(Repository):
     def standing_of(self, assessment_id: str) -> CellStanding:
         return standing(self.get_assessment(assessment_id))
 
-    def list_assessments(self, *, site_name: str | None = None,
-                         component_type: ComponentType | None = None,
-                         blood_group: BloodGroup | None = None,
+    def list_assessments(self, *, site_name: SiteFilter = None,
+                         component_type: ComponentFilter = None,
+                         blood_group: GroupFilter = None,
                          level: AlertLevel | None = None, limit: int = 100,
                          offset: int = 0) -> tuple[CellStanding, ...]:
         records = self._page(
@@ -138,9 +147,9 @@ class ShortageStore(Repository):
             limit=limit, offset=offset)
         return tuple(standing(record) for record in records)
 
-    def current_cells(self, *, site_name: str | None = None,
-                      component_type: ComponentType | None = None,
-                      blood_group: BloodGroup | None = None) -> tuple[CellStanding, ...]:
+    def current_cells(self, *, site_name: SiteFilter = None,
+                      component_type: ComponentFilter = None,
+                      blood_group: GroupFilter = None) -> tuple[CellStanding, ...]:
         """Latest assessment per cell, worst level then thinnest cover."""
         rows = self._query(
             "SELECT * FROM shortage_assessments ORDER BY recorded_at, rowid")
@@ -203,19 +212,52 @@ class ShortageStore(Repository):
         return tuple(action for action in self.list_actions(assessment_id, limit=1000)
                      if action.kind.is_communication)
 
+    def transfer_plan_for(self, assessment_id: str) -> TransferPlan:
+        """Transfer plan from current donor cells at other sites."""
+        cell = self.standing_of(assessment_id)
+        donors = self.current_cells(component_type=cell.record.component_type)
+        return plan_transfer(cell, donors)
+
     def missing_for(self, assessment_id: str) -> tuple[ActionKind, ...]:
         cell = self.standing_of(assessment_id)
         recorded = tuple(a.kind for a in self.list_actions(assessment_id, limit=1000))
         return missing_actions(cell.level, recorded)
 
-    def summary(self, *, site_name: str | None = None,
-                component_type: ComponentType | None = None,
-                blood_group: BloodGroup | None = None, limit: int = 100,
+    def _incomplete_cells(self, cells: tuple[CellStanding, ...]) -> int:
+        """Alerting current cells whose playbook is not fully recorded.
+
+        One grouped query over the current assessments, judged
+        against each level's prescribed kinds; a green cell is
+        never incomplete, because stand-down is its whole playbook
+        only after an alert and routine stocktake is daily work.
+        """
+        alerting = [cell for cell in cells if cell.level.alerting]
+        if not alerting:
+            return 0
+        marks = ", ".join("?" for _ in alerting)
+        rows = self._query(
+            f"SELECT assessment_id, kind FROM shortage_actions"
+            f" WHERE assessment_id IN ({marks})",
+            tuple(cell.record.assessment_id for cell in alerting))
+        recorded: dict[str, set[str]] = {}
+        for row in rows:
+            recorded.setdefault(str(row["assessment_id"]), set()).add(str(row["kind"]))
+        return sum(
+            1 for cell in alerting
+            if {kind.value for kind in prescribed_kinds(cell.level)}
+            - recorded.get(cell.record.assessment_id, set()))
+
+    def summary(self, *, site_name: SiteFilter = None,
+                component_type: ComponentFilter = None,
+                blood_group: GroupFilter = None,
+                level: AlertLevel | None = None, limit: int = 100,
                 offset: int = 0) -> ShortageSummary:
         """Aggregate current cells; paging bounds only the cell list."""
         validate_page(limit, offset)
         cells = self.current_cells(site_name=site_name, component_type=component_type,
                                    blood_group=blood_group)
+        if level is not None:
+            cells = tuple(cell for cell in cells if cell.level is level)
         counts = {level: sum(1 for c in cells if c.level is level) for level in AlertLevel}
         by_component = tuple(
             _component_rollup(cells, component) for component in ComponentType
@@ -231,7 +273,8 @@ class ShortageStore(Repository):
             available_units=sum(item.available_units for item in by_component),
             daily_use=sum((item.daily_use for item in by_component), Fraction(0)),
             units_to_green=sum(item.units_to_green for item in by_component),
-            by_component=by_component, unacknowledged_communications=unacknowledged)
+            by_component=by_component, unacknowledged_communications=unacknowledged,
+            incomplete_cells=self._incomplete_cells(cells))
 
 
 def _component_rollup(cells: tuple[CellStanding, ...],
@@ -245,3 +288,4 @@ def _component_rollup(cells: tuple[CellStanding, ...],
         available_units=sum(cell.record.available_units for cell in own),
         daily_use=sum((cell.record.daily_use for cell in own), Fraction(0)),
         units_to_green=sum(cell.units_to_green for cell in own))
+

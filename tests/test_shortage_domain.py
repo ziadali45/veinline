@@ -19,6 +19,7 @@ from veinline.shortage import (
     exit_threshold,
     level_after_delivery,
     missing_actions,
+    plan_transfer,
     playbook_for,
     prescribed_kinds,
     projected_units,
@@ -30,8 +31,6 @@ from veinline.shortage import (
     validate_action,
     validate_assessment,
 )
-
-RC = ComponentType.RED_CELLS
 
 
 def test_cover_is_exact_fraction() -> None:
@@ -45,10 +44,10 @@ def test_cover_is_exact_fraction() -> None:
 
 
 @pytest.mark.parametrize(("component", "cover", "level"), [
-    (RC, Fraction(29, 10), AlertLevel.RED),
-    (RC, Fraction(3), AlertLevel.AMBER),  # floor itself is the better level
-    (RC, Fraction(49, 10), AlertLevel.AMBER),
-    (RC, Fraction(5), AlertLevel.GREEN),
+    (ComponentType.RED_CELLS, Fraction(29, 10), AlertLevel.RED),
+    (ComponentType.RED_CELLS, Fraction(3), AlertLevel.AMBER),  # floor itself is the better level
+    (ComponentType.RED_CELLS, Fraction(49, 10), AlertLevel.AMBER),
+    (ComponentType.RED_CELLS, Fraction(5), AlertLevel.GREEN),
     (ComponentType.WHOLE_BLOOD, Fraction(5), AlertLevel.GREEN),
     (ComponentType.PLATELETS, Fraction(19, 10), AlertLevel.RED),
     (ComponentType.PLATELETS, Fraction(2), AlertLevel.AMBER),
@@ -57,7 +56,7 @@ def test_cover_is_exact_fraction() -> None:
     (ComponentType.PLASMA, Fraction(7), AlertLevel.AMBER),
     (ComponentType.PLASMA, Fraction(14), AlertLevel.GREEN),
     (ComponentType.CRYOPRECIPITATE, Fraction(13), AlertLevel.AMBER),
-    (RC, None, AlertLevel.GREEN),
+    (ComponentType.RED_CELLS, None, AlertLevel.GREEN),
 ])
 def test_threshold_bands_are_exact(component: ComponentType, cover: Fraction | None,
                                    level: AlertLevel) -> None:
@@ -65,30 +64,35 @@ def test_threshold_bands_are_exact(component: ComponentType, cover: Fraction | N
 
 
 def test_exit_thresholds_add_component_margin() -> None:
-    assert exit_threshold(RC, AlertLevel.RED) == Fraction(4)
-    assert exit_threshold(RC, AlertLevel.AMBER) == Fraction(6)
+    assert exit_threshold(ComponentType.RED_CELLS, AlertLevel.RED) == Fraction(4)
+    assert exit_threshold(ComponentType.RED_CELLS, AlertLevel.AMBER) == Fraction(6)
     assert exit_threshold(ComponentType.PLATELETS, AlertLevel.AMBER) == Fraction(7, 2)
     assert exit_threshold(ComponentType.PLASMA, AlertLevel.RED) == Fraction(9)
-    assert exit_threshold(RC, AlertLevel.GREEN) is None
-    assert thresholds_for(RC).exit_margin == Fraction(1)
+    assert exit_threshold(ComponentType.RED_CELLS, AlertLevel.GREEN) is None
+    assert thresholds_for(ComponentType.RED_CELLS).exit_margin == Fraction(1)
 
 
 def test_escalation_is_immediate() -> None:
-    assert effective_level(RC, Fraction(2), AlertLevel.GREEN) is AlertLevel.RED
-    assert effective_level(RC, Fraction(4), AlertLevel.GREEN) is AlertLevel.AMBER
-    assert effective_level(RC, Fraction(2), None) is AlertLevel.RED
+    assert effective_level(ComponentType.RED_CELLS, Fraction(2), AlertLevel.GREEN) is AlertLevel.RED
+    assert effective_level(ComponentType.RED_CELLS, Fraction(4),
+                           AlertLevel.GREEN) is AlertLevel.AMBER
+    assert effective_level(ComponentType.RED_CELLS, Fraction(2), None) is AlertLevel.RED
 
 
 def test_deescalation_needs_exit_cover_and_steps_once() -> None:
     # 5.5 days is raw green but inside amber's hysteresis band.
-    assert effective_level(RC, Fraction(11, 2), AlertLevel.AMBER) is AlertLevel.AMBER
-    assert effective_level(RC, Fraction(6), AlertLevel.AMBER) is AlertLevel.GREEN
+    assert effective_level(ComponentType.RED_CELLS, Fraction(11, 2),
+                           AlertLevel.AMBER) is AlertLevel.AMBER
+    assert effective_level(ComponentType.RED_CELLS, Fraction(6),
+                           AlertLevel.AMBER) is AlertLevel.GREEN
     # Red steps to amber only, even at 30 days or unbounded cover.
-    assert effective_level(RC, Fraction(30), AlertLevel.RED) is AlertLevel.AMBER
-    assert effective_level(RC, None, AlertLevel.RED) is AlertLevel.AMBER
+    assert effective_level(ComponentType.RED_CELLS, Fraction(30),
+                           AlertLevel.RED) is AlertLevel.AMBER
+    assert effective_level(ComponentType.RED_CELLS, None, AlertLevel.RED) is AlertLevel.AMBER
     # 3.5 days is raw amber but has not cleared red's 4-day exit.
-    assert effective_level(RC, Fraction(7, 2), AlertLevel.RED) is AlertLevel.RED
-    assert effective_level(RC, Fraction(4), AlertLevel.RED) is AlertLevel.AMBER
+    assert effective_level(ComponentType.RED_CELLS, Fraction(7, 2),
+                           AlertLevel.RED) is AlertLevel.RED
+    assert effective_level(ComponentType.RED_CELLS, Fraction(4), AlertLevel.RED) is AlertLevel.AMBER
 
 
 def test_units_to_reach_ceils_never_rounds() -> None:
@@ -197,8 +201,8 @@ def test_validate_action_cross_field_rules() -> None:
 
 
 def test_substitutes_and_universal_cells() -> None:
-    assert substitute_groups(RC, BloodGroup.O_NEG) == ()
-    assert [g.value for g in substitute_groups(RC, BloodGroup.A_POS)] == [
+    assert substitute_groups(ComponentType.RED_CELLS, BloodGroup.O_NEG) == ()
+    assert [g.value for g in substitute_groups(ComponentType.RED_CELLS, BloodGroup.A_POS)] == [
         "O-", "O+", "A-"]
     assert [g.value for g in substitute_groups(
         ComponentType.PLASMA, BloodGroup.O_NEG)] == [
@@ -224,3 +228,31 @@ def test_projection_and_delivery_levels_are_exact() -> None:
     assert level_after_delivery(record, 0) is AlertLevel.RED
     refused("added_units_out_of_range",
             lambda: cover_after_delivery(record, -1))
+
+
+def test_transfer_plan_allocates_donor_surplus_only() -> None:
+    recipient = standing(make_assessment(available_units=20))  # red, needs 30
+    north = standing(make_assessment(
+        "SH-N", site_name="North", available_units=75))  # surplus 25
+    east = standing(make_assessment(
+        "SH-E", site_name="East", available_units=60,
+        blood_group=BloodGroup.A_POS))  # A+ cannot supply O- red cells
+    west = standing(make_assessment(
+        "SH-W", site_name="West", available_units=55))  # surplus 5
+    same_site = standing(make_assessment("SH-S", available_units=500))
+    plan = plan_transfer(recipient, (west, east, same_site, north))
+    assert [(offer.site_name, offer.units) for offer in plan.offers] == [
+        ("North", 25), ("West", 5)]
+    assert plan.needed_units == 30 and plan.offered_units == 30
+    assert plan.closes_gap and plan.remaining_gap == 0
+    # Delivery to raw green still steps red down only to amber.
+    assert plan.resulting_level is AlertLevel.AMBER
+    short = plan_transfer(recipient, (west,))
+    assert short.remaining_gap == 25 and not short.closes_gap
+    assert short.resulting_level is AlertLevel.RED
+    green = plan_transfer(standing(make_assessment(available_units=80)), (north,))
+    assert green.needed_units == 0 and green.offers == () and green.closes_gap
+    refused("transfer_component_mismatch", lambda: plan_transfer(recipient, (
+        standing(make_assessment(
+            "SH-P", site_name="North",
+            component_type=ComponentType.PLATELETS)),)))
