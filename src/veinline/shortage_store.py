@@ -15,34 +15,21 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from fractions import Fraction
 
+from veinline import shortage as sh
 from veinline.blood import BloodGroup, ComponentType
 from veinline.failures import block
 from veinline.records import from_rows
 from veinline.repository import Repository
-from veinline.shortage import (
-    ActionKind,
-    AlertLevel,
-    CellStanding,
-    ShortageAction,
-    ShortageAssessment,
-    TransferPlan,
-    judge_assessment,
-    missing_actions,
-    plan_transfer,
-    prescribed_kinds,
-    standing,
-    validate_action,
-)
 from veinline.validation import validate_page
 
 
 @dataclass(frozen=True)
 class RecordedAction:
-    """A stored action beside its cell standing and remaining steps."""
+    """A stored action beside its cell sh.standing and remaining steps."""
 
-    action: ShortageAction
-    cell: CellStanding
-    missing_after: tuple[ActionKind, ...]
+    action: sh.ShortageAction
+    cell: sh.CellStanding
+    missing_after: tuple[sh.ActionKind, ...]
 
 
 @dataclass(frozen=True)
@@ -51,7 +38,7 @@ class ComponentStanding:
 
     component_type: ComponentType
     cells: int
-    worst_level: AlertLevel
+    worst_level: sh.AlertLevel
     available_units: int
     daily_use: Fraction
     units_to_green: int
@@ -59,14 +46,14 @@ class ComponentStanding:
 
 @dataclass(frozen=True)
 class ShortageSummary:
-    """Current standing: latest assessment per cell, worst first."""
+    """Current sh.standing: latest assessment per cell, worst first."""
 
-    cells: tuple[CellStanding, ...]  # one page of current cells
+    cells: tuple[sh.CellStanding, ...]  # one page of current cells
     total_cells: int
     green_cells: int
     amber_cells: int
     red_cells: int
-    worst_level: AlertLevel | None
+    worst_level: sh.AlertLevel | None
     available_units: int
     daily_use: Fraction
     units_to_green: int
@@ -91,7 +78,7 @@ class ShortageStore(Repository):
     def record_assessment(self, assessment_id: str, site_name: str, *,
                           component_type: ComponentType, blood_group: BloodGroup,
                           available_units: int, daily_use: Fraction,
-                          at: datetime, notes: str = "", actor: str) -> CellStanding:
+                          at: datetime, notes: str = "", actor: str) -> sh.CellStanding:
         """Record one cell judgement, hysteresis chained, audited."""
         with self._write(actor, at) as recorder:
             self._require_new("shortage_assessments", assessment_id.strip(),
@@ -101,15 +88,15 @@ class ShortageStore(Repository):
                 block(f"assessment at {at.isoformat()} predates the cell's latest "
                       f"{previous.assessment_id} at {previous.recorded_at.isoformat()}",
                       "assessment_out_of_order")
-            record = judge_assessment(
+            record = sh.judge_assessment(
                 assessment_id, site_name, component_type=component_type,
                 blood_group=blood_group, available_units=available_units,
                 daily_use=daily_use,
                 previous=previous.level if previous is not None else None,
                 recorded_at=at, actor=recorder, notes=notes)
-            cover = standing(record).cover
+            cover = sh.standing(record).cover
             self._insert("shortage_assessments", record)
-            result = standing(record)
+            result = sh.standing(record)
             detail = (f"{record.site_name} {component_type.value} {blood_group.value}"
                       f" cover {cover} raw {record.raw_level.value}"
                       f" level {record.level.value} direction {result.direction}"
@@ -119,42 +106,42 @@ class ShortageStore(Repository):
         return result
 
     def _latest(self, site_name: str, component_type: ComponentType,
-                blood_group: BloodGroup) -> ShortageAssessment | None:
-        rows = self._query(
+                blood_group: BloodGroup) -> sh.ShortageAssessment | None:
+        latest_rows = self._query(
             "SELECT * FROM shortage_assessments WHERE site_name = ?"
             " AND component_type = ? AND blood_group = ?"
             " ORDER BY recorded_at DESC, rowid DESC LIMIT 1",
             (site_name, component_type.value, blood_group.value))
-        return from_rows(ShortageAssessment, rows)[0] if rows else None
+        return from_rows(sh.ShortageAssessment, latest_rows)[0] if latest_rows else None
 
-    def get_assessment(self, assessment_id: str) -> ShortageAssessment:
+    def get_assessment(self, assessment_id: str) -> sh.ShortageAssessment:
         return self._get("shortage_assessments", assessment_id.strip(),
-                         "assessment_not_found", ShortageAssessment)
+                         "assessment_not_found", sh.ShortageAssessment)
 
-    def standing_of(self, assessment_id: str) -> CellStanding:
-        return standing(self.get_assessment(assessment_id))
+    def standing_of(self, assessment_id: str) -> sh.CellStanding:
+        return sh.standing(self.get_assessment(assessment_id))
 
     def list_assessments(self, *, site_name: SiteFilter = None,
                          component_type: ComponentFilter = None,
                          blood_group: GroupFilter = None,
-                         level: AlertLevel | None = None, limit: int = 100,
-                         offset: int = 0) -> tuple[CellStanding, ...]:
+                         level: sh.AlertLevel | None = None, limit: int = 100,
+                         offset: int = 0) -> tuple[sh.CellStanding, ...]:
         records = self._page(
             "shortage_assessments",
             {"site_name": site_name, "component_type": component_type,
              "blood_group": blood_group, "level": level},
-            "recorded_at, assessment_id", ShortageAssessment,
+            "recorded_at, assessment_id", sh.ShortageAssessment,
             limit=limit, offset=offset)
-        return tuple(standing(record) for record in records)
+        return tuple(sh.standing(record) for record in records)
 
     def current_cells(self, *, site_name: SiteFilter = None,
                       component_type: ComponentFilter = None,
-                      blood_group: GroupFilter = None) -> tuple[CellStanding, ...]:
+                      blood_group: GroupFilter = None) -> tuple[sh.CellStanding, ...]:
         """Latest assessment per cell, worst level then thinnest cover."""
         rows = self._query(
             "SELECT * FROM shortage_assessments ORDER BY recorded_at, rowid")
-        latest: dict[tuple[str, str, str], ShortageAssessment] = {}
-        for record in from_rows(ShortageAssessment, rows):
+        latest: dict[tuple[str, str, str], sh.ShortageAssessment] = {}
+        for record in from_rows(sh.ShortageAssessment, rows):
             if site_name is not None and record.site_name != site_name:
                 continue
             if component_type is not None and record.component_type is not component_type:
@@ -163,9 +150,9 @@ class ShortageStore(Repository):
                 continue
             key = (record.site_name, record.component_type.value, record.blood_group.value)
             latest[key] = record
-        cells = [standing(record) for record in latest.values()]
+        cells = [sh.standing(record) for record in latest.values()]
 
-        def worst_first(cell: CellStanding) -> tuple[int, bool, Fraction, str]:
+        def worst_first(cell: sh.CellStanding) -> tuple[int, bool, Fraction, str]:
             record = cell.record
             identity = (f"{record.site_name}|{record.component_type.value}"
                         f"|{record.blood_group.value}")
@@ -174,7 +161,7 @@ class ShortageStore(Repository):
 
         return tuple(sorted(cells, key=worst_first))
 
-    def record_action(self, action: ShortageAction, *, at: datetime,
+    def record_action(self, action: sh.ShortageAction, *, at: datetime,
                       actor: str) -> RecordedAction:
         """Record one prescribed playbook action, audited.
 
@@ -183,10 +170,10 @@ class ShortageStore(Repository):
         deferral and a red cell cannot log a stand-down.
         """
         with self._write(actor, at) as recorder:
-            checked = validate_action(replace(action, recorded_at=at, actor=recorder))
+            checked = sh.validate_action(replace(action, recorded_at=at, actor=recorder))
             self._require_new("shortage_actions", checked.action_id, "duplicate_action")
             cell = self.standing_of(checked.assessment_id)
-            if checked.kind not in prescribed_kinds(cell.level):
+            if checked.kind not in sh.prescribed_kinds(cell.level):
                 block(f"{checked.kind.value} is not in the {cell.level.value} playbook "
                       f"for assessment {checked.assessment_id}",
                       "action_not_in_playbook")
@@ -198,32 +185,32 @@ class ShortageStore(Repository):
                            f" acknowledged {checked.acknowledged}")
             self._audit_event(recorder, "shortage.action", checked.action_id, detail)
             recorded = tuple(item.kind for item in self.list_actions(checked.assessment_id))
-        return RecordedAction(checked, cell, missing_actions(cell.level, recorded))
+        return RecordedAction(checked, cell, sh.missing_actions(cell.level, recorded))
 
     def list_actions(self, assessment_id: str, *, limit: int = 100,
-                     offset: int = 0) -> tuple[ShortageAction, ...]:
+                     offset: int = 0) -> tuple[sh.ShortageAction, ...]:
         self.get_assessment(assessment_id)
         return self._page("shortage_actions", {"assessment_id": assessment_id.strip()},
-                          "recorded_at, action_id", ShortageAction,
+                          "recorded_at, action_id", sh.ShortageAction,
                           limit=limit, offset=offset)
 
-    def communications(self, assessment_id: str) -> tuple[ShortageAction, ...]:
+    def communications(self, assessment_id: str) -> tuple[sh.ShortageAction, ...]:
         """The hospital communication log for one assessment."""
         return tuple(action for action in self.list_actions(assessment_id, limit=1000)
                      if action.kind.is_communication)
 
-    def transfer_plan_for(self, assessment_id: str) -> TransferPlan:
+    def transfer_plan_for(self, assessment_id: str) -> sh.TransferPlan:
         """Transfer plan from current donor cells at other sites."""
         cell = self.standing_of(assessment_id)
         donors = self.current_cells(component_type=cell.record.component_type)
-        return plan_transfer(cell, donors)
+        return sh.plan_transfer(cell, donors)
 
-    def missing_for(self, assessment_id: str) -> tuple[ActionKind, ...]:
+    def missing_for(self, assessment_id: str) -> tuple[sh.ActionKind, ...]:
         cell = self.standing_of(assessment_id)
         recorded = tuple(a.kind for a in self.list_actions(assessment_id, limit=1000))
-        return missing_actions(cell.level, recorded)
+        return sh.missing_actions(cell.level, recorded)
 
-    def _incomplete_cells(self, cells: tuple[CellStanding, ...]) -> int:
+    def _incomplete_cells(self, cells: tuple[sh.CellStanding, ...]) -> int:
         """Alerting current cells whose playbook is not fully recorded.
 
         One grouped query over the current assessments, judged
@@ -235,22 +222,22 @@ class ShortageStore(Repository):
         if not alerting:
             return 0
         marks = ", ".join("?" for _ in alerting)
-        rows = self._query(
+        action_rows = self._query(
             f"SELECT assessment_id, kind FROM shortage_actions"
             f" WHERE assessment_id IN ({marks})",
             tuple(cell.record.assessment_id for cell in alerting))
         recorded: dict[str, set[str]] = {}
-        for row in rows:
+        for row in action_rows:
             recorded.setdefault(str(row["assessment_id"]), set()).add(str(row["kind"]))
         return sum(
             1 for cell in alerting
-            if {kind.value for kind in prescribed_kinds(cell.level)}
+            if {kind.value for kind in sh.prescribed_kinds(cell.level)}
             - recorded.get(cell.record.assessment_id, set()))
 
     def summary(self, *, site_name: SiteFilter = None,
                 component_type: ComponentFilter = None,
                 blood_group: GroupFilter = None,
-                level: AlertLevel | None = None, limit: int = 100,
+                level: sh.AlertLevel | None = None, limit: int = 100,
                 offset: int = 0) -> ShortageSummary:
         """Aggregate current cells; paging bounds only the cell list."""
         validate_page(limit, offset)
@@ -258,7 +245,7 @@ class ShortageStore(Repository):
                                    blood_group=blood_group)
         if level is not None:
             cells = tuple(cell for cell in cells if cell.level is level)
-        counts = {level: sum(1 for c in cells if c.level is level) for level in AlertLevel}
+        counts = {level: sum(1 for c in cells if c.level is level) for level in sh.AlertLevel}
         by_component = tuple(
             _component_rollup(cells, component) for component in ComponentType
             if any(c.record.component_type is component for c in cells))
@@ -267,8 +254,8 @@ class ShortageStore(Repository):
             " AND kind IN ('hospital_notification', 'stand_down_notice')")
         return ShortageSummary(
             cells=cells[offset:offset + limit], total_cells=len(cells),
-            green_cells=counts[AlertLevel.GREEN], amber_cells=counts[AlertLevel.AMBER],
-            red_cells=counts[AlertLevel.RED],
+            green_cells=counts[sh.AlertLevel.GREEN], amber_cells=counts[sh.AlertLevel.AMBER],
+            red_cells=counts[sh.AlertLevel.RED],
             worst_level=cells[0].level if cells else None,
             available_units=sum(item.available_units for item in by_component),
             daily_use=sum((item.daily_use for item in by_component), Fraction(0)),
@@ -277,7 +264,7 @@ class ShortageStore(Repository):
             incomplete_cells=self._incomplete_cells(cells))
 
 
-def _component_rollup(cells: tuple[CellStanding, ...],
+def _component_rollup(cells: tuple[sh.CellStanding, ...],
                       component: ComponentType) -> ComponentStanding:
     """Roll one component's current cells into its summary row."""
     own = [cell for cell in cells if cell.record.component_type is component]
