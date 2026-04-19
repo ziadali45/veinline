@@ -15,23 +15,17 @@ from __future__ import annotations
 import argparse
 from typing import TextIO
 
+from veinline import shortage as sh
 from veinline.blood import BloodGroup, ComponentType
 from veinline.cli import common as cli
 from veinline.records import render_values
-from veinline.shortage import (
-    ActionKind,
-    AlertLevel,
-    CellStanding,
-    ShortageAction,
-    elective_guidance,
-    exit_threshold,
-    playbook_for,
-    thresholds_for,
-)
 from veinline.shortage_store import RecordedAction, ShortageStore
 from veinline.store import Store
 
-_fraction = cli.decimal_fraction_payload
+
+def _alert_exit(cell: sh.CellStanding) -> int:
+    """Exit 1 while the cell stands amber or red, else 0."""
+    return 1 if cell.level.alerting else 0
 
 
 def register(sub: cli.SubParsers) -> None:
@@ -74,40 +68,40 @@ def register(sub: cli.SubParsers) -> None:
     cli.add_page_arguments(summary)
 
 
-def _cell_payload(cell: CellStanding) -> dict[str, object]:
+def _cell_payload(cell: sh.CellStanding) -> dict[str, object]:
     record = cell.record
-    bands = thresholds_for(record.component_type)
-    guidance = elective_guidance(cell.level)
+    bands = sh.thresholds_for(record.component_type)
+    guidance = sh.elective_guidance(cell.level)
     return {
         "assessment": render_values(
-            record, daily_use=_fraction(record.daily_use)),
-        "cover_days": _fraction(cell.cover),
-        "cover_ratio": _fraction(cell.cover_ratio),
+            record, daily_use=cli.decimal_fraction_payload(record.daily_use)),
+        "cover_days": cli.decimal_fraction_payload(cell.cover),
+        "cover_ratio": cli.decimal_fraction_payload(cell.cover_ratio),
         "level": cell.level.value, "raw_level": record.raw_level.value,
         "previous_level": record.previous_level or None,
         "direction": cell.direction, "alerting": cell.level.alerting,
-        "red_below_days": _fraction(bands.red_below),
-        "amber_below_days": _fraction(bands.amber_below),
-        "exit_threshold_days": _fraction(
-            exit_threshold(record.component_type, cell.level)),
+        "red_below_days": cli.decimal_fraction_payload(bands.red_below),
+        "amber_below_days": cli.decimal_fraction_payload(bands.amber_below),
+        "exit_threshold_days": cli.decimal_fraction_payload(
+            sh.exit_threshold(record.component_type, cell.level)),
         "units_to_amber": cell.units_to_amber,
         "units_to_green": cell.units_to_green,
         "units_to_exit": cell.units_to_exit,
         "surplus_above_green": cell.surplus_above_green,
         "substitute_groups": [group.value for group in cell.substitutes],
         "universal_donor": cell.universal_donor,
-        "units_after_one_day": _fraction(cell.units_after_one_day),
+        "units_after_one_day": cli.decimal_fraction_payload(cell.units_after_one_day),
         "elective": {"decision": guidance.decision,
                      "review_above_units": guidance.review_above_units,
                      "guidance": guidance.guidance},
         "playbook": [{"kind": step.kind.value, "owner": step.owner,
                       "cadence_hours": step.cadence_hours,
                       "guidance": step.guidance}
-                     for step in playbook_for(cell.level)],
+                     for step in sh.playbook_for(cell.level)],
     }
 
 
-def _cell_text(cell: CellStanding) -> str:
+def _cell_text(cell: sh.CellStanding) -> str:
     record = cell.record
     cover = "unbounded" if cell.cover is None else f"{cell.cover} days"
     return (f"{record.assessment_id}\t{record.site_name}"
@@ -115,7 +109,7 @@ def _cell_text(cell: CellStanding) -> str:
             f"\t{record.available_units} units at {record.daily_use}/day"
             f"\tcover {cover}\t{cell.level.value} ({cell.direction})"
             f"\tunits to green {cell.units_to_green}"
-            f"\telective {elective_guidance(cell.level).decision}")
+            f"\telective {sh.elective_guidance(cell.level).decision}")
 
 
 def _assess(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -127,7 +121,7 @@ def _assess(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         daily_use=cli.exact_fraction(args.daily_use, "daily_use"),
         at=cli.at_moment(args), notes=args.notes, actor=args.actor)
     cli.emit(args, _cell_payload(cell), _cell_text(cell), out)
-    return 1 if cell.level.alerting else 0
+    return _alert_exit(cell)
 
 
 def _action_payload(recorded: RecordedAction) -> dict[str, object]:
@@ -138,9 +132,9 @@ def _action_payload(recorded: RecordedAction) -> dict[str, object]:
 
 def _action(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     at = cli.at_moment(args)
-    action = ShortageAction(
+    action = sh.ShortageAction(
         action_id=args.id, assessment_id=args.assessment_id,
-        kind=ActionKind.parse(args.kind), units=args.units,
+        kind=sh.ActionKind.parse(args.kind), units=args.units,
         hospital_name=args.hospital, channel=args.channel,
         acknowledged=args.acknowledged, recorded_at=at, actor=args.actor,
         notes=args.notes)
@@ -185,12 +179,12 @@ def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:
                f"\tacknowledged {a.acknowledged}" if a.kind.is_communication else "")
             for a in actions]
         cli.emit(args, payload, "\n".join(lines), out)
-        return 1 if cell.level.alerting else 0
+        return _alert_exit(cell)
     summary = shortage.summary(
         site_name=args.site,
         component_type=cli.parse_or_none(ComponentType, args.component_type),
         blood_group=(BloodGroup.parse(args.blood_group) if args.blood_group else None),
-        level=cli.parse_or_none(AlertLevel, args.level),
+        level=cli.parse_or_none(sh.AlertLevel, args.level),
         **cli.page_kwargs(args))
     payload = {
         "cells": [_cell_payload(cell) for cell in summary.cells],
@@ -199,13 +193,13 @@ def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         "red_cells": summary.red_cells,
         "worst_level": summary.worst_level.value if summary.worst_level else None,
         "available_units": summary.available_units,
-        "daily_use": _fraction(summary.daily_use),
+        "daily_use": cli.decimal_fraction_payload(summary.daily_use),
         "units_to_green": summary.units_to_green,
         "by_component": [
             {"component_type": item.component_type.value, "cells": item.cells,
              "worst_level": item.worst_level.value,
              "available_units": item.available_units,
-             "daily_use": _fraction(item.daily_use),
+             "daily_use": cli.decimal_fraction_payload(item.daily_use),
              "units_to_green": item.units_to_green}
             for item in summary.by_component],
         "unacknowledged_communications": summary.unacknowledged_communications,
