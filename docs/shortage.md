@@ -58,8 +58,16 @@ uv run veinline --db service.db shortage summary SH-1 # exit 1
 
 `shortage summary ASSESSMENT-ID` shows the cell, its actions, the
 communication log separately, and the prescribed steps still
-missing. `assess` and `action` are audited mutations; `summary`
-is a read and needs no `--actor`.
+missing. It also carries a transfer plan: current cells at other
+sites may offer only their surplus above their own green floor,
+exact-group and compatible substitute groups both count (an O-
+red-cell cell has no substitute; an A+ cell can draw on O-, O+,
+and A-), largest surplus first, with the exact remaining gap and
+the level the delivery would record after hysteresis. The payload
+names substitute groups, whether the cell is a universal-donor
+cell, and exact units left after one day at daily use.
+`assess` and `action` are audited mutations; `summary` is a read
+and needs no `--actor`.
 
 ## Hysteresis in practice
 
@@ -81,11 +89,13 @@ cases needing it are deferred, and the payload states the exact
 gaps (10 units to amber, 30 to green, 20 to clear red's exit).
 `shortage summary` with no identifier reports current standing —
 the latest assessment per cell, worst first — with green/amber/red
-counts, total units to green, a per-component rollup, and
-unacknowledged communications. It exits `1` while any current
-cell is amber or red; `--site`, `--component-type`, and
-`--blood-group` narrow the scope, and `--limit`/`--offset` page
-the cell list without changing the aggregates.
+counts, total units to green, a per-component rollup,
+unacknowledged communications, and how many alerting cells still
+have prescribed playbook steps unrecorded. It exits `1` while any
+current cell is amber or red; `--site`, `--component-type`,
+`--blood-group`, and `--level` narrow the scope, and
+`--limit`/`--offset` page the cell list without changing the
+aggregates.
 
 ```bash
 uv run veinline --db service.db --actor ops-1 shortage assess --id SH-4 --site Central --component-type red_cells --blood-group A+ --available 20 --daily-use 10 --at 2026-12-26T21:00 # exit 1
