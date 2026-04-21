@@ -80,6 +80,7 @@ from veinline.cli import (
     screening_algo_cli,
     screening_cli,
     session_cli,
+    shortage_cli,
     sla_cli,
     stemcell_cli,
     testing_cli,
@@ -141,6 +142,7 @@ AREAS: tuple[Area, ...] = (
     donor_panel_cli.AREA,
     fractionation_cli.AREA,
     capacity_cli.AREA,
+    shortage_cli.AREA,
 )
 
 
