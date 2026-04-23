@@ -16,7 +16,12 @@ from datetime import datetime, timezone
 from fractions import Fraction
 
 from veinline.blood import BloodGroup
-from veinline.recall_campaigns import ChannelMix, RecallCampaign, RecallCandidate
+from veinline.recall_campaigns import (
+    CampaignOutcome,
+    ChannelMix,
+    RecallCampaign,
+    RecallCandidate,
+)
 
 AT = datetime(2026, 12, 26, 9, 0, tzinfo=timezone.utc)
 
@@ -45,3 +50,11 @@ def make_candidate(donor_id: str = "D-1", **changes: object) -> RecallCandidate:
         donor_id=donor_id, blood_group=BloodGroup.O_NEG,
         negative_antigens=("K", "Fya", "Jka"), days_since_last_donation=400)
     return replace(candidate, **changes)  # type: ignore[arg-type]
+
+
+def make_outcome(outcome_id: str = "OUT-1", **changes: object) -> CampaignOutcome:
+    outcome = CampaignOutcome(
+        outcome_id=outcome_id, campaign_id="RC-1", day_index=1, contacted=250,
+        responses=75, bookings=50, donations=40, usable_units=36,
+        spend_minor=6000, recorded_at=AT, actor="ops-1")
+    return replace(outcome, **changes)  # type: ignore[arg-type]
