@@ -174,6 +174,8 @@ _KEY_COLUMNS = {
     "fractionation_lookback_cases": "case_id",
     "capacity_plans": "plan_id", "capacity_scenarios": "scenario_id",
     "shortage_assessments": "assessment_id", "shortage_actions": "action_id",
+    "recall_campaigns": "campaign_id",
+    "recall_campaign_outcomes": "outcome_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and
