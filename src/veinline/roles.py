@@ -167,6 +167,8 @@ READ_VERBS = frozenset({
     # pool/ship/yield record audited writes and ``lookback`` implicates
     # pools (area-scoped mutation below, because other lookbacks read).
     "pools",
+    # Recall-campaign reads: ``summary`` above only reports;
+    # launch/record record audited writes and mutate by default.
 })
 
 # Read verbs whose spelling is a mutation in another area: ``qc``
