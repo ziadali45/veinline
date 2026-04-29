@@ -5,6 +5,19 @@ Keep a Changelog and versions follow Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-26
+
+### Added
+
+- Blood shortage playbook (migration v61): days-of-cover,
+  alert levels with hysteresis, prescribed actions.
+- Targeted donor recall campaigns (migration v62): segments,
+  channel mix, funnel conversion, stop rules.
+
+### Changed
+
+- Split pbm 580 and maintenance 579 at real seams.
+
 ## [0.21.0] - 2026-12-26
 
 ### Added
