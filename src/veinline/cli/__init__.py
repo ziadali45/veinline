@@ -71,6 +71,7 @@ from veinline.cli import (
     rare_blood_cli,
     reaction_cli,
     reactions_cli,
+    recall_campaign_cli,
     recipient_cli,
     recruitment_cli,
     reporting_cli,
@@ -143,6 +144,7 @@ AREAS: tuple[Area, ...] = (
     fractionation_cli.AREA,
     capacity_cli.AREA,
     shortage_cli.AREA,
+    recall_campaign_cli.AREA,
 )
 
 
