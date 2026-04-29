@@ -135,6 +135,13 @@ def _campaign_text(item: RecordedCampaign) -> str:
             f" {result.cost_per_usable_minor} minor\tstop {stop}")
 
 
+def _emit_item(args: argparse.Namespace, item: RecordedCampaign, out: TextIO,
+               exit_code: int) -> int:
+    """Print one campaign payload; the caller judges the exit code."""
+    cli.emit(args, _campaign_payload(item), _campaign_text(item), out)
+    return exit_code
+
+
 def _launch(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     at = cli.at_moment(args)
     campaign = RecallCampaign(
@@ -152,8 +159,7 @@ def _launch(args: argparse.Namespace, store: Store, out: TextIO) -> int:
                           for kind in ("contacts", "cost_minor")}),
         recorded_at=at, actor=args.actor, notes=args.notes)
     item = RecallCampaignStore(store).launch(campaign, at=at, actor=args.actor)
-    cli.emit(args, _campaign_payload(item), _campaign_text(item), out)
-    return 0 if item.assessment.pace_feasible else 1
+    return _emit_item(args, item, out, 0 if item.assessment.pace_feasible else 1)
 
 
 def _record(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -165,8 +171,7 @@ def _record(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         spend_minor=args.spend_minor, recorded_at=at, actor=args.actor,
         notes=args.notes)
     item = RecallCampaignStore(store).record_outcome(outcome, at=at, actor=args.actor)
-    cli.emit(args, _campaign_payload(item), _campaign_text(item), out)
-    return 1 if item.assessment.below_target else 0
+    return _emit_item(args, item, out, 1 if item.assessment.below_target else 0)
 
 
 def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:

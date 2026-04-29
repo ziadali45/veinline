@@ -16,12 +16,7 @@ from datetime import datetime, timezone
 from fractions import Fraction
 
 from veinline.blood import BloodGroup
-from veinline.recall_campaigns import (
-    CampaignOutcome,
-    ChannelMix,
-    RecallCampaign,
-    RecallCandidate,
-)
+from veinline.recall_campaigns import CampaignOutcome, ChannelMix, RecallCampaign, RecallCandidate
 
 AT = datetime(2026, 12, 26, 9, 0, tzinfo=timezone.utc)
 

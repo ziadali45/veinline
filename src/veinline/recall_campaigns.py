@@ -214,18 +214,24 @@ def select_segment(campaign: RecallCampaign,
 
 
 @dataclass(frozen=True, kw_only=True)
-class CampaignOutcome(Noted):
-    """One day's funnel counts and actual spend, in minor units."""
+class FunnelTotals:
+    """Funnel counts and spend, shared by a day and its assessment."""
 
-    outcome_id: str
-    campaign_id: str
-    day_index: int
     contacted: int
     responses: int
     bookings: int
     donations: int
     usable_units: int
     spend_minor: int
+
+
+@dataclass(frozen=True, kw_only=True)
+class CampaignOutcome(FunnelTotals, Noted):
+    """One day's funnel counts and actual spend, in minor units."""
+
+    outcome_id: str
+    campaign_id: str
+    day_index: int
     recorded_at: datetime
     actor: str
 
@@ -248,19 +254,13 @@ def validate_outcome(outcome: CampaignOutcome) -> CampaignOutcome:
                           campaign_id=require_identifier, actor=require_text)
 
 
-@dataclass(frozen=True)
-class CampaignAssessment:
+@dataclass(frozen=True, kw_only=True)
+class CampaignAssessment(FunnelTotals):
     """Exact funnel, cost, pacing, projection, and stop verdict."""
 
     campaign: RecallCampaign
     days_recorded: int
     elapsed_days: int
-    contacted: int
-    responses: int
-    bookings: int
-    donations: int
-    usable_units: int
-    spend_minor: int
     response_rate: Fraction | None
     booking_rate: Fraction | None
     donation_rate: Fraction | None
@@ -350,6 +350,10 @@ def assess(campaign: RecallCampaign,
     required_per_day = (Fraction(remaining_units, remaining_days)
                         if remaining_days else None)
     bookings_per_day = exact_rate(totals["bookings"], elapsed)
+    utilisation = (bookings_per_day / checked.daily_booking_capacity
+                   if bookings_per_day is not None else None)
+    headroom = (checked.daily_booking_capacity - bookings_per_day
+                if bookings_per_day is not None else None)
     return CampaignAssessment(
         campaign=checked, days_recorded=len(outcomes), elapsed_days=elapsed,
         **totals,
@@ -362,10 +366,7 @@ def assess(campaign: RecallCampaign,
         remaining_units=remaining_units, remaining_contacts=remaining_contacts,
         remaining_days=remaining_days, required_usable_per_day=required_per_day,
         bookings_per_day=bookings_per_day,
-        capacity_utilisation=(bookings_per_day / checked.daily_booking_capacity
-                              if bookings_per_day is not None else None),
-        capacity_headroom_per_day=(checked.daily_booking_capacity - bookings_per_day
-                                   if bookings_per_day is not None else None),
+        capacity_utilisation=utilisation, capacity_headroom_per_day=headroom,
         planned_contacts_per_day=Fraction(checked.segment_size, checked.duration_days),
         pace_feasible=(remaining_units == 0 or (required_per_day is not None
                        and required_per_day <= checked.daily_booking_capacity)),
