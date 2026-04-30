@@ -2941,4 +2941,97 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
                    "plan_id, recorded_at, scenario_id"),
         ),
     ),
+    (
+        61,
+        _migration(
+            # Blood shortage playbook: one assessment freezing a
+            # stock cell's issuable units, exact daily use (fraction
+            # text), and the raw/effective alert levels hysteresis
+            # decided; cover and gaps derive live. Actions record
+            # the prescribed response, hospital-facing kinds carrying
+            # hospital/channel/acknowledged as the communication log.
+            _table(
+                "shortage_assessments",
+                _pk("assessment_id"),
+                _texts("site_name component_type blood_group"),
+                _int("available_units"),
+                _texts("daily_use previous_level raw_level level recorded_at"),
+                _ACTOR,
+                _NOTES,
+                "CHECK (available_units BETWEEN 0 AND 1000000)",
+                "CHECK (raw_level IN ('green', 'amber', 'red'))",
+                "CHECK (level IN ('green', 'amber', 'red'))",
+                "CHECK (previous_level IN ('', 'green', 'amber', 'red'))",
+            ),
+            _index("shortage_assessments_cell_idx", "shortage_assessments",
+                   "site_name, component_type, blood_group, recorded_at, assessment_id"),
+            _table(
+                "shortage_actions",
+                _pk("action_id"),
+                _ref("assessment_id", "shortage_assessments", "assessment_id"),
+                _text("kind"),
+                _int("units"),
+                _blank_texts("hospital_name channel"),
+                _flag("acknowledged"),
+                _text("recorded_at"),
+                _ACTOR,
+                _NOTES,
+                "CHECK (units BETWEEN 0 AND 1000000)",
+                "CHECK (acknowledged IN (0, 1))",
+            ),
+            _index("shortage_actions_assessment_idx", "shortage_actions",
+                   "assessment_id, recorded_at, action_id"),
+        ),
+    ),
+    (
+        62,
+        _migration(
+            # Targeted donor recall campaigns: one campaign freezing
+            # its segment rule (group, antigen-negative set as JSON,
+            # lapsed window), channel mix, target, capacity, budget,
+            # and stop thresholds (response floor as exact fraction
+            # text), plus one funnel outcome row per campaign day.
+            # Conversion, cost, pacing, and stop verdicts are derived.
+            _table(
+                "recall_campaigns",
+                _pk("campaign_id"),
+                _texts("name blood_group required_antigens"),
+                _ints("lapsed_min_days lapsed_max_days segment_size"
+                      " target_usable_units daily_booking_capacity duration_days"
+                      " budget_minor max_cost_per_usable_minor"
+                      " sms_contacts email_contacts phone_contacts letter_contacts"
+                      " sms_cost_minor email_cost_minor phone_cost_minor"
+                      " letter_cost_minor"),
+                _texts("min_response_rate recorded_at"),
+                _ACTOR,
+                _NOTES,
+                "CHECK (lapsed_min_days >= 1 AND lapsed_max_days >= lapsed_min_days)",
+                "CHECK (segment_size >= 1 AND target_usable_units >= 1)",
+                "CHECK (target_usable_units <= segment_size)",
+                "CHECK (daily_booking_capacity >= 1 AND duration_days >= 1)",
+                "CHECK (budget_minor >= 0 AND max_cost_per_usable_minor >= 1)",
+                "CHECK (sms_contacts + email_contacts + phone_contacts"
+                " + letter_contacts = segment_size)",
+            ),
+            _index("recall_campaigns_group_idx", "recall_campaigns",
+                   "blood_group, recorded_at, campaign_id"),
+            _table(
+                "recall_campaign_outcomes",
+                _pk("outcome_id"),
+                _ref("campaign_id", "recall_campaigns", "campaign_id"),
+                _ints("day_index contacted responses bookings donations"
+                      " usable_units spend_minor"),
+                _text("recorded_at"),
+                _ACTOR,
+                _NOTES,
+                "UNIQUE (campaign_id, day_index)",
+                "CHECK (day_index >= 1 AND spend_minor >= 0)",
+                "CHECK (contacted >= responses AND responses >= bookings"
+                " AND bookings >= donations AND donations >= usable_units"
+                " AND usable_units >= 0)",
+            ),
+            _index("recall_outcomes_campaign_idx", "recall_campaign_outcomes",
+                   "campaign_id, day_index, outcome_id"),
+        ),
+    ),
 )
