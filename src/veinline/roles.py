@@ -167,6 +167,8 @@ READ_VERBS = frozenset({
     # pool/ship/yield record audited writes and ``lookback`` implicates
     # pools (area-scoped mutation below, because other lookbacks read).
     "pools",
+    # Recall-campaign reads: ``summary`` above only reports;
+    # launch/record record audited writes and mutate by default.
 })
 
 # Read verbs whose spelling is a mutation in another area: ``qc``
@@ -206,7 +208,11 @@ MUTATION_VERBS_BY_AREA = {"pbm": frozenset({"screen", "plan", "salvage", "episod
                           "fractionation": frozenset({"lookback"}),
                           # Capacity plan/scenario record audited plans
                           # and deltas; summary above only reads.
-                          "capacity": frozenset({"plan", "scenario"})}
+                          "capacity": frozenset({"plan", "scenario"}),
+                          # Shortage assess/action record audited
+                          # assessments/actions; summary above reads.
+                          # ``action`` alone is the committee container.
+                          "shortage": frozenset({"assess", "action"})}
 
 
 def minimum_role(area: str) -> Role:
