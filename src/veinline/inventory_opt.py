@@ -80,14 +80,16 @@ def checked_aged(unit: AgedUnit) -> AgedUnit:
     return unit
 
 
+# Lower elapsed-fraction bounds, highest first; bounds inclusive.
+_BUCKET_BOUNDS = ((Fraction(1), AgeBucket.EXPIRED), (Fraction(3, 4), AgeBucket.OLD),
+                  (Fraction(1, 2), AgeBucket.AGEING), (Fraction(1, 4), AgeBucket.MID))
+
+
 def age_bucket(unit: AgedUnit) -> AgeBucket:
     """Exact bucket by elapsed shelf-life fraction; bounds inclusive."""
     checked_aged(unit)
     elapsed = Fraction(unit.age_days, unit.shelf_life_days)
-    for bound, bucket in ((Fraction(1), AgeBucket.EXPIRED),
-                          (Fraction(3, 4), AgeBucket.OLD),
-                          (Fraction(1, 2), AgeBucket.AGEING),
-                          (Fraction(1, 4), AgeBucket.MID)):
+    for bound, bucket in _BUCKET_BOUNDS:
         if elapsed >= bound:
             return bucket
     return AgeBucket.FRESH
