@@ -183,6 +183,11 @@ class PolicyCandidate:
     order_up_to: int
 
 
+def _rate_or(rate: Fraction | None, fallback: Fraction) -> Fraction:
+    """A possibly-undefined rate with its ranking fallback."""
+    return rate if rate is not None else fallback
+
+
 @dataclass(frozen=True)
 class CandidateResult:
     """A candidate with its replayed outcome and exact rank keys."""
@@ -193,12 +198,11 @@ class CandidateResult:
     @property
     def fill_rate(self) -> Fraction:
         """Fill rate for ranking; zero demand ranks every policy full."""
-        return self.run.fill_rate if self.run.fill_rate is not None else Fraction(1)
+        return _rate_or(self.run.fill_rate, Fraction(1))
 
     @property
     def wastage_rate(self) -> Fraction:
-        rate = self.run.wastage_rate
-        return rate if rate is not None else Fraction(0)
+        return _rate_or(self.run.wastage_rate, Fraction(0))
 
 
 def rank_candidates(demand: Sequence[int],
