@@ -14,6 +14,7 @@ former.
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
@@ -104,12 +105,16 @@ def parse_hbs_percent(text: str, field: str) -> Fraction:
                            Fraction(1, 100), Fraction(1))
 
 
+def ordered_antigens(names: Collection[str]) -> tuple[str, ...]:
+    """Antigen names in clinical reporting order, duplicates dropped."""
+    return tuple(name for name in ANTIGEN_ORDER if name in names)
+
+
 def parse_antigen_list(text: str | None) -> tuple[str, ...]:
     """Comma-separated antigen names, in clinical reporting order."""
     if not text:
         return ()
-    known = normalise_antigens(tuple(text.split(",")))
-    return tuple(name for name in ANTIGEN_ORDER if name in known)
+    return ordered_antigens(normalise_antigens(tuple(text.split(","))))
 
 
 def nadler_blood_volume_ml(sex: Sex, height_cm: int, weight_grams: int) -> Fraction:
