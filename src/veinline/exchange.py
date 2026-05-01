@@ -61,6 +61,7 @@ from veinline.exchange_inputs import (
     fraction_range,
     fraction_remaining,
     nadler_blood_volume_ml,
+    ordered_antigens,
     parse_antigen_list,
     parse_exchange_weight_kg,
     parse_haematocrit,
@@ -79,7 +80,6 @@ from veinline.exchange_sessions import (
 )
 from veinline.failures import reject
 from veinline.orders import normalise_antigens
-from veinline.phenotypes import ANTIGEN_ORDER
 from veinline.records import Noted, Reasoned
 from veinline.timeutil import require_aware
 from veinline.validation import require_int_range
@@ -234,8 +234,7 @@ def validate_plan(plan: ExchangePlan) -> ExchangePlan:
     checked = validation.cleaned_record(
         plan, plan_id=validation.require_identifier,
         patient_ref=validation.require_identifier, created_by=validation.require_text,
-        antibody_antigens=tuple(name for name in ANTIGEN_ORDER
-                                if name in plan.antibody_antigens))
+        antibody_antigens=ordered_antigens(plan.antibody_antigens))
     expected = _derived(checked)
     stored = (checked.fraction_remaining, checked.total_blood_volume_ml,
               checked.initial_rbc_ml, checked.target_rbc_ml, checked.donor_rbc_ml,
@@ -316,9 +315,8 @@ def check_candidate_unit(plan: ExchangePlan, candidate: CandidateUnit,
     matched = set(plan.match_level.antigens)
     patient_negative = matched if patient_negative_antigens is None else set(
         normalise_antigens(patient_negative_antigens))
-    required = tuple(name for name in ANTIGEN_ORDER
-                     if name in (matched & patient_negative)
-                     or name in plan.antibody_antigens)
+    required = ordered_antigens((matched & patient_negative)
+                                | set(plan.antibody_antigens))
     missing = tuple(name for name in required if name not in candidate.negative_antigens)
     candidate_reasons: list[str] = []
     if not red_cell_compatible(candidate.blood_group, plan.blood_group):
