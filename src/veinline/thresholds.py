@@ -1,0 +1,189 @@
+"""Clinical transfusion threshold decision support.
+
+One decision judges one component against the exact policy threshold
+for its indication/procedure: haemoglobin g/L (restrictive 70,
+cardiac/orthopaedic/cardiovascular 80, acute coronary syndrome a
+consider band of 80-90), platelets x10^9/L by procedure, plasma by
+INR, cryoprecipitate by fibrinogen g/L. The line itself never
+triggers: exactly at a threshold is borderline (reassess), below it
+(above for INR) indicated. Verdicts derive from stored inputs."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+from fractions import Fraction
+
+from veinline.blood import ComponentType
+from veinline.records import Noted
+from veinline.validation import ParseableEnum
+
+MIN_OVERRIDE_JUSTIFICATION_CHARS = 10
+PLASMA_DOSE_ML_PER_KG = 15
+PLASMA_UNIT_ML = 250
+# Expected rise from one unit/dose/pool, the exact divisor behind
+# every estimated-units-to-target figure below.
+HB_RISE_PER_UNIT_G_L = 10
+PLATELET_RISE_PER_DOSE = 30
+FIBRINOGEN_RISE_PER_POOL = Fraction(1, 2)
+
+
+class ThresholdContext(ParseableEnum):
+    """Indication (red cells/plasma/cryo) or procedure (platelets)."""
+
+    STABLE_RESTRICTIVE = "stable_restrictive"
+    CARDIAC_SURGERY = "cardiac_surgery"
+    ORTHOPAEDIC_SURGERY = "orthopaedic_surgery"
+    CARDIOVASCULAR_DISEASE = "cardiovascular_disease"
+    ACUTE_CORONARY_SYNDROME = "acute_coronary_syndrome"
+    SYMPTOMATIC_ANAEMIA = "symptomatic_anaemia"
+    ACTIVE_BLEEDING = "active_bleeding"
+    HAEMODYNAMIC_INSTABILITY = "haemodynamic_instability"
+    PROPHYLAXIS = "prophylaxis"
+    PROPHYLAXIS_HIGH_RISK = "prophylaxis_high_risk"
+    CENTRAL_VENOUS_CATHETER = "central_venous_catheter"
+    LUMBAR_PUNCTURE = "lumbar_puncture"
+    MAJOR_SURGERY = "major_surgery"
+    NEUROSURGERY = "neurosurgery"
+    POSTERIOR_EYE_SURGERY = "posterior_eye_surgery"
+    PLATELET_ACTIVE_BLEEDING = "platelet_active_bleeding"
+    INTRACRANIAL_BLEEDING = "intracranial_bleeding"
+    PLATELET_DYSFUNCTION = "platelet_dysfunction"
+    PLASMA_ACTIVE_BLEEDING = "plasma_active_bleeding"
+    PLASMA_PRE_PROCEDURE = "plasma_pre_procedure"
+    MASSIVE_TRANSFUSION = "massive_transfusion"
+    WARFARIN_REVERSAL = "warfarin_reversal"
+    INR_CORRECTION_WITHOUT_BLEEDING = "inr_correction_without_bleeding"
+    PLASMA_VOLUME_EXPANSION = "plasma_volume_expansion"
+    FIBRINOGEN_BLEEDING = "fibrinogen_bleeding"
+    OBSTETRIC_BLEEDING = "obstetric_bleeding"
+    FIBRINOGEN_CARDIAC_SURGERY = "fibrinogen_cardiac_surgery"
+    TRAUMA_BLEEDING = "trauma_bleeding"
+
+
+class OverrideReason(ParseableEnum):
+    """Why a decision departs from the threshold, captured verbatim."""
+
+    NONE = "none"
+    SYMPTOMATIC = "symptomatic"
+    CARDIAC_ISCHAEMIA = "cardiac_ischaemia"
+    ACTIVE_BLEEDING = "active_bleeding"
+    HAEMODYNAMIC_INSTABILITY = "haemodynamic_instability"
+    PLATELET_DYSFUNCTION = "platelet_dysfunction"
+    ANTIPLATELET_THERAPY = "antiplatelet_therapy"
+    PCC_UNAVAILABLE = "pcc_unavailable"
+    PATIENT_REFUSAL = "patient_refusal"
+    PALLIATIVE_CARE = "palliative_care"
+    CLINICIAN_JUDGEMENT = "clinician_judgement"
+
+
+class Trigger(ParseableEnum):
+    BELOW = "below"  # indicated strictly below the threshold
+    ABOVE = "above"  # indicated strictly above it (INR)
+    ALWAYS = "always"  # physiology/ratio-driven, number lags the loss
+    NEVER = "never"  # no threshold makes this indication appropriate
+    CONSIDER = "consider"  # borderline by construction (PCC first)
+
+
+@dataclass(frozen=True)
+class ThresholdPolicy:
+    """Exact threshold, consider-band top, and post target for a context."""
+
+    component_type: ComponentType
+    measurement: str  # decision field the threshold judges
+    trigger: Trigger
+    threshold: Fraction | None
+    band_upper: Fraction | None  # top of the consider band, if wider
+    target: Fraction | None  # aim after transfusion
+    unit_label: str
+
+
+_MEASURED = {ComponentType.RED_CELLS: ("hb_g_l", "g/L"),
+             ComponentType.PLATELETS: ("platelet_count", "x10^9/L"),
+             ComponentType.PLASMA: ("inr", "INR"),
+             ComponentType.CRYOPRECIPITATE: ("fibrinogen_g_l", "g/L")}
+
+
+def _policy(component: ComponentType, trigger: Trigger,
+            threshold: int | Fraction | None, target: int | Fraction | None,
+            band_upper: int | None = None) -> ThresholdPolicy:
+    measurement, unit = _MEASURED[component]
+    exact = None if threshold is None else Fraction(threshold)
+    return ThresholdPolicy(component, measurement, trigger, exact,
+                           None if band_upper is None else Fraction(band_upper),
+                           None if target is None else Fraction(target), unit)
+
+
+_RBC, _PLT = ComponentType.RED_CELLS, ComponentType.PLATELETS
+_FFP, _CRYO = ComponentType.PLASMA, ComponentType.CRYOPRECIPITATE
+_B, _A = Trigger.BELOW, Trigger.ABOVE
+_C = ThresholdContext
+
+POLICIES: dict[ThresholdContext, ThresholdPolicy] = {
+    _C.STABLE_RESTRICTIVE: _policy(_RBC, _B, 70, 80),
+    _C.CARDIAC_SURGERY: _policy(_RBC, _B, 80, 90),
+    _C.ORTHOPAEDIC_SURGERY: _policy(_RBC, _B, 80, 90),
+    _C.CARDIOVASCULAR_DISEASE: _policy(_RBC, _B, 80, 90),
+    _C.ACUTE_CORONARY_SYNDROME: _policy(_RBC, _B, 80, 90, 90),
+    _C.SYMPTOMATIC_ANAEMIA: _policy(_RBC, _B, 80, 90),
+    _C.ACTIVE_BLEEDING: _policy(_RBC, Trigger.ALWAYS, None, 80),
+    _C.HAEMODYNAMIC_INSTABILITY: _policy(_RBC, Trigger.ALWAYS, None, 80),
+    _C.PROPHYLAXIS: _policy(_PLT, _B, 10, 20),
+    _C.PROPHYLAXIS_HIGH_RISK: _policy(_PLT, _B, 20, 30),
+    _C.CENTRAL_VENOUS_CATHETER: _policy(_PLT, _B, 20, 30),
+    _C.LUMBAR_PUNCTURE: _policy(_PLT, _B, 40, 50),
+    _C.MAJOR_SURGERY: _policy(_PLT, _B, 50, 75),
+    _C.NEUROSURGERY: _policy(_PLT, _B, 100, 125),
+    _C.POSTERIOR_EYE_SURGERY: _policy(_PLT, _B, 100, 125),
+    _C.PLATELET_ACTIVE_BLEEDING: _policy(_PLT, _B, 50, 75),
+    _C.INTRACRANIAL_BLEEDING: _policy(_PLT, _B, 100, 125),
+    _C.PLATELET_DYSFUNCTION: _policy(_PLT, Trigger.ALWAYS, None, 75),
+    _C.PLASMA_ACTIVE_BLEEDING: _policy(_FFP, _A, Fraction(3, 2), Fraction(3, 2)),
+    _C.PLASMA_PRE_PROCEDURE: _policy(_FFP, _A, Fraction(3, 2), Fraction(3, 2)),
+    _C.MASSIVE_TRANSFUSION: _policy(_FFP, Trigger.ALWAYS, None, Fraction(3, 2)),
+    _C.WARFARIN_REVERSAL: _policy(_FFP, Trigger.CONSIDER, Fraction(3, 2),
+                                  Fraction(3, 2)),
+    _C.INR_CORRECTION_WITHOUT_BLEEDING: _policy(_FFP, Trigger.NEVER, None, None),
+    _C.PLASMA_VOLUME_EXPANSION: _policy(_FFP, Trigger.NEVER, None, None),
+    _C.FIBRINOGEN_BLEEDING: _policy(_CRYO, _B, Fraction(3, 2), 2),
+    _C.OBSTETRIC_BLEEDING: _policy(_CRYO, _B, 2, Fraction(5, 2)),
+    _C.FIBRINOGEN_CARDIAC_SURGERY: _policy(_CRYO, _B, Fraction(3, 2), 2),
+    _C.TRAUMA_BLEEDING: _policy(_CRYO, _B, Fraction(3, 2), 2),
+}
+
+# Units mean red-cell units, platelet adult therapeutic doses, plasma
+# units, or cryoprecipitate pools; caps keep a typo from recording 200.
+MAX_UNITS = {_RBC: 20, _PLT: 10, _FFP: 20, _CRYO: 10}
+MEASUREMENT_FIELDS = tuple(field for field, _ in _MEASURED.values())
+
+
+@dataclass(frozen=True)
+class ThresholdDecision(Noted):
+    """One threshold judgement: inputs frozen, verdict derived."""
+
+    decision_id: str
+    patient_ref: str
+    component_type: ComponentType
+    context: ThresholdContext
+    hb_g_l: int | None
+    platelet_count: int | None
+    inr: Fraction | None
+    fibrinogen_g_l: Fraction | None
+    weight_grams: int | None
+    units_given: int  # zero is a decision to withhold, judged alike
+    reassessed_between_units: bool
+    override_reason: OverrideReason
+    override_justification: str
+    decided_at: datetime
+    recorded_by: str
+
+    @property
+    def policy(self) -> ThresholdPolicy:
+        return POLICIES[self.context]
+
+    @property
+    def measurement(self) -> Fraction:
+        """The judged value, exact, whichever field the context names."""
+        value = getattr(self, self.policy.measurement)
+        return Fraction(value)
+
