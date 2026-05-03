@@ -15,8 +15,17 @@ from datetime import datetime
 from fractions import Fraction
 
 from veinline.blood import ComponentType
+from veinline.failures import reject
 from veinline.records import Noted
-from veinline.validation import ParseableEnum
+from veinline.timeutil import require_aware
+from veinline.validation import (
+    ParseableEnum,
+    cleaned_record,
+    require_exact_in_band,
+    require_identifier,
+    require_int_range,
+    require_text,
+)
 
 MIN_OVERRIDE_JUSTIFICATION_CHARS = 10
 PLASMA_DOSE_ML_PER_KG = 15
@@ -187,3 +196,68 @@ class ThresholdDecision(Noted):
         value = getattr(self, self.policy.measurement)
         return Fraction(value)
 
+
+def _validate_measurement(decision: ThresholdDecision) -> None:
+    policy = decision.policy
+    if policy.component_type is not decision.component_type:
+        reject(f"context {decision.context.value} judges "
+               f"{policy.component_type.value}, not {decision.component_type.value}",
+               "context_component_mismatch")
+    for field in MEASUREMENT_FIELDS:
+        present = getattr(decision, field) is not None
+        if field == policy.measurement and not present:
+            reject(f"{field} is required for {decision.context.value}",
+                   f"missing_{field}")
+        if field != policy.measurement and present:
+            reject(f"{field} does not judge {decision.context.value}",
+                   "measurement_not_applicable")
+    if decision.hb_g_l is not None:
+        require_int_range(decision.hb_g_l, "hb_g_l", minimum=20, maximum=200)
+    if decision.platelet_count is not None:
+        require_int_range(decision.platelet_count, "platelet_count",
+                          minimum=0, maximum=2000)
+    if decision.inr is not None:
+        require_exact_in_band(decision.inr, "inr", (Fraction(1, 2), Fraction(20)))
+    if decision.fibrinogen_g_l is not None:
+        require_exact_in_band(decision.fibrinogen_g_l, "fibrinogen_g_l",
+                              (Fraction(0), Fraction(10)))
+
+
+def _validate_weight_and_units(decision: ThresholdDecision) -> None:
+    if decision.component_type is ComponentType.PLASMA:
+        if decision.weight_grams is None:
+            reject("weight is required to dose plasma at 15 mL/kg", "missing_weight")
+        require_int_range(decision.weight_grams, "weight_grams",
+                          minimum=3_000, maximum=300_000)
+    elif decision.weight_grams is not None:
+        reject("weight only doses plasma decisions", "weight_not_applicable")
+    require_int_range(decision.units_given, "units_given", minimum=0,
+                      maximum=MAX_UNITS[decision.component_type])
+    if decision.reassessed_between_units and decision.units_given <= 1:
+        reject("reassessment between units needs more than one unit",
+               "reassessment_without_units")
+
+
+def _validate_override(decision: ThresholdDecision) -> str:
+    justification = decision.override_justification.strip()
+    if decision.override_reason is OverrideReason.NONE:
+        if justification:
+            reject("justification without an override reason is not captured",
+                   "justification_without_override")
+    elif len(justification) < MIN_OVERRIDE_JUSTIFICATION_CHARS:
+        reject(f"override {decision.override_reason.value} requires a justification "
+               f"of at least {MIN_OVERRIDE_JUSTIFICATION_CHARS} characters",
+               "override_justification_required")
+    return justification
+
+
+def validate_decision(decision: ThresholdDecision) -> ThresholdDecision:
+    """Return the normalised decision, refusing incoherent inputs."""
+    _validate_measurement(decision)
+    _validate_weight_and_units(decision)
+    justification = _validate_override(decision)
+    require_aware(decision.decided_at)
+    return cleaned_record(decision, decision_id=require_identifier,
+                          patient_ref=require_identifier,
+                          recorded_by=(require_text, "actor"),
+                          override_justification=justification)
