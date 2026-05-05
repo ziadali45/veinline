@@ -176,6 +176,7 @@ _KEY_COLUMNS = {
     "shortage_assessments": "assessment_id", "shortage_actions": "action_id",
     "recall_campaigns": "campaign_id",
     "recall_campaign_outcomes": "outcome_id",
+    "threshold_decisions": "decision_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and
