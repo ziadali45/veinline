@@ -169,6 +169,9 @@ READ_VERBS = frozenset({
     "pools",
     # Recall-campaign reads: ``summary`` above only reports;
     # launch/record record audited writes and mutate by default.
+    # Threshold reads: ``summary`` above only reports and ``assess``
+    # only judges (area-scoped below, other assesses mutate);
+    # record records an audited decision and mutates by default.
 })
 
 # Read verbs whose spelling is a mutation in another area: ``qc``
@@ -177,7 +180,10 @@ READ_VERBS = frozenset({
 # are listed here and checked with the area in hand.
 READ_VERBS_BY_AREA = {"qc": frozenset({"status"}), "ferritin": frozenset({"status"}),
                       # MTP assess only judges criteria; competency assess mutates.
-                      "mtp": frozenset({"assess"})}
+                      "mtp": frozenset({"assess"}),
+                      # Threshold assess only judges a decision;
+                      # shortage/competency assess record and mutate.
+                      "thresholds": frozenset({"assess"})}
 
 # Mutation verbs whose spelling is a read in another area: ``pbm plan``
 # records a bundle plan, while ``neonatal plan`` only reports volumes,

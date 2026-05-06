@@ -86,6 +86,7 @@ from veinline.cli import (
     stemcell_cli,
     testing_cli,
     therapeutic_cli,
+    thresholds_cli,
     transfer_cli,
     wastage_cli,
 )
@@ -145,6 +146,7 @@ AREAS: tuple[Area, ...] = (
     capacity_cli.AREA,
     shortage_cli.AREA,
     recall_campaign_cli.AREA,
+    thresholds_cli.AREA,
 )
 
 
