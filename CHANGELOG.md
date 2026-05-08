@@ -5,6 +5,12 @@ Keep a Changelog and versions follow Semantic Versioning.
 
 ## [Unreleased]
 
+### Added
+
+- Transfusion threshold decision support (migration v63): exact
+  Hb/platelet/INR/fibrinogen thresholds, single-unit policy,
+  reassessment windows, override capture, appropriateness classes.
+
 ## [0.22.0] - 2026-12-26
 
 ### Added
