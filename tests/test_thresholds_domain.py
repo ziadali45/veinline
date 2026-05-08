@@ -22,17 +22,21 @@ def decision(**changes: object) -> th.ThresholdDecision:
     return replace(base, **changes)  # type: ignore[arg-type]
 
 
+def policy_named(name: str) -> th.ThresholdPolicy:
+    return th.POLICIES[th.ThresholdContext.parse(name)]
+
+
 def test_hb_thresholds_exact_by_indication() -> None:
     expected = {"stable_restrictive": 70, "cardiac_surgery": 80,
                 "orthopaedic_surgery": 80, "cardiovascular_disease": 80,
                 "symptomatic_anaemia": 80}
     for name, threshold in expected.items():
-        policy = th.POLICIES[th.ThresholdContext.parse(name)]
+        policy = policy_named(name)
         assert policy.threshold == threshold and policy.unit_label == "g/L"
     acs = th.POLICIES[th.ThresholdContext.ACUTE_CORONARY_SYNDROME]
     assert (acs.threshold, acs.band_upper, acs.target) == (80, 90, 90)
     for name in ("active_bleeding", "haemodynamic_instability"):
-        assert th.POLICIES[th.ThresholdContext.parse(name)].trigger is th.Trigger.ALWAYS
+        assert policy_named(name).trigger is th.Trigger.ALWAYS
 
 
 def test_platelet_thresholds_exact_by_procedure() -> None:
@@ -42,19 +46,19 @@ def test_platelet_thresholds_exact_by_procedure() -> None:
                 "neurosurgery": 100, "posterior_eye_surgery": 100,
                 "intracranial_bleeding": 100}
     for name, threshold in expected.items():
-        policy = th.POLICIES[th.ThresholdContext.parse(name)]
+        policy = policy_named(name)
         assert policy.threshold == threshold
         assert policy.component_type is ComponentType.PLATELETS
 
 
 def test_plasma_and_fibrinogen_thresholds_exact() -> None:
     for name in ("plasma_active_bleeding", "plasma_pre_procedure", "warfarin_reversal"):
-        policy = th.POLICIES[th.ThresholdContext.parse(name)]
+        policy = policy_named(name)
         assert policy.threshold == Fraction(3, 2) and policy.trigger in (
             th.Trigger.ABOVE, th.Trigger.CONSIDER)
     assert th.POLICIES[th.ThresholdContext.OBSTETRIC_BLEEDING].threshold == 2
     for name in ("fibrinogen_bleeding", "fibrinogen_cardiac_surgery", "trauma_bleeding"):
-        assert th.POLICIES[th.ThresholdContext.parse(name)].threshold == Fraction(3, 2)
+        assert policy_named(name).threshold == Fraction(3, 2)
     assert th.POLICIES[th.ThresholdContext.PLASMA_VOLUME_EXPANSION].trigger is th.Trigger.NEVER
 
 
@@ -85,22 +89,25 @@ def judged(**changes: object) -> th.ThresholdAssessment:
     return th.assess_decision(decision(**changes))
 
 
+def component_judged(component: ComponentType, context: str, units: int,
+                     **kw: object) -> th.ThresholdAssessment:
+    return judged(component_type=component, context=th.ThresholdContext.parse(context),
+                  hb_g_l=None, units_given=units, **kw)
+
+
 def platelet(count: int, context: str, units: int = 1, **kw: object) -> th.ThresholdAssessment:
-    return judged(component_type=ComponentType.PLATELETS,
-                  context=th.ThresholdContext.parse(context), hb_g_l=None,
-                  platelet_count=count, units_given=units, **kw)
+    return component_judged(ComponentType.PLATELETS, context, units,
+                            platelet_count=count, **kw)
 
 
 def plasma(inr: Fraction, context: str, units: int, **kw: object) -> th.ThresholdAssessment:
-    return judged(component_type=ComponentType.PLASMA,
-                  context=th.ThresholdContext.parse(context), hb_g_l=None, inr=inr,
-                  weight_grams=70_000, units_given=units, **kw)
+    return component_judged(ComponentType.PLASMA, context, units, inr=inr,
+                            weight_grams=70_000, **kw)
 
 
 def cryo(fib: Fraction, context: str, units: int = 1, **kw: object) -> th.ThresholdAssessment:
-    return judged(component_type=ComponentType.CRYOPRECIPITATE,
-                  context=th.ThresholdContext.parse(context), hb_g_l=None,
-                  fibrinogen_g_l=fib, units_given=units, **kw)
+    return component_judged(ComponentType.CRYOPRECIPITATE, context, units,
+                            fibrinogen_g_l=fib, **kw)
 
 
 OVERRIDE = {"override_justification": "documented clinical reason"}
