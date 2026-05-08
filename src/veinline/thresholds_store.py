@@ -10,6 +10,7 @@ threshold ever changes; nothing verdict-shaped is stored.
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass, replace
 from fractions import Fraction
 
@@ -101,13 +102,10 @@ class ThresholdStore(Repository):
 
     def _matching(self, patient_ref: str | None,
                   component_type: ComponentType | None) -> tuple[JudgedDecision, ...]:
-        conditions, bound = [], []
-        if patient_ref is not None:
-            conditions.append("patient_ref = ?")
-            bound.append(patient_ref.strip())
-        if component_type is not None:
-            conditions.append("component_type = ?")
-            bound.append(component_type.value)
+        filters = (("patient_ref", patient_ref.strip() if patient_ref else None),
+                   ("component_type", component_type.value if component_type else None))
+        conditions = [f"{column} = ?" for column, value in filters if value is not None]
+        bound = [value for _, value in filters if value is not None]
         where = f" WHERE {' AND '.join(conditions)}" if conditions else ""
         rows = self._query_records(
             th.ThresholdDecision,
@@ -125,29 +123,27 @@ class ThresholdStore(Repository):
                   if classification is None
                   or item.assessment.classification is classification]
 
-        def count(verdict: th.Appropriateness) -> int:
-            return sum(1 for item in judged if item.assessment.classification is verdict)
+        counts = Counter(item.assessment.classification for item in judged)
 
         multi = [item for item in judged if item.decision.units_given > 1]
-        by_component = tuple(
-            ComponentThresholdCounts(
-                component,
-                sum(1 for item in judged if item.decision.component_type is component),
-                sum(1 for item in judged if item.decision.component_type is component
-                    and item.inappropriate),
-                sum(1 for item in judged if item.decision.component_type is component
-                    and item.decision.override_reason is not th.OverrideReason.NONE))
-            for component in (ComponentType.RED_CELLS, ComponentType.PLATELETS,
-                              ComponentType.PLASMA, ComponentType.CRYOPRECIPITATE)
-            if any(item.decision.component_type is component for item in judged))
+        by_component = []
+        for component in (ComponentType.RED_CELLS, ComponentType.PLATELETS,
+                          ComponentType.PLASMA, ComponentType.CRYOPRECIPITATE):
+            items = [item for item in judged if item.decision.component_type is component]
+            if items:
+                by_component.append(ComponentThresholdCounts(
+                    component, len(items),
+                    sum(1 for item in items if item.inappropriate),
+                    sum(1 for item in items
+                        if item.decision.override_reason is not th.OverrideReason.NONE)))
         return ThresholdSummary(
             tuple(judged[offset:offset + limit]), len(judged),
-            count(th.Appropriateness.APPROPRIATE),
-            count(th.Appropriateness.APPROPRIATE_WITH_OVERRIDE),
-            count(th.Appropriateness.BORDERLINE),
-            count(th.Appropriateness.INAPPROPRIATE),
+            counts[th.Appropriateness.APPROPRIATE],
+            counts[th.Appropriateness.APPROPRIATE_WITH_OVERRIDE],
+            counts[th.Appropriateness.BORDERLINE],
+            counts[th.Appropriateness.INAPPROPRIATE],
             sum(1 for item in judged
                 if item.decision.override_reason is not th.OverrideReason.NONE),
             len(multi),
             sum(1 for item in multi if not item.assessment.single_unit_compliant),
-            by_component)
+            tuple(by_component))

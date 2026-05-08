@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from conftest import assert_blank_actor, cli_json, cli_text
+from test_operator_cli import seed_cli_registry
 from veinline.roles import is_mutation
 
 RBC = ("thresholds", "assess", "--patient", "PAT-1", "--component-type", "red_cells",
@@ -99,9 +100,7 @@ def test_threshold_verbs_role_enforcement(db: Path) -> None:
     # Other areas' assess spellings keep their own meaning.
     assert is_mutation(["assess"], "shortage")
     assert not is_mutation(["assess"], "mtp")
-    for name, role in (("admin-1", "admin"), ("auditor-1", "viewer")):
-        cli_json(db, 0, "--actor", "admin-1", "operator", "add",
-                 "--actor-name", name, "--role", role)
+    seed_cli_registry(db)
     # A viewer may assess and summarise, but not record.
     assert cli_json(db, 0, "--actor", "auditor-1", *RBC,
                     "--hb-g-l", "65", "--units", "1")["classification"] == "appropriate"

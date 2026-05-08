@@ -122,19 +122,22 @@ def _judged_line(judged: JudgedDecision) -> str:
     return line
 
 
+def _emit_judged(args: argparse.Namespace, judged: JudgedDecision, out: TextIO) -> int:
+    """Full payload either way; exit 1 only when inappropriate."""
+    cli.emit(args, _judged_payload(judged), _judged_line(judged), out)
+    return 1 if judged.inappropriate else 0
+
+
 def _assess(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     del store  # a pure judgement; recording is the separate verb
     decision = th.validate_decision(_decision_from(args, "ASSESS"))
-    judged = JudgedDecision(decision, th.assess_decision(decision))
-    cli.emit(args, _judged_payload(judged), _judged_line(judged), out)
-    return 1 if judged.inappropriate else 0
+    return _emit_judged(args, JudgedDecision(decision, th.assess_decision(decision)), out)
 
 
 def _record(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     judged = ThresholdStore(store).record_decision(
         _decision_from(args, args.id), actor=args.actor)
-    cli.emit(args, _judged_payload(judged), _judged_line(judged), out)
-    return 1 if judged.inappropriate else 0
+    return _emit_judged(args, judged, out)
 
 
 def _summary_payload(summary: ThresholdSummary) -> dict[str, object]:
@@ -157,9 +160,7 @@ def _summary_payload(summary: ThresholdSummary) -> dict[str, object]:
 def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     thresholds = ThresholdStore(store)
     if args.decision_id:
-        judged = thresholds.get_decision(args.decision_id)
-        cli.emit(args, _judged_payload(judged), _judged_line(judged), out)
-        return 1 if judged.inappropriate else 0
+        return _emit_judged(args, thresholds.get_decision(args.decision_id), out)
     summary = thresholds.summary(
         patient_ref=args.patient,
         component_type=cli.parse_or_none(ComponentType, args.component_type),
