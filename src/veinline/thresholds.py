@@ -187,6 +187,10 @@ class ThresholdDecision(Noted):
     recorded_by: str
 
     @property
+    def is_plasma(self) -> bool:
+        return self.component_type is ComponentType.PLASMA
+
+    @property
     def policy(self) -> ThresholdPolicy:
         return POLICIES[self.context]
 
@@ -224,7 +228,7 @@ def _validate_measurement(decision: ThresholdDecision) -> None:
 
 
 def _validate_weight_and_units(decision: ThresholdDecision) -> None:
-    if decision.component_type is ComponentType.PLASMA:
+    if decision.is_plasma:
         if decision.weight_grams is None:
             reject("weight is required to dose plasma at 15 mL/kg", "missing_weight")
         require_int_range(decision.weight_grams, "weight_grams",
@@ -296,17 +300,16 @@ _SINGLE_UNIT_EXEMPT = frozenset({
 _WITHHOLDING_OVERRIDES = frozenset({OverrideReason.PATIENT_REFUSAL,
                                     OverrideReason.PALLIATIVE_CARE,
                                     OverrideReason.CLINICIAN_JUDGEMENT})
+_CLINICIAN = frozenset({OverrideReason.CLINICIAN_JUDGEMENT})
 _GIVING_OVERRIDES = {
-    ComponentType.RED_CELLS: frozenset({
+    ComponentType.RED_CELLS: _CLINICIAN | {
         OverrideReason.SYMPTOMATIC, OverrideReason.CARDIAC_ISCHAEMIA,
-        OverrideReason.ACTIVE_BLEEDING, OverrideReason.HAEMODYNAMIC_INSTABILITY,
-        OverrideReason.CLINICIAN_JUDGEMENT}),
-    ComponentType.PLATELETS: frozenset({
+        OverrideReason.ACTIVE_BLEEDING, OverrideReason.HAEMODYNAMIC_INSTABILITY},
+    ComponentType.PLATELETS: _CLINICIAN | {
         OverrideReason.PLATELET_DYSFUNCTION, OverrideReason.ANTIPLATELET_THERAPY,
-        OverrideReason.ACTIVE_BLEEDING, OverrideReason.CLINICIAN_JUDGEMENT}),
-    ComponentType.PLASMA: frozenset({OverrideReason.CLINICIAN_JUDGEMENT}),
-    ComponentType.CRYOPRECIPITATE: frozenset({
-        OverrideReason.ACTIVE_BLEEDING, OverrideReason.CLINICIAN_JUDGEMENT}),
+        OverrideReason.ACTIVE_BLEEDING},
+    ComponentType.PLASMA: _CLINICIAN,
+    ComponentType.CRYOPRECIPITATE: _CLINICIAN | {OverrideReason.ACTIVE_BLEEDING},
 }
 
 
@@ -338,7 +341,7 @@ def _ceil_div(numerator: Fraction, denominator: Fraction) -> int:
 def _estimated_units(decision: ThresholdDecision) -> tuple[int, int | None]:
     """Units to target at the expected rise, and plasma dose in mL."""
     policy, value = decision.policy, decision.measurement
-    if decision.component_type is ComponentType.PLASMA:
+    if decision.is_plasma:
         assert decision.weight_grams is not None  # validation requires it
         dose_ml = _ceil_div(Fraction(PLASMA_DOSE_ML_PER_KG * decision.weight_grams, 1000),
                             Fraction(1))
@@ -356,13 +359,13 @@ def _dose_bounds(decision: ThresholdDecision, estimated: int) -> tuple[int, int]
                             ThresholdContext.HAEMODYNAMIC_INSTABILITY,
                             ThresholdContext.MASSIVE_TRANSFUSION):
         return 1, MAX_UNITS[decision.component_type]
-    if decision.component_type is ComponentType.PLASMA:
+    if decision.is_plasma:
         return _ceil_div(Fraction(estimated), Fraction(2)), estimated
     return 1, estimated
 
 
 def _single_unit_compliant(decision: ThresholdDecision) -> bool:
-    if decision.component_type is ComponentType.PLASMA or decision.units_given <= 1:
+    if decision.is_plasma or decision.units_given <= 1:
         return True
     return decision.reassessed_between_units or decision.context in _SINGLE_UNIT_EXEMPT
 
@@ -407,6 +410,11 @@ class ThresholdAssessment(Reasoned):
         return self.classification is Appropriateness.INAPPROPRIATE
 
 
+def _override_verdict(valid: bool) -> Appropriateness:
+    return (Appropriateness.APPROPRIATE_WITH_OVERRIDE if valid
+            else Appropriateness.INAPPROPRIATE)
+
+
 def _classify(decision: ThresholdDecision, standing: IndicationStanding,
               bounds: tuple[int, int], single_ok: bool) -> tuple[Appropriateness, list[str]]:
     units, reasons = decision.units_given, [f"standing_{standing.value}"]
@@ -415,8 +423,7 @@ def _classify(decision: ThresholdDecision, standing: IndicationStanding,
         verdict, extra = Appropriateness.INAPPROPRIATE, ["multiple_units_without_reassessment"]
     elif standing is IndicationStanding.INDICATED and not units:
         valid = _override_valid(decision, giving=False)
-        verdict = (Appropriateness.APPROPRIATE_WITH_OVERRIDE if valid
-                   else Appropriateness.INAPPROPRIATE)
+        verdict = _override_verdict(valid)
         extra = ["withheld_with_override", override] if valid else ["indicated_but_withheld"]
     elif standing is IndicationStanding.INDICATED and units < bounds[0]:
         verdict, extra = Appropriateness.INAPPROPRIATE, ["dose_below_minimum"]
@@ -428,8 +435,7 @@ def _classify(decision: ThresholdDecision, standing: IndicationStanding,
         verdict, extra = Appropriateness.APPROPRIATE, ["not_indicated_and_withheld"]
     elif standing is IndicationStanding.NOT_INDICATED:
         valid = _override_valid(decision, giving=True)
-        verdict = (Appropriateness.APPROPRIATE_WITH_OVERRIDE if valid
-                   else Appropriateness.INAPPROPRIATE)
+        verdict = _override_verdict(valid)
         extra = ["given_with_override", override] if valid else ["given_above_threshold"]
     elif _override_valid(decision, giving=bool(units)):
         # Borderline: either course is defensible; a documented
@@ -470,7 +476,7 @@ def assess_decision(decision: ThresholdDecision) -> ThresholdAssessment:
     elif policy.threshold is not None and policy.trigger is Trigger.ABOVE:
         margin = checked.measurement - policy.threshold
     after, by, lab = REASSESSMENT[checked.component_type]
-    recommended = (estimated if checked.component_type is ComponentType.PLASMA else 1) \
+    recommended = (estimated if checked.is_plasma else 1) \
         if standing is IndicationStanding.INDICATED else 0
     return ThresholdAssessment(
         standing, classification, policy.threshold, policy.band_upper, policy.target,
