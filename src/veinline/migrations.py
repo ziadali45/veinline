@@ -3034,4 +3034,34 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
                    "campaign_id, day_index, outcome_id"),
         ),
     ),
+    (
+        63,
+        _migration(
+            # Transfusion threshold decisions: frozen inputs only
+            # (measurement exact as integer/Fraction text, units,
+            # reassessment, override reason + justification); the
+            # appropriateness verdict derives live from policy.
+            _table(
+                "threshold_decisions",
+                _pk("decision_id"),
+                _texts("patient_ref component_type context"),
+                "hb_g_l INTEGER",
+                "platelet_count INTEGER",
+                _optional_texts("inr fibrinogen_g_l"),
+                "weight_grams INTEGER",
+                _int("units_given"),
+                _flag("reassessed_between_units"),
+                _text("override_reason"),
+                _blank_texts("override_justification"),
+                _texts("decided_at recorded_by"),
+                _NOTES,
+                "CHECK (units_given >= 0)",
+                "CHECK (reassessed_between_units IN (0, 1))",
+            ),
+            _index("threshold_decisions_patient_idx", "threshold_decisions",
+                   "patient_ref, decided_at, decision_id"),
+            _index("threshold_decisions_component_idx", "threshold_decisions",
+                   "component_type, decided_at, decision_id"),
+        ),
+    ),
 )
