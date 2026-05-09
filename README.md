@@ -122,6 +122,7 @@ written to the audit trail), and `--version`.
 | `capacity` | Donor centre capacity plans, scenarios, demand-gap summary |
 | `shortage` | Blood shortage playbook: days of cover, alert levels, actions |
 | `recall-campaign` | Targeted donor recall: segment, channel mix, funnel, stop rules |
+| `thresholds` | Transfusion thresholds: Hb/platelet/INR/fibrinogen, overrides |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -315,6 +316,12 @@ guides live in `docs/`:
   planned minor-unit cost, response/booking/donation conversion,
   cost per usable unit, pacing against daily booking capacity,
   projections, and named stop rules.
+- `docs/thresholds.md` — transfusion threshold decision support:
+  exact haemoglobin thresholds by indication (restrictive 70,
+  cardiac 80, ACS 80–90 consider band), platelet thresholds by
+  procedure, plasma INR and fibrinogen triggers, single-unit
+  policy, reassessment windows, override justification capture,
+  and appropriateness classification.
 
 ## Configuration
 
@@ -416,7 +423,9 @@ Exit codes are stable and safe to script against:
   capacity plan, scenario, or summary whose effective capacity
   falls short of demand, or a shortage assessment, action, or
   summary whose cell stands at amber or red, or a recall campaign launched at a pace
-  beyond booking capacity or still below its usable-unit target.
+  beyond booking capacity or still below its usable-unit target, or a
+  transfusion threshold decision, assessment, or summary classified
+  inappropriate against its indication/procedure threshold.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database, a failed
   health check, a malformed `VEINLINE_SENTRY_DSN`, or an unexpected
