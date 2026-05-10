@@ -10,8 +10,9 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import datetime, timezone
+from fractions import Fraction
 
-from veinline.site_eval import VenueMeasures
+from veinline.site_eval import SiteEvaluation, SiteKind, VenueMeasures
 
 AT = datetime(2026, 12, 26, 9, 0, tzinfo=timezone.utc)
 
@@ -24,3 +25,16 @@ def make_measures(**changes: object) -> VenueMeasures:
         catchment_population=80_000, target_catchment_population=100_000,
         donation_stations=10)
     return replace(measures, **changes)  # type: ignore[arg-type]
+
+
+def make_evaluation(evaluation_id: str = "SE-1", **changes: object) -> SiteEvaluation:
+    """Riverside history: 12 sessions, 720 attendees, 600 donations,
+    540 usable, 900000 minor -- 50 donations/session, 1500/donation."""
+    evaluation = SiteEvaluation(
+        evaluation_id=evaluation_id, site_id="SITE-A", site_name="Riverside Hall",
+        kind=SiteKind.ESTABLISHED, measures=make_measures(), sessions_held=12,
+        attendees=720, donations=600, usable_units=540, total_cost_minor=900_000,
+        sessions_per_year=48, target_donations_per_session=45,
+        max_cost_per_donation_minor=1_600, min_overall_score=Fraction(3, 5),
+        recorded_at=AT, actor="ops-1")
+    return replace(evaluation, **changes)  # type: ignore[arg-type]
