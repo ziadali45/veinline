@@ -250,6 +250,19 @@ class SiteAssessment:
     power_headroom_kw: int
     parking_headroom_spaces: int
     catchment_gap_population: int  # target minus actual; negative is surplus
+    recommendation: Recommendation
+    drop_reasons: tuple[str, ...]
+    relocate_reasons: tuple[str, ...]
+    trial_verdict: str | None  # adopt/extend_trial/reject; None if established
+
+    @property
+    def drop_recommended(self) -> bool:
+        return self.recommendation is Recommendation.DROP
+
+    @property
+    def reason_codes(self) -> tuple[str, ...]:
+        """Every triggered reason, drop rules before relocate rules."""
+        return self.drop_reasons + self.relocate_reasons
 
 
 def assess_site(evaluation: SiteEvaluation) -> SiteAssessment:
@@ -263,16 +276,23 @@ def assess_site(evaluation: SiteEvaluation) -> SiteAssessment:
     measures = checked.measures
     sessions = checked.sessions_held
     per_donation = exact_rate(checked.total_cost_minor, checked.donations)
+    scores = score_site(measures)
+    yield_ratio = Fraction(checked.donations,
+                           sessions * checked.target_donations_per_session)
+    drop_reasons = _drop_reasons(checked, scores, yield_ratio, per_donation)
+    relocate_reasons = _relocate_reasons(checked, scores, yield_ratio, per_donation)
+    recommendation = (Recommendation.DROP if drop_reasons else
+                      Recommendation.RELOCATE if relocate_reasons
+                      else Recommendation.KEEP)
     return SiteAssessment(
-        evaluation=checked, scores=score_site(measures),
+        evaluation=checked, scores=scores,
         attendees_per_session=Fraction(checked.attendees, sessions),
         donations_per_session=Fraction(checked.donations, sessions),
         usable_per_session=Fraction(checked.usable_units, sessions),
         conversion_rate=exact_rate(checked.donations, checked.attendees),
         usable_rate=exact_rate(checked.usable_units, checked.donations),
         usable_per_attendee=exact_rate(checked.usable_units, checked.attendees),
-        yield_vs_target=Fraction(checked.donations,
-                                 sessions * checked.target_donations_per_session),
+        yield_vs_target=yield_ratio,
         cost_per_attendee_minor=exact_rate(checked.total_cost_minor, checked.attendees),
         cost_per_donation_minor=per_donation,
         cost_per_usable_minor=exact_rate(checked.total_cost_minor, checked.usable_units),
@@ -298,4 +318,108 @@ def assess_site(evaluation: SiteEvaluation) -> SiteAssessment:
         parking_headroom_spaces=(measures.parking_spaces
                                  - measures.required_parking_spaces),
         catchment_gap_population=(measures.target_catchment_population
-                                  - measures.catchment_population))
+                                  - measures.catchment_population),
+        recommendation=recommendation, drop_reasons=drop_reasons,
+        relocate_reasons=relocate_reasons,
+        trial_verdict=_trial_verdict(checked, scores, recommendation))
+
+
+# Recommendation thresholds, published so a verdict can be re-derived
+# by hand from the payload alone. Drop rules are hard failures;
+# relocate rules say the session works but the venue does not.
+DROP_OVERALL_SCORE = Fraction(2, 5)
+HARD_DIMENSION_FLOOR = Fraction(1, 2)  # power and space are safety-critical
+RELOCATE_WEAKEST_SCORE = Fraction(3, 5)
+
+
+def _drop_reasons(evaluation: SiteEvaluation, scores: SiteScores,
+                  yield_ratio: Fraction,
+                  cost_per_donation: Fraction | None) -> tuple[str, ...]:
+    checks = (
+        ("power_inadequate", scores.power < HARD_DIMENSION_FLOOR),
+        ("space_inadequate", scores.space < HARD_DIMENSION_FLOOR),
+        ("overall_score_low", scores.overall < DROP_OVERALL_SCORE),
+        ("no_donations", evaluation.donations == 0),
+        ("yield_below_half_target",
+         evaluation.donations > 0 and yield_ratio < Fraction(1, 2)),
+        ("cost_above_double_ceiling",
+         cost_per_donation is not None
+         and cost_per_donation > 2 * evaluation.max_cost_per_donation_minor),
+    )
+    return tuple(reason for reason, hit in checks if hit)
+
+
+def _relocate_reasons(evaluation: SiteEvaluation, scores: SiteScores,
+                      yield_ratio: Fraction,
+                      cost_per_donation: Fraction | None) -> tuple[str, ...]:
+    checks = (
+        ("overall_below_minimum", scores.overall < evaluation.min_overall_score),
+        ("weakest_dimension_low", scores.weakest_score < RELOCATE_WEAKEST_SCORE),
+        ("yield_below_target", evaluation.donations > 0 and yield_ratio < 1),
+        ("cost_above_ceiling",
+         cost_per_donation is not None
+         and cost_per_donation > evaluation.max_cost_per_donation_minor),
+    )
+    return tuple(reason for reason, hit in checks if hit)
+
+
+def _trial_verdict(evaluation: SiteEvaluation, scores: SiteScores,
+                   recommendation: Recommendation) -> str | None:
+    """Adopt / extend / reject for a trial site; None when established.
+
+    Unsafe power or space rejects at once, however few sessions ran.
+    Otherwise a trial needs ``TRIAL_MIN_SESSIONS`` sessions before it
+    can be adopted, a relocate-grade trial may extend only up to
+    ``TRIAL_MAX_SESSIONS``, and a drop-grade trial is rejected.
+    """
+    if evaluation.kind is not SiteKind.TRIAL:
+        return None
+    if scores.power < HARD_DIMENSION_FLOOR or scores.space < HARD_DIMENSION_FLOOR:
+        return "reject"
+    if evaluation.sessions_held < TRIAL_MIN_SESSIONS:
+        return "extend_trial"
+    if recommendation is Recommendation.KEEP:
+        return "adopt"
+    if (recommendation is Recommendation.RELOCATE
+            and evaluation.sessions_held < TRIAL_MAX_SESSIONS):
+        return "extend_trial"
+    return "reject"
+
+
+@dataclass(frozen=True)
+class RankedSite:
+    """One site's standing: position and exact gap to the leader."""
+
+    rank: int
+    assessment: SiteAssessment
+    score_gap_to_leader: Fraction
+
+
+def rank_sites(assessments: tuple[SiteAssessment, ...]) -> tuple[RankedSite, ...]:
+    """Rank sites best first, exactly and deterministically.
+
+    Keep outranks relocate outranks drop; inside a recommendation
+    the higher overall score wins, then higher donations per
+    session, then lower cost per donation (a site with no cost per
+    donation sorts last), then site and evaluation id. One entry
+    per site: ranking two evaluations of one site is refused, so
+    callers pass each site's latest evaluation.
+    """
+    site_ids = [item.evaluation.site_id for item in assessments]
+    if len(set(site_ids)) != len(site_ids):
+        reject("ranking holds one evaluation per site", "duplicate_site_ranking")
+
+    def key(item: SiteAssessment) -> tuple[object, ...]:
+        cost = item.cost_per_donation_minor
+        return (item.recommendation.rank_order, -item.scores.overall,
+                -item.donations_per_session, cost is None,
+                cost if cost is not None else Fraction(0),
+                item.evaluation.site_id, item.evaluation.evaluation_id)
+
+    ordered = sorted(assessments, key=key)
+    if not ordered:
+        return ()
+    leader = ordered[0].scores.overall
+    return tuple(RankedSite(rank=position, assessment=item,
+                            score_gap_to_leader=leader - item.scores.overall)
+                 for position, item in enumerate(ordered, start=1))
