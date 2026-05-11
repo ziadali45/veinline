@@ -5,30 +5,16 @@ from __future__ import annotations
 from fractions import Fraction
 
 from conftest import refused
-from site_eval_helpers import make_evaluation, make_measures
+from site_eval_helpers import (
+    make_drop_evaluation,
+    make_evaluation,
+    make_measures,
+    make_relocate_evaluation,
+)
 from veinline.site_eval import Recommendation, SiteKind, assess_site, rank_sites
 
-
-def _relocate(evaluation_id: str = "SE-1", **changes: object):  # type: ignore[no-untyped-def]
-    """Access 1/2, parking 1/2, yield 30/45, cost 2000 over ceiling."""
-    base: dict[str, object] = {
-        "measures": make_measures(access_minutes=60, space_sqm=160,
-                                  available_power_kw=50, parking_spaces=20,
-                                  catchment_population=60_000),
-        "sessions_held": 10, "attendees": 400, "donations": 300,
-        "usable_units": 270, "total_cost_minor": 600_000}
-    return make_evaluation(evaluation_id, **{**base, **changes})
-
-
-def _drop(evaluation_id: str = "SE-1", **changes: object):  # type: ignore[no-untyped-def]
-    """Power 1/5, space 2/5, overall 91/300, yield 10/45, cost 5000."""
-    base: dict[str, object] = {
-        "measures": make_measures(access_minutes=90, space_sqm=80,
-                                  available_power_kw=20, backup_power=False,
-                                  parking_spaces=10, catchment_population=30_000),
-        "sessions_held": 8, "attendees": 160, "donations": 80,
-        "usable_units": 64, "total_cost_minor": 400_000}
-    return make_evaluation(evaluation_id, **{**base, **changes})
+_relocate = make_relocate_evaluation
+_drop = make_drop_evaluation
 
 
 def test_keep_relocate_drop_reasons_exactly() -> None:
