@@ -18,6 +18,7 @@ from veinline.cli import common as cli
 from veinline.records import render_values
 from veinline.site_eval import (
     DIMENSION_WEIGHTS,
+    RankedSite,
     SiteAssessment,
     SiteEvaluation,
     SiteKind,
@@ -56,6 +57,17 @@ def register(sub: cli.SubParsers) -> None:
     evaluate.add_argument("--min-overall-score", default="3/5",
                           help="keep floor, exact fraction (default 3/5)")
     cli.add_mutation_arguments(evaluate)
+    rank = commands.add_parser(
+        "rank", help="rank sites by latest evaluation; exit 1 if any drop")
+    rank.add_argument("--kind", default=None, help="only established or trial")
+    cli.add_page_arguments(rank)
+    summary = commands.add_parser(
+        "summary", help="site standings; exit 1 while any drop stands")
+    summary.add_argument("site_id", nargs="?", default=None,
+                         help="one site's latest evaluation")
+    summary.add_argument("--kind", default=None,
+                         help="aggregate only established or trial sites")
+    cli.add_page_arguments(summary)
 
 
 def _assessment_payload(result: SiteAssessment) -> dict[str, object]:
@@ -161,5 +173,65 @@ def _evaluate(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     return _emit_site(args, result, out)
 
 
+def _ranked_payload(ranked: tuple[RankedSite, ...]) -> list[dict[str, object]]:
+    return [{"rank": item.rank,
+             "score_gap_to_leader": _fraction(item.score_gap_to_leader),
+             **_site_payload(item.assessment)} for item in ranked]
+
+
+def _ranked_lines(ranked: tuple[RankedSite, ...]) -> list[str]:
+    return [f"#{item.rank}\t{_site_text(item.assessment)}"
+            f"\tgap {item.score_gap_to_leader}" for item in ranked]
+
+
+def _rank(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    ranked = SiteEvalStore(store).ranking(
+        kind=cli.parse_or_none(SiteKind, args.kind), **cli.page_kwargs(args))
+    drop_sites = [item.assessment.evaluation.site_id for item in ranked
+                  if item.assessment.drop_recommended]
+    payload: dict[str, object] = {"sites": _ranked_payload(ranked),
+                                  "count": len(ranked),
+                                  "drop_sites": drop_sites}
+    lines = [f"ranked sites {len(ranked)}\tdrop {','.join(drop_sites) or '-'}",
+             *_ranked_lines(ranked)]
+    cli.emit(args, payload,
+             "\n".join(lines) if ranked else "no site evaluations", out)
+    return 1 if drop_sites else 0
+
+
+def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    sites = SiteEvalStore(store)
+    if args.site_id:
+        return _emit_site(args, sites.latest_for_site(args.site_id), out)
+    summary = sites.summary(kind=cli.parse_or_none(SiteKind, args.kind),
+                            **cli.page_kwargs(args))
+    payload: dict[str, object] = {
+        "sites": _ranked_payload(summary.ranked), "count": len(summary.ranked),
+        "keep_sites": summary.keep_sites, "relocate_sites": summary.relocate_sites,
+        "drop_sites": list(summary.drop_sites), "trial_sites": summary.trial_sites,
+        "total_sessions": summary.total_sessions,
+        "total_attendees": summary.total_attendees,
+        "total_donations": summary.total_donations,
+        "total_usable_units": summary.total_usable_units,
+        "total_cost_minor": summary.total_cost_minor,
+        "cost_per_donation_minor": _fraction(summary.cost_per_donation_minor),
+        "cost_per_usable_minor": _fraction(summary.cost_per_usable_minor),
+        "mean_overall_score": _fraction(summary.mean_overall_score),
+        "best_site": summary.best_site, "worst_site": summary.worst_site,
+        "drop_recommended": summary.drop_recommended,
+    }
+    header = (f"sites {len(summary.ranked)}\tkeep {summary.keep_sites}"
+              f"\trelocate {summary.relocate_sites}"
+              f"\tdrop {','.join(summary.drop_sites) or '-'}"
+              f"\tdonations {summary.total_donations}"
+              f"\tcost/donation {summary.cost_per_donation_minor} minor"
+              f"\tmean score {summary.mean_overall_score}")
+    lines = [header, *_ranked_lines(summary.ranked)]
+    cli.emit(args, payload,
+             "\n".join(lines) if summary.ranked else "no site evaluations", out)
+    return 1 if summary.drop_recommended else 0
+
+
 AREA = cli.DbArea("site-eval", register, cli.area_run(
-    {"evaluate": _evaluate}, "site-eval_command"))
+    {"evaluate": _evaluate, "rank": _rank, "summary": _summary},
+    "site-eval_command"))
