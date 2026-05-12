@@ -189,13 +189,12 @@ def _rank(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         kind=cli.parse_or_none(SiteKind, args.kind), **cli.page_kwargs(args))
     drop_sites = [item.assessment.evaluation.site_id for item in ranked
                   if item.assessment.drop_recommended]
-    payload: dict[str, object] = {"sites": _ranked_payload(ranked),
-                                  "count": len(ranked),
-                                  "drop_sites": drop_sites}
+    payload = {"sites": _ranked_payload(ranked), "count": len(ranked),
+                   "drop_sites": drop_sites}
     lines = [f"ranked sites {len(ranked)}\tdrop {','.join(drop_sites) or '-'}",
              *_ranked_lines(ranked)]
-    cli.emit(args, payload,
-             "\n".join(lines) if ranked else "no site evaluations", out)
+    cli.emit(args, payload, "\n".join(lines) if ranked
+             else "no site evaluations", out)
     return 1 if drop_sites else 0
 
 
@@ -218,8 +217,7 @@ def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         "cost_per_usable_minor": _fraction(summary.cost_per_usable_minor),
         "mean_overall_score": _fraction(summary.mean_overall_score),
         "best_site": summary.best_site, "worst_site": summary.worst_site,
-        "drop_recommended": summary.drop_recommended,
-    }
+        "drop_recommended": summary.drop_recommended}
     header = (f"sites {len(summary.ranked)}\tkeep {summary.keep_sites}"
               f"\trelocate {summary.relocate_sites}"
               f"\tdrop {','.join(summary.drop_sites) or '-'}"
@@ -227,8 +225,8 @@ def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:
               f"\tcost/donation {summary.cost_per_donation_minor} minor"
               f"\tmean score {summary.mean_overall_score}")
     lines = [header, *_ranked_lines(summary.ranked)]
-    cli.emit(args, payload,
-             "\n".join(lines) if summary.ranked else "no site evaluations", out)
+    cli.emit(args, payload, "\n".join(lines) if summary.ranked
+             else "no site evaluations", out)
     return 1 if summary.drop_recommended else 0
 
 

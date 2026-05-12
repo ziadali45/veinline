@@ -3,7 +3,7 @@
 from datetime import timedelta
 from fractions import Fraction
 
-from conftest import ACTOR, NOW, refused
+from conftest import ACTOR, NOW, audit_values, refused
 from test_mtp_store import CRITICAL
 from veinline.mtp_store import MtpStore
 from veinline.store import Store
@@ -50,7 +50,6 @@ def test_pack_refusals(store: Store) -> None:
     refused("mtp_not_active", lambda: mtp_store.issue_pack("MTP-1", actor=ACTOR))
     summary = mtp_store.summary("MTP-1")
     assert summary.next_pack is None and len(summary.packs) == 1
-    actions = [row[0] for row in store.query(
-        "SELECT action FROM audit_log ORDER BY audit_id")]
-    assert actions == ["mtp_activation.activate", "mtp_pack_issue.issue",
+    assert audit_values(store, "action") == [
+        "mtp_activation.activate", "mtp_pack_issue.issue",
                        "mtp_activation.deactivate"]

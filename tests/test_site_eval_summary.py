@@ -36,8 +36,9 @@ def _seeded(store: Store) -> SiteEvalStore:
 def test_ranking_uses_latest_per_site(store: Store) -> None:
     sites = _seeded(store)
     ranked = sites.ranking()
-    assert [(item.rank, item.assessment.evaluation.site_id) for item in ranked] == [
-        (1, "SITE-A"), (2, "SITE-B"), (3, "SITE-C")]
+    assert [item.rank for item in ranked] == [1, 2, 3]
+    assert [item.assessment.evaluation.site_id for item in ranked] == [
+        "SITE-A", "SITE-B", "SITE-C"]
     assert ranked[0].assessment.evaluation.evaluation_id == "SE-1"
     page = sites.ranking(limit=1, offset=2)
     assert page[0].rank == 3  # global rank, not restarted per page

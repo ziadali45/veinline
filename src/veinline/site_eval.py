@@ -279,8 +279,8 @@ def assess_site(evaluation: SiteEvaluation) -> SiteAssessment:
     scores = score_site(measures)
     yield_ratio = Fraction(checked.donations,
                            sessions * checked.target_donations_per_session)
-    drop_reasons = _drop_reasons(checked, scores, yield_ratio, per_donation)
-    relocate_reasons = _relocate_reasons(checked, scores, yield_ratio, per_donation)
+    drop_reasons, relocate_reasons = _reasons(
+        checked, scores, yield_ratio, per_donation)
     recommendation = (Recommendation.DROP if drop_reasons else
                       Recommendation.RELOCATE if relocate_reasons
                       else Recommendation.KEEP)
@@ -332,35 +332,32 @@ HARD_DIMENSION_FLOOR = Fraction(1, 2)  # power and space are safety-critical
 RELOCATE_WEAKEST_SCORE = Fraction(3, 5)
 
 
-def _drop_reasons(evaluation: SiteEvaluation, scores: SiteScores,
-                  yield_ratio: Fraction,
-                  cost_per_donation: Fraction | None) -> tuple[str, ...]:
-    checks = (
+def _triggered(checks: tuple[tuple[str, bool], ...]) -> tuple[str, ...]:
+    """Names of the checks that fired, in published order."""
+    return tuple(reason for reason, hit in checks if hit)
+
+
+def _reasons(evaluation: SiteEvaluation, scores: SiteScores,
+             yield_ratio: Fraction,
+             cost: Fraction | None) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """(drop, relocate) reason codes that fired, each in published order."""
+    ceiling = evaluation.max_cost_per_donation_minor
+    drop = _triggered((
         ("power_inadequate", scores.power < HARD_DIMENSION_FLOOR),
         ("space_inadequate", scores.space < HARD_DIMENSION_FLOOR),
         ("overall_score_low", scores.overall < DROP_OVERALL_SCORE),
         ("no_donations", evaluation.donations == 0),
         ("yield_below_half_target",
          evaluation.donations > 0 and yield_ratio < Fraction(1, 2)),
-        ("cost_above_double_ceiling",
-         cost_per_donation is not None
-         and cost_per_donation > 2 * evaluation.max_cost_per_donation_minor),
-    )
-    return tuple(reason for reason, hit in checks if hit)
-
-
-def _relocate_reasons(evaluation: SiteEvaluation, scores: SiteScores,
-                      yield_ratio: Fraction,
-                      cost_per_donation: Fraction | None) -> tuple[str, ...]:
-    checks = (
+        ("cost_above_double_ceiling", cost is not None and cost > 2 * ceiling),
+    ))
+    relocate = _triggered((
         ("overall_below_minimum", scores.overall < evaluation.min_overall_score),
         ("weakest_dimension_low", scores.weakest_score < RELOCATE_WEAKEST_SCORE),
         ("yield_below_target", evaluation.donations > 0 and yield_ratio < 1),
-        ("cost_above_ceiling",
-         cost_per_donation is not None
-         and cost_per_donation > evaluation.max_cost_per_donation_minor),
-    )
-    return tuple(reason for reason, hit in checks if hit)
+        ("cost_above_ceiling", cost is not None and cost > ceiling),
+    ))
+    return drop, relocate
 
 
 def _trial_verdict(evaluation: SiteEvaluation, scores: SiteScores,
@@ -374,16 +371,16 @@ def _trial_verdict(evaluation: SiteEvaluation, scores: SiteScores,
     """
     if evaluation.kind is not SiteKind.TRIAL:
         return None
-    if scores.power < HARD_DIMENSION_FLOOR or scores.space < HARD_DIMENSION_FLOOR:
+    unsafe = scores.power < HARD_DIMENSION_FLOOR or scores.space < HARD_DIMENSION_FLOOR
+    if unsafe or (evaluation.sessions_held >= TRIAL_MIN_SESSIONS
+                  and recommendation is not Recommendation.KEEP
+                  and not (recommendation is Recommendation.RELOCATE
+                           and evaluation.sessions_held < TRIAL_MAX_SESSIONS)):
         return "reject"
-    if evaluation.sessions_held < TRIAL_MIN_SESSIONS:
+    if evaluation.sessions_held < TRIAL_MIN_SESSIONS or \
+            recommendation is Recommendation.RELOCATE:
         return "extend_trial"
-    if recommendation is Recommendation.KEEP:
-        return "adopt"
-    if (recommendation is Recommendation.RELOCATE
-            and evaluation.sessions_held < TRIAL_MAX_SESSIONS):
-        return "extend_trial"
-    return "reject"
+    return "adopt"
 
 
 @dataclass(frozen=True)
