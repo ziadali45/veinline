@@ -88,6 +88,22 @@ def assert_blank_actor(db_path: Path, *argv: str) -> None:
     assert cli_json(db_path, 2, *argv)["error"] == "blank_actor"
 
 
+def fraction_at(payload: dict[str, object], *keys: str) -> object:
+    """The exact fraction spelling at a nested JSON payload path."""
+    node: object = payload
+    for key in keys:
+        assert isinstance(node, dict)
+        node = node[key]
+    assert isinstance(node, dict)
+    return node["fraction"]
+
+
+def audit_values(store: Store, column: str) -> list[object]:
+    """One audit_log column in audit order, for actor/action checks."""
+    return [row[column] for row in store.query(
+        f"SELECT {column} FROM audit_log ORDER BY audit_id")]
+
+
 def cli_text(db_path: Path, expect: int, *argv: str) -> str:
     """Run the CLI, assert the exit code, return stdout."""
     code, text = run_cli(db_path, *argv)

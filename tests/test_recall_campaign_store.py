@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from fractions import Fraction
 
-from conftest import refused
+from conftest import audit_values, refused
 from recall_campaign_helpers import AT, make_campaign, make_outcome
 from veinline.blood import BloodGroup
 from veinline.recall_campaigns_store import RecallCampaignStore
@@ -25,12 +25,9 @@ def test_launch_record_round_trip_and_audit(store: Store) -> None:
     fetched = campaigns.assess_campaign("RC-1")
     assert fetched.campaign == make_campaign()
     assert fetched.outcomes == (make_outcome(actor="ops-2"),)
-    actions = [row["action"] for row in store.query(
-        "SELECT action FROM audit_log ORDER BY audit_id")]
-    assert actions == ["recall_campaign.launch", "recall_campaign.record"]
-    actors = [row["actor"] for row in store.query(
-        "SELECT actor FROM audit_log ORDER BY audit_id")]
-    assert actors == ["ops-1", "ops-2"]
+    assert audit_values(store, "action") == [
+        "recall_campaign.launch", "recall_campaign.record"]
+    assert audit_values(store, "actor") == ["ops-1", "ops-2"]
 
 
 def test_summary_aggregates_exactly(store: Store) -> None:

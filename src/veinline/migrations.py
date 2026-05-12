@@ -3064,4 +3064,44 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
                    "component_type, decided_at, decision_id"),
         ),
     ),
+    (
+        64,
+        _migration(
+            # Donor session site evaluations: one row freezing the
+            # venue measures, yield history, spend, and thresholds an
+            # evaluation was judged under (minimum score as exact
+            # fraction text). Scores, cost per donation, the
+            # keep/relocate/drop recommendation, and trial verdict
+            # are derived live, never stored.
+            _table(
+                "site_evaluations",
+                _pk("evaluation_id"),
+                _texts("site_id site_name kind"),
+                _ints("access_minutes target_access_minutes space_sqm"
+                      " required_space_sqm available_power_kw required_power_kw"),
+                _flag("backup_power"),
+                _ints("parking_spaces required_parking_spaces"
+                      " catchment_population target_catchment_population"
+                      " donation_stations sessions_held attendees donations"
+                      " usable_units total_cost_minor sessions_per_year"
+                      " target_donations_per_session"
+                      " max_cost_per_donation_minor"),
+                _texts("min_overall_score recorded_at"),
+                _ACTOR,
+                _NOTES,
+                "CHECK (kind IN ('established', 'trial'))",
+                "CHECK (backup_power IN (0, 1))",
+                "CHECK (sessions_held >= 1 AND sessions_per_year >= 1)",
+                "CHECK (attendees >= donations AND donations >= usable_units"
+                " AND usable_units >= 0)",
+                "CHECK (total_cost_minor >= 0"
+                " AND max_cost_per_donation_minor >= 1)",
+                "CHECK (donation_stations >= 1 AND required_power_kw >= 1)",
+            ),
+            _index("site_evaluations_site_idx", "site_evaluations",
+                   "site_id, recorded_at, evaluation_id"),
+            _index("site_evaluations_kind_idx", "site_evaluations",
+                   "kind, recorded_at, evaluation_id"),
+        ),
+    ),
 )

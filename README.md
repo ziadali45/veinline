@@ -123,6 +123,7 @@ written to the audit trail), and `--version`.
 | `shortage` | Blood shortage playbook: days of cover, alert levels, actions |
 | `recall-campaign` | Targeted donor recall: segment, channel mix, funnel, stop rules |
 | `thresholds` | Transfusion thresholds: Hb/platelet/INR/fibrinogen, overrides |
+| `site-eval` | Donor session site evaluation: exact scoring, yield, cost, keep/relocate/drop |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -322,6 +323,11 @@ guides live in `docs/`:
   procedure, plasma INR and fibrinogen triggers, single-unit
   policy, reassessment windows, override justification capture,
   and appropriateness classification.
+- `docs/site-eval.md` — donor session site evaluation: exact
+  access/space/power/parking/catchment scoring, yield history and
+  cost per donation in minor units, keep/relocate/drop reason
+  codes, trial-session adopt/extend/reject verdicts, and ranking
+  of each site's latest evaluation.
 
 ## Configuration
 
@@ -425,7 +431,9 @@ Exit codes are stable and safe to script against:
   summary whose cell stands at amber or red, or a recall campaign launched at a pace
   beyond booking capacity or still below its usable-unit target, or a
   transfusion threshold decision, assessment, or summary classified
-  inappropriate against its indication/procedure threshold.
+  inappropriate against its indication/procedure threshold, or a
+  site evaluation, ranking, or summary holding a drop
+  recommendation.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database, a failed
   health check, a malformed `VEINLINE_SENTRY_DSN`, or an unexpected
