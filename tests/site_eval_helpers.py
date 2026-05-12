@@ -40,27 +40,28 @@ def make_evaluation(evaluation_id: str = "SE-1", **changes: object) -> SiteEvalu
     return replace(evaluation, **changes)  # type: ignore[arg-type]
 
 
+def _preset(evaluation_id: str, measure_changes: dict[str, object],
+            history: dict[str, object], changes: dict[str, object]) -> SiteEvaluation:
+    base: dict[str, object] = {"measures": make_measures(**measure_changes), **history}
+    return make_evaluation(evaluation_id, **{**base, **changes})
+
+
 def make_relocate_evaluation(evaluation_id: str = "SE-1",
                              **changes: object) -> SiteEvaluation:
     """Access 1/2, parking 1/2, overall 137/200, yield 30/45,
     cost 2000/donation over the 1600 ceiling: relocate."""
-    base: dict[str, object] = {
-        "measures": make_measures(access_minutes=60, space_sqm=160,
-                                  available_power_kw=50, parking_spaces=20,
-                                  catchment_population=60_000),
-        "sessions_held": 10, "attendees": 400, "donations": 300,
-        "usable_units": 270, "total_cost_minor": 600_000}
-    return make_evaluation(evaluation_id, **{**base, **changes})
+    return _preset(evaluation_id, {"access_minutes": 60, "space_sqm": 160, "available_power_kw": 50,
+                    "parking_spaces": 20, "catchment_population": 60_000},
+                   {"sessions_held": 10, "attendees": 400, "donations": 300,
+                    "usable_units": 270, "total_cost_minor": 600_000}, changes)
 
 
 def make_drop_evaluation(evaluation_id: str = "SE-1",
                          **changes: object) -> SiteEvaluation:
     """Power 1/5, space 2/5, overall 91/300, yield 10/45,
     cost 5000/donation: drop on five hard rules."""
-    base: dict[str, object] = {
-        "measures": make_measures(access_minutes=90, space_sqm=80,
-                                  available_power_kw=20, backup_power=False,
-                                  parking_spaces=10, catchment_population=30_000),
-        "sessions_held": 8, "attendees": 160, "donations": 80,
-        "usable_units": 64, "total_cost_minor": 400_000}
-    return make_evaluation(evaluation_id, **{**base, **changes})
+    return _preset(evaluation_id, {"access_minutes": 90, "space_sqm": 80, "available_power_kw": 20,
+                    "backup_power": False, "parking_spaces": 10,
+                    "catchment_population": 30_000},
+                   {"sessions_held": 8, "attendees": 160, "donations": 80,
+                    "usable_units": 64, "total_cost_minor": 400_000}, changes)

@@ -7,7 +7,7 @@ from fractions import Fraction
 
 import pytest
 
-from conftest import ACTOR, refused
+from conftest import ACTOR, audit_values, refused
 from shortage_helpers import AT, make_action
 from veinline.blood import BloodGroup, ComponentType
 from veinline.shortage import ActionKind, AlertLevel
@@ -95,9 +95,8 @@ def test_actions_must_fit_playbook_and_log_communications(
         make_action(units=5), at=AT, actor=ACTOR))
     refused("assessment_not_found", lambda: shortage.record_action(
         make_action("ACT-4", "SH-404"), at=AT, actor=ACTOR))
-    actions = [row["action"] for row in
-               store.query("SELECT action FROM audit_log ORDER BY audit_id")]
-    assert actions == ["shortage.assessment", "shortage.action", "shortage.action"]
+    assert audit_values(store, "action") == [
+        "shortage.assessment", "shortage.action", "shortage.action"]
 
 
 def test_summary_current_cells_worst_first(store: Store, shortage: ShortageStore) -> None:

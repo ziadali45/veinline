@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import timedelta
 from fractions import Fraction
 
-from conftest import refused
+from conftest import audit_values, refused
 from site_eval_helpers import AT, make_evaluation, make_measures
 from veinline.site_eval import Recommendation, SiteKind
 from veinline.site_eval_store import SiteEvalStore
@@ -33,15 +33,10 @@ def test_evaluate_round_trip_latest_and_audit(store: Store) -> None:
     assert [item.evaluation.evaluation_id
             for item in sites.list_evaluations()] == ["SE-1", "SE-2"]
     assert store.schema_version >= 63
-    actions = [row["action"] for row in store.query(
-        "SELECT action FROM audit_log ORDER BY audit_id")]
-    assert actions == ["site_eval.evaluate", "site_eval.evaluate"]
-    actors = [row["actor"] for row in store.query(
-        "SELECT actor FROM audit_log ORDER BY audit_id")]
-    assert actors == ["ops-1", "ops-2"]
-    detail = store.query(
-        "SELECT detail FROM audit_log ORDER BY audit_id")[0]["detail"]
-    assert "score 67/80" in detail and "recommendation keep" in detail
+    assert audit_values(store, "action") == ["site_eval.evaluate"] * 2
+    assert audit_values(store, "actor") == ["ops-1", "ops-2"]
+    detail = audit_values(store, "detail")[0]
+    assert "score 67/80" in str(detail) and "recommendation keep" in str(detail)
 
 
 def test_list_filters_by_kind_and_pages(store: Store) -> None:

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from conftest import ACTOR, assert_blank_actor, cli_json, cli_text
+from conftest import ACTOR, assert_blank_actor, cli_json, cli_text, fraction_at
 from veinline.roles import is_mutation
 
 EVALUATE = (
@@ -37,24 +37,20 @@ def _drop_tuple() -> tuple[str, ...]:
     return tuple(rewritten)
 
 
-def _fraction(payload: dict[str, object], *keys: str) -> object:
-    node: object = payload
-    for key in keys:
-        assert isinstance(node, dict)
-        node = node[key]
-    assert isinstance(node, dict)
-    return node["fraction"]
+def _assessment(payload: dict[str, object]) -> dict[str, object]:
+    assessment = payload["assessment"]
+    assert isinstance(assessment, dict)
+    return assessment
 
 
 def test_evaluate_keep_payload_exact(db: Path) -> None:
     payload = cli_json(db, 0, "--actor", ACTOR, *EVALUATE)
-    assert _fraction(payload, "assessment", "overall_score") == "67/80"
-    assert _fraction(payload, "assessment", "scores", "access", "score") == "3/4"
-    assert _fraction(payload, "assessment", "scores", "access", "weight") == "1/4"
-    assert _fraction(payload, "assessment", "cost_per_donation_minor") == "1500"
-    assert _fraction(payload, "assessment", "cost_per_usable_minor") == "5000/3"
-    assessment = payload["assessment"]
-    assert isinstance(assessment, dict)
+    assert fraction_at(payload, "assessment", "overall_score") == "67/80"
+    assert fraction_at(payload, "assessment", "scores", "access", "score") == "3/4"
+    assert fraction_at(payload, "assessment", "scores", "access", "weight") == "1/4"
+    assert fraction_at(payload, "assessment", "cost_per_donation_minor") == "1500"
+    assert fraction_at(payload, "assessment", "cost_per_usable_minor") == "5000/3"
+    assessment = _assessment(payload)
     assert assessment["recommendation"] == "keep"
     assert assessment["reason_codes"] == []
     assert assessment["trial_verdict"] is None
@@ -67,8 +63,7 @@ def test_evaluate_keep_payload_exact(db: Path) -> None:
 
 def test_evaluate_drop_exits_one_with_payload(db: Path) -> None:
     payload = cli_json(db, 1, "--actor", ACTOR, *_drop_tuple())
-    assessment = payload["assessment"]
-    assert isinstance(assessment, dict)
+    assessment = _assessment(payload)
     assert assessment["recommendation"] == "drop"
     assert assessment["drop_recommended"] is True
     assert "power_inadequate" in assessment["drop_reasons"]  # type: ignore[operator]
@@ -99,11 +94,11 @@ def test_rank_and_summary_exit_one_while_drop_stands(db: Path) -> None:
     assert [site["evaluation"]["site_id"] for site in sites] == ["SITE-A", "SITE-D"]  # type: ignore[index]
     assert [site["rank"] for site in sites] == [1, 2]  # type: ignore[index]
     assert ranked["drop_sites"] == ["SITE-D"]
-    assert _fraction(sites[1], "score_gap_to_leader") == "641/1200"  # 67/80 - 91/300  # type: ignore[arg-type]
+    assert fraction_at(sites[1], "score_gap_to_leader") == "641/1200"  # 67/80 - 91/300  # type: ignore[arg-type]
     summary = cli_json(db, 1, "site-eval", "summary")
     assert summary["keep_sites"] == 1 and summary["drop_sites"] == ["SITE-D"]
     assert summary["total_donations"] == 680
-    assert _fraction(summary, "cost_per_donation_minor") == "32500/17"
+    assert fraction_at(summary, "cost_per_donation_minor") == "32500/17"
     assert summary["best_site"] == "SITE-A" and summary["worst_site"] == "SITE-D"
     text = cli_text(db, 1, "site-eval", "rank")
     assert "#1" in text and "recommendation drop" in text
@@ -114,7 +109,7 @@ def test_summary_one_site_empty_and_unknown(db: Path) -> None:
     assert cli_json(db, 0, "site-eval", "summary")["count"] == 0
     _seed_keep_and_drop(db)
     one = cli_json(db, 0, "site-eval", "summary", "SITE-A")
-    assert _fraction(one, "assessment", "overall_score") == "67/80"
+    assert fraction_at(one, "assessment", "overall_score") == "67/80"
     assert cli_json(db, 1, "site-eval", "summary", "SITE-D")["assessment"][
         "recommendation"] == "drop"  # type: ignore[index]
     assert cli_json(db, 1, "site-eval", "summary", "SITE-Z")["error"] == \
