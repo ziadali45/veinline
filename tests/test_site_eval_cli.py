@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from conftest import ACTOR, assert_blank_actor, cli_json, cli_text
+from veinline.roles import is_mutation
 
 EVALUATE = (
     "site-eval", "evaluate", "--id", "SE-1", "--site-id", "SITE-A",
@@ -121,3 +122,11 @@ def test_summary_one_site_empty_and_unknown(db: Path) -> None:
     assert cli_json(db, 0, "site-eval", "rank", "--kind", "trial")["count"] == 0
     assert cli_json(db, 2, "site-eval", "rank", "--kind", "pop-up")["error"] == \
         "unknown_site_kind"
+
+
+def test_roles_classify_evaluate_as_mutation_rank_summary_as_reads() -> None:
+    # ``evaluate`` reads in screening but records here; rank/summary read.
+    assert is_mutation(["evaluate"], "site-eval") is True
+    assert is_mutation(["rank"], "site-eval") is False
+    assert is_mutation(["summary"], "site-eval") is False
+    assert is_mutation(["evaluate"], "screening") is False
