@@ -15,8 +15,8 @@ def test_riverside_yield_and_cost_exactly() -> None:
     assert result.attendees_per_session == 60
     assert result.donations_per_session == 50
     assert result.usable_per_session == 45
-    assert result.conversion_rate == Fraction(5, 6)
-    assert result.usable_rate == Fraction(9, 10)
+    assert (result.usable_rate, result.conversion_rate) == (
+        Fraction(9, 10), Fraction(5, 6))
     assert result.usable_per_attendee == Fraction(3, 4)
     assert result.yield_vs_target == Fraction(10, 9)
     assert result.cost_per_attendee_minor == 1_250

@@ -80,8 +80,7 @@ class SiteEvalStore(Repository):
         """Recorded evaluations oldest first, optionally by kind."""
         evaluations = self._page(
             "site_evaluations", {"kind": kind.value if kind else None},
-            "recorded_at, evaluation_id", SiteEvaluation,
-            limit=limit, offset=offset)
+            "recorded_at, evaluation_id", SiteEvaluation, limit=limit, offset=offset)
         return tuple(assess_site(item) for item in evaluations)
 
     def latest_per_site(self, *, kind: SiteKind | None = None
