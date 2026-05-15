@@ -5,7 +5,7 @@ from __future__ import annotations
 from fractions import Fraction
 
 from capacity_helpers import AT, make_inputs, make_plan, make_scenario
-from conftest import ACTOR, refused
+from conftest import ACTOR, audit_values, refused
 from veinline.capacity_store import CapacityStore
 from veinline.store import Store
 
@@ -59,9 +59,7 @@ def test_record_scenario_judged_and_audited(store: Store) -> None:
     listed = capacity.list_scenarios("CAP-1")
     assert [item.scenario.scenario_id for item in listed] == ["SCN-1"]
     assert listed[0].result.variant.effective_capacity == 2016
-    actions = [row["action"] for row in
-               store.query("SELECT action FROM audit_log ORDER BY audit_id")]
-    assert actions == ["capacity.plan", "capacity.scenario"]
+    assert audit_values(store, "action") == ["capacity.plan", "capacity.scenario"]
 
 
 def test_scenario_refusals_store_nothing(store: Store) -> None:
