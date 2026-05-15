@@ -5,6 +5,26 @@ Keep a Changelog and versions follow Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.23.0] - 2024-12-26
+
+### Added
+
+- Transfusion threshold decision support (migration v63):
+  indication/procedure thresholds, appropriateness, overrides.
+- Donor session site evaluation (migration v64): exact scoring,
+  yield/cost, keep/relocate/drop, trial verdicts, ranking.
+
+### Changed
+
+- Split inventory optimisation 575 and exchange 575 at real
+  seams; public imports unchanged.
+
+### Added
+
+- Transfusion threshold decision support (migration v63): exact
+  Hb/platelet/INR/fibrinogen thresholds, single-unit policy,
+  reassessment windows, override capture, appropriateness classes.
+
 ## [0.22.0] - 2024-12-26
 
 ### Added
