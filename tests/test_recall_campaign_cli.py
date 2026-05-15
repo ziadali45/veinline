@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from conftest import ACTOR, assert_blank_actor, cli_json, cli_text
+from conftest import ACTOR, assert_blank_actor, cli_json, cli_text, fraction_at
 
 LAUNCH = (
     "recall-campaign", "launch", "--id", "RC-1", "--name", "O-neg K-neg winter recall",
@@ -22,15 +22,6 @@ RECORD = (
     "--at", "2026-12-26T18:00")
 
 
-def _fraction(payload: dict[str, object], *keys: str) -> object:
-    node: object = payload
-    for key in keys:
-        assert isinstance(node, dict)
-        node = node[key]
-    assert isinstance(node, dict)
-    return node["fraction"]
-
-
 def test_launch_record_summary_below_target_payload(db: Path) -> None:
     launched = cli_json(db, 0, "--actor", ACTOR, *LAUNCH)
     campaign = launched["campaign"]
@@ -38,13 +29,13 @@ def test_launch_record_summary_below_target_payload(db: Path) -> None:
     assert campaign["required_antigens"] == ["K", "Fya"]
     mix = campaign["mix"]
     assert isinstance(mix, dict) and mix["planned_cost_minor"] == 20_600
-    assert _fraction(launched, "campaign", "mix", "shares", "sms") == "2/5"
-    assert _fraction(launched, "assessment", "required_usable_per_day") == "40/7"
+    assert fraction_at(launched, "campaign", "mix", "shares", "sms") == "2/5"
+    assert fraction_at(launched, "assessment", "required_usable_per_day") == "40/7"
     recorded = cli_json(db, 1, "--actor", ACTOR, *RECORD)  # below target, full payload
-    assert _fraction(recorded, "assessment", "response_rate") == "3/10"
-    assert _fraction(recorded, "assessment", "booking_rate") == "2/3"
-    assert _fraction(recorded, "assessment", "cost_per_usable_minor") == "500/3"
-    assert _fraction(recorded, "assessment", "capacity_utilisation") == "5/4"
+    assert fraction_at(recorded, "assessment", "response_rate") == "3/10"
+    assert fraction_at(recorded, "assessment", "booking_rate") == "2/3"
+    assert fraction_at(recorded, "assessment", "cost_per_usable_minor") == "500/3"
+    assert fraction_at(recorded, "assessment", "capacity_utilisation") == "5/4"
     assessment = recorded["assessment"]
     assert isinstance(assessment, dict)
     assert assessment["below_target"] is True
@@ -68,7 +59,7 @@ def test_target_met_exits_zero_and_tight_pace_exits_one(db: Path) -> None:
                    "--responses", "300", "--bookings", "200", "--donations", "100",
                    "--usable", "80", "--spend-minor", "20000",
                    "--at", "2026-12-30T18:00")
-    assert _fraction(met, "assessment", "target_progress") == "1"
+    assert fraction_at(met, "assessment", "target_progress") == "1"
     cli_json(db, 0, "recall-campaign", "summary")
     tight = tuple("5" if part == "40" else part for part in LAUNCH)
     tight = tuple("RC-2" if part == "RC-1" else part for part in tight)

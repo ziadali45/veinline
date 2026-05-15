@@ -169,6 +169,14 @@ READ_VERBS = frozenset({
     "pools",
     # Recall-campaign reads: ``summary`` above only reports;
     # launch/record record audited writes and mutate by default.
+    # Threshold reads: ``summary`` above only reports and ``assess``
+    # only judges (area-scoped below, other assesses mutate);
+    # record records an audited decision and mutates by default.
+    # Site-eval reads: ``summary`` above only reports and ``rank``
+    # only orders latest evaluations; ``evaluate`` records an
+    # audited evaluation (area-scoped mutation below, because the
+    # screening ``evaluate`` above only reads).
+    "rank",
 })
 
 # Read verbs whose spelling is a mutation in another area: ``qc``
@@ -177,7 +185,10 @@ READ_VERBS = frozenset({
 # are listed here and checked with the area in hand.
 READ_VERBS_BY_AREA = {"qc": frozenset({"status"}), "ferritin": frozenset({"status"}),
                       # MTP assess only judges criteria; competency assess mutates.
-                      "mtp": frozenset({"assess"})}
+                      "mtp": frozenset({"assess"}),
+                      # Threshold assess only judges a decision;
+                      # shortage/competency assess record and mutate.
+                      "thresholds": frozenset({"assess"})}
 
 # Mutation verbs whose spelling is a read in another area: ``pbm plan``
 # records a bundle plan, while ``neonatal plan`` only reports volumes,
@@ -212,7 +223,8 @@ MUTATION_VERBS_BY_AREA = {"pbm": frozenset({"screen", "plan", "salvage", "episod
                           # Shortage assess/action record audited
                           # assessments/actions; summary above reads.
                           # ``action`` alone is the committee container.
-                          "shortage": frozenset({"assess", "action"})}
+                          "shortage": frozenset({"assess", "action"}),
+                          "site-eval": frozenset({"evaluate"})}
 
 
 def minimum_role(area: str) -> Role:
