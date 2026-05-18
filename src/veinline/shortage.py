@@ -16,7 +16,8 @@ level per assessment, so red never jumps straight to green however
 large the delivery. Each level prescribes playbook actions (donor
 appeals, inter-site transfers, hospital notification, elective
 triage) with an owner and cadence; recording an action outside the
-level's playbook is refused by the store.
+level's playbook is refused by the store. Cover arithmetic and alert
+levels live in ``veinline.shortage_cover``, re-exported here.
 """
 
 from __future__ import annotations
@@ -29,101 +30,32 @@ from math import ceil
 from veinline import blood, validation
 from veinline.failures import reject
 from veinline.records import Noted
+from veinline.shortage_cover import (
+    MAX_AVAILABLE_UNITS,
+    MAX_DAILY_USE,
+    THRESHOLDS,
+    AlertLevel,
+    CoverThresholds,
+    cover_days,
+    effective_level,
+    exit_threshold,
+    raw_level,
+    thresholds_for,
+    units_to_reach,
+)
 
-MAX_AVAILABLE_UNITS = 1_000_000
 MAX_ACTION_UNITS = 1_000_000
-# Daily use is exact: a cell issuing one unit a week is 1/7, and the
-# ceiling keeps a mistyped denominator from inventing a shortage.
-MAX_DAILY_USE = Fraction(100_000)
 
-
-class AlertLevel(validation.ParseableEnum):
-    GREEN = "green"
-    AMBER = "amber"
-    RED = "red"
-
-    @property
-    def severity(self) -> int:
-        return _SEVERITY[self]
-
-    @property
-    def alerting(self) -> bool:
-        """Amber and red both demand playbook action; green does not."""
-        return self is not AlertLevel.GREEN
-
-
-_SEVERITY = {AlertLevel.GREEN: 0, AlertLevel.AMBER: 1, AlertLevel.RED: 2}
-_STEP_DOWN = {AlertLevel.RED: AlertLevel.AMBER, AlertLevel.AMBER: AlertLevel.GREEN,
-              AlertLevel.GREEN: AlertLevel.GREEN}
-
-
-@dataclass(frozen=True)
-class CoverThresholds:
-    """Exact day floors for one component and its hysteresis margin.
-
-    ``red_below``/``amber_below`` are exclusive floors: cover equal
-    to a floor is the better level. ``exit_margin`` is added to a
-    floor to leave the worse level, so entering amber at 4.9 days
-    (red cells) and leaving it again needs 6.0, not 5.0.
-    """
-
-    red_below: Fraction
-    amber_below: Fraction
-    exit_margin: Fraction
-
-
-THRESHOLDS: dict[blood.ComponentType, CoverThresholds] = {
-    # Red cells and whole blood: under 3 days red, under 5 amber.
-    blood.ComponentType.WHOLE_BLOOD: CoverThresholds(Fraction(3), Fraction(5), Fraction(1)),
-    blood.ComponentType.RED_CELLS: CoverThresholds(Fraction(3), Fraction(5), Fraction(1)),
-    # Platelets turn over in days: under 2 red, under 3 amber, and
-    # only half a day of margin or the shelf expires inside it.
-    blood.ComponentType.PLATELETS: CoverThresholds(Fraction(2), Fraction(3), Fraction(1, 2)),
-    # Frozen components are a buffer stock: under a week red,
-    # under a fortnight amber, two days to stand down.
-    blood.ComponentType.PLASMA: CoverThresholds(Fraction(7), Fraction(14), Fraction(2)),
-    blood.ComponentType.CRYOPRECIPITATE: CoverThresholds(Fraction(7), Fraction(14), Fraction(2)),
-}
-
-
-def thresholds_for(component_type: blood.ComponentType) -> CoverThresholds:
-    return THRESHOLDS[component_type]
-
-
-def raw_level(component_type: blood.ComponentType, cover: Fraction | None) -> AlertLevel:
-    """Band for ``cover`` alone, before hysteresis; None is unbounded."""
-    if cover is None:
-        return AlertLevel.GREEN
-    cover_bands = thresholds_for(component_type)
-    if cover < cover_bands.red_below:
-        return AlertLevel.RED
-    return AlertLevel.AMBER if cover < cover_bands.amber_below else AlertLevel.GREEN
-
-
-def exit_threshold(component_type: blood.ComponentType, level: AlertLevel) -> Fraction | None:
-    """Cover needed to step down out of ``level``; green has no exit."""
-    bands = thresholds_for(component_type)
-    floors = {AlertLevel.RED: bands.red_below, AlertLevel.AMBER: bands.amber_below}
-    floor = floors.get(level)
-    return None if floor is None else floor + bands.exit_margin
-
-
-def effective_level(component_type: blood.ComponentType, cover: Fraction | None,
-                    previous: AlertLevel | None) -> AlertLevel:
-    """Level after hysteresis against the cell's previous level.
-
-    Worsening (or no previous assessment) takes the raw band at
-    once. Improving steps down one level only when cover clears
-    that level's exit threshold; unbounded cover clears every exit
-    but still steps down one level per assessment.
-    """
-    raw = raw_level(component_type, cover)
-    if previous is None or raw.severity >= previous.severity:
-        return raw
-    needed = exit_threshold(component_type, previous)
-    if cover is None or (needed is not None and cover >= needed):
-        return _STEP_DOWN[previous]
-    return previous
+__all__ = [
+    "CHANNELS", "ELECTIVE_GUIDANCE", "MAX_ACTION_UNITS", "MAX_AVAILABLE_UNITS", "MAX_DAILY_USE",
+    "PLAYBOOK", "THRESHOLDS", "ActionKind", "AlertLevel", "CellStanding", "CoverThresholds",
+    "ElectiveGuidance", "PlaybookStep", "ShortageAction", "ShortageAssessment", "TransferOffer",
+    "TransferPlan", "cover_after_delivery", "cover_days", "effective_level", "elective_guidance",
+    "exit_threshold", "judge_assessment", "level_after_delivery", "missing_actions",
+    "plan_transfer", "playbook_for", "prescribed_kinds", "projected_units", "raw_level",
+    "standing", "substitute_groups", "thresholds_for", "units_to_reach", "validate_action",
+    "validate_assessment",
+]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -163,12 +95,11 @@ def validate_assessment(record: ShortageAssessment) -> ShortageAssessment:
     level is refused, so a hand-built or corrupted row cannot claim
     green over an empty shelf.
     """
-    _checked_inputs(record.available_units, record.daily_use)
+    cover = cover_days(record.available_units, record.daily_use)
     if record.previous_level and record.previous_level not in {
             level.value for level in AlertLevel}:
         reject(f"previous_level {record.previous_level!r} is not an alert level",
                "unknown_previous_level")
-    cover = cover_days(record.available_units, record.daily_use)
     if raw_level(record.component_type, cover) is not record.raw_level:
         reject("raw_level does not match the days of cover", "level_mismatch")
     if effective_level(record.component_type, cover, record.previous) is not record.level:
@@ -178,16 +109,6 @@ def validate_assessment(record: ShortageAssessment) -> ShortageAssessment:
                           site_name=validation.require_text, actor=validation.require_text)
 
 
-def cover_days(available_units: int, daily_use: Fraction) -> Fraction | None:
-    """Exact days the cell lasts; None when daily use is zero."""
-    _checked_inputs(available_units, daily_use)
-    return None if daily_use == 0 else Fraction(available_units) / daily_use
-
-
-def _checked_inputs(available_units: int, daily_use: Fraction) -> None:
-    validation.require_int_range(available_units, "available_units",
-                      minimum=0, maximum=MAX_AVAILABLE_UNITS)
-    validation.require_exact_in_band(daily_use, "daily_use", (Fraction(0), MAX_DAILY_USE))
 
 
 def judge_assessment(assessment_id: str, site_name: str, *,
@@ -212,16 +133,6 @@ def judge_assessment(assessment_id: str, site_name: str, *,
         recorded_at=recorded_at, actor=actor, notes=notes))
 
 
-def units_to_reach(available_units: int, daily_use: Fraction,
-                   cover_floor: Fraction) -> int:
-    """Whole units to add so cover reaches ``cover_floor`` days.
-
-    Ceiling, never rounding: 4.9 days of red cells needs the unit
-    that takes it to 5.0, and a fractional unit cannot be appealed
-    for, transferred, or issued.
-    """
-    shortfall = ceil(cover_floor * daily_use) - available_units
-    return max(0, shortfall)
 
 
 @dataclass(frozen=True)
