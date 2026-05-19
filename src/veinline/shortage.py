@@ -16,7 +16,9 @@ level per assessment, so red never jumps straight to green however
 large the delivery. Each level prescribes playbook actions (donor
 appeals, inter-site transfers, hospital notification, elective
 triage) with an owner and cadence; recording an action outside the
-level's playbook is refused by the store.
+level's playbook is refused by the store. Cover arithmetic and alert
+levels live in ``veinline.shortage_cover`` and prescribed actions
+in ``veinline.shortage_playbook``; both are re-exported here.
 """
 
 from __future__ import annotations
@@ -29,101 +31,45 @@ from math import ceil
 from veinline import blood, validation
 from veinline.failures import reject
 from veinline.records import Noted
+from veinline.shortage_cover import (
+    MAX_AVAILABLE_UNITS,
+    MAX_DAILY_USE,
+    THRESHOLDS,
+    AlertLevel,
+    CoverThresholds,
+    cover_days,
+    effective_level,
+    exit_threshold,
+    raw_level,
+    thresholds_for,
+    units_to_reach,
+)
+from veinline.shortage_playbook import (
+    CHANNELS,
+    ELECTIVE_GUIDANCE,
+    MAX_ACTION_UNITS,
+    PLAYBOOK,
+    ActionKind,
+    ElectiveGuidance,
+    PlaybookStep,
+    ShortageAction,
+    elective_guidance,
+    missing_actions,
+    playbook_for,
+    prescribed_kinds,
+    validate_action,
+)
 
-MAX_AVAILABLE_UNITS = 1_000_000
-MAX_ACTION_UNITS = 1_000_000
-# Daily use is exact: a cell issuing one unit a week is 1/7, and the
-# ceiling keeps a mistyped denominator from inventing a shortage.
-MAX_DAILY_USE = Fraction(100_000)
-
-
-class AlertLevel(validation.ParseableEnum):
-    GREEN = "green"
-    AMBER = "amber"
-    RED = "red"
-
-    @property
-    def severity(self) -> int:
-        return _SEVERITY[self]
-
-    @property
-    def alerting(self) -> bool:
-        """Amber and red both demand playbook action; green does not."""
-        return self is not AlertLevel.GREEN
-
-
-_SEVERITY = {AlertLevel.GREEN: 0, AlertLevel.AMBER: 1, AlertLevel.RED: 2}
-_STEP_DOWN = {AlertLevel.RED: AlertLevel.AMBER, AlertLevel.AMBER: AlertLevel.GREEN,
-              AlertLevel.GREEN: AlertLevel.GREEN}
-
-
-@dataclass(frozen=True)
-class CoverThresholds:
-    """Exact day floors for one component and its hysteresis margin.
-
-    ``red_below``/``amber_below`` are exclusive floors: cover equal
-    to a floor is the better level. ``exit_margin`` is added to a
-    floor to leave the worse level, so entering amber at 4.9 days
-    (red cells) and leaving it again needs 6.0, not 5.0.
-    """
-
-    red_below: Fraction
-    amber_below: Fraction
-    exit_margin: Fraction
-
-
-THRESHOLDS: dict[blood.ComponentType, CoverThresholds] = {
-    # Red cells and whole blood: under 3 days red, under 5 amber.
-    blood.ComponentType.WHOLE_BLOOD: CoverThresholds(Fraction(3), Fraction(5), Fraction(1)),
-    blood.ComponentType.RED_CELLS: CoverThresholds(Fraction(3), Fraction(5), Fraction(1)),
-    # Platelets turn over in days: under 2 red, under 3 amber, and
-    # only half a day of margin or the shelf expires inside it.
-    blood.ComponentType.PLATELETS: CoverThresholds(Fraction(2), Fraction(3), Fraction(1, 2)),
-    # Frozen components are a buffer stock: under a week red,
-    # under a fortnight amber, two days to stand down.
-    blood.ComponentType.PLASMA: CoverThresholds(Fraction(7), Fraction(14), Fraction(2)),
-    blood.ComponentType.CRYOPRECIPITATE: CoverThresholds(Fraction(7), Fraction(14), Fraction(2)),
-}
-
-
-def thresholds_for(component_type: blood.ComponentType) -> CoverThresholds:
-    return THRESHOLDS[component_type]
-
-
-def raw_level(component_type: blood.ComponentType, cover: Fraction | None) -> AlertLevel:
-    """Band for ``cover`` alone, before hysteresis; None is unbounded."""
-    if cover is None:
-        return AlertLevel.GREEN
-    cover_bands = thresholds_for(component_type)
-    if cover < cover_bands.red_below:
-        return AlertLevel.RED
-    return AlertLevel.AMBER if cover < cover_bands.amber_below else AlertLevel.GREEN
-
-
-def exit_threshold(component_type: blood.ComponentType, level: AlertLevel) -> Fraction | None:
-    """Cover needed to step down out of ``level``; green has no exit."""
-    bands = thresholds_for(component_type)
-    floors = {AlertLevel.RED: bands.red_below, AlertLevel.AMBER: bands.amber_below}
-    floor = floors.get(level)
-    return None if floor is None else floor + bands.exit_margin
-
-
-def effective_level(component_type: blood.ComponentType, cover: Fraction | None,
-                    previous: AlertLevel | None) -> AlertLevel:
-    """Level after hysteresis against the cell's previous level.
-
-    Worsening (or no previous assessment) takes the raw band at
-    once. Improving steps down one level only when cover clears
-    that level's exit threshold; unbounded cover clears every exit
-    but still steps down one level per assessment.
-    """
-    raw = raw_level(component_type, cover)
-    if previous is None or raw.severity >= previous.severity:
-        return raw
-    needed = exit_threshold(component_type, previous)
-    if cover is None or (needed is not None and cover >= needed):
-        return _STEP_DOWN[previous]
-    return previous
+__all__ = [
+    "CHANNELS", "ELECTIVE_GUIDANCE", "MAX_ACTION_UNITS", "MAX_AVAILABLE_UNITS", "MAX_DAILY_USE",
+    "PLAYBOOK", "THRESHOLDS", "ActionKind", "AlertLevel", "CellStanding", "CoverThresholds",
+    "ElectiveGuidance", "PlaybookStep", "ShortageAction", "ShortageAssessment", "TransferOffer",
+    "TransferPlan", "cover_after_delivery", "cover_days", "effective_level", "elective_guidance",
+    "exit_threshold", "judge_assessment", "level_after_delivery", "missing_actions",
+    "plan_transfer", "playbook_for", "prescribed_kinds", "projected_units", "raw_level",
+    "standing", "substitute_groups", "thresholds_for", "units_to_reach", "validate_action",
+    "validate_assessment",
+]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -163,12 +109,11 @@ def validate_assessment(record: ShortageAssessment) -> ShortageAssessment:
     level is refused, so a hand-built or corrupted row cannot claim
     green over an empty shelf.
     """
-    _checked_inputs(record.available_units, record.daily_use)
+    cover = cover_days(record.available_units, record.daily_use)
     if record.previous_level and record.previous_level not in {
             level.value for level in AlertLevel}:
         reject(f"previous_level {record.previous_level!r} is not an alert level",
                "unknown_previous_level")
-    cover = cover_days(record.available_units, record.daily_use)
     if raw_level(record.component_type, cover) is not record.raw_level:
         reject("raw_level does not match the days of cover", "level_mismatch")
     if effective_level(record.component_type, cover, record.previous) is not record.level:
@@ -178,16 +123,6 @@ def validate_assessment(record: ShortageAssessment) -> ShortageAssessment:
                           site_name=validation.require_text, actor=validation.require_text)
 
 
-def cover_days(available_units: int, daily_use: Fraction) -> Fraction | None:
-    """Exact days the cell lasts; None when daily use is zero."""
-    _checked_inputs(available_units, daily_use)
-    return None if daily_use == 0 else Fraction(available_units) / daily_use
-
-
-def _checked_inputs(available_units: int, daily_use: Fraction) -> None:
-    validation.require_int_range(available_units, "available_units",
-                      minimum=0, maximum=MAX_AVAILABLE_UNITS)
-    validation.require_exact_in_band(daily_use, "daily_use", (Fraction(0), MAX_DAILY_USE))
 
 
 def judge_assessment(assessment_id: str, site_name: str, *,
@@ -212,16 +147,6 @@ def judge_assessment(assessment_id: str, site_name: str, *,
         recorded_at=recorded_at, actor=actor, notes=notes))
 
 
-def units_to_reach(available_units: int, daily_use: Fraction,
-                   cover_floor: Fraction) -> int:
-    """Whole units to add so cover reaches ``cover_floor`` days.
-
-    Ceiling, never rounding: 4.9 days of red cells needs the unit
-    that takes it to 5.0, and a fractional unit cannot be appealed
-    for, transferred, or issued.
-    """
-    shortfall = ceil(cover_floor * daily_use) - available_units
-    return max(0, shortfall)
 
 
 @dataclass(frozen=True)
@@ -278,170 +203,6 @@ def standing(record: ShortageAssessment) -> CellStanding:
         universal_donor=blood.is_universal_donor(checked.blood_group,
                                            checked.component_type),
         units_after_one_day=projected_units(checked, Fraction(1)))
-
-
-class ActionKind(validation.ParseableEnum):
-    ROUTINE_STOCKTAKE = "routine_stocktake"
-    TARGETED_GROUP_APPEAL = "targeted_group_appeal"
-    DONOR_APPEAL = "donor_appeal"
-    INTER_SITE_TRANSFER = "inter_site_transfer"
-    HOSPITAL_NOTIFICATION = "hospital_notification"
-    ELECTIVE_TRIAGE_REVIEW = "elective_triage_review"
-    ELECTIVE_DEFERRAL = "elective_deferral"
-    EMERGENCY_STOCK_REVIEW = "emergency_stock_review"
-    STAND_DOWN_NOTICE = "stand_down_notice"
-
-    @property
-    def moves_units(self) -> bool:
-        """Appeals and transfers are counted in whole units sought."""
-        return self in (ActionKind.TARGETED_GROUP_APPEAL, ActionKind.DONOR_APPEAL,
-                        ActionKind.INTER_SITE_TRANSFER)
-
-    @property
-    def is_communication(self) -> bool:
-        """Hospital-facing entries form the communication log."""
-        return self in (ActionKind.HOSPITAL_NOTIFICATION, ActionKind.STAND_DOWN_NOTICE)
-
-
-@dataclass(frozen=True)
-class PlaybookStep:
-    """One prescribed action: who owns it and how often it repeats."""
-
-    kind: ActionKind
-    owner: str
-    cadence_hours: int
-    guidance: str
-
-
-def _step(kind: ActionKind, owner: str, cadence: int, guidance: str) -> PlaybookStep:
-    return PlaybookStep(kind, owner, cadence, guidance)
-
-
-PLAYBOOK: dict[AlertLevel, tuple[PlaybookStep, ...]] = {
-    AlertLevel.GREEN: (
-        _step(ActionKind.ROUTINE_STOCKTAKE, "inventory lead", 24,
-              "daily stocktake; no appeal, transfer, or triage change"),
-        _step(ActionKind.STAND_DOWN_NOTICE, "transfusion manager", 24,
-              "tell hospitals the alert is stood down and electives proceed"),
-    ),
-    AlertLevel.AMBER: (
-        _step(ActionKind.TARGETED_GROUP_APPEAL, "donor recruitment", 24,
-              "appeal to donors of the short group for the units_to_green gap"),
-        _step(ActionKind.INTER_SITE_TRANSFER, "inventory lead", 12,
-              "request transfer of the units_to_green gap from a green site"),
-        _step(ActionKind.HOSPITAL_NOTIFICATION, "transfusion manager", 24,
-              "notify hospitals of amber cover and elective review threshold"),
-        _step(ActionKind.ELECTIVE_TRIAGE_REVIEW, "transfusion practitioner", 24,
-              "consultant-review elective cases needing over 2 units of the cell"),
-        _step(ActionKind.ROUTINE_STOCKTAKE, "inventory lead", 12,
-              "stocktake twice daily until the exit threshold clears"),
-    ),
-    AlertLevel.RED: (
-        _step(ActionKind.DONOR_APPEAL, "donor recruitment", 12,
-              "general donor appeal plus targeted recall of the short group"),
-        _step(ActionKind.TARGETED_GROUP_APPEAL, "donor recruitment", 12,
-              "direct recall of lapsed donors of the short group"),
-        _step(ActionKind.INTER_SITE_TRANSFER, "inventory lead", 6,
-              "urgent transfer request; escalate unfilled after 6 hours"),
-        _step(ActionKind.HOSPITAL_NOTIFICATION, "transfusion manager", 12,
-              "notify hospitals of red cover, deferral rule, and next update"),
-        _step(ActionKind.ELECTIVE_DEFERRAL, "transfusion practitioner", 12,
-              "defer non-urgent elective cases needing the short cell"),
-        _step(ActionKind.EMERGENCY_STOCK_REVIEW, "transfusion manager", 6,
-              "review emergency stock and universal-group substitution"),
-    ),
-}
-
-
-def playbook_for(level: AlertLevel) -> tuple[PlaybookStep, ...]:
-    return PLAYBOOK[level]
-
-
-def prescribed_kinds(level: AlertLevel) -> tuple[ActionKind, ...]:
-    return tuple(step.kind for step in PLAYBOOK[level])
-
-
-def missing_actions(level: AlertLevel,
-                    recorded: tuple[ActionKind, ...]) -> tuple[ActionKind, ...]:
-    """Prescribed kinds with no recorded action yet, playbook order."""
-    done = set(recorded)
-    return tuple(kind for kind in prescribed_kinds(level) if kind not in done)
-
-
-@dataclass(frozen=True)
-class ElectiveGuidance:
-    """Elective triage rule for a level; urgent work always proceeds."""
-
-    decision: str  # proceed, consultant_review, defer_non_urgent
-    review_above_units: int | None  # None: no review threshold applies
-    guidance: str
-
-
-ELECTIVE_GUIDANCE: dict[AlertLevel, ElectiveGuidance] = {
-    AlertLevel.GREEN: ElectiveGuidance(
-        "proceed", None, "elective cases proceed without shortage review"),
-    AlertLevel.AMBER: ElectiveGuidance(
-        "consultant_review", 2,
-        "elective cases needing over 2 units of the cell need consultant review"),
-    AlertLevel.RED: ElectiveGuidance(
-        "defer_non_urgent", 0,
-        "defer non-urgent elective cases needing the cell; urgent and "
-        "emergency cases proceed and are reviewed after issue"),
-}
-
-
-def elective_guidance(level: AlertLevel) -> ElectiveGuidance:
-    return ELECTIVE_GUIDANCE[level]
-
-
-@dataclass(frozen=True, kw_only=True)
-class ShortageAction(Noted):
-    """One recorded playbook action against an assessment.
-
-    Hospital-facing kinds carry the hospital, channel, and whether
-    the hospital acknowledged; together they are the communication
-    log. Other kinds must leave those fields empty, and unit-moving
-    kinds must state whole units, so the log cannot blur an appeal
-    for 10 units into a phone call.
-    """
-
-    action_id: str
-    assessment_id: str
-    kind: ActionKind
-    units: int = 0  # units appealed for / requested / moved
-    hospital_name: str = ""
-    channel: str = ""  # phone, email, portal, meeting
-    acknowledged: bool = False
-    recorded_at: datetime
-    actor: str
-
-
-CHANNELS = frozenset({"phone", "email", "portal", "meeting"})
-
-
-def validate_action(action: ShortageAction) -> ShortageAction:
-    """Cross-field rules for one action; level fit is the store's."""
-    validation.require_int_range(action.units, "units", minimum=0, maximum=MAX_ACTION_UNITS)
-    hospital = action.hospital_name.strip()
-    channel = action.channel.strip().lower()
-    if action.kind.moves_units and action.units < 1:
-        reject(f"{action.kind.value} must state whole units sought", "units_required")
-    if not action.kind.moves_units and action.units:
-        reject(f"{action.kind.value} does not move units; units must be 0",
-               "units_not_applicable")
-    if action.kind.is_communication:
-        if not hospital:
-            reject("hospital communication must name the hospital", "hospital_required")
-        if channel not in CHANNELS:
-            known = ", ".join(sorted(CHANNELS))
-            reject(f"channel {action.channel!r} is not one of {known}", "unknown_channel")
-    elif hospital or channel or action.acknowledged:
-        reject("only hospital communication carries hospital/channel/acknowledged",
-               "communication_fields_not_applicable")
-    return validation.cleaned_record(
-        action, action_id=validation.require_identifier,
-        assessment_id=validation.require_identifier,
-        actor=validation.require_text, hospital_name=hospital, channel=channel)
 
 
 def substitute_groups(component_type: blood.ComponentType,
