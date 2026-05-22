@@ -3104,4 +3104,46 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
                    "kind, recorded_at, evaluation_id"),
         ),
     ),
+    (
+        65,
+        _migration(
+            # Donor consent: one row per grant of one scope on one
+            # form version (expiry frozen as granted, status derived
+            # live), and one row per withdrawal naming its grant.
+            # Coverage, suspension, and re-consent triggers derive
+            # from these rows and the form catalogue, never stored.
+            _table(
+                "consent_grants",
+                _pk("grant_id"),
+                _DONOR_REF,
+                _text("scope"),
+                _int("form_version"),
+                _texts("method granted_on expires_on"),
+                _ACTOR,
+                _NOTES,
+                "CHECK (scope IN ('donation', 'testing', 'research',"
+                " 'contact_email', 'contact_sms', 'contact_phone',"
+                " 'contact_post', 'data_sharing'))",
+                "CHECK (method IN ('in_person', 'paper', 'online', 'phone'))",
+                "CHECK (form_version >= 1 AND expires_on > granted_on)",
+            ),
+            _index("consent_grants_donor_idx", "consent_grants",
+                   "donor_id, scope, granted_on, grant_id"),
+            _table(
+                "consent_withdrawals",
+                _pk("withdrawal_id"),
+                _ref("grant_id", "consent_grants", "grant_id"),
+                _DONOR_REF,
+                _texts("scope withdrawn_on reason"),
+                _ACTOR,
+                _NOTES,
+                "UNIQUE (grant_id)",
+                "CHECK (scope IN ('donation', 'testing', 'research',"
+                " 'contact_email', 'contact_sms', 'contact_phone',"
+                " 'contact_post', 'data_sharing'))",
+            ),
+            _index("consent_withdrawals_donor_idx", "consent_withdrawals",
+                   "donor_id, withdrawn_on, withdrawal_id"),
+        ),
+    ),
 )
