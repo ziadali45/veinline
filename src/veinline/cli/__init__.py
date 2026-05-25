@@ -33,6 +33,7 @@ from veinline.cli import (
     competency_cli,
     component_cli,
     component_qc_cli,
+    consent_cli,
     consumables_cli,
     counselling_cli,
     custody_cli,
@@ -149,6 +150,7 @@ AREAS: tuple[Area, ...] = (
     recall_campaign_cli.AREA,
     thresholds_cli.AREA,
     site_eval_cli.AREA,
+    consent_cli.AREA,
 )
 
 
