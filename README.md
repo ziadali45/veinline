@@ -124,6 +124,7 @@ written to the audit trail), and `--version`.
 | `recall-campaign` | Targeted donor recall: segment, channel mix, funnel, stop rules |
 | `thresholds` | Transfusion thresholds: Hb/platelet/INR/fibrinogen, overrides |
 | `site-eval` | Donor session site evaluation: exact scoring, yield, cost, keep/relocate/drop |
+| `consent` | Donor consent: scoped versioned grants, withdrawal effects, exact coverage |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
