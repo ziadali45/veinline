@@ -177,6 +177,8 @@ READ_VERBS = frozenset({
     # audited evaluation (area-scoped mutation below, because the
     # screening ``evaluate`` above only reads).
     "rank",
+    # Consent reads: ``summary`` above only reports coverage;
+    # grant/withdraw record audited consent and mutate by default.
 })
 
 # Read verbs whose spelling is a mutation in another area: ``qc``
