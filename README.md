@@ -329,6 +329,10 @@ guides live in `docs/`:
   cost per donation in minor units, keep/relocate/drop reason
   codes, trial-session adopt/extend/reject verdicts, and ranking
   of each site's latest evaluation.
+- `docs/consent.md` — donor consent management: eight scopes
+  (donation, testing, research, contact channels, data sharing) on
+  versioned forms, expiry and renewal windows, exact required
+  coverage, withdrawal effects per scope, and re-consent triggers.
 
 ## Configuration
 
