@@ -124,6 +124,7 @@ written to the audit trail), and `--version`.
 | `recall-campaign` | Targeted donor recall: segment, channel mix, funnel, stop rules |
 | `thresholds` | Transfusion thresholds: Hb/platelet/INR/fibrinogen, overrides |
 | `site-eval` | Donor session site evaluation: exact scoring, yield, cost, keep/relocate/drop |
+| `consent` | Donor consent: scoped versioned grants, withdrawal effects, exact coverage |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -328,6 +329,10 @@ guides live in `docs/`:
   cost per donation in minor units, keep/relocate/drop reason
   codes, trial-session adopt/extend/reject verdicts, and ranking
   of each site's latest evaluation.
+- `docs/consent.md` — donor consent management: eight scopes
+  (donation, testing, research, contact channels, data sharing) on
+  versioned forms, expiry and renewal windows, exact required
+  coverage, withdrawal effects per scope, and re-consent triggers.
 
 ## Configuration
 
