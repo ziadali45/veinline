@@ -363,9 +363,11 @@ def _allocation_order(stock: FridgeStock, issue: RemoteIssue) -> tuple[BloodGrou
     substitutes = [group for group in STOCKED_GROUPS
                    if group is not issue.patient_group
                    and compatible(group, issue.patient_group, stock.component_type)]
-    # Rh-matched substitutes before Rh-negative ones, O- last of all.
+    # Rh-matched before Rh-negative, non-O before O (preserve the
+    # universal groups), O- last of all.
     substitutes.sort(key=lambda group: (group is BloodGroup.O_NEG,
                                         not group.rh_positive,
+                                        group.abo.value == "O",
                                         STOCKED_GROUPS.index(group)))
     order = [issue.patient_group, *substitutes] \
         if issue.patient_group in STOCKED_GROUPS else substitutes
