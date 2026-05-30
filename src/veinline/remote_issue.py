@@ -18,11 +18,11 @@ from dataclasses import dataclass
 from datetime import datetime
 from fractions import Fraction
 
-from veinline.blood import BloodGroup, ComponentType
+from veinline.blood import BloodGroup, ComponentType, compatible
 from veinline.cold_chain import band_for, exact_celsius
 from veinline.crossmatch import CROSSMATCH_VALIDITY_HOURS, requires_crossmatch
 from veinline.failures import reject
-from veinline.records import Noted
+from veinline.records import Noted, Reasoned
 from veinline.timeutil import require_aware
 from veinline.validation import (
     ParseableEnum,
@@ -246,3 +246,153 @@ def assess_par(stock: FridgeStock) -> ParAssessment:
     return ParAssessment(groups, total_on_hand, total_par, fill_rate,
                          sum(item.shortfall for item in groups),
                          sum(item.surplus for item in groups), below, empty, status)
+
+
+@dataclass(frozen=True)
+class TemperatureAssessment(Reasoned):
+    """Excursion and monitoring verdict; reason codes quarantine."""
+
+    band_low_celsius: Fraction
+    band_high_celsius: Fraction
+    excursion: bool
+    direction: str  # none, low, high, or both
+    max_deviation_celsius: Fraction
+    current_out_of_band: bool
+    monitoring_completeness: Fraction
+    monitoring_gap: bool
+
+    @property
+    def quarantine(self) -> bool:
+        return bool(self.reason_codes)
+
+
+def assess_temperature(stock: FridgeStock) -> TemperatureAssessment:
+    """Judge readings against the band, bounds included.
+
+    Any reading outside 2-6 C is an excursion. Quarantine -- stock
+    must not be issued -- fires on a severe temperature (below 1 C or
+    above 10 C), more than 30 minutes out of band in total, an
+    excursion alarm nobody acknowledged, or monitoring completeness
+    under 19/20. A short, acknowledged, fully monitored excursion is
+    recorded and alerted but does not quarantine.
+    """
+    band_low, band_high = band_for(stock.component_type)
+    low = stock.min_temperature_celsius < band_low
+    high = stock.max_temperature_celsius > band_high
+    direction = "both" if low and high else "low" if low else "high" if high else "none"
+    deviation = max(band_low - stock.min_temperature_celsius,
+                    stock.max_temperature_celsius - band_high, Fraction(0))
+    completeness = Fraction(stock.readings_recorded, stock.readings_expected)
+    reasons: list[str] = []
+    if stock.min_temperature_celsius < SEVERE_LOW_CELSIUS:
+        reasons.append("temperature_severe_low")
+    if stock.max_temperature_celsius > SEVERE_HIGH_CELSIUS:
+        reasons.append("temperature_severe_high")
+    if stock.minutes_out_of_band > MAX_EXCURSION_MINUTES:
+        reasons.append("excursion_duration_exceeded")
+    if (low or high) and not stock.alarm_acknowledged:
+        reasons.append("excursion_unacknowledged")
+    if completeness < MIN_MONITORING_COMPLETENESS:
+        reasons.append("monitoring_incomplete")
+    return TemperatureAssessment(
+        band_low, band_high, low or high, direction, deviation,
+        not band_low <= stock.current_temperature_celsius <= band_high,
+        completeness, stock.readings_recorded < stock.readings_expected,
+        reason_codes=tuple(reasons))
+
+
+@dataclass(frozen=True)
+class WastageAssessment:
+    """Exact wastage against units received into the fridge."""
+
+    wasted: int
+    wastage_rate: Fraction | None
+    expired_share: Fraction | None
+    temperature_share: Fraction | None
+    damaged_share: Fraction | None
+    above_threshold: bool
+
+
+def assess_wastage(stock: FridgeStock) -> WastageAssessment:
+    """Wastage rate and cause shares; no receipts means no rate."""
+    wasted = stock.expired_wasted + stock.temperature_wasted + stock.damaged_wasted
+    rate = Fraction(wasted, stock.units_received) if stock.units_received else None
+
+    def share(part: int) -> Fraction | None:
+        return Fraction(part, wasted) if wasted else None
+
+    return WastageAssessment(wasted, rate, share(stock.expired_wasted),
+                             share(stock.temperature_wasted),
+                             share(stock.damaged_wasted),
+                             rate is not None and rate > WASTAGE_THRESHOLD)
+
+
+@dataclass(frozen=True)
+class AllocationLine:
+    group: BloodGroup
+    units: int
+
+
+@dataclass(frozen=True)
+class RemoteAllocation:
+    lines: tuple[AllocationLine, ...]
+    requested: int
+    allocated: int
+    exact_units: int
+    substitute_units: int
+    o_neg_units: int
+    o_neg_reserved_units: int
+
+    @property
+    def shortfall(self) -> int:
+        return self.requested - self.allocated
+
+    @property
+    def complete(self) -> bool:
+        return self.shortfall == 0
+
+
+def _allocation_order(stock: FridgeStock, issue: RemoteIssue) -> tuple[BloodGroup, ...]:
+    """Exact group, then compatible substitutes, O- preserved last.
+
+    O- may serve an Rh-negative patient (who cannot take Rh-positive
+    stock) or any patient under emergency override; for an
+    Rh-positive patient without override it is held back entirely,
+    and the units held back are reported, never silently spent.
+    """
+    substitutes = [group for group in STOCKED_GROUPS
+                   if group is not issue.patient_group
+                   and compatible(group, issue.patient_group, stock.component_type)]
+    # Rh-matched substitutes before Rh-negative ones, O- last of all.
+    substitutes.sort(key=lambda group: (group is BloodGroup.O_NEG,
+                                        not group.rh_positive,
+                                        STOCKED_GROUPS.index(group)))
+    order = [issue.patient_group, *substitutes] \
+        if issue.patient_group in STOCKED_GROUPS else substitutes
+    if issue.patient_group.rh_positive and not issue.emergency_override:
+        order = [group for group in order if group is not BloodGroup.O_NEG]
+    return tuple(order)
+
+
+def allocate_remote(stock: FridgeStock, issue: RemoteIssue) -> RemoteAllocation:
+    """Greedy exact-first allocation over stocked groups, by count.
+
+    Within a group the fridge issues first-expiry-first-out; this
+    allocation decides the group mix. A shortfall is reported with
+    the O- units preservation held back, so the laboratory can see
+    whether an override or a delivery is the answer.
+    """
+    remaining = issue.units_requested
+    lines: list[AllocationLine] = []
+    for group in _allocation_order(stock, issue):
+        taken = min(stock.on_hand(group), remaining)
+        if taken:
+            lines.append(AllocationLine(group, taken))
+            remaining -= taken
+    allocated = issue.units_requested - remaining
+    exact = sum(line.units for line in lines if line.group is issue.patient_group)
+    o_neg = sum(line.units for line in lines if line.group is BloodGroup.O_NEG)
+    reserved = stock.on_hand(BloodGroup.O_NEG) \
+        if issue.patient_group.rh_positive and not issue.emergency_override else 0
+    return RemoteAllocation(tuple(lines), issue.units_requested, allocated,
+                            exact, allocated - exact, o_neg, reserved)
