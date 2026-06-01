@@ -177,6 +177,9 @@ READ_VERBS = frozenset({
     # audited evaluation (area-scoped mutation below, because the
     # screening ``evaluate`` above only reads).
     "rank",
+    # Remote-issue reads: ``stock`` and ``summary`` above only
+    # report the latest fridge standing; ``issue`` records an
+    # audited issue against a frozen stock snapshot and mutates.
 })
 
 # Read verbs whose spelling is a mutation in another area: ``qc``

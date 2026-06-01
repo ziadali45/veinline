@@ -3104,4 +3104,69 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
                    "kind, recorded_at, evaluation_id"),
         ),
     ),
+    (
+        65,
+        _migration(
+            # Remote blood fridge issue: each issue freezes the
+            # fridge stock snapshot it was judged against (par counts,
+            # exact temperature fractions as text, monitoring and
+            # wastage counts), so par standing, excursion quarantine,
+            # allocation, eligibility, and replenishment all derive
+            # live from frozen inputs and are never stored.
+            _table(
+                "remote_fridge_stock",
+                _pk("stock_id"),
+                _texts("fridge_id site_name component_type"),
+                _ints("o_neg_on_hand o_neg_par o_pos_on_hand o_pos_par"
+                      " a_neg_on_hand a_neg_par a_pos_on_hand a_pos_par"
+                      " expiring_within_48h units_received expired_wasted"
+                      " temperature_wasted damaged_wasted"),
+                _texts("current_temperature_celsius min_temperature_celsius"
+                       " max_temperature_celsius"),
+                _ints("minutes_out_of_band longest_excursion_minutes"
+                      " readings_expected readings_recorded"),
+                _flag("alarm_acknowledged"),
+                _texts("expected_daily_use recorded_at recorded_by"),
+                "CHECK (component_type IN ('red_cells', 'whole_blood'))",
+                "CHECK (o_neg_par >= 1 AND o_pos_par >= 1"
+                " AND a_neg_par >= 1 AND a_pos_par >= 1)",
+                "CHECK (o_neg_on_hand >= 0 AND o_pos_on_hand >= 0"
+                " AND a_neg_on_hand >= 0 AND a_pos_on_hand >= 0)",
+                "CHECK (expired_wasted + temperature_wasted"
+                " + damaged_wasted <= units_received)",
+                "CHECK (readings_expected >= 1"
+                " AND readings_recorded BETWEEN 0 AND readings_expected)",
+                "CHECK (longest_excursion_minutes"
+                " BETWEEN 0 AND minutes_out_of_band)",
+                "CHECK (alarm_acknowledged IN (0, 1))",
+            ),
+            _index("remote_stock_fridge_idx", "remote_fridge_stock",
+                   "fridge_id, recorded_at, stock_id"),
+            _table(
+                "remote_issues",
+                _pk("issue_id"),
+                _ref("stock_id", "remote_fridge_stock", "stock_id"),
+                _texts("patient_ref patient_group"),
+                _int("units_requested"),
+                _flags("antibody_screen_negative patient_group_confirmed"
+                       " historical_antibody"),
+                _ints("sample_age_minutes shortest_unit_expiry_hours"),
+                _flag("emergency_override"),
+                _text("issued_at"),
+                _ACTOR,
+                _NOTES,
+                "CHECK (units_requested BETWEEN 1 AND 20)",
+                "CHECK (sample_age_minutes >= 0"
+                " AND shortest_unit_expiry_hours >= 0)",
+                "CHECK (antibody_screen_negative IN (0, 1)"
+                " AND patient_group_confirmed IN (0, 1)"
+                " AND historical_antibody IN (0, 1)"
+                " AND emergency_override IN (0, 1))",
+            ),
+            _index("remote_issues_stock_idx", "remote_issues",
+                   "stock_id, issued_at, issue_id"),
+            _index("remote_issues_patient_idx", "remote_issues",
+                   "patient_ref, issued_at, issue_id"),
+        ),
+    ),
 )
