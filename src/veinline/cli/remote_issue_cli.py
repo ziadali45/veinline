@@ -231,3 +231,55 @@ def _issue(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     cli.emit(args, _payload(result), _text(result), out)
     return 1 if result.alert else 0
 
+
+def _stock(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    remote = RemoteIssueStore(store)
+    fridges = (remote.latest_for_fridge(args.fridge_id),) if args.fridge_id \
+        else remote.latest_per_fridge(**cli.page_kwargs(args))
+    payload = {"fridges": [_payload(item) for item in fridges],
+               "count": len(fridges),
+               "alert_fridges": [item.stock.fridge_id for item in fridges
+                                 if _fridge_alert(item)]}
+    lines = [_text(item) for item in fridges]
+    cli.emit(args, payload, "\n".join(lines) or "no remote fridges", out)
+    return 1 if payload["alert_fridges"] else 0
+
+
+def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    summary = RemoteIssueStore(store).summary(**cli.page_kwargs(args))
+    payload: dict[str, object] = {
+        "fridges": [_payload(item) for item in summary.fridges],
+        "count": len(summary.fridges),
+        "below_par_fridges": list(summary.below_par_fridges),
+        "critical_fridges": list(summary.critical_fridges),
+        "excursion_fridges": list(summary.excursion_fridges),
+        "quarantine_fridges": list(summary.quarantine_fridges),
+        "urgent_fridges": list(summary.urgent_fridges),
+        "total_on_hand": summary.total_on_hand, "total_par": summary.total_par,
+        "fill_rate": _fraction(summary.fill_rate),
+        "total_replenishment_units": summary.total_replenishment_units,
+        "units_received": summary.units_received,
+        "units_wasted": summary.units_wasted,
+        "wastage_rate": _fraction(summary.wastage_rate),
+        "issues_total": summary.issues_total,
+        "eligible_issues": summary.eligible_issues,
+        "ineligible_issues": summary.ineligible_issues,
+        "units_requested": summary.units_requested,
+        "units_allocated": summary.units_allocated, "alert": summary.alert}
+    header = (f"fridges {len(summary.fridges)}"
+              f"\tbelow-par {','.join(summary.below_par_fridges) or '-'}"
+              f"\texcursion {','.join(summary.excursion_fridges) or '-'}"
+              f"\tquarantine {','.join(summary.quarantine_fridges) or '-'}"
+              f"\tfill {summary.fill_rate}"
+              f"\treplenish {summary.total_replenishment_units}"
+              f"\tissues {summary.eligible_issues}/{summary.issues_total} eligible"
+              f"\twastage {summary.wastage_rate}")
+    lines = [header, *(_text(item) for item in summary.fridges)]
+    cli.emit(args, payload, "\n".join(lines) if summary.fridges
+             else "no remote fridges", out)
+    return 1 if summary.alert else 0
+
+
+AREA = cli.DbArea("remote-issue", register, cli.area_run(
+    {"issue": _issue, "stock": _stock, "summary": _summary},
+    "remote-issue_command"))
