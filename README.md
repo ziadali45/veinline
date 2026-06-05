@@ -124,6 +124,7 @@ written to the audit trail), and `--version`.
 | `recall-campaign` | Targeted donor recall: segment, channel mix, funnel, stop rules |
 | `thresholds` | Transfusion thresholds: Hb/platelet/INR/fibrinogen, overrides |
 | `site-eval` | Donor session site evaluation: exact scoring, yield, cost, keep/relocate/drop |
+| `remote-issue` | Remote blood fridge: par stock, electronic issue, excursion, replenishment |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -328,6 +329,10 @@ guides live in `docs/`:
   cost per donation in minor units, keep/relocate/drop reason
   codes, trial-session adopt/extend/reject verdicts, and ranking
   of each site's latest evaluation.
+- `docs/remote-issue.md` — remote blood fridge issue: exact par
+  levels per stocked group, electronic crossmatch eligibility and
+  O- preservation, temperature excursion and quarantine rules,
+  replenishment triggers and urgency, and exact wastage fractions.
 
 ## Configuration
 
