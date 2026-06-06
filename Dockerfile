@@ -13,5 +13,11 @@ RUN useradd --create-home --uid 10001 veinline \
 COPY --from=build /app/.venv /app/.venv
 USER veinline
 VOLUME ["/data"]
+# Container health is the same read-only verdict operators run:
+# exit 0 ok, 1 degraded (e.g. no backup recorded yet), 2 failed.
+# Docker treats any non-zero exit as unhealthy, so a degraded
+# database is visible to orchestrators instead of silently serving.
+HEALTHCHECK --interval=5m --timeout=30s --start-period=10s --retries=3 \
+    CMD ["/app/.venv/bin/veinline", "--db", "/data/veinline.db", "health", "check"]
 ENTRYPOINT ["/app/.venv/bin/veinline", "--db", "/data/veinline.db"]
 CMD ["--help"]
