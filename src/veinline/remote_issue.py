@@ -167,13 +167,13 @@ def validate_stock(stock: FridgeStock) -> FridgeStock:
 def validate_issue(issue: RemoteIssue) -> RemoteIssue:
     """Normalise an issue request; eligibility itself is assessed."""
     require_aware(issue.issued_at)
-    cleaned = cleaned_record(issue, issue_id=require_identifier,
+    checked = cleaned_record(issue, issue_id=require_identifier,
                              stock_id=require_identifier, patient_ref=require_text,
                              actor=require_text)
-    require_int_range(cleaned.units_requested, "units_requested", minimum=1, maximum=20)
-    _count(cleaned.sample_age_minutes, "sample_age_minutes", 100000)
-    _count(cleaned.shortest_unit_expiry_hours, "shortest_unit_expiry_hours", 100000)
-    return cleaned
+    require_int_range(checked.units_requested, "units_requested", minimum=1, maximum=20)
+    _count(checked.sample_age_minutes, "sample_age_minutes", 100000)
+    _count(checked.shortest_unit_expiry_hours, "shortest_unit_expiry_hours", 100000)
+    return checked
 
 
 @dataclass(frozen=True)
@@ -248,6 +248,11 @@ def assess_par(stock: FridgeStock) -> ParAssessment:
                          sum(item.surplus for item in groups), below, empty, status)
 
 
+def _triggered(checks: tuple[tuple[bool, str], ...]) -> tuple[str, ...]:
+    """Reason codes whose condition fired, in published order."""
+    return tuple(code for fired, code in checks if fired)
+
+
 @dataclass(frozen=True)
 class TemperatureAssessment(Reasoned):
     """Excursion and monitoring verdict; reason codes quarantine."""
@@ -283,22 +288,18 @@ def assess_temperature(stock: FridgeStock) -> TemperatureAssessment:
     deviation = max(band_low - stock.min_temperature_celsius,
                     stock.max_temperature_celsius - band_high, Fraction(0))
     completeness = Fraction(stock.readings_recorded, stock.readings_expected)
-    reasons: list[str] = []
-    if stock.min_temperature_celsius < SEVERE_LOW_CELSIUS:
-        reasons.append("temperature_severe_low")
-    if stock.max_temperature_celsius > SEVERE_HIGH_CELSIUS:
-        reasons.append("temperature_severe_high")
-    if stock.minutes_out_of_band > MAX_EXCURSION_MINUTES:
-        reasons.append("excursion_duration_exceeded")
-    if (low or high) and not stock.alarm_acknowledged:
-        reasons.append("excursion_unacknowledged")
-    if completeness < MIN_MONITORING_COMPLETENESS:
-        reasons.append("monitoring_incomplete")
+    quarantine_checks = (
+        (stock.min_temperature_celsius < SEVERE_LOW_CELSIUS, "temperature_severe_low"),
+        (stock.max_temperature_celsius > SEVERE_HIGH_CELSIUS, "temperature_severe_high"),
+        (stock.minutes_out_of_band > MAX_EXCURSION_MINUTES,
+         "excursion_duration_exceeded"),
+        ((low or high) and not stock.alarm_acknowledged, "excursion_unacknowledged"),
+        (completeness < MIN_MONITORING_COMPLETENESS, "monitoring_incomplete"))
     return TemperatureAssessment(
         band_low, band_high, low or high, direction, deviation,
         not band_low <= stock.current_temperature_celsius <= band_high,
         completeness, stock.readings_recorded < stock.readings_expected,
-        reason_codes=tuple(reasons))
+        reason_codes=_triggered(quarantine_checks))
 
 
 @dataclass(frozen=True)
@@ -451,19 +452,15 @@ def assess_replenishment(stock: FridgeStock, allocation: RemoteAllocation,
     total_remaining = sum(line.remaining for line in lines)
     total_par = sum(stock.par(group) for group in STOCKED_GROUPS)
     fill_after = Fraction(total_remaining, total_par)
-    reasons: list[str] = []
-    if any(line.order_units for line in lines):
-        reasons.append("below_par_after_issue")
-    if lines[0].remaining == 0:
-        reasons.append("o_neg_empty_after_issue")
-    if stock.expiring_within_48h * 4 > total_remaining > 0:
-        reasons.append("expiry_risk")
-    if temperature.quarantine:
-        reasons.append("temperature_quarantine")
-    if wastage.above_threshold:
-        reasons.append("wastage_above_threshold")
-    if temperature.monitoring_gap:
-        reasons.append("monitoring_gap")
+    # lines[0] is O-: STOCKED_GROUPS order is the published order.
+    trigger_checks = (
+        (any(line.order_units for line in lines), "below_par_after_issue"),
+        (lines[0].remaining == 0, "o_neg_empty_after_issue"),
+        (stock.expiring_within_48h * 4 > total_remaining > 0, "expiry_risk"),
+        (temperature.quarantine, "temperature_quarantine"),
+        (wastage.above_threshold, "wastage_above_threshold"),
+        (temperature.monitoring_gap, "monitoring_gap"))
+    reasons = _triggered(trigger_checks)
     if lines[0].remaining == 0 or fill_after < Fraction(1, 2) \
             or temperature.quarantine:
         urgency = ReplenishmentUrgency.URGENT
@@ -476,7 +473,7 @@ def assess_replenishment(stock: FridgeStock, allocation: RemoteAllocation,
         Fraction(sum(stock.on_hand(g) for g in STOCKED_GROUPS),
                  stock.expected_daily_use),
         Fraction(total_remaining, stock.expected_daily_use), urgency,
-        reason_codes=tuple(reasons))
+        reason_codes=reasons)
 
 
 def electronic_issue_reasons(stock: FridgeStock, issue: RemoteIssue,
@@ -488,27 +485,21 @@ def electronic_issue_reasons(stock: FridgeStock, issue: RemoteIssue,
     positive screen, a historical antibody, an unconfirmed group, an
     expired sample, quarantined stock, or an expired unit.
     """
-    reasons: list[str] = []
-    if not requires_crossmatch(stock.component_type):
-        reasons.append("remote_component_unsupported")
-    if temperature.quarantine:
-        reasons.append("temperature_quarantine")
-    if not issue.antibody_screen_negative:
-        reasons.append("antibody_screen_not_negative")
-    if not issue.patient_group_confirmed:
-        reasons.append("patient_group_unconfirmed")
-    if issue.historical_antibody:
-        reasons.append("historical_antibody_present")
-    if issue.sample_age_minutes >= SAMPLE_VALIDITY_MINUTES:
-        reasons.append("sample_expired")
-    if issue.shortest_unit_expiry_hours <= 0:
-        reasons.append("unit_expired")
-    if allocation.shortfall:
-        reasons.append("insufficient_compatible_stock")
-        if allocation.o_neg_reserved_units and issue.patient_group.rh_positive \
-                and not issue.emergency_override:
-            reasons.append("o_neg_preserved")
-    return tuple(reasons)
+    o_neg_held = bool(allocation.shortfall and allocation.o_neg_reserved_units
+                      and issue.patient_group.rh_positive
+                      and not issue.emergency_override)
+    eligibility_checks = (
+        (not requires_crossmatch(stock.component_type),
+         "remote_component_unsupported"),
+        (temperature.quarantine, "temperature_quarantine"),
+        (not issue.antibody_screen_negative, "antibody_screen_not_negative"),
+        (not issue.patient_group_confirmed, "patient_group_unconfirmed"),
+        (issue.historical_antibody, "historical_antibody_present"),
+        (issue.sample_age_minutes >= SAMPLE_VALIDITY_MINUTES, "sample_expired"),
+        (issue.shortest_unit_expiry_hours <= 0, "unit_expired"),
+        (bool(allocation.shortfall), "insufficient_compatible_stock"),
+        (o_neg_held, "o_neg_preserved"))
+    return _triggered(eligibility_checks)
 
 
 @dataclass(frozen=True)

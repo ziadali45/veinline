@@ -81,7 +81,7 @@ class RemoteIssueStore(Repository):
 
     def get_issue(self, issue_id: str) -> RemoteIssueAssessment:
         rows = self._assessments(f"{_JOIN} WHERE issue_id = ?", (issue_id.strip(),))
-        if not rows:
+        if rows == ():
             missing(f"remote issue {issue_id.strip()} not found", "remote_issue_not_found")
         return rows[0]
 
@@ -109,7 +109,7 @@ class RemoteIssueStore(Repository):
                     patient_ref: str | None = None, limit: int = 100,
                     offset: int = 0) -> tuple[RemoteIssueAssessment, ...]:
         """Recorded issues oldest first, optionally scoped."""
-        validate_page(limit, offset)
+        limit, offset = validate_page(limit, offset)
         clauses, params = [], []
         for column, value in (("fridge_id", fridge_id), ("patient_ref", patient_ref)):
             if value is not None:
