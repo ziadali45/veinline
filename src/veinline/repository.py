@@ -178,6 +178,7 @@ _KEY_COLUMNS = {
     "recall_campaign_outcomes": "outcome_id",
     "threshold_decisions": "decision_id",
     "consent_grants": "grant_id", "consent_withdrawals": "withdrawal_id",
+    "remote_fridge_stock": "stock_id", "remote_issues": "issue_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and
