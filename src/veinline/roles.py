@@ -179,6 +179,9 @@ READ_VERBS = frozenset({
     "rank",
     # Consent reads: ``summary`` above only reports coverage;
     # grant/withdraw record audited consent and mutate by default.
+    # Remote-issue reads: ``stock`` and ``summary`` above only
+    # report the latest fridge standing; ``issue`` records an
+    # audited issue against a frozen stock snapshot and mutates.
 })
 
 # Read verbs whose spelling is a mutation in another area: ``qc``

@@ -75,6 +75,7 @@ from veinline.cli import (
     recall_campaign_cli,
     recipient_cli,
     recruitment_cli,
+    remote_issue_cli,
     reporting_cli,
     retention_cli,
     rostering_cli,
@@ -151,6 +152,7 @@ AREAS: tuple[Area, ...] = (
     thresholds_cli.AREA,
     site_eval_cli.AREA,
     consent_cli.AREA,
+    remote_issue_cli.AREA,
 )
 
 
