@@ -26,8 +26,10 @@ def test_release_builds_and_checksums_without_publishing() -> None:
     # The wheel is smoke-tested before it is stored as an artifact.
     assert "pip install" in RELEASE and "health metrics" in RELEASE
     # Nothing leaves GitHub: no package index, no release creation.
+    steps = "\n".join(
+        line for line in RELEASE.splitlines() if not line.lstrip().startswith("#"))
     for forbidden in ("uv publish", "twine", "gh release", "pypi"):
-        assert forbidden not in RELEASE.lower()
+        assert forbidden not in steps.lower()
     # Every action is pinned to a full commit SHA, like ci.yml.
     for line in RELEASE.splitlines():
         if "uses:" in line:
