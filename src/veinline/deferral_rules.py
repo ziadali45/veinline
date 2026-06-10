@@ -12,7 +12,9 @@ from typing import TypeVar
 
 from veinline.deferral_catalogue import (
     CATALOGUE_VERSION,
+    QUESTIONS,
     REVIEW_DAYS,
+    RULES,
     DeferralRule,
     IllnessKind,
     MedicationClass,
@@ -30,7 +32,9 @@ from veinline.validation import require_text
 
 __all__ = [
     "CATALOGUE_VERSION",
+    "QUESTIONS",
     "REVIEW_DAYS",
+    "RULES",
     "DatedAnswer",
     "DeferralRule",
     "IllnessKind",
