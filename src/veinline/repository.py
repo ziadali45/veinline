@@ -14,25 +14,6 @@ from typing import Protocol, TypeVar
 
 from veinline.failures import block
 from veinline.records import RecordT, from_rows
-from veinline.store import Store, require_actor
-from veinline.timeutil import require_aware
-from veinline.validation import validate_page
-
-
-class SnapshotRecord(Protocol):
-    """A per-donor typing snapshot: whose it is and when it was tested."""
-
-    @property
-    def donor_id(self) -> str: ...
-
-    @property
-    def tested_at(self) -> datetime: ...
-
-
-SnapshotT = TypeVar("SnapshotT", bound=SnapshotRecord)
-
-
-
 from veinline.repository_sql import (
     _column,
     _key_column,
@@ -50,6 +31,9 @@ from veinline.repository_sql import (
     update,
     update_guarded,
 )
+from veinline.store import Store, require_actor
+from veinline.timeutil import require_aware
+from veinline.validation import validate_page
 
 __all__ = [
     "Repository",
@@ -66,6 +50,20 @@ __all__ = [
     "update",
     "update_guarded",
 ]
+
+
+class SnapshotRecord(Protocol):
+    """A per-donor typing snapshot: whose it is and when it was tested."""
+
+    @property
+    def donor_id(self) -> str: ...
+
+    @property
+    def tested_at(self) -> datetime: ...
+
+
+SnapshotT = TypeVar("SnapshotT", bound=SnapshotRecord)
+
 
 class Repository:
     """Base for area repositories sharing one :class:`Store`.
