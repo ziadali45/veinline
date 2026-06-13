@@ -119,3 +119,16 @@ def test_metrics_ratios_are_none_on_empty_service() -> None:
     assert snapshot.available_share is None
     assert snapshot.open_order_share is None
     assert snapshot.donations_per_donor is None
+
+
+def test_unwritable_data_dir_fails_and_temp_or_disk_only_degrade() -> None:
+    assert_verdict(judged(data_dir_writable=False), HealthStatus.FAILED,
+                   ("data_dir_not_writable: database directory rejects writes",))
+    assert judged(data_dir_writable=False).status.exit_code == 2
+    assert_verdict(judged(temp_dir_writable=False), HealthStatus.DEGRADED,
+                   ("temp_dir_not_writable: scratch space rejects writes",))
+    assert_verdict(judged(disk_free_bytes=1024), HealthStatus.DEGRADED,
+                   ("disk_free_low: 1024 bytes free",))
+    # Boundary: exactly the floor, and unknown free space, are fine.
+    assert judged(disk_free_bytes=100 * 1024 * 1024).status is HealthStatus.OK
+    assert judged(disk_free_bytes=None).status is HealthStatus.OK
