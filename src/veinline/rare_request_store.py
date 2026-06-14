@@ -7,12 +7,18 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import date, datetime
+from typing import TYPE_CHECKING, TypeVar
 
 from veinline import rare_blood as rb
 from veinline.failures import block
 from veinline.repository import Repository
 from veinline.timeutil import utc_now
 
+RecordT = TypeVar("RecordT")
+
+if TYPE_CHECKING:
+    from veinline.blood import BloodGroup
+    from veinline.rare_blood_store import RareDonorHit, RareSearchResult
 
 class RareRequestMixin(Repository):
     """Methods split from RareBloodStore; composed by it."""
@@ -21,6 +27,27 @@ class RareRequestMixin(Repository):
         raise NotImplementedError  # provided by RareBloodStore
 
     def get_registration(self, donor_id: str) -> rb.RareDonorRegistration:
+        raise NotImplementedError  # provided by RareBloodStore
+
+    def _list_page(self, table: str, filters: dict[str, object], order: str,
+                   record: type[RecordT], *, limit: int,
+                   offset: int) -> tuple[RecordT, ...]:
+        raise NotImplementedError  # provided by RareBloodStore
+
+    def search_profile(self, required_antigens: tuple[str, ...] = (), *,
+                       phenotype_code: rb.RarePhenotypeCode | None = None,
+                       patient_group: BloodGroup | None = None,
+                       on: date | None = None, include_inactive: bool = False,
+                       limit: int = 100, offset: int = 0) -> RareSearchResult:
+        raise NotImplementedError  # provided by RareBloodStore
+
+    @staticmethod
+    def _group_ok(group: BloodGroup,
+                  patient_group: BloodGroup | None) -> bool:
+        raise NotImplementedError  # provided by RareBloodStore
+
+    def _donor_hits(self, required: tuple[str, ...],
+                    day: date) -> list[RareDonorHit]:
         raise NotImplementedError  # provided by RareBloodStore
 
     def create_request(self, request: rb.InternationalRareRequest, *,
