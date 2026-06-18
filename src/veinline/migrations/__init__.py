@@ -30,9 +30,10 @@ from veinline.migrations.v43_48 import PART as _PART_8
 from veinline.migrations.v49_54 import PART as _PART_9
 from veinline.migrations.v55_60 import PART as _PART_10
 from veinline.migrations.v61_66 import PART as _PART_11
+from veinline.migrations.v67_72 import PART as _PART_12
 
 MIGRATIONS: tuple[tuple[int, str], ...] = (
     _PART_1 + _PART_2 + _PART_3 + _PART_4 + _PART_5 + _PART_6
-    + _PART_7 + _PART_8 + _PART_9 + _PART_10 + _PART_11)
+    + _PART_7 + _PART_8 + _PART_9 + _PART_10 + _PART_11 + _PART_12)
 
 __all__ = ["MIGRATIONS"]
