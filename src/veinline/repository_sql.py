@@ -173,6 +173,7 @@ _KEY_COLUMNS = {
     "threshold_decisions": "decision_id",
     "consent_grants": "grant_id", "consent_withdrawals": "withdrawal_id",
     "remote_fridge_stock": "stock_id", "remote_issues": "issue_id",
+    "autologous_programmes": "programme_id", "autologous_units": "unit_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and
