@@ -57,3 +57,63 @@ def test_surgery_must_follow_enrolment() -> None:
 def test_haemoglobin_gate_is_exact_at_the_floor() -> None:
     assert au.haemoglobin_allows(Fraction(110))
     assert not au.haemoglobin_allows(Fraction(219, 2))
+
+
+def banked(count: int = 2) -> tuple[au.AutologousUnit, ...]:
+    units: list[au.AutologousUnit] = []
+    for index, day in enumerate(
+            [date(2026, 12, 29), date(2027, 1, 5), date(2027, 1, 12)][:count]):
+        units.append(au.bank_unit(
+            f"AU-{index + 1}", programme(), donated_on=day,
+            haemoglobin_g_l=Fraction(128), existing=tuple(units)))
+    return tuple(units)
+
+
+def test_bank_unit_enforces_interval_window_and_haemoglobin() -> None:
+    first = banked(1)
+    assert first[0].expires_on == date(2027, 2, 9)
+    cases = [
+        (date(2027, 1, 2), Fraction(128), "autologous_interval_too_short"),
+        (date(2027, 1, 13), Fraction(128),
+         "autologous_donation_too_close_to_surgery"),
+        (date(2027, 1, 5), Fraction(105),
+         "autologous_haemoglobin_below_floor"),
+    ]
+    for day, hb, code in cases:
+        with pytest.raises(VeinlineError) as caught:
+            au.bank_unit("AU-2", programme(), donated_on=day,
+                         haemoglobin_g_l=hb, existing=first)
+        assert caught.value.code == code
+
+
+def test_bank_unit_refuses_beyond_requested_and_inactive() -> None:
+    with pytest.raises(VeinlineError) as caught:
+        au.bank_unit("AU-4", programme(), donated_on=date(2027, 1, 12),
+                     haemoglobin_g_l=Fraction(128), existing=banked(3))
+    assert caught.value.code == "autologous_units_complete"
+
+
+def test_unit_exits_are_terminal_and_expiry_is_exact() -> None:
+    unit = banked(1)[0]
+    given = au.transition(unit, au.UnitStatus.TRANSFUSED, on=date(2027, 1, 15))
+    assert given.status is au.UnitStatus.TRANSFUSED
+    with pytest.raises(VeinlineError) as caught:
+        au.transition(given, au.UnitStatus.DISCARDED, on=date(2027, 1, 16))
+    assert caught.value.code == "autologous_unit_transition_refused"
+    with pytest.raises(VeinlineError) as caught:
+        au.transition(unit, au.UnitStatus.TRANSFUSED, on=date(2027, 2, 10))
+    assert caught.value.code == "autologous_unit_expired"
+    with pytest.raises(VeinlineError) as caught:
+        au.transition(unit, au.UnitStatus.EXPIRED, on=date(2027, 2, 9))
+    assert caught.value.code == "autologous_unit_not_expired"
+
+
+def test_postponed_surgery_names_expiring_units_and_shortfall() -> None:
+    reserve = au.assess_reserve(programme(), banked(3),
+                                surgery_on=date(2027, 2, 20))
+    assert (reserve.usable, reserve.expiring_before, reserve.shortfall) == (1, 2, 2)
+    assert reserve.reason_codes == (
+        "units_expire_before_surgery", "reserve_shortfall")
+    on_time = au.assess_reserve(programme(), banked(3),
+                                surgery_on=date(2027, 1, 15))
+    assert (on_time.usable, on_time.shortfall, on_time.reason_codes) == (3, 0, ())
