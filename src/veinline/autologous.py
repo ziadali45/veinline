@@ -53,6 +53,7 @@ class AutologousProgramme(Noted):
     units_requested: int
     enrolled_on: date
     status: ProgrammeStatus = ProgrammeStatus.ACTIVE
+    actor: str = ""
 
 
 def validate_programme(programme: AutologousProgramme) -> AutologousProgramme:
@@ -144,6 +145,7 @@ class AutologousUnit(Noted):
     expires_on: date
     haemoglobin_g_l: Fraction
     status: UnitStatus = UnitStatus.BANKED
+    actor: str = ""
 
 
 def bank_unit(unit_id: str, programme: AutologousProgramme, *,
