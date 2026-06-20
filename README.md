@@ -126,6 +126,7 @@ written to the audit trail), and `--version`.
 | `site-eval` | Donor session site evaluation: exact scoring, yield, cost, keep/relocate/drop |
 | `consent` | Donor consent: scoped versioned grants, withdrawal effects, exact coverage |
 | `remote-issue` | Remote blood fridge: par stock, electronic issue, excursion, replenishment |
+| `autologous` | Autologous predeposit: schedule, haemoglobin gate, no-crossover units |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -338,6 +339,10 @@ guides live in `docs/`:
   levels per stocked group, electronic crossmatch eligibility and
   O- preservation, temperature excursion and quarantine rules,
   replenishment triggers and urgency, and exact wastage fractions.
+- `docs/autologous.md` — autologous predeposit: latest-first weekly
+  schedule ending 72 hours before surgery, haemoglobin gate,
+  terminal no-crossover unit exits, and postponed-surgery reserve
+  shortfall.
 
 ## Configuration
 
@@ -444,8 +449,9 @@ Exit codes are stable and safe to script against:
   inappropriate against its indication/procedure threshold, or a
   site evaluation, ranking, or summary holding a drop
   recommendation, a donor consent summary below required
-  coverage, or a remote fridge below par, holding an excursion,
-  or needing replenishment.
+  coverage, a remote fridge below par, holding an excursion,
+  or needing replenishment, or an autologous programme whose
+  schedule is infeasible or whose reserve falls short.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database, a failed
   health check, a malformed `VEINLINE_SENTRY_DSN`, or an unexpected
