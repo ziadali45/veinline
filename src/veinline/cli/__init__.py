@@ -24,6 +24,7 @@ from veinline.cli import (
     appointments_cli,
     audit_cli,
     audit_dataset_cli,
+    autologous_cli,
     backup_cli,
     billing_cli,
     capacity_cli,
@@ -153,6 +154,7 @@ AREAS: tuple[Area, ...] = (
     site_eval_cli.AREA,
     consent_cli.AREA,
     remote_issue_cli.AREA,
+    autologous_cli.AREA,
 )
 
 
