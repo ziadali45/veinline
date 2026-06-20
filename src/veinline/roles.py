@@ -103,6 +103,9 @@ READ_VERBS = frozenset({
     "performance", "actions",
     # Health reads: ``check`` above already covers one; both only report.
     "metrics",
+    # Autologous reads: ``list`` above already covers listing;
+    # enrol/bank/transfuse/discard/expire mutate.
+    "standing",
     # Counselling reads: ``overdue`` and ``summary`` above already
     # cover both; notify/attempt/session/partner verbs mutate.
     # Custody reads; register/transfer/receive/accept/aliquot/dispose mutate.
