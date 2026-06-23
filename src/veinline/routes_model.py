@@ -1,0 +1,176 @@
+"""Delivery route points, vehicles, requests, and validation.
+
+Split from veinline.routes, which keeps route evaluation and
+optimisation and re-exports these names."""
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+
+from veinline.failures import reject
+from veinline.validation import ParseableEnum, require_identifier, require_int_range
+
+MAX_DEMAND_UNITS = 10_000
+
+
+MAX_CAPACITY_UNITS = 100_000
+
+
+MAX_WINDOW_MINUTES = 10_080  # one week after departure
+
+
+MAX_SERVICE_MINUTES = 480
+
+
+MAX_SPEED_METRES_PER_MINUTE = 3_000  # 180 km/h, beyond any van
+
+
+MAX_FIXED_COST_MINOR = 1_000_000_000
+
+
+MAX_COST_PER_KM_MINOR = 1_000_000
+
+
+MAX_GRID_METRES = 2_000_000
+
+
+MAX_ROUTE_POINTS = 40
+
+
+class RouteMethod(ParseableEnum):
+    """How a stored sequence was produced."""
+
+    INPUT = "input"  # the planner's own order, evaluated as given
+    OPTIMISED = "optimised"  # nearest-neighbour, then 2-opt
+
+
+def _whole(value: int, field: str, *, minimum: int, maximum: int) -> int:
+    """A genuine int in range; bool/float lookalikes are refused."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        reject(f"{field} must be a whole number, got {value!r}", f"invalid_{field}")
+    return require_int_range(value, field, minimum=minimum, maximum=maximum,
+                             code=f"invalid_{field}")
+
+
+@dataclass(frozen=True)
+class GridPoint:
+    """A depot location on the metre grid."""
+
+    x_metres: int
+    y_metres: int
+
+
+@dataclass(frozen=True)
+class DeliveryPoint:
+    """One drop: load, grid position, window, and doorstep time.
+
+    The window bounds service *start*: arriving early waits, arriving
+    after ``window_end_minutes`` misses the window even if the van
+    could still unload.
+    """
+
+    point_id: str
+    location: GridPoint
+    demand_units: int
+    window_start_minutes: int
+    window_end_minutes: int
+    service_minutes: int = 0
+
+    @property
+    def x_metres(self) -> int:
+        return self.location.x_metres
+
+    @property
+    def y_metres(self) -> int:
+        return self.location.y_metres
+
+
+@dataclass(frozen=True)
+class RouteVehicle:
+    """The van and its operating envelope for one route."""
+
+    vehicle_id: str
+    capacity_units: int
+    speed_metres_per_minute: int
+    cold_chain_leg_minutes: int
+    shift_minutes: int
+    fixed_cost_minor: int = 0
+    cost_per_km_minor: int = 0
+
+
+@dataclass(frozen=True)
+class RouteRequest:
+    depot: GridPoint
+    vehicle: RouteVehicle
+    points: tuple[DeliveryPoint, ...]
+
+
+def _checked_grid(x_metres: int, y_metres: int, owner: str) -> tuple[int, int]:
+    return (_whole(x_metres, f"{owner}_x_metres", minimum=-MAX_GRID_METRES,
+                   maximum=MAX_GRID_METRES),
+            _whole(y_metres, f"{owner}_y_metres", minimum=-MAX_GRID_METRES,
+                   maximum=MAX_GRID_METRES))
+
+
+def checked_point(point: DeliveryPoint) -> DeliveryPoint:
+    """Normalise one delivery point, refusing impossible windows."""
+    x_metres, y_metres = _checked_grid(point.x_metres, point.y_metres, "point")
+    start = _whole(point.window_start_minutes, "window_start_minutes",
+                   minimum=0, maximum=MAX_WINDOW_MINUTES)
+    end = _whole(point.window_end_minutes, "window_end_minutes",
+                  minimum=0, maximum=MAX_WINDOW_MINUTES)
+    if end < start:
+        reject(f"window {start}..{end} for {point.point_id} is inverted",
+               "window_inverted")
+    return replace(
+        point, point_id=require_identifier(point.point_id, "point_id"),
+        location=GridPoint(x_metres, y_metres),
+        demand_units=_whole(point.demand_units, "demand_units", minimum=1,
+                            maximum=MAX_DEMAND_UNITS),
+        window_start_minutes=start, window_end_minutes=end,
+        service_minutes=_whole(point.service_minutes, "service_minutes",
+                               minimum=0, maximum=MAX_SERVICE_MINUTES))
+
+
+def checked_vehicle(vehicle: RouteVehicle) -> RouteVehicle:
+    """Normalise the vehicle envelope; zero speed never divides."""
+    return replace(
+        vehicle, vehicle_id=require_identifier(vehicle.vehicle_id, "vehicle_id"),
+        capacity_units=_whole(vehicle.capacity_units, "capacity_units", minimum=1,
+                              maximum=MAX_CAPACITY_UNITS),
+        speed_metres_per_minute=_whole(
+            vehicle.speed_metres_per_minute, "speed_metres_per_minute", minimum=1,
+            maximum=MAX_SPEED_METRES_PER_MINUTE),
+        cold_chain_leg_minutes=_whole(vehicle.cold_chain_leg_minutes,
+                                      "cold_chain_leg_minutes", minimum=1,
+                                      maximum=MAX_WINDOW_MINUTES),
+        shift_minutes=_whole(vehicle.shift_minutes, "shift_minutes", minimum=1,
+                             maximum=MAX_WINDOW_MINUTES),
+        fixed_cost_minor=_whole(vehicle.fixed_cost_minor, "fixed_cost_minor",
+                                minimum=0, maximum=MAX_FIXED_COST_MINOR),
+        cost_per_km_minor=_whole(vehicle.cost_per_km_minor, "cost_per_km_minor",
+                                 minimum=0, maximum=MAX_COST_PER_KM_MINOR))
+
+
+def checked_request(request: RouteRequest) -> RouteRequest:
+    """Normalise a whole request: unique points, bounded count."""
+    if not request.points:
+        reject("a route needs at least one delivery point", "no_delivery_points")
+    if len(request.points) > MAX_ROUTE_POINTS:
+        reject(f"a route holds at most {MAX_ROUTE_POINTS} delivery points",
+               "too_many_delivery_points")
+    points = tuple(checked_point(point) for point in request.points)
+    seen: set[str] = set()
+    for point in points:
+        if point.point_id in seen:
+            reject(f"delivery point {point.point_id} repeats", "duplicate_delivery_point")
+        seen.add(point.point_id)
+    depot_x, depot_y = _checked_grid(request.depot.x_metres, request.depot.y_metres,
+                                     "depot")
+    return RouteRequest(GridPoint(depot_x, depot_y), checked_vehicle(request.vehicle),
+                        points)
+
+
+def manhattan_metres(from_x: int, from_y: int, to_x: int, to_y: int) -> int:
+    """Exact grid distance in metres between two grid positions."""
+    return abs(to_x - from_x) + abs(to_y - from_y)
+
