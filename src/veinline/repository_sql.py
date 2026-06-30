@@ -174,6 +174,7 @@ _KEY_COLUMNS = {
     "consent_grants": "grant_id", "consent_withdrawals": "withdrawal_id",
     "remote_fridge_stock": "stock_id", "remote_issues": "issue_id",
     "autologous_programmes": "programme_id", "autologous_units": "unit_id",
+    "directed_requests": "request_id", "directed_donations": "donation_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and
