@@ -39,6 +39,7 @@ from veinline.cli import (
     counselling_cli,
     custody_cli,
     data_cli,
+    directed_cli,
     dispatch_cli,
     donation_cli,
     donor_cli,
@@ -155,6 +156,7 @@ AREAS: tuple[Area, ...] = (
     consent_cli.AREA,
     remote_issue_cli.AREA,
     autologous_cli.AREA,
+    directed_cli.AREA,
 )
 
 
