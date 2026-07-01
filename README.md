@@ -127,6 +127,7 @@ written to the audit trail), and `--version`.
 | `consent` | Donor consent: scoped versioned grants, withdrawal effects, exact coverage |
 | `remote-issue` | Remote blood fridge: par stock, electronic issue, excursion, replenishment |
 | `autologous` | Autologous predeposit: schedule, haemoglobin gate, no-crossover units |
+| `directed` | Directed donations: deferral honoured, irradiation, confidential exclusion |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -343,6 +344,10 @@ guides live in `docs/`:
   schedule ending 72 hours before surgery, haemoglobin gate,
   terminal no-crossover unit exits, and postponed-surgery reserve
   shortfall.
+- `docs/directed.md` — directed donations: allogeneic deferral
+  honoured for relatives, mandatory irradiation of cellular
+  components, confidential unit exclusion, and no release to
+  general inventory.
 
 ## Configuration
 
@@ -450,8 +455,9 @@ Exit codes are stable and safe to script against:
   site evaluation, ranking, or summary holding a drop
   recommendation, a donor consent summary below required
   coverage, a remote fridge below par, holding an excursion,
-  or needing replenishment, or an autologous programme whose
-  schedule is infeasible or whose reserve falls short.
+  or needing replenishment, an autologous programme whose
+  schedule is infeasible or whose reserve falls short, or a
+  directed donation not accepted for its patient.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database, a failed
   health check, a malformed `VEINLINE_SENTRY_DSN`, or an unexpected
