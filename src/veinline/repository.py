@@ -10,11 +10,11 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from enum import Enum
-from typing import Protocol, TypeVar
 
 from veinline.failures import block
 from veinline.records import RecordT, from_rows
 from veinline.repository_sql import (
+    SnapshotT,
     _column,
     _key_column,
     _table,
@@ -50,19 +50,6 @@ __all__ = [
     "update",
     "update_guarded",
 ]
-
-
-class SnapshotRecord(Protocol):
-    """A per-donor typing snapshot: whose it is and when it was tested."""
-
-    @property
-    def donor_id(self) -> str: ...
-
-    @property
-    def tested_at(self) -> datetime: ...
-
-
-SnapshotT = TypeVar("SnapshotT", bound=SnapshotRecord)
 
 
 class Repository:
@@ -190,7 +177,8 @@ class Repository:
         return self._query(
             "SELECT donors.donor_id, donors.blood_group, donors.permanently_deferred,"
             f" donors.deferred_until FROM donors JOIN {_table(table)}"
-            f" ON {table}.donor_id = donors.donor_id ORDER BY donors.donor_id")
+            f" ON {_table(table)}.donor_id = donors.donor_id"
+            " ORDER BY donors.donor_id")
 
     @staticmethod
     def _page_of(items: list[RecordT], limit: int, offset: int,
