@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 
 from veinline.blood import ComponentType
+from veinline.failures import reject
 from veinline.records import Reasoned
 from veinline.thresholds_policy import (
     MAX_UNITS,
@@ -113,7 +114,8 @@ def standing_for(decision: ThresholdDecision) -> IndicationStanding:
         return IndicationStanding.NOT_INDICATED
     if policy.trigger is Trigger.CONSIDER:
         return IndicationStanding.BORDERLINE
-    assert policy.threshold is not None  # below/above always carry one
+    if policy.threshold is None:  # below/above always carry one
+        reject("threshold policy carries no threshold", "threshold_missing")
     if policy.trigger is Trigger.ABOVE:
         return (IndicationStanding.INDICATED if value > policy.threshold
                 else IndicationStanding.BORDERLINE if value == policy.threshold
@@ -133,11 +135,13 @@ def _estimated_units(decision: ThresholdDecision) -> tuple[int, int | None]:
     """Units to target at the expected rise, and plasma dose in mL."""
     policy, value = decision.policy, decision.measurement
     if decision.is_plasma:
-        assert decision.weight_grams is not None  # validation requires it
+        if decision.weight_grams is None:  # validation requires it
+            reject("plasma dose needs a recorded weight", "weight_missing")
         dose_ml = _ceil_div(Fraction(PLASMA_DOSE_ML_PER_KG * decision.weight_grams, 1000),
                             Fraction(1))
         return _ceil_div(Fraction(dose_ml), Fraction(PLASMA_UNIT_ML)), dose_ml
-    assert policy.target is not None
+    if policy.target is None:
+        reject("threshold policy carries no target", "threshold_target_missing")
     rise = {ComponentType.RED_CELLS: Fraction(HB_RISE_PER_UNIT_G_L),
             ComponentType.PLATELETS: Fraction(PLATELET_RISE_PER_DOSE),
             ComponentType.CRYOPRECIPITATE: FIBRINOGEN_RISE_PER_POOL}[decision.component_type]
