@@ -30,15 +30,6 @@ _CAMPAIGN_ACTIONS = {
 }
 
 
-
-_CAMPAIGN_ACTIONS = {
-    CampaignStatus.ACTIVE: "campaign.activated",
-    CampaignStatus.COMPLETED: "campaign.completed",
-    CampaignStatus.CANCELLED: "campaign.cancelled",
-    CampaignStatus.DRAFT: "campaign.draft",
-}
-
-
 def _require_active(campaign: Campaign) -> None:
     """Only an active campaign may issue invitations."""
     if campaign.status is not CampaignStatus.ACTIVE:
