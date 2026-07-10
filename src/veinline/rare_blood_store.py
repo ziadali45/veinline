@@ -1,17 +1,12 @@
-"""Persistence for the rare blood programme.
+"""Rare-blood registry persistence.
 
-Every mutation runs its rule checks inside the same transaction as
-the insert/update and its audit row, under a non-blank actor.
-Search derives activity from the donor record on read (deferral
-state changes without touching the registry), so a donor deferred
-today drops out of recall matches immediately instead of stranding
-a stored ``active`` flag beside a current deferral.
-"""
+Result records live in veinline.rare_blood_results and are
+re-exported here."""
 
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from datetime import date, datetime
 from fractions import Fraction
 
@@ -19,75 +14,26 @@ from veinline import rare_blood as rb
 from veinline.blood import BloodGroup, ComponentType, compatible
 from veinline.failures import block, reject
 from veinline.phenotype_store import is_recruitable
+from veinline.rare_blood_results import (
+    PhenotypeCount,
+    RareDonorHit,
+    RareSearchResult,
+    RegistrySummary,
+    ThawResult,
+)
 from veinline.rare_request_store import RareRequestMixin
 from veinline.records import RecordT, from_row
 from veinline.repository import Repository
 from veinline.timeutil import format_datetime, utc_now
 
-
-@dataclass(frozen=True)
-class RareDonorHit:
-    """One registry donor beside the facts a search ranks by."""
-
-    registration: rb.RareDonorRegistration
-    blood_group: BloodGroup  # donor group
-    active: bool  # contactable and recruitable on the search date
-    extra_negatives: int
-
-
-@dataclass(frozen=True)
-class RareSearchResult:
-    """Donors and frozen units matching one antigen profile."""
-
-    required_antigens: tuple[str, ...]  # profile searched
-    donors: tuple[RareDonorHit, ...]
-    frozen_units: tuple[rb.FrozenRareUnit, ...]
-
-    @property
-    def found(self) -> bool:
-        return bool(self.donors or self.frozen_units)
-
-
-@dataclass(frozen=True)
-class ThawResult:
-    """A thawed unit with its quality check and wash event."""
-
-    unit: rb.FrozenRareUnit
-    check: rb.ThawWashCheck
-    event: rb.RareUnitEvent
-
-
-@dataclass(frozen=True)
-class PhenotypeCount:
-    code: rb.RarePhenotypeCode
-    donors: int
-    frozen_units: int
-
-
-@dataclass(frozen=True)
-class RegistrySummary:
-    """Rare programme totals; thaw rates exact, None when unmeasured."""
-
-    registered_donors: int
-    active_donors: int  # contactable and recruitable
-    international_consent_donors: int
-    by_phenotype: tuple[PhenotypeCount, ...]
-    frozen_units: int
-    thawed_units: int
-    shipped_units: int
-    discarded_units: int
-    expired_frozen_units: int
-    open_requests: int
-    overdue_open_requests: int
-    fulfilled_requests: int
-    thaw_checks: int
-    thaw_pass_rate: Fraction | None
-    mean_recovery_pct: Fraction | None
-
-    @property
-    def action_needed(self) -> bool:
-        return bool(self.expired_frozen_units or self.overdue_open_requests)
-
+__all__ = [
+    "PhenotypeCount",
+    "RareBloodStore",
+    "RareDonorHit",
+    "RareSearchResult",
+    "RegistrySummary",
+    "ThawResult",
+]
 
 class RareBloodStore(RareRequestMixin, Repository):
     """Registry, frozen inventory, thaw checks, and requests."""
