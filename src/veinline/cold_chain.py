@@ -51,8 +51,11 @@ __all__ = [
     "MappingStudy",
     "ProbeSeries",
     "ProbeStats",
+    "QualificationOutcome",
     "assess_excursion",
     "assess_mapping",
+    "band_for",
+    "exact_celsius",
     "mean_kinetic_temperature",
 ]
 
