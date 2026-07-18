@@ -12,9 +12,7 @@ from veinline.billing import require_minor_units
 from veinline.blood import ComponentType
 from veinline.failures import reject
 from veinline.forecasting import checked_units
-from veinline.validation import (
-    ParseableEnum,
-)
+from veinline.validation import ParseableEnum
 from veinline.wastage_risk import (
     HIGH_RISK_SHARE,
     MAX_RISK_HORIZON_DAYS,

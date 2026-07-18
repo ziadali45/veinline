@@ -11,12 +11,7 @@ from veinline.blood import BloodGroup
 from veinline.failures import reject
 from veinline.records import Noted
 from veinline.timeutil import require_aware
-from veinline.validation import (
-    ParseableEnum,
-    require_identifier,
-    require_int_range,
-    require_text,
-)
+from veinline.validation import ParseableEnum, require_identifier, require_int_range, require_text
 
 # until the panel is extended deliberately in code.
 HLA_PANEL: dict[str, frozenset[str]] = {

@@ -31,9 +31,7 @@ from veinline.recruitment_campaign import (
 )
 from veinline.timeutil import require_aware
 from veinline.validation import exact_rate as _rate
-from veinline.validation import (
-    require_identifier,
-)
+from veinline.validation import require_identifier
 
 __all__ = [
     "CAMPAIGN_TRANSITIONS",

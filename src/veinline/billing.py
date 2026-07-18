@@ -30,11 +30,7 @@ from veinline.billing_contracts import (
 from veinline.blood import ComponentType
 from veinline.failures import reject
 from veinline.records import Noted
-from veinline.validation import (
-    ParseableEnum,
-    require_identifier,
-    transition_refusal,
-)
+from veinline.validation import ParseableEnum, require_identifier, transition_refusal
 
 __all__ = [
     "MAX_DISCOUNT_PERCENT",

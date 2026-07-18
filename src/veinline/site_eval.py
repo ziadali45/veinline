@@ -29,9 +29,7 @@ from veinline.site_eval_scoring import (
     validate_evaluation,
     validate_measures,
 )
-from veinline.validation import (
-    exact_rate,
-)
+from veinline.validation import exact_rate
 
 __all__ = [
     "DIMENSION_WEIGHTS",

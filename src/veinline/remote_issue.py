@@ -35,9 +35,7 @@ from veinline.remote_issue_stock import (
     validate_issue,
     validate_stock,
 )
-from veinline.validation import (
-    ParseableEnum,
-)
+from veinline.validation import ParseableEnum
 
 __all__ = [
     "DEFAULT_PAR",

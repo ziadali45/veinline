@@ -25,9 +25,7 @@ from veinline.competency_records import (
 )
 from veinline.failures import reject
 from veinline.timeutil import add_months
-from veinline.validation import (
-    ParseableEnum,
-)
+from veinline.validation import ParseableEnum
 
 __all__ = [
     "AssessmentMethod",
