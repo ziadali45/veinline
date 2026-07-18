@@ -44,10 +44,7 @@ from veinline.neonatal_patient import (
 )
 from veinline.preparation import MAX_SPLIT_UNACCOUNTED_ML, SPLIT_LOSS_ML
 from veinline.timeutil import require_aware
-from veinline.validation import (
-    ParseableEnum,
-    require_int_range,
-)
+from veinline.validation import ParseableEnum, require_int_range
 
 __all__ = [
     "CELLULAR",

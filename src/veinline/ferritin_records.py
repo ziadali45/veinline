@@ -11,12 +11,7 @@ from fractions import Fraction
 from veinline.donors import Sex
 from veinline.failures import reject
 from veinline.records import Noted, RecordedBy
-from veinline.validation import (
-    ParseableEnum,
-    require_identifier,
-    require_int_range,
-    require_text,
-)
+from veinline.validation import ParseableEnum, require_identifier, require_int_range, require_text
 
 # Outside this band a ferritin reading is a data-entry error (wrong
 # unit, misplaced decimal), not a donor result, so it is refused

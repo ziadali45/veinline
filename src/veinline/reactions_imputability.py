@@ -12,9 +12,7 @@ from veinline.reactions_grading import (
     VitalDelta,
     normalise_evidence,
 )
-from veinline.validation import (
-    ParseableEnum,
-)
+from veinline.validation import ParseableEnum
 
 
 class AlternativeCause(ParseableEnum):

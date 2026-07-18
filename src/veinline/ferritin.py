@@ -28,10 +28,7 @@ from veinline.ferritin_records import (
     validate_advice,
     validate_result,
 )
-from veinline.validation import (
-    ParseableEnum,
-    require_int_range,
-)
+from veinline.validation import ParseableEnum, require_int_range
 
 __all__ = [
     "DEPLETION_RISK_HORIZON_DAYS",

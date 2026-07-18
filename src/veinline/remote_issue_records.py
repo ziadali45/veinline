@@ -15,12 +15,7 @@ from veinline.crossmatch import requires_crossmatch
 from veinline.failures import reject
 from veinline.records import Noted
 from veinline.timeutil import require_aware
-from veinline.validation import (
-    cleaned_record,
-    require_identifier,
-    require_int_range,
-    require_text,
-)
+from veinline.validation import cleaned_record, require_identifier, require_int_range, require_text
 
 # Stocked groups in substitute preference order (exact group first).
 STOCKED_GROUPS = (BloodGroup.O_NEG, BloodGroup.O_POS,

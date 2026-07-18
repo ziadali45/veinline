@@ -25,9 +25,7 @@ from veinline.capacity_records import (
     validate_scenario,
 )
 from veinline.failures import reject
-from veinline.validation import (
-    exact_rate,
-)
+from veinline.validation import exact_rate
 
 __all__ = [
     "MAX_DEMAND",
