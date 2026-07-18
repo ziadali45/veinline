@@ -26,10 +26,7 @@ from veinline.stemcell_unit import (
     validate_hla,
     validate_unit,
 )
-from veinline.validation import (
-    require_float_range,
-    require_int_range,
-)
+from veinline.validation import require_float_range, require_int_range
 
 __all__ = [
     "ALLELES_PER_LOCUS",

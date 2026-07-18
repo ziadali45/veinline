@@ -32,10 +32,7 @@ from veinline.cold_chain_excursion import (
 )
 from veinline.failures import reject
 from veinline.records import Noted, Reasoned
-from veinline.validation import (
-    ParseableEnum,
-    require_int_range,
-)
+from veinline.validation import ParseableEnum, require_int_range
 
 __all__ = [
     "ALARM_MARGIN_CELSIUS",

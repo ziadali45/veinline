@@ -23,9 +23,7 @@ from veinline.thresholds_policy import (
     Trigger,
     validate_decision,
 )
-from veinline.validation import (
-    ParseableEnum,
-)
+from veinline.validation import ParseableEnum
 
 __all__ = [
     "FIBRINOGEN_RISE_PER_POOL",
