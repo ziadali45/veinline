@@ -7,11 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from veinline.reactions_grading import (
-    TransfusionReactionType,
-    VitalDelta,
-    normalise_evidence,
-)
+from veinline.reactions_grading import TransfusionReactionType, VitalDelta, normalise_evidence
 from veinline.validation import ParseableEnum
 
 

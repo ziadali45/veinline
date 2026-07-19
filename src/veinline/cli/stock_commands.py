@@ -6,13 +6,7 @@ import argparse
 from typing import TextIO
 
 from veinline.blood import BloodGroup, ComponentType
-from veinline.cli.common import (
-    SubParsers,
-    emit,
-    emit_record,
-    emit_records,
-    moment_or_now,
-)
+from veinline.cli.common import SubParsers, emit, emit_record, emit_records, moment_or_now
 from veinline.cli.inventory_context import NOW_HELP, Handler, Stores
 from veinline.cli.inventory_payloads import assessment_lines, assessment_payload, emit_stock_units
 from veinline.records import render_values
