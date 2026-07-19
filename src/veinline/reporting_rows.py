@@ -12,11 +12,7 @@ from fractions import Fraction
 from veinline.blood import BloodGroup, ComponentType
 from veinline.donations import DonationType
 from veinline.failures import reject
-from veinline.forecasting import (
-    CollectionBalance,
-    collection_balance,
-    wastage_rate,
-)
+from veinline.forecasting import CollectionBalance, collection_balance, wastage_rate
 from veinline.validation import ParseableEnum
 
 MAX_PERIOD_DAYS = 3662  # ten years of daily reporting, leap days included

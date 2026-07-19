@@ -23,12 +23,7 @@ from veinline.forecast_holt_winters import (
     forecast_points,
     seasonal_indices,
 )
-from veinline.forecasting import (
-    DemandPoint,
-    checked_points,
-    exponential_smoothing,
-    moving_average,
-)
+from veinline.forecasting import DemandPoint, checked_points, exponential_smoothing, moving_average
 from veinline.validation import ParseableEnum, require_int_range, require_text
 
 __all__ = [

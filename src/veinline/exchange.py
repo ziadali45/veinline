@@ -45,12 +45,7 @@ from veinline.exchange_inputs import (
     parse_hbs_percent,
     projected_hbs,
 )
-from veinline.exchange_plan import (
-    DonorUnitRequirement,
-    ExchangePlan,
-    build_plan,
-    validate_plan,
-)
+from veinline.exchange_plan import DonorUnitRequirement, ExchangePlan, build_plan, validate_plan
 from veinline.exchange_sessions import (
     ExchangeOutcome,
     ExchangeSession,

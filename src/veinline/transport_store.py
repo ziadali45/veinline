@@ -23,11 +23,7 @@ from veinline.locations import LocationKind, LocationStatus, band_within_spec
 from veinline.repository import Repository
 from veinline.shipment_records import CustodyEvent, Shipment
 from veinline.timeutil import format_datetime, utc_now
-from veinline.transport import (
-    CustodyEventKind,
-    ShipmentStatus,
-    shipment_transition_refusal,
-)
+from veinline.transport import CustodyEventKind, ShipmentStatus, shipment_transition_refusal
 from veinline.validation import require_identifier, require_text
 
 
