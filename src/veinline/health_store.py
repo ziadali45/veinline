@@ -28,12 +28,7 @@ from pathlib import Path
 from veinline.backup import CURRENT_SCHEMA_VERSION, table_counts
 from veinline.components import ComponentStatus
 from veinline.errors import StorageError, VeinlineError
-from veinline.health import (
-    HealthFacts,
-    HealthReport,
-    MetricsSnapshot,
-    classify_health,
-)
+from veinline.health import HealthFacts, HealthReport, MetricsSnapshot, classify_health
 from veinline.orders import OrderStatus
 from veinline.timeutil import stored_datetime, utc_now
 

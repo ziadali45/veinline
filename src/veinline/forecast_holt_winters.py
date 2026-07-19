@@ -10,11 +10,7 @@ from datetime import date, timedelta
 from fractions import Fraction
 
 from veinline.failures import reject
-from veinline.forecasting import (
-    DemandPoint,
-    checked_horizon,
-    checked_points,
-)
+from veinline.forecasting import DemandPoint, checked_horizon, checked_points
 from veinline.inventory_opt import ceil_sqrt
 from veinline.validation import require_int_range, require_text
 

@@ -9,12 +9,7 @@ path shares it.
 from __future__ import annotations
 
 from veinline.failures import block, block_if
-from veinline.orders import (
-    Hospital,
-    HospitalStatus,
-    hospital_transition_refusal,
-    validate_hospital,
-)
+from veinline.orders import Hospital, HospitalStatus, hospital_transition_refusal, validate_hospital
 from veinline.repository import Repository
 
 

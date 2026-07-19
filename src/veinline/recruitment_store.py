@@ -33,10 +33,7 @@ from veinline.recruitment import (
     respond_invitation,
     validate_invitation,
 )
-from veinline.recruitment_campaigns import (
-    RecruitmentCampaignMixin,
-    _transition_detail,
-)
+from veinline.recruitment_campaigns import RecruitmentCampaignMixin, _transition_detail
 from veinline.repository import Repository
 from veinline.timeutil import format_datetime, utc_now
 from veinline.validation import require_int_range, validate_page

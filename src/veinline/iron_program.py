@@ -11,11 +11,7 @@ from fractions import Fraction
 
 from veinline.donors import Sex
 from veinline.failures import reject
-from veinline.ferritin import (
-    IronStatus,
-    classify_iron,
-    require_plausible_ferritin,
-)
+from veinline.ferritin import IronStatus, classify_iron, require_plausible_ferritin
 from veinline.iron_enrolment import (
     MAX_COST_MINOR,
     PACK_DAYS,

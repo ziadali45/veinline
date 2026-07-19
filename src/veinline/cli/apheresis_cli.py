@@ -5,12 +5,7 @@ from __future__ import annotations
 import argparse
 from typing import TextIO
 
-from veinline.apheresis import (
-    ApheresisMachine,
-    Appointment,
-    MachineStatus,
-    Procedure,
-)
+from veinline.apheresis import ApheresisMachine, Appointment, MachineStatus, Procedure
 from veinline.apheresis_store import ApheresisStore
 from veinline.cli.common import (
     DbArea,
