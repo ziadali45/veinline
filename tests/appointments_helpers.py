@@ -6,12 +6,7 @@ from dataclasses import replace
 from datetime import date, datetime, time, timezone
 from typing import Any
 
-from veinline.appointments import (
-    Appointment,
-    AppointmentStatus,
-    ReminderChannel,
-    SessionPlan,
-)
+from veinline.appointments import Appointment, AppointmentStatus, ReminderChannel, SessionPlan
 from veinline.donations import DonationType
 from veinline.retention import DistanceBand
 
