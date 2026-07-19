@@ -7,11 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from conftest import ACTOR, cli_json, register_donor, seed_donation, seed_unit
-from testing_helpers import (
-    COLLECTED,
-    complete_panel_negative,
-    confirm_positive,
-)
+from testing_helpers import COLLECTED, complete_panel_negative, confirm_positive
 from veinline.store import Store
 from veinline.testing import TestCode
 

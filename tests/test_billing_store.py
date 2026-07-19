@@ -17,12 +17,7 @@ from billing_helpers import (
 )
 from conftest import ACTOR, refused
 from order_helpers import issued_order, make_hospital
-from veinline.billing import (
-    ContractStatus,
-    InvoiceStatus,
-    PriceList,
-    PriceListItem,
-)
+from veinline.billing import ContractStatus, InvoiceStatus, PriceList, PriceListItem
 from veinline.billing_store import BillingStore
 from veinline.blood import ComponentType
 from veinline.store import Store
