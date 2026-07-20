@@ -102,6 +102,13 @@ def emit(args: argparse.Namespace, payload: dict[str, object], text: str, out: T
     return 0
 
 
+def emit_verdict(args: argparse.Namespace, payload: dict[str, object], text: str,
+                 out: TextIO, *, ok: bool) -> int:
+    """Emit one result; exit 0 when ``ok``, else 1 (needs attention)."""
+    emit(args, payload, text, out)
+    return 0 if ok else 1
+
+
 def rounded_decimal_text(value: Decimal) -> str:
     """Decimal text rounded to six places, plain notation."""
     with localcontext() as context:

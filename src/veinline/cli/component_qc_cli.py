@@ -52,8 +52,7 @@ def _sample(args: argparse.Namespace, store: Store, out: TextIO) -> int:
             " parameters in specification")
     if record.reason_codes:
         text += f"\t{', '.join(record.reason_codes)}"
-    cli.emit(args, payload, text, out)
-    return 0 if record.outcome is qc.SampleOutcome.PASS else 1
+    return cli.emit_verdict(args, payload, text, out, ok=record.outcome is qc.SampleOutcome.PASS)
 
 
 def _parameter_entry(item: qc.ParameterSummary) -> dict[str, object]:
@@ -122,8 +121,7 @@ def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         "sampled": sum(item.plan.sampled for item in standings),
         "needs_attention": needs_attention}
     lines = [line for item in standings for line in _standing_lines(item)]
-    cli.emit(args, payload, "\n".join(lines), out)
-    return 1 if needs_attention else 0
+    return cli.emit_verdict(args, payload, "\n".join(lines), out, ok=not (needs_attention))
 
 
 def register_component_qc(sub: cli.SubParsers) -> None:

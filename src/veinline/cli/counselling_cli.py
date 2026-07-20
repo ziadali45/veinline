@@ -59,8 +59,7 @@ def _rates_payload(rates: co.CompletionRates) -> dict[str, object]:
 def _emit_assessment(args: argparse.Namespace, item: co.NotificationAssessment,
                      out: TextIO, **extra: object) -> int:
     payload: dict[str, object] = {"assessment": _assessment_payload(item), **extra}
-    cli.emit(args, payload, _assessment_line(item), out)
-    return 0 if item.complete else 1
+    return cli.emit_verdict(args, payload, _assessment_line(item), out, ok=item.complete)
 
 
 def register(sub: cli.SubParsers) -> None:
@@ -181,8 +180,9 @@ def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         "rates": _rates_payload(summary.rates), "overdue_count": summary.overdue_count,
         "incomplete_count": len(summary.incomplete)}
     lines = [_assessment_line(item) for item in summary.assessments]
-    cli.emit(args, payload, "\n".join(lines) or f"no notifications for {summary.donor_id}", out)
-    return 1 if summary.incomplete or summary.overdue_count else 0
+    return cli.emit_verdict(args, payload,
+                            "\n".join(lines) or f"no notifications for {summary.donor_id}", out,
+                            ok=not (summary.incomplete or summary.overdue_count))
 
 
 def _overdue(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -197,8 +197,8 @@ def _overdue(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         "by_trigger": {trigger.value: _rates_payload(rates)
                        for trigger, rates in service.by_trigger.items()}}
     lines = [_assessment_line(item) for item in flagged]
-    cli.emit(args, payload, "\n".join(lines) or "no overdue notifications", out)
-    return 1 if flagged else 0
+    return cli.emit_verdict(args, payload, "\n".join(lines) or "no overdue notifications", out,
+                            ok=not (flagged))
 
 AREA = cli.DbArea("counselling", register, cli.area_run(
     {"notify": _notify, "attempt": _attempt, "session": _session, "partner": _partner,
