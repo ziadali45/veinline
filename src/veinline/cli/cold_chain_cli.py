@@ -46,8 +46,8 @@ def _emit_verdict(args: argparse.Namespace, payload: dict[str, object], text: st
                   reason_codes: tuple[str, ...]) -> int:
     """Print a recorded verdict in full; exit 1 when it failed."""
     suffix = f"\t{', '.join(reason_codes)}" if reason_codes else ""
-    cli.emit(args, payload, text + suffix, out)
-    return 0 if outcome is cc.QualificationOutcome.QUALIFIED else 1
+    return cli.emit_verdict(args, payload, text + suffix, out,
+                            ok=outcome is cc.QualificationOutcome.QUALIFIED)
 
 
 def _qualification_entry(record: cc.Qualification) -> dict[str, object]:
@@ -140,8 +140,9 @@ def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:
                              if "requalification_overdue" in item.reason_codes),
         "needs_attention": needs_attention}
     lines = [_standing_line(item) for item in standings]
-    cli.emit(args, payload, "\n".join(lines) or "no storage equipment registered", out)
-    return 1 if needs_attention else 0
+    return cli.emit_verdict(args, payload,
+                            "\n".join(lines) or "no storage equipment registered", out,
+                            ok=not (needs_attention))
 
 
 def _register_qualify(sub: cli.SubParsers) -> None:

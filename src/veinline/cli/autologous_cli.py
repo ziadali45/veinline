@@ -125,8 +125,7 @@ def _standing(args: argparse.Namespace, store: Store, out: TextIO) -> int:
             f"\tusable {reserve.usable}\texpiring {reserve.expiring_before}"
             f"\tshortfall {reserve.shortfall}"
             f"\treasons {','.join(reserve.reason_codes) or '-'}")
-    cli.emit(args, payload, text, out)
-    return 1 if reserve.shortfall else 0
+    return cli.emit_verdict(args, payload, text, out, ok=not (reserve.shortfall))
 
 
 def _list(args: argparse.Namespace, store: Store, out: TextIO) -> int:
