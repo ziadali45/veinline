@@ -169,8 +169,7 @@ def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     lines.extend(_action_line(item) for item in summary.overdue)
     if summary.reason_codes:
         lines.append("needs attention: " + ", ".join(summary.reason_codes))
-    cli.emit(args, payload, "\n".join(lines), out)
-    return 1 if summary.needs_attention else 0
+    return cli.emit_verdict(args, payload, "\n".join(lines), out, ok=not (summary.needs_attention))
 
 
 def _add_verb(verbs: cli.SubParsers, help_text: str) -> argparse.ArgumentParser:

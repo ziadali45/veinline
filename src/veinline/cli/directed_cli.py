@@ -115,8 +115,7 @@ def _standing(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     }
     text = (f"{request.request_id}\tusable {usable} of {request.units_requested}"
             f"\tneeded by {request.needed_by.isoformat()}\t{request.status.value}")
-    cli.emit(args, payload, text, out)
-    return 1 if usable < request.units_requested else 0
+    return cli.emit_verdict(args, payload, text, out, ok=not (usable < request.units_requested))
 
 
 def _list(args: argparse.Namespace, store: Store, out: TextIO) -> int:

@@ -123,8 +123,8 @@ def _record(args: argparse.Namespace, store: Store, out: TextIO) -> int:
                "deferral": render_values(fe.deferral_recommendation(stored, summary.sex)),
                "supplement_plan": render_values(
                    fe.supplement_plan(stored.status(summary.sex)))}
-    cli.emit(args, payload, _result_line(stored, summary.sex), out)
-    return 1 if stored.status(summary.sex).at_risk else 0
+    return cli.emit_verdict(args, payload, _result_line(stored, summary.sex), out,
+                            ok=not (stored.status(summary.sex).at_risk))
 
 
 def _history(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -137,8 +137,9 @@ def _history(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         "at_risk": summary.at_risk, "risk_reasons": list(summary.risk_reasons),
     }
     lines = [_result_line(result, summary.sex) for result in results]
-    cli.emit(args, payload, "\n".join(lines) or f"no ferritin results for {args.donor_id}", out)
-    return 1 if summary.at_risk else 0
+    return cli.emit_verdict(args, payload,
+                            "\n".join(lines) or f"no ferritin results for {args.donor_id}", out,
+                            ok=not (summary.at_risk))
 
 
 def _status(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -152,8 +153,9 @@ def _at_risk(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     payload: dict[str, object] = {"count": len(flagged),
                                   "donors": [_summary_payload(s) for s in flagged]}
     lines = [_summary_line(summary) for summary in flagged]
-    cli.emit(args, payload, "\n".join(lines) or "no donors at risk of iron depletion", out)
-    return 1 if flagged else 0
+    return cli.emit_verdict(args, payload,
+                            "\n".join(lines) or "no donors at risk of iron depletion", out,
+                            ok=not (flagged))
 
 
 def _trend(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -172,8 +174,7 @@ def _trend(args: argparse.Namespace, store: Store, out: TextIO) -> int:
             else f"{args.donor_id}\t{trend.direction.value}")
     if trend.projected_depletion_on is not None:
         text += f"\tprojected depletion {trend.projected_depletion_on.isoformat()}"
-    cli.emit(args, payload, text, out)
-    return 1 if summary.at_risk else 0
+    return cli.emit_verdict(args, payload, text, out, ok=not (summary.at_risk))
 
 
 def _advise(args: argparse.Namespace, store: Store, out: TextIO) -> int:
