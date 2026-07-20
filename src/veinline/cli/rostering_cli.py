@@ -204,8 +204,8 @@ def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         "infeasible_count": sum(not item.evaluation.feasible for item in assessments),
     }
     text = "\n".join(_assessment_text(item).splitlines()[0] for item in assessments)
-    cli.emit(args, payload, text or "no rosters recorded", out)
-    return 1 if payload["infeasible_count"] else 0
+    return cli.emit_verdict(args, payload, text or "no rosters recorded", out,
+                            ok=not (payload["infeasible_count"]))
 
 
 AREA = cli.DbArea("rostering", register, cli.area_run(

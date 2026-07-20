@@ -200,8 +200,8 @@ def _expiry_risk(args: argparse.Namespace, store: Store, out: TextIO) -> int:
              f"\tdaily_demand {cell.daily_demand}\texpected_waste {cell.expected_waste}"
              f"\tat_risk {cell.at_risk_units}\tband {cell.band.value}"
              for cell in cells]
-    cli.emit(args, payload, "\n".join(lines) or "nothing expiring in horizon", out)
-    return 1 if any(cell.flagged for cell in cells) else 0
+    return cli.emit_verdict(args, payload, "\n".join(lines) or "nothing expiring in horizon", out,
+                            ok=not (any(cell.flagged for cell in cells)))
 
 
 AREA = cli.DbArea("wastage", register, cli.area_run(

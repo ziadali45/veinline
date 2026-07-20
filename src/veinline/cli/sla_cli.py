@@ -132,8 +132,8 @@ def _scorecard(args: argparse.Namespace, store: Store, out: TextIO) -> int:
                      f"\tfill {entry.fill_rate} (target {entry.fill_rate_target})"
                      f"\ton-time {entry.on_time_rate} (target {entry.on_time_target})"
                      f"\tcredit {format_money(entry.credit_minor)}{codes}")
-    cli.emit(args, payload, "\n".join(lines) or "no sla held that month", out)
-    return 1 if card.needs_attention else 0
+    return cli.emit_verdict(args, payload, "\n".join(lines) or "no sla held that month", out,
+                            ok=not (card.needs_attention))
 
 
 def _at_risk(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -154,8 +154,8 @@ def _at_risk(args: argparse.Namespace, store: Store, out: TextIO) -> int:
              f"\t{item.minutes_to_deadline} minutes"
              f"\t{item.remaining_units} units remaining"
              + ("\toverdue" if item.overdue else "") for item in chase]
-    cli.emit(args, payload, "\n".join(lines) or "no orders at risk", out)
-    return 1 if chase else 0
+    return cli.emit_verdict(args, payload, "\n".join(lines) or "no orders at risk", out,
+                            ok=not (chase))
 
 
 def _register_define(sub: cli.SubParsers) -> None:

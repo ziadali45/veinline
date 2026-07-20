@@ -157,8 +157,8 @@ def _followup(args: argparse.Namespace, store: Store, out: TextIO) -> int:
             + (" completed" if state.completed
                else f" next chase {state.due_at.isoformat()}"
                + (" (overdue)" if state.overdue else "")))
-    cli.emit(args, payload, text, out)
-    return 1 if outcome.needs_attention or state.overdue else 0
+    return cli.emit_verdict(args, payload, text, out,
+                            ok=not (outcome.needs_attention or state.overdue))
 
 
 def _events(args: argparse.Namespace, store: Store, out: TextIO) -> int:

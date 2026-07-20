@@ -162,8 +162,8 @@ def _screen(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     payload: dict[str, object] = {"screening": _screening_payload(stored),
                "iron_recommendation": render_values(pbm.recommend_iron(stored)),
                "txa_assessment": render_values(pbm.assess_txa(stored))}
-    cli.emit(args, payload, _screening_line(stored), out)
-    return 1 if stored.anaemic or not stored.meets_target else 0
+    return cli.emit_verdict(args, payload, _screening_line(stored), out,
+                            ok=not (stored.anaemic or not stored.meets_target))
 
 
 def _iron_defaults(action: pbm.IronAction,
@@ -223,8 +223,7 @@ def _salvage(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         "equivalent_units": cli.fraction_payload(stored.equivalent_units, decimal=True)}
     text = (f"{stored.salvage_id}\t{stored.screening_id}\tcollected {stored.collected_ml}ml"
             f"\tprocessed {stored.processed_ml}ml\treturned {stored.returned_ml}ml")
-    cli.emit(args, payload, text, out)
-    return 1 if stored.returned_ml == 0 else 0
+    return cli.emit_verdict(args, payload, text, out, ok=stored.returned_ml != 0)
 
 
 def _episode(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -246,8 +245,7 @@ def _episode(args: argparse.Namespace, store: Store, out: TextIO) -> int:
             f"\tpre-Hb {stored.pre_transfusion_hb_g_dl} g/dL"
             f"\tthreshold {evaluation.threshold_g_dl} g/dL"
             f"\t{'compliant' if evaluation.compliant else 'non-compliant'}")
-    cli.emit(args, payload, text, out)
-    return 0 if evaluation.compliant else 1
+    return cli.emit_verdict(args, payload, text, out, ok=evaluation.compliant)
 
 
 def _compliance(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -255,8 +253,7 @@ def _compliance(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     bundle = PbmStore(store).compliance(args.screening_id)
     payload: dict[str, object] = {"patient_ref": screening.patient_ref,
                                   "bundle": _bundle_payload(bundle)}
-    cli.emit(args, payload, _bundle_line(bundle), out)
-    return 0 if bundle.compliant else 1
+    return cli.emit_verdict(args, payload, _bundle_line(bundle), out, ok=bundle.compliant)
 
 
 def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -270,8 +267,8 @@ def _non_compliant(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     payload: dict[str, object] = {"count": len(flagged),
                                   "patients": [_summary_payload(item) for item in flagged]}
     lines = [_summary_line(item) for item in flagged]
-    cli.emit(args, payload, "\n".join(lines) or "no non-compliant PBM patients", out)
-    return 1 if flagged else 0
+    return cli.emit_verdict(args, payload, "\n".join(lines) or "no non-compliant PBM patients", out,
+                            ok=not (flagged))
 
 
 AREA = cli.DbArea("pbm", register, cli.area_run(
