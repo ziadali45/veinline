@@ -185,8 +185,8 @@ def _dispense(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     summary = program.summary(stored.enrolment_id, on=dispensed_on)
     payload: dict[str, object] = {"dispensing": render_values(stored),
                                   "summary": _summary_payload(summary)}
-    cli.emit(args, payload, _summary_line(summary), out)
-    return 1 if summary.non_adherent else 0
+    return cli.emit_verdict(args, payload, _summary_line(summary), out,
+                            ok=not (summary.non_adherent))
 
 
 def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:
