@@ -92,8 +92,8 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     overdue = sum(1 for item in pending if item.is_follow_up_due(now))
     lines = [_reaction_line(item) for item in pending]
     payload: dict[str, object] = {"follow_ups": payloads, "count": len(pending), "overdue": overdue}
-    cli.emit(args, payload, "\n".join(lines) or "no open follow-ups", out)
-    return 1 if overdue else 0
+    return cli.emit_verdict(args, payload, "\n".join(lines) or "no open follow-ups", out,
+                            ok=not (overdue))
 
 
 AREA = cli.DbArea("reaction", register, run)

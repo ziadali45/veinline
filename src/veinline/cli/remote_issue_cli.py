@@ -241,8 +241,8 @@ def _stock(args: argparse.Namespace, store: Store, out: TextIO) -> int:
                "alert_fridges": [item.stock.fridge_id for item in fridges
                                  if _fridge_alert(item)]}
     lines = [_text(item) for item in fridges]
-    cli.emit(args, payload, "\n".join(lines) or "no remote fridges", out)
-    return 1 if payload["alert_fridges"] else 0
+    return cli.emit_verdict(args, payload, "\n".join(lines) or "no remote fridges", out,
+                            ok=not (payload["alert_fridges"]))
 
 
 def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:

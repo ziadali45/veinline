@@ -162,8 +162,7 @@ def _cci(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     text = (f"{episode.patient_ref}\t{episode.timing.value} CCI {episode.cci}"
             f"\t{'poor' if episode.poor else 'adequate'}"
             f"\t{summary.assessment.status.value}")
-    cli.emit(args, payload, text, out)
-    return 1 if summary.assessment.refractory else 0
+    return cli.emit_verdict(args, payload, text, out, ok=not (summary.assessment.refractory))
 
 
 def _crossmatch_results(args: argparse.Namespace) -> dict[str, hla.CrossmatchResult]:
@@ -196,8 +195,8 @@ def _match(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         lines.extend(_match_line(match) for match in selection.excluded)
     if ranked.reason_codes:
         lines.append(f"no selectable donor: {', '.join(ranked.reason_codes)}")
-    cli.emit(args, payload, "\n".join(lines), out)
-    return 0 if selection is not None and selection.has_match else 1
+    return cli.emit_verdict(args, payload, "\n".join(lines), out,
+                            ok=selection is not None and selection.has_match)
 
 
 AREA = cli.DbArea("hla", register, cli.area_run(

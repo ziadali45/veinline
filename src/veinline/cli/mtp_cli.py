@@ -228,8 +228,8 @@ def _pack(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     summary = mtp_store.summary(args.activation_id)
     payload = _summary_payload(summary)
     payload["pack"] = render_values(pack)
-    cli.emit(args, payload, _summary_line(summary), out)
-    return 0 if summary.totals.ratio_compliant else 1
+    return cli.emit_verdict(args, payload, _summary_line(summary), out,
+                            ok=summary.totals.ratio_compliant)
 
 
 def _deactivate(args: argparse.Namespace, store: Store, out: TextIO) -> int:

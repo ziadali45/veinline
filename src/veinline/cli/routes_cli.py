@@ -148,8 +148,7 @@ def _optimise(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     text = (_plan_text(result.assessment)
             + f"\tsaved {optimisation.distance_saved_vs_input_metres}m"
               f" vs {result.source.plan_id}")
-    cli.emit(args, payload, text, out)
-    return 0 if result.assessment.record.feasible else 1
+    return cli.emit_verdict(args, payload, text, out, ok=result.assessment.record.feasible)
 
 
 def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:

@@ -301,8 +301,7 @@ def _thaw(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     text = (f"{result.unit.frozen_unit_id}\t{result.unit.status.value}"
             f"\trecovery {result.check.recovery_pct}%\t{verdict}"
             f"\texpires {result.check.expires_at.isoformat()}")
-    cli.emit(args, payload, text, out)
-    return 0 if result.check.passed else 1
+    return cli.emit_verdict(args, payload, text, out, ok=result.check.passed)
 
 
 
