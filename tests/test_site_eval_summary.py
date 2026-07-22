@@ -5,12 +5,7 @@ from __future__ import annotations
 from datetime import timedelta
 from fractions import Fraction
 
-from site_eval_helpers import (
-    AT,
-    make_drop_evaluation,
-    make_evaluation,
-    make_relocate_evaluation,
-)
+from site_eval_helpers import AT, make_drop_evaluation, make_evaluation, make_relocate_evaluation
 from veinline.site_eval import SiteKind
 from veinline.site_eval_store import SiteEvalStore
 from veinline.store import Store

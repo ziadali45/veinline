@@ -14,13 +14,7 @@ from dataclasses import dataclass
 from datetime import date
 from fractions import Fraction
 
-from veinline.eligibility_adv import (
-    AdvDecision,
-    AdvDecisionKind,
-    AdvInput,
-    FindingKind,
-    assess_adv,
-)
+from veinline.eligibility_adv import AdvDecision, AdvDecisionKind, AdvInput, FindingKind, assess_adv
 from veinline.records import Noted
 from veinline.repository import Repository, sum_by
 from veinline.validation import cleaned_record, require_identifier

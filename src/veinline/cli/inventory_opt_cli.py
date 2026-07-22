@@ -153,8 +153,8 @@ def _age(args: argparse.Namespace, store: Store, out: TextIO) -> int:
              f"\tmid {cell.profile.mid}\tageing {cell.profile.ageing}"
              f"\told {cell.profile.old}\texpired {cell.profile.expired}"
              f"\tfreshness {cell.profile.freshness_index}" for cell in cells]
-    cli.emit(args, payload, "\n".join(lines) or "no available stock", out)
-    return 1 if expired else 0
+    return cli.emit_verdict(args, payload, "\n".join(lines) or "no available stock", out,
+                            ok=not (expired))
 
 
 AREA = cli.DbArea("inventory-opt", register, cli.area_run(

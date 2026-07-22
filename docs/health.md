@@ -11,20 +11,27 @@ The check gathers database integrity (`PRAGMA integrity_check`),
 foreign-key violations, the schema version against this build's,
 journal mode, page count and freelist, per-table row counts, and how
 recently the audit trail and the last recorded backup
-(`backup.create` audit row) were written. The verdict is one of:
+(`backup.create` audit row) were written. It also probes the
+environment the service runs in: the database directory and the
+system temp directory must accept a scratch file (created and
+removed by the probe), and free disk space on the database volume
+is read. The verdict is one of:
 
 - `ok` (exit 0) — nothing wants attention.
 - `degraded` (exit 1) — serving, but something wants attention: the
   schema is behind this build, the journal is not WAL, more than a
-  quarter of pages are freelist holes, or the audit trail / last
-  backup is missing or older than seven days.
+  quarter of pages are freelist holes, the audit trail / last
+  backup is missing or older than seven days, the temp directory
+  rejects writes, or free disk space falls below 100 MiB.
 - `failed` (exit 2) — do not trust it: integrity or foreign keys are
-  broken, the schema is newer than this build (or absent), or the
-  file is missing or unreadable.
+  broken, the schema is newer than this build (or absent), the
+  file is missing or unreadable, or the database directory rejects
+  writes (the service could not record the next donation).
 
 Every applicable reason is listed, worst first, as a stable string
 (`backup_never_recorded`, `schema_behind_build: 27 < 28`,
-`freelist_ratio_high: 13/50 of pages free`, …) in text and `--json`
+`freelist_ratio_high: 13/50 of pages free`,
+`data_dir_not_writable: …`, `disk_free_low: … bytes free`, …) in text and `--json`
 alike, so one run tells you everything to fix.
 
 A fresh service is degraded until its first backup exists — that is

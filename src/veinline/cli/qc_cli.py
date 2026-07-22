@@ -18,13 +18,7 @@ from decimal import Decimal
 from typing import TextIO
 
 from veinline.cli import common
-from veinline.cli.common import (
-    DbArea,
-    SubParsers,
-    area_run,
-    fraction_payload,
-    rounded_decimal_text,
-)
+from veinline.cli.common import DbArea, SubParsers, area_run, fraction_payload, rounded_decimal_text
 from veinline.lab_qc import (
     LeveyJenningsSummary,
     QcEvaluation,

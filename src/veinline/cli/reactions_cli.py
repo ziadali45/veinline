@@ -163,8 +163,8 @@ def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     text = (f"reactions {summary.total}\tunits {summary.units_transfused}"
             f"\trate_per_1000 {rate if rate is not None else 'n/a'}"
             f"\tsevere {summary.severe_count}\tincomplete {summary.incomplete_count}")
-    cli.emit(args, payload, text, out)
-    return 1 if summary.severe_count or summary.incomplete_count else 0
+    return cli.emit_verdict(args, payload, text, out,
+                            ok=not (summary.severe_count or summary.incomplete_count))
 
 
 AREA = cli.DbArea("reactions", register, cli.area_run(

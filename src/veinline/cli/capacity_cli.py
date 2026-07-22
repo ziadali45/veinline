@@ -193,8 +193,8 @@ def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         lines = [_plan_text(item)] + [
             f"  {s.scenario.scenario_id}\tgain {s.result.capacity_gain}"
             f"\tgap {s.result.variant.demand_gap}" for s in scenarios]
-        cli.emit(args, payload, "\n".join(lines), out)
-        return 1 if item.assessment.shortfall else 0
+        return cli.emit_verdict(args, payload, "\n".join(lines), out,
+                                ok=not (item.assessment.shortfall))
     summary = capacity.summary(centre_name=args.centre, **cli.page_kwargs(args))
     payload = {
         "plans": [_plan_payload(item) for item in summary.plans],

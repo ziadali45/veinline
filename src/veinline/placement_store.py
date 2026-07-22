@@ -12,12 +12,7 @@ import uuid
 from datetime import datetime
 
 from veinline.failures import block
-from veinline.inventory_rows import (
-    STORED_PLACEHOLDERS,
-    STORED_STATUSES,
-    UNIT_COLUMNS,
-    Movement,
-)
+from veinline.inventory_rows import STORED_PLACEHOLDERS, STORED_STATUSES, UNIT_COLUMNS, Movement
 from veinline.location_store import LocationStore
 from veinline.locations import LocationStatus
 from veinline.placement import StockUnit, require_placement

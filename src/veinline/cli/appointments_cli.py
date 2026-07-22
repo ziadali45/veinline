@@ -223,8 +223,7 @@ def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     lines += [f"  {kind.kind.value}: capacity {kind.capacity}"
               f" (binding {kind.binding_resource})" for kind in summary.capacities]
     payload: dict[str, object] = {"summary": _summary_payload(summary)}
-    cli.emit(args, payload, "\n".join(lines), out)
-    return 1 if summary.needs_action else 0
+    return cli.emit_verdict(args, payload, "\n".join(lines), out, ok=not (summary.needs_action))
 
 
 def _waitlist(args: argparse.Namespace, store: Store, out: TextIO) -> int:

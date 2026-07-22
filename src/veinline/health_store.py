@@ -16,7 +16,10 @@ cannot invent counts for an unusable database, so it raises
 
 from __future__ import annotations
 
+import os
+import shutil
 import sqlite3
+import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime
@@ -25,12 +28,7 @@ from pathlib import Path
 from veinline.backup import CURRENT_SCHEMA_VERSION, table_counts
 from veinline.components import ComponentStatus
 from veinline.errors import StorageError, VeinlineError
-from veinline.health import (
-    HealthFacts,
-    HealthReport,
-    MetricsSnapshot,
-    classify_health,
-)
+from veinline.health import HealthFacts, HealthReport, MetricsSnapshot, classify_health
 from veinline.orders import OrderStatus
 from veinline.timeutil import stored_datetime, utc_now
 
@@ -76,6 +74,24 @@ def _last_audit(conn: sqlite3.Connection, action: str | None) -> datetime | None
     return stored_datetime(str(value)) if value else None
 
 
+def _writable(directory: Path) -> bool:
+    """Probe by creating and removing a scratch file, not by mode bits.
+
+    Mode bits lie under ACLs, read-only mounts, and root; an actual
+    create is the only honest answer, and the probe file is removed
+    before returning so the check leaves no trace.
+    """
+    if not directory.is_dir():
+        return False
+    probe = directory / f".veinline-health-probe-{os.getpid()}"
+    try:
+        probe.write_bytes(b"")
+    except OSError:
+        return False
+    probe.unlink(missing_ok=True)
+    return True
+
+
 class HealthStore:
     """Health and metrics over one database file, opened read-only."""
 
@@ -105,14 +121,25 @@ class HealthStore:
             return self._failed(checked_at, f"database_unreadable: {exc}")
         return classify_health(facts)
 
-    @staticmethod
-    def _failed(checked_at: datetime, reason: str) -> HealthReport:
+    def _failed(self, checked_at: datetime, reason: str) -> HealthReport:
+        data_writable, temp_writable, free = self._environment()
         return classify_health(HealthFacts(
             checked_at=checked_at, build_schema_version=CURRENT_SCHEMA_VERSION,
-            unreadable_reason=reason))
+            unreadable_reason=reason, data_dir_writable=data_writable,
+            temp_dir_writable=temp_writable, disk_free_bytes=free))
+
+    def _environment(self) -> tuple[bool, bool, int | None]:
+        data_dir = self._path.resolve().parent
+        try:
+            free: int | None = shutil.disk_usage(data_dir).free
+        except OSError:
+            free = None
+        return (_writable(data_dir),
+                _writable(Path(tempfile.gettempdir())), free)
 
     def _gather(self, conn: sqlite3.Connection, checked_at: datetime) -> HealthFacts:
         counts = table_counts(conn)
+        data_writable, temp_writable, free = self._environment()
         schema_version: int | None = None
         if "schema_migrations" in counts:
             schema_version = _schema_version(conn)
@@ -132,7 +159,9 @@ class HealthStore:
             page_count=int(str(_pragma(conn, "page_count") or 0)),
             freelist_count=int(str(_pragma(conn, "freelist_count") or 0)),
             page_size=int(str(_pragma(conn, "page_size") or 0)),
-            table_counts=counts, audit_last_at=audit_last, backup_last_at=backup_last)
+            table_counts=counts, audit_last_at=audit_last, backup_last_at=backup_last,
+            data_dir_writable=data_writable, temp_dir_writable=temp_writable,
+            disk_free_bytes=free)
 
     def metrics(self, *, now: datetime | None = None) -> MetricsSnapshot:
         try:

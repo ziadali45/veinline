@@ -1,17 +1,12 @@
-"""Persistence for neonatal patients, aliquot sets, and exposure.
+"""Neonatal aliquot persistence.
 
-Reserving a set splits the parent unit into real child component
-units (``<parent>-N1`` ...), so vein-to-vein traceability, recall,
-and expiry handling follow the aliquot bags themselves. The children
-are born ``reserved`` for the one infant the set is dedicated to, so
-general allocation can never take them; the parent becomes ``split``
-and its remainder is recorded on the set, never returned to stock.
-"""
+Aliquot records live in veinline.neonatal_records and are
+re-exported here."""
 
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from datetime import datetime
 
 from veinline import neonatal as neo
@@ -19,104 +14,27 @@ from veinline.blood import BloodGroup, ComponentType
 from veinline.component_records import ensure_new_unit_id, fetch_unit, insert_unit
 from veinline.components import ComponentStatus, ComponentUnit
 from veinline.failures import block, missing, reject
-from veinline.records import Noted, from_row
+from veinline.neonatal_records import (
+    Aliquot,
+    AliquotSet,
+    CmvResult,
+    ExposureReport,
+    PlanResult,
+    ReserveOutcome,
+)
+from veinline.records import from_row
 from veinline.repository import Repository
 from veinline.timeutil import format_datetime, require_aware, stored_datetime
 
-
-@dataclass(frozen=True)
-class CmvResult:
-    unit_id: str
-    cmv_negative: bool
-    tested_at: datetime
-    tested_by: str
-
-
-@dataclass(frozen=True)
-class _ForInfant:
-    """Fields every aliquot record shares: whose, whose blood, until when."""
-
-    patient_ref: str
-    donor_id: str | None
-    expires_at: datetime
-
-
-@dataclass(frozen=True)
-class AliquotSet(_ForInfant, Noted):
-    set_id: str
-    parent_unit_id: str
-    component_type: ComponentType
-    blood_group: BloodGroup
-    dose_ml: int
-    aliquot_count: int
-    dedicated: bool
-    closed_system: bool
-    requirements: neo.NeonatalRequirements
-    remainder_ml: int
-    status: str
-    reserved_at: datetime
-    reserved_by: str
-
-
-@dataclass(frozen=True)
-class Aliquot(_ForInfant, Noted):
-    aliquot_id: str
-    set_id: str
-    unit_id: str
-    sequence: int
-    volume_ml: int
-    status: neo.AliquotStatus
-    issued_at: datetime | None = None
-    issued_by: str = ""
-    issue_id: str | None = None
-    transfused_at: datetime | None = None
-    transfusion_id: str | None = None
-    transfused_volume_ml: int | None = None
-
-
-@dataclass(frozen=True)
-class PlanResult:
-    patient: neo.NeonatalPatient
-    order: neo.NeonatalOrder
-    chosen: neo.UnitFacts | None
-    plan: neo.AliquotPlan | None
-    parent: ComponentUnit | None
-    refusals: tuple[tuple[str, int], ...]
-    candidates_considered: int
-
-    @property
-    def suitable(self) -> bool:
-        return self.chosen is not None
-
-    def split(self) -> tuple[neo.UnitFacts, neo.AliquotPlan] | None:
-        if self.chosen is None or self.plan is None:
-            return None
-        return self.chosen, self.plan
-
-
-@dataclass(frozen=True)
-class ReserveOutcome:
-    """A reserve attempt: no suitable unit is an answer, not an error."""
-
-    plan_result: PlanResult
-    aliquot_set: AliquotSet | None
-    aliquots: tuple[Aliquot, ...]
-
-
-@dataclass(frozen=True)
-class ExposureReport:
-    """Donor exposure for one infant: the point of dedicated sets."""
-
-    patient_ref: str
-    distinct_donors: int
-    exposed_donor_ids: tuple[str, ...]
-    reserved_donor_ids: tuple[str, ...]
-    aliquot_sets: int
-    reserved_aliquots: int
-    issued_aliquots: int
-    transfused_aliquots: int
-    transfused_ml: int
-
+__all__ = [
+    "Aliquot",
+    "AliquotSet",
+    "CmvResult",
+    "ExposureReport",
+    "NeonatalStore",
+    "PlanResult",
+    "ReserveOutcome",
+]
 
 class NeonatalStore(Repository):
     """Neonatal patients and aliquot sets over a shared store."""

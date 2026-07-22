@@ -122,8 +122,8 @@ def _evaluate(args: argparse.Namespace, store: Store, out: TextIO) -> int:
               for judged in panel.assessments]
     lines += [f"{marker.value}\tmissing\theld\ttest_marker"
               for marker in panel.missing]
-    cli.emit(args, payload, "\n".join(lines), out)
-    return 0 if panel.decision is algo.ReleaseDecision.RELEASE else 1
+    return cli.emit_verdict(args, payload, "\n".join(lines), out,
+                            ok=panel.decision is algo.ReleaseDecision.RELEASE)
 
 
 def _parse_individual(spec: str | None) -> dict[str, Outcome]:
@@ -158,8 +158,8 @@ def _pool(args: argparse.Namespace, store: Store, out: TextIO) -> int:
              f"\tdecision {resolution.decision.value}"]
     lines += [f"{member.donation_id}\t{member.disposition.value}"
               f"\t{member.next_step}" for member in resolution.members]
-    cli.emit(args, payload, "\n".join(lines), out)
-    return 0 if resolution.decision is algo.ReleaseDecision.RELEASE else 1
+    return cli.emit_verdict(args, payload, "\n".join(lines), out,
+                            ok=resolution.decision is algo.ReleaseDecision.RELEASE)
 
 
 def _yield_payload(analysis: algo.YieldAnalysis) -> dict[str, object]:
@@ -196,8 +196,7 @@ def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:
             f"\tppv {analysis.positive_predictive_value}")
     lines.append(f"pools {summary.pools} outcomes {summary.pool_outcomes}"
                  f" members {summary.pool_members}")
-    cli.emit(args, payload, "\n".join(lines), out)
-    return 1 if flagged else 0
+    return cli.emit_verdict(args, payload, "\n".join(lines), out, ok=not (flagged))
 
 
 AREA = cli.DbArea("screening-algo", register, cli.area_run(

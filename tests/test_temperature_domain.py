@@ -7,12 +7,7 @@ from datetime import timedelta
 import pytest
 
 from conftest import NOW, refused
-from veinline.temperature import (
-    TemperatureReading,
-    deviation,
-    find_excursions,
-    validate_celsius,
-)
+from veinline.temperature import TemperatureReading, deviation, find_excursions, validate_celsius
 
 BAND = (2.0, 6.0)
 
