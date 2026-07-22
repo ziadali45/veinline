@@ -26,8 +26,7 @@ from veinline.store import Store
 def _verdict(args: argparse.Namespace, payload: dict[str, object], text: str,
              out: TextIO, *, ok: bool) -> int:
     """Emit a verdict payload; exit 1 when the answer is negative."""
-    cli.emit(args, payload, text, out)
-    return 0 if ok else 1
+    return cli.emit_verdict(args, payload, text, out, ok=ok)
 
 
 def _pool_entry(store: Store, pool: frac.FractionationPool) -> dict[str, object]:

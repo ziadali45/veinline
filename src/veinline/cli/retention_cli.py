@@ -139,8 +139,8 @@ def _at_risk(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         "count": len(report.assessments),
     }
     lines = [_assessment_line(item) for item in report.assessments]
-    cli.emit(args, payload, "\n".join(lines) or "no donors at risk", out)
-    return 1 if report.total else 0
+    return cli.emit_verdict(args, payload, "\n".join(lines) or "no donors at risk", out,
+                            ok=not (report.total))
 
 
 def _distances(entries: list[str]) -> dict[str, rt.DistanceBand]:

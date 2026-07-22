@@ -203,8 +203,7 @@ def _emit_overdue(args: argparse.Namespace, on: date, key: str, *,
                   overdue: int, out: TextIO) -> int:
     payload: dict[str, object] = {"on": on.isoformat(), "count": len(entries),
                                   "overdue_count": overdue, key: entries}
-    cli.emit(args, payload, "\n".join(lines) or empty, out)
-    return 1 if overdue else 0
+    return cli.emit_verdict(args, payload, "\n".join(lines) or empty, out, ok=not (overdue))
 
 
 def _schedule(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -273,8 +272,7 @@ def _breakdown(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     figures = summary.reliability
     lines.append(f"failures {figures.failures}\tdowntime {figures.downtime_minutes} minutes"
                  f"\tavailability {figures.availability}")
-    cli.emit(args, payload, "\n".join(lines), out)
-    return 1 if summary.open_breakdowns else 0
+    return cli.emit_verdict(args, payload, "\n".join(lines), out, ok=not (summary.open_breakdowns))
 
 
 def _part_add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -334,8 +332,8 @@ def _contracts(args: argparse.Namespace, store: Store, out: TextIO) -> int:
              f"\t{row.contract.provider}\t{row.state.value}"
              f"\t{'compliant' if row.compliant else 'noncompliant'}"
              f"\tbreaches {row.response_breaches}" for row in rows]
-    cli.emit(args, payload, "\n".join(lines) or "no service contracts", out)
-    return 1 if breached else 0
+    return cli.emit_verdict(args, payload, "\n".join(lines) or "no service contracts", out,
+                            ok=not (breached))
 
 
 def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -362,8 +360,7 @@ def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:
             f"\tdowntime {figures.downtime_minutes} minutes"
             f"\tavailability {figures.availability}"
             f"\t{'needs attention' if summary.needs_attention else 'ok'}")
-    cli.emit(args, payload, text, out)
-    return 1 if summary.needs_attention else 0
+    return cli.emit_verdict(args, payload, text, out, ok=not (summary.needs_attention))
 
 
 _HANDLERS = {"plan": _plan, "complete": _complete, "schedule": _schedule,

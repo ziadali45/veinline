@@ -201,3 +201,23 @@ def test_empty_file_fails_with_schema_missing(tmp_path: Path) -> None:
     assert (report.status, report.schema_version) == (HealthStatus.FAILED, None)
     assert {"schema_version_missing: no migrations applied",
             "database_has_no_pages"} <= set(report.reasons)
+
+
+def test_check_reports_writable_environment_on_healthy_database(
+        store: Store) -> None:
+    report = HealthStore(store.path).check(now=NOW)
+    assert report.data_dir_writable is True
+    assert report.temp_dir_writable is True
+    assert report.disk_free_bytes is not None and report.disk_free_bytes > 0
+    assert not list(store.path.parent.glob(".veinline-health-probe-*"))
+
+
+def test_check_under_a_regular_file_reports_unwritable_data_dir(
+        tmp_path: Path) -> None:
+    blocker = tmp_path / "blocker"
+    blocker.write_bytes(b"not a directory")
+    report = HealthStore(blocker / "veinline.db").check(now=NOW)
+    assert report.status is HealthStatus.FAILED
+    assert report.data_dir_writable is False
+    assert ("data_dir_not_writable: database directory rejects writes"
+            in report.reasons)

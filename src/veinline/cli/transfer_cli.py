@@ -231,8 +231,8 @@ def _receive(args: argparse.Namespace, store: Store, out: TextIO) -> int:
                            "short": list(outcome.short), "complete": outcome.is_complete}}
     summary = (f"received {len(outcome.received)}, damaged {len(outcome.damaged)}, "
                f"short {len(outcome.short)} of {request.quantity}")
-    cli.emit(args, payload, f"{_transfer_line(request)}\n{summary}", out)
-    return 0 if outcome.is_complete else 1
+    return cli.emit_verdict(args, payload, f"{_transfer_line(request)}\n{summary}", out,
+                            ok=outcome.is_complete)
 
 
 def _cancel(args: argparse.Namespace, store: Store, out: TextIO) -> int:

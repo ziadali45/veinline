@@ -175,8 +175,7 @@ def _assess(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         lines.append(f"earliest_eligible_on\t{decision.earliest_eligible_on}")
     elif decision.reassess_on:
         lines.append(f"reassess_on\t{decision.reassess_on}")
-    cli.emit(args, payload, "\n".join(lines), out)
-    return 0 if decision.eligible else 1
+    return cli.emit_verdict(args, payload, "\n".join(lines), out, ok=decision.eligible)
 
 
 def _medications(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -213,8 +212,7 @@ def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:
             f"\teligible {summary.eligible_latest}\tdeferred {summary.deferred_latest}"
             f"\tpermanent {summary.permanent_latest}\treview {summary.review_latest}"
             f"\tdue {summary.due_reassessment}")
-    cli.emit(args, payload, text, out)
-    return 1 if summary.deferred_latest else 0
+    return cli.emit_verdict(args, payload, text, out, ok=not (summary.deferred_latest))
 
 
 AREA = cli.DbArea("eligibility", register, cli.area_run(

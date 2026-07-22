@@ -1,0 +1,212 @@
+"""Recall campaign channel mix, records, and segment selection.
+
+Split from veinline.recall_campaigns, which keeps outcomes and
+assessment and re-exports these names."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+from fractions import Fraction
+
+from veinline.blood import BloodGroup
+from veinline.failures import reject
+from veinline.orders import normalise_antigens
+from veinline.records import Noted
+from veinline.validation import (
+    cleaned_record,
+    exact_rate,
+    require_exact_in_band,
+    require_identifier,
+    require_int_range,
+    require_text,
+)
+
+MAX_LAPSED_DAYS = 3650
+
+
+MAX_DURATION_DAYS = 180
+
+
+MAX_DAILY_CAPACITY = 100_000
+
+
+MAX_MINOR = 10**12
+
+
+CHANNELS = ("sms", "email", "phone", "letter")
+
+
+MAX_SEGMENT = 1_000_000
+
+
+@dataclass(frozen=True)
+class ChannelMix:
+    """Contacts and per-contact minor-unit cost for each channel."""
+
+    sms_contacts: int
+    email_contacts: int
+    phone_contacts: int
+    letter_contacts: int
+    sms_cost_minor: int
+    email_cost_minor: int
+    phone_cost_minor: int
+    letter_cost_minor: int
+
+    @property
+    def total_contacts(self) -> int:
+        return sum(getattr(self, f"{channel}_contacts") for channel in CHANNELS)
+
+    @property
+    def planned_cost_minor(self) -> int:
+        return sum(getattr(self, f"{channel}_contacts")
+                   * getattr(self, f"{channel}_cost_minor") for channel in CHANNELS)
+
+    def share(self, channel: str) -> Fraction | None:
+        """Exact share of the segment reached through one channel."""
+        if channel not in CHANNELS:
+            reject(f"unknown channel {channel!r}", "unknown_channel")
+        return exact_rate(getattr(self, f"{channel}_contacts"), self.total_contacts)
+
+
+def validate_mix(mix: ChannelMix, segment_size: int) -> ChannelMix:
+    for channel in CHANNELS:
+        require_int_range(getattr(mix, f"{channel}_contacts"), f"{channel}_contacts",
+                          minimum=0, maximum=MAX_SEGMENT)
+        require_int_range(getattr(mix, f"{channel}_cost_minor"), f"{channel}_cost_minor",
+                          minimum=0, maximum=MAX_MINOR)
+    if mix.total_contacts != segment_size:
+        reject(f"channel mix contacts {mix.total_contacts} must equal segment"
+               f" size {segment_size} exactly", "channel_mix_mismatch")
+    return mix
+
+
+@dataclass(frozen=True, kw_only=True)
+class RecallCampaign(Noted):
+    """One launched campaign; the mix flattens into its table row."""
+
+    campaign_id: str
+    name: str
+    blood_group: BloodGroup
+    required_antigens: tuple[str, ...]
+    lapsed_min_days: int
+    lapsed_max_days: int
+    segment_size: int
+    target_usable_units: int
+    daily_booking_capacity: int
+    duration_days: int
+    budget_minor: int
+    min_response_rate: Fraction
+    max_cost_per_usable_minor: int
+    mix: ChannelMix
+    recorded_at: datetime
+    actor: str
+
+
+_BOUNDS = (
+    ("lapsed_min_days", 1, MAX_LAPSED_DAYS), ("lapsed_max_days", 1, MAX_LAPSED_DAYS),
+    ("segment_size", 1, MAX_SEGMENT), ("target_usable_units", 1, MAX_SEGMENT),
+    ("daily_booking_capacity", 1, MAX_DAILY_CAPACITY),
+    ("duration_days", 1, MAX_DURATION_DAYS), ("budget_minor", 0, MAX_MINOR),
+    ("max_cost_per_usable_minor", 1, MAX_MINOR),
+)
+
+
+def validate_campaign(campaign: RecallCampaign) -> RecallCampaign:
+    """Refuse a campaign whose segment, mix, or budget cannot cohere."""
+    for field, low, high in _BOUNDS:
+        require_int_range(getattr(campaign, field), field, minimum=low, maximum=high)
+    if campaign.lapsed_min_days > campaign.lapsed_max_days:
+        reject("lapsed window is inverted", "lapsed_window_inverted")
+    if campaign.target_usable_units > campaign.segment_size:
+        reject("target usable units cannot exceed one per segment donor",
+               "target_exceeds_segment")
+    require_exact_in_band(campaign.min_response_rate, "min_response_rate",
+                          (Fraction(1, 1000), Fraction(1)))
+    validate_mix(campaign.mix, campaign.segment_size)
+    if campaign.mix.planned_cost_minor > campaign.budget_minor:
+        reject(f"planned channel cost {campaign.mix.planned_cost_minor} minor"
+               f" exceeds budget {campaign.budget_minor} minor", "campaign_over_budget")
+    return cleaned_record(
+        campaign, campaign_id=require_identifier, name=require_text, actor=require_text,
+        required_antigens=normalise_antigens(campaign.required_antigens))
+
+
+@dataclass(frozen=True)
+class RecallCandidate:
+    """One donor considered for a segment; never a name, only an id."""
+
+    donor_id: str
+    blood_group: BloodGroup
+    negative_antigens: tuple[str, ...]
+    days_since_last_donation: int | None  # None: never donated
+    deferred: bool = False
+    opted_out: bool = False
+
+
+@dataclass(frozen=True)
+class SegmentSelection:
+    """Selected donor ids (most lapsed first) and exclusion counts."""
+
+    selected: tuple[str, ...]
+    considered: int
+    opted_out: int
+    deferred: int
+    wrong_group: int
+    antigen_mismatch: int
+    never_donated: int
+    too_recent: int
+    too_lapsed: int
+
+    @property
+    def selected_count(self) -> int:
+        return len(self.selected)
+
+
+def _exclusion(campaign: RecallCampaign, donor: RecallCandidate) -> str | None:
+    """First exclusion reason, in the published priority order."""
+    days = donor.days_since_last_donation
+    checks = (
+        ("opted_out", donor.opted_out), ("deferred", donor.deferred),
+        ("wrong_group", donor.blood_group is not campaign.blood_group),
+        ("antigen_mismatch",
+         not set(campaign.required_antigens) <= set(donor.negative_antigens)),
+        ("never_donated", days is None),
+        ("too_recent", days is not None and days < campaign.lapsed_min_days),
+        ("too_lapsed", days is not None and days > campaign.lapsed_max_days),
+    )
+    return next((reason for reason, hit in checks if hit), None)
+
+
+def select_segment(campaign: RecallCampaign,
+                   candidates: tuple[RecallCandidate, ...]) -> SegmentSelection:
+    """Exact segment: group, antigen-negative set, and lapsed window.
+
+    Every candidate is counted once, under its first exclusion reason
+    (opt-out, deferral, group, antigen, never donated, window), so
+    selected plus exclusions always equals the number considered.
+    """
+    checked = validate_campaign(campaign)
+    seen: set[str] = set()
+    counts = dict.fromkeys(
+        ("opted_out", "deferred", "wrong_group", "antigen_mismatch",
+         "never_donated", "too_recent", "too_lapsed"), 0)
+    chosen: list[RecallCandidate] = []
+    for donor in candidates:
+        require_identifier(donor.donor_id, "donor_id")
+        if donor.donor_id in seen:
+            reject(f"donor {donor.donor_id} considered twice", "duplicate_candidate")
+        seen.add(donor.donor_id)
+        normalise_antigens(donor.negative_antigens)
+        if donor.days_since_last_donation is not None:
+            require_int_range(donor.days_since_last_donation, "days_since_last_donation",
+                              minimum=0, maximum=MAX_LAPSED_DAYS * 10)
+        reason = _exclusion(checked, donor)
+        if reason is None:
+            chosen.append(donor)
+        else:
+            counts[reason] += 1
+    chosen.sort(key=lambda donor: (-(donor.days_since_last_donation or 0), donor.donor_id))
+    return SegmentSelection(
+        selected=tuple(donor.donor_id for donor in chosen),
+        considered=len(candidates), **counts)
+

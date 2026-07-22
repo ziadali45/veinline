@@ -30,6 +30,9 @@ BACKUP_STALE_AFTER = timedelta(days=7)
 # Above a quarter free pages the file is mostly holes; VACUUM (via a
 # backup/restore cycle) is due before page scans slow every query.
 FREELIST_DEGRADED_ABOVE = Fraction(1, 4)
+# Below this much free space on the database volume, backups and
+# WAL growth are at risk; degraded, not failed, while writes work.
+DISK_FREE_DEGRADED_BELOW = 100 * 1024 * 1024
 
 
 class HealthStatus(ParseableEnum):
@@ -62,6 +65,9 @@ class HealthFacts:
     audit_last_at: datetime | None = None
     backup_last_at: datetime | None = None
     unreadable_reason: str | None = None
+    data_dir_writable: bool = True
+    temp_dir_writable: bool = True
+    disk_free_bytes: int | None = None
 
 
 @dataclass(frozen=True)
@@ -82,6 +88,9 @@ class HealthReport:
     table_counts: dict[str, int]
     audit_last_at: datetime | None
     backup_last_at: datetime | None
+    data_dir_writable: bool = True
+    temp_dir_writable: bool = True
+    disk_free_bytes: int | None = None
 
     @property
     def total_rows(self) -> int:
@@ -122,6 +131,19 @@ def _recency_reasons(facts: HealthFacts) -> list[str]:
     return reasons
 
 
+def _environment_reasons(facts: HealthFacts) -> tuple[list[str], list[str]]:
+    failed: list[str] = []
+    degraded: list[str] = []
+    if not facts.data_dir_writable:
+        failed.append("data_dir_not_writable: database directory rejects writes")
+    if not facts.temp_dir_writable:
+        degraded.append("temp_dir_not_writable: scratch space rejects writes")
+    if (facts.disk_free_bytes is not None
+            and facts.disk_free_bytes < DISK_FREE_DEGRADED_BELOW):
+        degraded.append(f"disk_free_low: {facts.disk_free_bytes} bytes free")
+    return failed, degraded
+
+
 def classify_health(facts: HealthFacts) -> HealthReport:
     """Judge ``facts``; failed reasons outrank degraded ones.
 
@@ -154,6 +176,9 @@ def classify_health(facts: HealthFacts) -> HealthReport:
         ratio = Fraction(facts.freelist_count, facts.page_count)
         if ratio > FREELIST_DEGRADED_ABOVE:
             degraded.append(f"freelist_ratio_high: {ratio} of pages free")
+    env_failed, env_degraded = _environment_reasons(facts)
+    failed.extend(env_failed)
+    degraded.extend(env_degraded)
     if readable:
         degraded.extend(_recency_reasons(facts))
     status = (HealthStatus.FAILED if failed else
@@ -165,7 +190,10 @@ def classify_health(facts: HealthFacts) -> HealthReport:
         build_schema_version=build, journal_mode=facts.journal_mode,
         page_count=facts.page_count, freelist_count=facts.freelist_count,
         page_size=facts.page_size, table_counts=dict(facts.table_counts),
-        audit_last_at=facts.audit_last_at, backup_last_at=facts.backup_last_at)
+        audit_last_at=facts.audit_last_at, backup_last_at=facts.backup_last_at,
+        data_dir_writable=facts.data_dir_writable,
+        temp_dir_writable=facts.temp_dir_writable,
+        disk_free_bytes=facts.disk_free_bytes)
 
 
 @dataclass(frozen=True)
