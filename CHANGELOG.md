@@ -5,6 +5,28 @@ Keep a Changelog and versions follow Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.24.0] - 2024-12-26
+
+### Added
+
+- Donor consent management (migration v65): scoped, versioned,
+  withdrawable, expiring consent with coverage standing.
+- Remote blood fridge issue (migration v66): par levels,
+  temperature excursion quarantine, wastage, allocation.
+- Autologous predeposit programme (migration v67): weekly
+  schedule, shelf life, reserve assessment, no crossover.
+- Directed donations (migration v68): irradiation requirement,
+  confidential unit exclusion, reserve review.
+
+### Changed
+
+- Real health writability and disk checks with degraded/failed
+  exit codes; Dockerfile healthcheck and tag release workflow
+  building checksummed artifacts without publishing.
+- Split migrations and dozens of god files at real seams;
+  shared CLI verdict emission; filtered duplication under the
+  9% ceiling. Public imports unchanged.
+
 ## [0.23.0] - 2024-12-26
 
 ### Added
