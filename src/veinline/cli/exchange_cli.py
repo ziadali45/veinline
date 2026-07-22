@@ -190,8 +190,8 @@ def _session(args: argparse.Namespace, store: Store, out: TextIO) -> int:
                  target_met=assessment.target_met, actor=args.actor)
     payload: dict[str, object] = {"session": render_values(recorded),
                                   "assessment": render_values(assessment)}
-    cli.emit(args, payload, _session_line(recorded, assessment), out)
-    return 0 if assessment.target_met else 1
+    return cli.emit_verdict(args, payload, _session_line(recorded, assessment), out,
+                            ok=assessment.target_met)
 
 
 def _sessions(args: argparse.Namespace, store: Store, out: TextIO) -> int:

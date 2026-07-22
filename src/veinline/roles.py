@@ -103,6 +103,9 @@ READ_VERBS = frozenset({
     "performance", "actions",
     # Health reads: ``check`` above already covers one; both only report.
     "metrics",
+    # Autologous reads: ``list`` above already covers listing;
+    # enrol/bank/transfuse/discard/expire mutate.
+    "standing",
     # Counselling reads: ``overdue`` and ``summary`` above already
     # cover both; notify/attempt/session/partner verbs mutate.
     # Custody reads; register/transfer/receive/accept/aliquot/dispose mutate.
@@ -177,6 +180,11 @@ READ_VERBS = frozenset({
     # audited evaluation (area-scoped mutation below, because the
     # screening ``evaluate`` above only reads).
     "rank",
+    # Consent reads: ``summary`` above only reports coverage;
+    # grant/withdraw record audited consent and mutate by default.
+    # Remote-issue reads: ``stock`` and ``summary`` above only
+    # report the latest fridge standing; ``issue`` records an
+    # audited issue against a frozen stock snapshot and mutates.
 })
 
 # Read verbs whose spelling is a mutation in another area: ``qc``

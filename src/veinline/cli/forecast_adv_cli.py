@@ -159,8 +159,7 @@ def _predict(args: argparse.Namespace, store: Store, out: TextIO) -> int:
              for p in result.points]
     if run.poor:
         lines.append(f"poor_accuracy\tsmape {run.smape}")
-    cli.emit(args, payload, "\n".join(lines), out)
-    return 1 if run.poor else 0
+    return cli.emit_verdict(args, payload, "\n".join(lines), out, ok=not (run.poor))
 
 
 AREA = cli.DbArea("forecast-adv", register, cli.area_run(

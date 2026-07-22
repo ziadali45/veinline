@@ -3,12 +3,7 @@ from __future__ import annotations
 
 from datetime import date
 
-from veinline.committee import (
-    STANDING_AGENDA,
-    ActionPriority,
-    CommitteeAction,
-    CommitteeMeeting,
-)
+from veinline.committee import STANDING_AGENDA, ActionPriority, CommitteeAction, CommitteeMeeting
 
 
 def _build(record: type, values: dict[str, object],

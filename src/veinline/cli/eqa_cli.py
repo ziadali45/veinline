@@ -250,8 +250,8 @@ def _sample_assign(args: argparse.Namespace, store: Store, out: TextIO) -> int:
                                   "results": [_scored_payload(entry) for entry in scored],
                                   "count": len(scored)}
     lines = [_sample_line(stored), *(_scored_line(entry) for entry in scored)]
-    cli.emit(args, payload, "\n".join(lines), out)
-    return 1 if any(entry.classification.is_poor for entry in scored) else 0
+    return cli.emit_verdict(args, payload, "\n".join(lines), out,
+                            ok=not (any(entry.classification.is_poor for entry in scored)))
 
 
 def _register_results(commands: cli.SubParsers) -> None:
@@ -381,8 +381,8 @@ def _performance(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     }
     lines = [_performance_line(performance.overall),
              *(_performance_line(summary) for summary in performance.by_analyte.values())]
-    cli.emit(args, payload, "\n".join(lines), out)
-    return 1 if performance.overall.poor or performance.overall.count == 0 else 0
+    return cli.emit_verdict(args, payload, "\n".join(lines), out,
+                            ok=not (performance.overall.poor or performance.overall.count == 0))
 
 
 def _action_link(args: argparse.Namespace, store: Store, out: TextIO) -> int:

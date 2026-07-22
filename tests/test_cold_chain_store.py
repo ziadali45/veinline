@@ -6,18 +6,9 @@ from datetime import date, datetime, timezone
 
 import pytest
 
-from cold_chain_helpers import (
-    RED,
-    F,
-    qualify_all,
-    seed_equipment,
-)
-from cold_chain_helpers import (
-    store_mapping as mapping,
-)
-from cold_chain_helpers import (
-    store_qualify as qualify,
-)
+from cold_chain_helpers import RED, F, qualify_all, seed_equipment
+from cold_chain_helpers import store_mapping as mapping
+from cold_chain_helpers import store_qualify as qualify
 from conftest import NOW, refused
 from veinline import cold_chain as cc
 from veinline.cold_chain_store import ColdChainStore

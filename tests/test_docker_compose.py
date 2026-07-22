@@ -36,6 +36,10 @@ def test_compose_declares_init_health_metrics_on_volume() -> None:
     # The entrypoint supplies the volume database path Compose relies on.
     assert '"--db", "/data/veinline.db"' in DOCKERFILE
     assert 'VOLUME ["/data"]' in DOCKERFILE
+    # The image healthcheck runs the real read-only health verdict
+    # against the volume database, not a process-existence probe.
+    assert "HEALTHCHECK" in DOCKERFILE
+    assert '"health", "check"]' in DOCKERFILE
 
 
 def test_compose_service_commands_run_as_documented(db: Path) -> None:

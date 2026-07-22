@@ -11,13 +11,7 @@ import argparse
 from pathlib import Path
 from typing import TextIO
 
-from veinline.backup import (
-    BackupReport,
-    create_backup,
-    restore_backup,
-    same_path,
-    verify_backup,
-)
+from veinline.backup import BackupReport, create_backup, restore_backup, same_path, verify_backup
 from veinline.cli.common import DbArea, SubParsers, area_run, command_group, emit, log
 from veinline.records import render_values
 from veinline.store import Store

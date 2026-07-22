@@ -1,99 +1,47 @@
-"""Persistence for donor appointments and session plans.
+"""Appointment persistence.
 
-Booking re-derives everything inside one transaction: the donor's
-interval eligibility from real donation history, prior attended /
-no-show counts from past appointments, and the exact no-show score.
-A refused booking (ineligible, or full without a waitlist request)
-writes nothing and returns its reasons; a confirmed or waitlisted
-booking writes the appointment, its reminder rows, and the audit
-row together, so the decision can always be replayed from storage.
-"""
+Result records live in veinline.appointments_records and are
+re-exported here."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from datetime import date, datetime, timedelta
-from fractions import Fraction
 
 from veinline import appointments as appt
+
+# Donation types whose last collection starts the booking interval
+# for each appointment kind: whole-blood and double-red-cell
+# appointments share the red-cell interval either way round.
+from veinline.appointments_records import (
+    AppointmentReminder,
+    AppointmentSummary,
+    BookingResult,
+    CancelResult,
+    ReminderStatus,
+)
 from veinline.donations import DonationType
 from veinline.donors import Donor
 from veinline.failures import block, reject
 from veinline.repository import Repository, chosen, page_records
 from veinline.retention import DistanceBand
 from veinline.timeutil import format_datetime, require_aware
-from veinline.validation import ParseableEnum
 
-# Donation types whose last collection starts the booking interval
-# for each appointment kind: whole-blood and double-red-cell
-# appointments share the red-cell interval either way round.
+__all__ = [
+    "AppointmentReminder",
+    "AppointmentStore",
+    "AppointmentSummary",
+    "BookingResult",
+    "CancelResult",
+    "ReminderStatus",
+]
+
 _RELEVANT_TYPES: dict[DonationType, tuple[DonationType, ...]] = {
     DonationType.WHOLE_BLOOD: (DonationType.WHOLE_BLOOD, DonationType.DOUBLE_RED_CELLS),
     DonationType.DOUBLE_RED_CELLS: (DonationType.WHOLE_BLOOD, DonationType.DOUBLE_RED_CELLS),
     DonationType.PLATELET_APHERESIS: (DonationType.PLATELET_APHERESIS,),
     DonationType.PLASMA_APHERESIS: (DonationType.PLASMA_APHERESIS,),
 }
-
-
-class ReminderStatus(ParseableEnum):
-    SCHEDULED = "scheduled"
-    CANCELLED = "cancelled"  # booking cancelled before sending
-
-
-@dataclass(frozen=True)
-class AppointmentReminder:
-    """One scheduled reminder, mirroring ``appointment_reminders``."""
-
-    reminder_id: str
-    appointment_id: str
-    kind: appt.ReminderKind
-    channel: appt.ReminderChannel
-    remind_at: datetime
-    status: ReminderStatus
-    actor: str
-    notes: str = ""
-
-
-@dataclass(frozen=True)
-class BookingResult:
-    decision: appt.BookingDecision
-    eligibility: appt.BookingEligibility
-    appointment: appt.Appointment | None
-    reminders: tuple[AppointmentReminder, ...] = ()
-    waitlist_position: int | None = None
-
-    @property
-    def confirmed(self) -> bool:
-        return self.decision.outcome is appt.BookingOutcomeKind.CONFIRMED
-
-
-@dataclass(frozen=True)
-class CancelResult:
-    cancelled: appt.Appointment
-    promoted: tuple[appt.Appointment, ...] = ()
-
-
-@dataclass(frozen=True)
-class AppointmentSummary:
-    """One plan's exact position: capacity, load, expectation, queue."""
-
-    plan: appt.SessionPlan
-    as_of: datetime
-    capacities: tuple[appt.CapacityBreakdown, ...]
-    counts: dict[str, int]
-    confirmed_weight: Fraction
-    remaining_places: Fraction
-    expected_attendance: Fraction
-    expected_no_shows: Fraction
-    utilisation: Fraction | None
-    waitlist: tuple[appt.Appointment, ...]
-    reminders_due: int
-
-    @property
-    def needs_action(self) -> bool:
-        """Expected attendance above real places: overbooking bit."""
-        return self.expected_attendance > appt.capacity_places(self.plan)
-
 
 class AppointmentStore(Repository):
     """Session plans and bookings over a shared store."""

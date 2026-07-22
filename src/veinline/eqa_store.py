@@ -1,23 +1,15 @@
-"""Persistence for external quality assessment.
+"""EQA persistence.
 
-Every mutation is one transaction with its audit row, actor required.
-Scores are never stored: a result's z and classification are derived
-from the sample's assigned value each time they are read, so they
-cannot disagree with the domain rules. Lifecycle guards live here
-against stored state -- a round cannot be submitted with nothing
-measured, evaluated before every sample is assigned, or closed while
-a questionable/unsatisfactory result still has no corrective-action
-link into the quality system.
-"""
+Outcome records live in veinline.eqa_outcomes and are re-exported
+here."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from datetime import datetime
 from decimal import Decimal
 
 from veinline.eqa import (
-    BandCounts,
     CorrectiveActionLink,
     DistributionStatus,
     EqaDiscipline,
@@ -25,8 +17,6 @@ from veinline.eqa import (
     EqaSample,
     EqaScheme,
     ParticipantResult,
-    PerformanceClass,
-    PerformanceSummary,
     ScoredResult,
     band_counts,
     performance_by_analyte,
@@ -38,66 +28,27 @@ from veinline.eqa import (
     validate_sample,
     validate_scheme,
 )
+from veinline.eqa_outcomes import (
+    DistributionSummary,
+    ParticipantPerformance,
+    ResultOutcome,
+    _refuse_status,
+)
 from veinline.failures import block, missing, reject
 from veinline.lab_qc import decimal_text
 from veinline.repository import Repository
+
+__all__ = [
+    "DistributionSummary",
+    "EqaStore",
+    "ParticipantPerformance",
+    "ResultOutcome",
+]
 
 # Statuses in which participant results may still be recorded: the
 # round is live, or a late result lands after submission/evaluation.
 _RESULT_STATUSES = frozenset({DistributionStatus.OPEN, DistributionStatus.SUBMITTED,
                               DistributionStatus.EVALUATED})
-
-
-@dataclass(frozen=True)
-class ResultOutcome:
-    """A recorded result with its sample and score, if assigned yet."""
-
-    result: ParticipantResult
-    sample: EqaSample
-    scored: ScoredResult | None
-
-
-@dataclass(frozen=True)
-class ParticipantPerformance:
-    """One participant's cumulative standing across distributions."""
-
-    participant_id: str
-    overall: PerformanceSummary
-    by_analyte: dict[str, PerformanceSummary]
-    scored: tuple[ScoredResult, ...]
-    unlinked_poor: tuple[ScoredResult, ...]
-
-    @property
-    def persistent_analytes(self) -> tuple[str, ...]:
-        return tuple(analyte for analyte, summary in self.by_analyte.items()
-                     if summary.persistent_poor)
-
-
-@dataclass(frozen=True)
-class DistributionSummary:
-    """One round at a glance: samples, results, bands, open answers."""
-
-    distribution: EqaDistribution
-    sample_count: int
-    assigned_count: int
-    result_count: int
-    counts: BandCounts
-    participants: tuple[str, ...]
-    unlinked_poor: int
-
-    @property
-    def scored_count(self) -> int:
-        return self.counts.total
-
-    @property
-    def worst_classification(self) -> PerformanceClass | None:
-        return self.counts.worst
-
-
-def _refuse_status(distribution: EqaDistribution, consequence: str, code: str) -> None:
-    block(f"distribution {distribution.distribution_id} is"
-          f" {distribution.status.value}; {consequence}", code)
-
 
 class EqaStore(Repository):
     """Schemes, distributions, samples, results, corrective links."""

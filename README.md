@@ -124,6 +124,10 @@ written to the audit trail), and `--version`.
 | `recall-campaign` | Targeted donor recall: segment, channel mix, funnel, stop rules |
 | `thresholds` | Transfusion thresholds: Hb/platelet/INR/fibrinogen, overrides |
 | `site-eval` | Donor session site evaluation: exact scoring, yield, cost, keep/relocate/drop |
+| `consent` | Donor consent: scoped versioned grants, withdrawal effects, exact coverage |
+| `remote-issue` | Remote blood fridge: par stock, electronic issue, excursion, replenishment |
+| `autologous` | Autologous predeposit: schedule, haemoglobin gate, no-crossover units |
+| `directed` | Directed donations: deferral honoured, irradiation, confidential exclusion |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -328,6 +332,22 @@ guides live in `docs/`:
   cost per donation in minor units, keep/relocate/drop reason
   codes, trial-session adopt/extend/reject verdicts, and ranking
   of each site's latest evaluation.
+- `docs/consent.md` — donor consent management: eight scopes
+  (donation, testing, research, contact channels, data sharing) on
+  versioned forms, expiry and renewal windows, exact required
+  coverage, withdrawal effects per scope, and re-consent triggers.
+- `docs/remote-issue.md` — remote blood fridge issue: exact par
+  levels per stocked group, electronic crossmatch eligibility and
+  O- preservation, temperature excursion and quarantine rules,
+  replenishment triggers and urgency, and exact wastage fractions.
+- `docs/autologous.md` — autologous predeposit: latest-first weekly
+  schedule ending 72 hours before surgery, haemoglobin gate,
+  terminal no-crossover unit exits, and postponed-surgery reserve
+  shortfall.
+- `docs/directed.md` — directed donations: allogeneic deferral
+  honoured for relatives, mandatory irradiation of cellular
+  components, confidential unit exclusion, and no release to
+  general inventory.
 
 ## Configuration
 
@@ -433,7 +453,11 @@ Exit codes are stable and safe to script against:
   transfusion threshold decision, assessment, or summary classified
   inappropriate against its indication/procedure threshold, or a
   site evaluation, ranking, or summary holding a drop
-  recommendation.
+  recommendation, a donor consent summary below required
+  coverage, a remote fridge below par, holding an excursion,
+  or needing replenishment, an autologous programme whose
+  schedule is infeasible or whose reserve falls short, or a
+  directed donation not accepted for its patient.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database, a failed
   health check, a malformed `VEINLINE_SENTRY_DSN`, or an unexpected

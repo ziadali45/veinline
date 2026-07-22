@@ -130,8 +130,8 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         "donors": [_entry_payload(entry) for entry in entries], "count": len(entries),
     }
     lines = [_entry_line(entry) for entry in entries]
-    cli.emit(args, payload, "\n".join(lines) or "no matching donors", out)
-    return 0 if entries else 1
+    return cli.emit_verdict(args, payload, "\n".join(lines) or "no matching donors", out,
+                            ok=bool(entries))
 
 
 def _run_coverage(args: argparse.Namespace, phenotype_store: PhenotypeStore,

@@ -19,10 +19,7 @@ from component_helpers import (
 from conftest import ACTOR, refused, seed_donation
 from veinline.blood import BloodGroup, ComponentType
 from veinline.component_lifecycle import ComponentLifecycle
-from veinline.component_records import (
-    trace_unit,
-    units_for_donation,
-)
+from veinline.component_records import trace_unit, units_for_donation
 from veinline.component_store import ComponentStore
 from veinline.components import ComponentStatus, ProcessingAction, Units
 from veinline.preparation import ComponentYield

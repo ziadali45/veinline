@@ -67,8 +67,7 @@ def _coverage_entry(row: panel.AntigenPanelCoverage) -> dict[str, object]:
 
 def _verdict(args: argparse.Namespace, payload: dict[str, object], text: str,
              out: TextIO, *, meets: bool) -> int:
-    cli.emit(args, payload, text, out)
-    return 0 if meets else 1
+    return cli.emit_verdict(args, payload, text, out, ok=meets)
 
 
 def _coverage(args: argparse.Namespace, store: Store, out: TextIO) -> int:

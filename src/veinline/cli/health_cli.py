@@ -53,6 +53,9 @@ def _check_text(report: HealthReport) -> str:
         f"\trows: {report.total_rows}",
         f"audit last: {cli.iso_or_none(report.audit_last_at) or 'never'}"
         f"\tbackup last: {cli.iso_or_none(report.backup_last_at) or 'never'}",
+        f"data dir writable: {report.data_dir_writable}"
+        f"\ttemp writable: {report.temp_dir_writable}"
+        f"\tdisk free bytes: {report.disk_free_bytes}",
     ]
     lines.extend(f"reason: {reason}" for reason in report.reasons)
     return "\n".join(lines)
