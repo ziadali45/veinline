@@ -6,10 +6,13 @@ from veinline.migrations.builders import (
     _ACTOR,
     _DONOR_REF,
     _NOTES,
+    _blank_texts,
     _flags,
     _index,
     _int,
+    _ints,
     _migration,
+    _optional_texts,
     _pk,
     _ref,
     _table,
@@ -93,6 +96,91 @@ PART: tuple[tuple[int, str], ...] = (
             ),
             _index("directed_donations_request_idx", "directed_donations",
                    "request_id, donated_on, donation_id"),
+        ),
+    ),
+    (
+        69,
+        _migration(
+            # Bedside administration: one row per prescribed episode,
+            # its two-person checks, its start/pause/resume/end
+            # events, and its scheduled vitals. Duration, rate,
+            # volume, and reaction verdicts derive live from these
+            # rows; the episode row carries only current standing.
+            _table(
+                "administration_episodes",
+                _pk("episode_id"),
+                _texts("patient_ref unit_id component_type indication"
+                       " planned_at status"),
+                _ints("prescribed_volume_ml prescribed_rate_ml_hr"
+                      " infused_volume_ml"),
+                _flags("consent_confirmed"),
+                _optional_texts("started_at ended_at"),
+                _blank_texts("wastage_reason"),
+                _ACTOR,
+                _NOTES,
+                "CHECK (component_type IN ('whole_blood', 'red_cells',"
+                " 'plasma', 'platelets', 'cryoprecipitate'))",
+                "CHECK (status IN ('planned', 'checking', 'running',"
+                " 'interrupted', 'completed', 'abandoned'))",
+                "CHECK (consent_confirmed = 1)",
+                "CHECK (prescribed_volume_ml BETWEEN 5 AND 1500)",
+                "CHECK (prescribed_rate_ml_hr BETWEEN 5 AND 1000)",
+                "CHECK (infused_volume_ml BETWEEN 0 AND prescribed_volume_ml)",
+                "CHECK (wastage_reason IN ('', 'reaction_suspected',"
+                " 'patient_deterioration', 'unit_defect',"
+                " 'max_duration_exceeded', 'clinical_decision',"
+                " 'identity_mismatch'))",
+            ),
+            _index("administration_episodes_patient_idx",
+                   "administration_episodes",
+                   "patient_ref, planned_at, episode_id"),
+            _table(
+                "administration_checks",
+                _pk("check_id"),
+                _ref("episode_id", "administration_episodes", "episode_id"),
+                _texts("checker_one checker_two checked_at"),
+                _flags("unit_match patient_match"),
+                _ACTOR,
+                _NOTES,
+                "CHECK (unit_match IN (0, 1) AND patient_match IN (0, 1))",
+            ),
+            _index("administration_checks_episode_idx",
+                   "administration_checks",
+                   "episode_id, checked_at, check_id"),
+            _table(
+                "administration_events",
+                _pk("event_id"),
+                _ref("episode_id", "administration_episodes", "episode_id"),
+                _texts("kind occurred_at"),
+                _int("infused_volume_ml"),
+                _blank_texts("reason"),
+                _ACTOR,
+                _NOTES,
+                "CHECK (kind IN ('started', 'interrupted', 'resumed',"
+                " 'completed', 'abandoned'))",
+                "CHECK (infused_volume_ml >= 0)",
+            ),
+            _index("administration_events_episode_idx",
+                   "administration_events",
+                   "episode_id, occurred_at, event_id"),
+            _table(
+                "administration_vitals",
+                _pk("observation_id"),
+                _ref("episode_id", "administration_episodes", "episode_id"),
+                _texts("phase observed_at"),
+                _ints("temperature_tenths_c pulse_bpm systolic_mmhg"
+                      " diastolic_mmhg"),
+                _ACTOR,
+                _NOTES,
+                "CHECK (phase IN ('baseline', 'fifteen_minute', 'hourly',"
+                " 'completion'))",
+                "CHECK (temperature_tenths_c BETWEEN 300 AND 450)",
+                "CHECK (pulse_bpm BETWEEN 20 AND 250)",
+                "CHECK (systolic_mmhg > diastolic_mmhg)",
+            ),
+            _index("administration_vitals_episode_idx",
+                   "administration_vitals",
+                   "episode_id, observed_at, observation_id"),
         ),
     ),
 )
