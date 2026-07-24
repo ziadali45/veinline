@@ -232,7 +232,11 @@ MUTATION_VERBS_BY_AREA = {"pbm": frozenset({"screen", "plan", "salvage", "episod
                           # assessments/actions; summary above reads.
                           # ``action`` alone is the committee container.
                           "shortage": frozenset({"assess", "action"}),
-                          "site-eval": frozenset({"evaluate"})}
+                          "site-eval": frozenset({"evaluate"}),
+                          # Administration plan/check record audited
+                          # prescriptions and bedside checks; the
+                          # generic check/plan reads are other areas'.
+                          "administration": frozenset({"plan", "check"})}
 
 
 def minimum_role(area: str) -> Role:
