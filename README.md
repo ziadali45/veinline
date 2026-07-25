@@ -14,11 +14,11 @@ Veinline needs Python 3.10 or newer. Runtime dependencies are
 storage is SQLite from the standard library.
 
 ```bash
-uv sync --locked
+pip install -e ".[dev]"
 ```
 
 That creates `.venv` with the `veinline` console script. Every
-example below runs it through `uv run`.
+example below runs it directly.
 
 ## Quick start
 
@@ -26,15 +26,15 @@ Create the database, register a donor, assess eligibility, collect a
 donation, derive components, and record a first test result:
 
 ```bash
-uv run veinline --db service.db init
-uv run veinline --db service.db --actor nurse-1 donor add --id D-1 --name "Ada Example" --blood-group O- --date-of-birth 1990-04-02 --sex female --weight-kg 68
-uv run veinline --db service.db --actor nurse-1 donation assess D-1 --id A-1 --on 2026-12-20 --haemoglobin 140
-uv run veinline --db service.db --actor nurse-1 donation collect --id DON-1 --donor D-1 --type whole_blood --volume-ml 450 --haemoglobin 140 --collected-at 2026-12-20T09:30
-uv run veinline --db service.db --actor tech-1 component derive DON-1 --at 2026-12-20T11:00 --yield red_cells:280 --yield plasma:220
-uv run veinline --db service.db component list
-uv run veinline --db service.db --actor tech-1 test record DON-1 --code hiv_nat --stage initial --result negative --performed-at 2026-12-20T12:00
-uv run veinline --db service.db test panel DON-1 # exit 1
-uv run veinline compat check --donor O- --recipient AB+ --component red_cells
+veinline --db service.db init
+veinline --db service.db --actor nurse-1 donor add --id D-1 --name "Ada Example" --blood-group O- --date-of-birth 1990-04-02 --sex female --weight-kg 68
+veinline --db service.db --actor nurse-1 donation assess D-1 --id A-1 --on 2026-12-20 --haemoglobin 140
+veinline --db service.db --actor nurse-1 donation collect --id DON-1 --donor D-1 --type whole_blood --volume-ml 450 --haemoglobin 140 --collected-at 2026-12-20T09:30
+veinline --db service.db --actor tech-1 component derive DON-1 --at 2026-12-20T11:00 --yield red_cells:280 --yield plasma:220
+veinline --db service.db component list
+veinline --db service.db --actor tech-1 test record DON-1 --code hiv_nat --stage initial --result negative --performed-at 2026-12-20T12:00
+veinline --db service.db test panel DON-1 # exit 1
+veinline compat check --donor O- --recipient AB+ --component red_cells
 ```
 
 `test panel` exits `1` here because the panel is incomplete: that is
@@ -135,8 +135,8 @@ written to the audit trail), and `--version`.
 | `discrepancy` | ABO/Rh discrepancy: pattern, ranked causes, safe components, SLA |
 | `bacterial-screening` | Platelet bacterial screening: culture, quarantine/recall, 7-day shelf |
 
-Run `uv run veinline <command> --help` for subcommands and
-`uv run veinline <command> <subcommand> --help` for flags. User
+Run `veinline <command> --help` for subcommands and
+`veinline <command> <subcommand> --help` for flags. User
 guides live in `docs/`:
 
 - `docs/donors-and-donations.md` — registration, assessment,
@@ -439,8 +439,8 @@ Back it up with the built-in verified backup command rather than
 copying the file while writers are active:
 
 ```sh
-uv run veinline --db veinline.db --actor ops backup create backup.db
-uv run veinline --db veinline.db backup verify backup.db
+veinline --db veinline.db --actor ops backup create backup.db
+veinline --db veinline.db backup verify backup.db
 ```
 
 A container image is provided for sites that prefer not to install

@@ -1,11 +1,11 @@
 # Contributing
 
 ```bash
-uv sync --locked
-uv run pytest
-uv run ruff check src tests scripts
-uv run mypy src/veinline
-uv run python scripts/duplication.py
+pip install -e ".[dev]"
+pytest
+ruff check src tests scripts
+mypy src/veinline
+python scripts/duplication.py
 ```
 
 Rules that keep the codebase honest:
