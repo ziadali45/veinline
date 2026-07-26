@@ -20,6 +20,7 @@ from typing import TextIO
 from veinline import __version__
 from veinline.cli import (
     accreditation_cli,
+    administration_cli,
     apheresis_cli,
     appointments_cli,
     audit_cli,
@@ -104,6 +105,7 @@ from veinline.store import Store
 # Command areas register here; adding an area is one module plus one
 # entry in this tuple, never surgery on the dispatcher.
 AREAS: tuple[Area, ...] = (
+    administration_cli.AREA,
     donor_cli.AREA, compat_cli.AREA, session_cli.AREA, donation_cli.AREA, component_cli.AREA,
     reaction_cli.AREA, inventory_cli.AREA, testing_cli.AREA, hospital_cli.AREA, order_cli.AREA,
     dispatch_cli.AREA, *recipient_cli.AREAS, phenotype_cli.AREA, genotype_cli.AREA,
