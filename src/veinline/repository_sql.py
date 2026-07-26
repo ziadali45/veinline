@@ -175,6 +175,8 @@ _KEY_COLUMNS = {
     "remote_fridge_stock": "stock_id", "remote_issues": "issue_id",
     "autologous_programmes": "programme_id", "autologous_units": "unit_id",
     "directed_requests": "request_id", "directed_donations": "donation_id",
+    "administration_episodes": "episode_id", "administration_checks": "check_id",
+    "administration_events": "event_id", "administration_vitals": "observation_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and
