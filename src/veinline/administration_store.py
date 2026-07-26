@@ -220,12 +220,12 @@ class AdministrationStore(Repository):
                      recorded: tuple[mon.VitalsObservation, ...]) -> None:
         if checked.observed_at < episode.planned_at:
             reject("vitals precede the planned episode", "administration_vitals_before_plan")
+        if checked.phase is _BASELINE and episode.started_at is not None:
+            block("baseline vitals must precede the start", "administration_baseline_after_start")
         if checked.phase.is_singleton and any(i.phase is checked.phase for i in recorded):
             block(f"{checked.phase.value} vitals already recorded",
                   "administration_duplicate_vitals_phase")
         running = episode.status in {adm.EpisodeStatus.RUNNING, adm.EpisodeStatus.INTERRUPTED}
-        if checked.phase is _BASELINE and episode.started_at is not None:
-            block("baseline vitals must precede the start", "administration_baseline_after_start")
         if checked.phase in {mon.VitalsPhase.FIFTEEN_MINUTE,
                              mon.VitalsPhase.HOURLY} and not running:
             block(f"{checked.phase.value} vitals need a running episode",
