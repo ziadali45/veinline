@@ -177,6 +177,11 @@ _KEY_COLUMNS = {
     "directed_requests": "request_id", "directed_donations": "donation_id",
     "administration_episodes": "episode_id", "administration_checks": "check_id",
     "administration_events": "event_id", "administration_vitals": "observation_id",
+    "antibody_cases": "case_id", "antibody_conclusions": "case_id",
+    "antibody_history": "history_id",
+    # Panel cells are keyed by the (case, cell) pair; the case column
+    # is the allowlist key for paging.
+    "antibody_panel_cells": "case_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and

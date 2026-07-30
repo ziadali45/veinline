@@ -185,6 +185,9 @@ READ_VERBS = frozenset({
     # Remote-issue reads: ``stock`` and ``summary`` above only
     # report the latest fridge standing; ``issue`` records an
     # audited issue against a frozen stock snapshot and mutates.
+    # Antibody reads: ``analyse`` and ``history`` only report;
+    # open/cell/conclude/history-record and status moves mutate.
+    "analyse",
 })
 
 # Read verbs whose spelling is a mutation in another area: ``qc``
