@@ -7,12 +7,15 @@ from veinline.migrations.builders import (
     _DONOR_REF,
     _NOTES,
     _blank_texts,
+    _composite_pk,
+    _flag,
     _flags,
     _index,
     _int,
     _ints,
     _migration,
     _optional_texts,
+    _optional_text,
     _pk,
     _ref,
     _table,
@@ -181,6 +184,63 @@ PART: tuple[tuple[int, str], ...] = (
             _index("administration_vitals_episode_idx",
                    "administration_vitals",
                    "episode_id, observed_at, observation_id"),
+        70,
+        _migration(
+            # Red-cell antibody investigation: one row per case opened
+            # against a sample, one per panel cell with its antigen
+            # doses as JSON lists, one conclusion per case, and the
+            # permanent historical-antibody record that a later
+            # negative screen never deletes (evanescence).
+            _table(
+                "antibody_cases",
+                _pk("case_id"),
+                _texts("patient_ref sample_id screen_result opened_on status"),
+                _optional_text("closed_on"),
+                _ACTOR,
+                _NOTES,
+                "CHECK (screen_result IN ('positive', 'negative',"
+                " 'inconclusive'))",
+                "CHECK (status IN ('open', 'investigating', 'concluded',"
+                " 'inconclusive', 'closed', 'cancelled'))",
+                "CHECK (closed_on IS NULL OR closed_on >= opened_on)",
+            ),
+            _index("antibody_cases_patient_idx", "antibody_cases",
+                   "patient_ref, opened_on, case_id"),
+            _table(
+                "antibody_panel_cells",
+                _ref("case_id", "antibody_cases", "case_id"),
+                _texts("cell_id homozygous_antigens heterozygous_antigens"),
+                _int("grade"),
+                "enzyme_grade INTEGER",
+                _ACTOR,
+                _NOTES,
+                _composite_pk("case_id", "cell_id"),
+                "CHECK (grade BETWEEN 0 AND 4)",
+                "CHECK (enzyme_grade IS NULL"
+                " OR enzyme_grade BETWEEN 0 AND 4)",
+            ),
+            _table(
+                "antibody_conclusions",
+                _ref("case_id", "antibody_cases", "case_id"),
+                _texts("specificities antigen_negative_required concluded_on"),
+                _flag("clinically_significant"),
+                _ACTOR,
+                _NOTES,
+                _composite_pk("case_id"),
+                "CHECK (clinically_significant IN (0, 1))",
+            ),
+            _table(
+                "antibody_history",
+                _pk("history_id"),
+                _texts("patient_ref specificity first_identified_on"),
+                _blank_texts("source_case_id"),
+                _flag("clinically_significant"),
+                _ACTOR,
+                _NOTES,
+                "CHECK (clinically_significant IN (0, 1))",
+            ),
+            "        CREATE UNIQUE INDEX antibody_history_patient_idx\n"
+            "            ON antibody_history (patient_ref, specificity);\n",
         ),
     ),
 )
