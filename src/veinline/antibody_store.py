@@ -18,7 +18,7 @@ from datetime import date, datetime
 from veinline import antibody as ab
 from veinline.failures import block
 from veinline.repository import Repository
-from veinline.validation import validate_page
+from veinline.validation import require_identifier, validate_page
 
 
 class AntibodyStore(Repository):
@@ -133,3 +133,124 @@ class AntibodyStore(Repository):
             case = self.get_case(case_id)
             return self._move(case, ab.CaseStatus.CANCELLED, on=at.date(),
                               recorder=recorder, detail="case cancelled")
+
+    def conclusion(self, case_id: str) -> ab.Conclusion | None:
+        """The signed-off conclusion for a case, if one exists."""
+        self.get_case(case_id)
+        rows = self._query_records(
+            ab.Conclusion,
+            "SELECT * FROM antibody_conclusions WHERE case_id = ?",
+            (case_id.strip(),))
+        return rows[0] if rows else None
+
+    def conclude(self, case_id: str, specificities: tuple[str, ...], *,
+                 at: datetime, actor: str, notes: str = "") -> ab.Conclusion:
+        """Sign off a case and write its permanent history rows.
+
+        A specificity the recorded panel rules out cannot be concluded:
+        that is a transcription error or a misread panel, and either
+        way it must be resolved at the bench, not signed over. Every
+        clinically significant specificity concluded joins the
+        patient's historical record in the same transaction, keeping
+        the earliest identification date if it was already known.
+        """
+        with self._write(actor, at) as recorder:
+            case = self.get_case(case_id)
+            if self.conclusion(case_id) is not None:
+                block(f"case {case.case_id} already has a conclusion",
+                      "duplicate_antibody_conclusion")
+            judged = ab.build_conclusion(case, specificities, on=at.date(),
+                                         actor=recorder, notes=notes)
+            analysis = self.analysis(case_id)
+            contradicted = [name for name in judged.specificities
+                            if name in analysis.ruled_out]
+            if contradicted:
+                block(f"panel rules out {contradicted}; resolve before "
+                      "concluding", "antibody_specificity_ruled_out")
+            self._insert("antibody_conclusions", judged)
+            for antigen in judged.antigen_negative_required:
+                self._record_history_locked(
+                    patient_ref=case.patient_ref, specificity=antigen,
+                    on=judged.concluded_on, source_case_id=case.case_id,
+                    recorder=recorder)
+            self._move(case, ab.CaseStatus.CONCLUDED, on=at.date(),
+                       recorder=recorder,
+                       detail="concluded "
+                       + (", ".join(ab.specificity_name(name)
+                                    for name in judged.specificities)
+                          or "no antibody identified"))
+        return judged
+
+    def _record_history_locked(self, *, patient_ref: str, specificity: str,
+                               on: date, source_case_id: str,
+                               recorder: str) -> ab.HistoricalAntibody | None:
+        """Insert a history row unless the patient already carries it."""
+        existing = self._query_records(
+            ab.HistoricalAntibody,
+            "SELECT * FROM antibody_history"
+            " WHERE patient_ref = ? AND specificity = ?",
+            (patient_ref, specificity))
+        if existing:
+            return None
+        record = ab.validate_history(ab.HistoricalAntibody(
+            history_id=self._next_derived_id(
+                "antibody_history", "patient_ref", patient_ref, "HIST"),
+            patient_ref=patient_ref, specificity=specificity,
+            first_identified_on=on, source_case_id=source_case_id,
+            clinically_significant=ab.is_clinically_significant(specificity),
+            actor=recorder))
+        self._insert("antibody_history", record)
+        self._audit_event(
+            recorder, "antibody.history", record.history_id,
+            f"{patient_ref} {ab.specificity_name(specificity)} "
+            f"first identified {on.isoformat()}")
+        return record
+
+    def record_history(self, record: ab.HistoricalAntibody, *,
+                       at: datetime, actor: str) -> ab.HistoricalAntibody:
+        """Record a specificity identified elsewhere, permanently.
+
+        Significance is derived from the specificity, never asserted:
+        a historical anti-K cannot be filed as insignificant.
+        """
+        with self._write(actor, at) as recorder:
+            checked = ab.validate_history(replace(
+                record, actor=recorder,
+                clinically_significant=ab.is_clinically_significant(
+                    record.specificity)))
+            self._require_new("antibody_history", checked.history_id,
+                              "duplicate_historical_antibody")
+            if self._exists(
+                    "SELECT 1 FROM antibody_history"
+                    " WHERE patient_ref = ? AND specificity = ?",
+                    (checked.patient_ref, checked.specificity)):
+                block(f"{checked.patient_ref} already carries "
+                      f"{ab.specificity_name(checked.specificity)}",
+                      "duplicate_historical_antibody")
+            self._insert("antibody_history", checked)
+            self._audit_event(
+                recorder, "antibody.history", checked.history_id,
+                f"{checked.patient_ref} "
+                f"{ab.specificity_name(checked.specificity)} "
+                f"first identified {checked.first_identified_on.isoformat()}")
+        return checked
+
+    def history(self, patient_ref: str) -> tuple[ab.HistoricalAntibody, ...]:
+        """Every historical specificity for a patient, panel order.
+
+        This is the evanescence query: it answers from the permanent
+        record alone, whatever the latest screen showed.
+        """
+        cleaned = require_identifier(patient_ref, "patient_ref")
+        rows = self._query_records(
+            ab.HistoricalAntibody,
+            "SELECT * FROM antibody_history WHERE patient_ref = ?",
+            (cleaned,))
+        order = {name: index for index, name in enumerate(ab.ANTIGEN_ORDER)}
+        return tuple(sorted(rows, key=lambda row: order[row.specificity]))
+
+    def antigen_negative_requirements(
+            self, patient_ref: str) -> tuple[str, ...]:
+        """Antigens units for this patient must be negative for, for good."""
+        return tuple(record.specificity for record in self.history(patient_ref)
+                     if record.clinically_significant)
