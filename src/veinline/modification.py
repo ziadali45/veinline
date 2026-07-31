@@ -25,12 +25,24 @@ another type is refused rather than ignored.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from fractions import Fraction
 
 from veinline.blood import ComponentType
+from veinline.components import (
+    IRRADIATED_RED_CELL_DAYS,
+    WASHED_RED_CELL_HOURS,
+    ComponentUnit,
+)
+from veinline.failures import block, reject
 from veinline.records import Noted, Reasoned
-from veinline.validation import ParseableEnum
+from veinline.timeutil import require_all_aware, require_aware
+from veinline.validation import (
+    ParseableEnum,
+    cleaned_record,
+    require_identifier,
+    require_int_range,
+)
 
 CELLULAR = frozenset({ComponentType.WHOLE_BLOOD, ComponentType.RED_CELLS,
                       ComponentType.PLATELETS})
@@ -185,3 +197,161 @@ def aliquot_residual(parent_volume_ml: int,
                      volumes_ml: tuple[int, ...]) -> int:
     """Exact residual: aliquots plus residual equal the parent."""
     return parent_volume_ml - sum(volumes_ml)
+
+
+def _refuse_foreign_parameters(order: ModificationOrder,
+                               own: frozenset[str]) -> None:
+    """Refuse parameters belonging to another modification type."""
+    supplied = {
+        "dose_gy": order.dose_gy != 0,
+        "wash_cycles": order.wash_cycles != 0,
+        "target_volume_ml": order.target_volume_ml != 0,
+        "aliquot_volumes_ml": bool(order.aliquot_volumes_ml),
+        "open_system": order.open_system,
+        "filter_lot": bool(order.filter_lot.strip()),
+    }
+    for name, present in supplied.items():
+        if present and name not in own:
+            reject(f"{name} does not belong to a "
+                   f"{order.modification_type.value} order",
+                   "modification_parameter_not_applicable")
+
+
+def _validate_parameters(order: ModificationOrder) -> None:
+    """Exact parameter bands per type; nothing is clamped."""
+    kind = order.modification_type
+    if kind is ModificationType.IRRADIATION:
+        _refuse_foreign_parameters(order, frozenset({"dose_gy"}))
+        require_int_range(order.dose_gy, "dose_gy", minimum=DOSE_GY_RANGE[0],
+                          maximum=DOSE_GY_RANGE[1],
+                          code="modification_dose_out_of_range")
+    elif kind is ModificationType.WASHING:
+        _refuse_foreign_parameters(order, frozenset({"wash_cycles"}))
+        require_int_range(order.wash_cycles, "wash_cycles",
+                          minimum=WASH_CYCLES_RANGE[0],
+                          maximum=WASH_CYCLES_RANGE[1],
+                          code="modification_wash_cycles_out_of_range")
+    elif kind is ModificationType.VOLUME_REDUCTION:
+        _refuse_foreign_parameters(
+            order, frozenset({"target_volume_ml", "open_system"}))
+        fraction = Fraction(order.target_volume_ml, order.parent_volume_ml)
+        if not TARGET_FRACTION_RANGE[0] <= fraction <= TARGET_FRACTION_RANGE[1]:
+            reject(f"target {order.target_volume_ml}ml of "
+                   f"{order.parent_volume_ml}ml is outside "
+                   f"{TARGET_FRACTION_RANGE[0]}..{TARGET_FRACTION_RANGE[1]} "
+                   "of the parent", "modification_target_out_of_range")
+    elif kind is ModificationType.ALIQUOTING:
+        _refuse_foreign_parameters(
+            order, frozenset({"aliquot_volumes_ml", "open_system"}))
+        require_int_range(len(order.aliquot_volumes_ml), "aliquot_count",
+                          minimum=ALIQUOT_COUNT_RANGE[0],
+                          maximum=ALIQUOT_COUNT_RANGE[1],
+                          code="modification_aliquot_count_out_of_range")
+        for volume in order.aliquot_volumes_ml:
+            require_int_range(volume, "aliquot_volume_ml",
+                              minimum=ALIQUOT_VOLUME_RANGE[0],
+                              maximum=ALIQUOT_VOLUME_RANGE[1],
+                              code="modification_aliquot_volume_out_of_range")
+        residual = aliquot_residual(order.parent_volume_ml,
+                                    order.aliquot_volumes_ml)
+        if residual < 0:
+            reject(f"aliquots exceed the {order.parent_volume_ml}ml parent",
+                   "modification_aliquots_exceed_parent")
+        if residual > MAX_RESIDUAL_ML:
+            reject(f"residual {residual}ml over {MAX_RESIDUAL_ML}ml; "
+                   "material must not vanish unrecorded",
+                   "modification_residual_too_large")
+    elif kind.is_leukodepletion:
+        _refuse_foreign_parameters(order, frozenset({"filter_lot"}))
+        require_identifier(order.filter_lot, "filter_lot")
+
+
+def _check_windows(order: ModificationOrder, at: datetime) -> None:
+    """Collection-age windows judged at the moment of the work."""
+    kind = order.modification_type
+    if (kind is ModificationType.IRRADIATION
+            and order.component_type is ComponentType.RED_CELLS
+            and at > order.collected_at + timedelta(days=IRRADIATION_WINDOW_DAYS)):
+        block("red cells are irradiated within "
+              f"{IRRADIATION_WINDOW_DAYS} days of collection",
+              "modification_irradiation_window_missed")
+    if (kind is ModificationType.LEUKODEPLETION_PRE_STORAGE
+            and at > order.collected_at
+            + timedelta(hours=PRE_STORAGE_WINDOW_HOURS)):
+        block("pre-storage leukodepletion is filtration within "
+              f"{PRE_STORAGE_WINDOW_HOURS} hours of collection; "
+              "order post-storage instead",
+              "modification_pre_storage_window_missed")
+
+
+def _check_remaining(order: ModificationOrder, at: datetime) -> None:
+    minimum = MIN_REMAINING_HOURS[order.modification_type]
+    if order.original_expires_at - at < timedelta(hours=minimum):
+        block(f"{order.modification_type.value} needs {minimum} hours of "
+              "shelf life remaining to accept the order",
+              "modification_insufficient_shelf_life")
+
+
+def validate_request(order: ModificationOrder,
+                     unit: ComponentUnit) -> ModificationOrder:
+    """Judge a new order against the unit it names, exactly."""
+    kind = order.modification_type
+    if kind is ModificationType.PATHOGEN_REDUCTION:
+        reject("pathogen reduction is ordered through the pathogen "
+               "area (pathogen treat), not as a modification order",
+               "modification_pathogen_reduction_handoff")
+    if not allowed(kind, unit.component_type):
+        reject(f"{kind.value} is not allowed for "
+               f"{unit.component_type.value}",
+               "modification_not_allowed_for_component")
+    if order.component_type is not unit.component_type:
+        reject("order component type does not match the unit",
+               "modification_component_mismatch")
+    if order.parent_volume_ml != unit.volume_ml:
+        reject("order parent volume does not match the unit",
+               "modification_volume_mismatch")
+    if order.original_expires_at != unit.expires_at:
+        reject("order expiry snapshot does not match the unit",
+               "modification_expiry_mismatch")
+    if order.collected_at != unit.collected_at:
+        reject("order collection snapshot does not match the unit",
+               "modification_collection_mismatch")
+    unit.ensure_live("modification_unit_not_live")
+    unit.ensure_ready_at(order.requested_at)
+    if kind is ModificationType.IRRADIATION and unit.irradiated_at is not None:
+        block(f"unit {unit.unit_id} is already irradiated",
+              "already_irradiated")
+    if kind is ModificationType.WASHING and unit.washed_at is not None:
+        block(f"unit {unit.unit_id} is already washed", "already_washed")
+    _validate_parameters(order)
+    _check_windows(order, order.requested_at)
+    _check_remaining(order, order.requested_at)
+    require_all_aware(order.requested_at, order.collected_at,
+                      order.original_expires_at)
+    return cleaned_record(order, order_id=require_identifier,
+                          unit_id=require_identifier,
+                          requested_by=require_identifier,
+                          filter_lot=order.filter_lot.strip())
+
+
+def modified_expiry(order: ModificationOrder,
+                    completed_at: datetime) -> datetime:
+    """Expiry after modification: capped, never extended."""
+    require_aware(completed_at)
+    kind = order.modification_type
+    if kind is ModificationType.PATHOGEN_REDUCTION:
+        reject("pathogen reduction expiry is set by the pathogen area",
+               "modification_pathogen_reduction_handoff")
+    cap: datetime | None = None
+    if (kind is ModificationType.IRRADIATION
+            and order.component_type is ComponentType.RED_CELLS):
+        cap = completed_at + timedelta(days=IRRADIATED_RED_CELL_DAYS)
+    elif kind is ModificationType.WASHING:
+        cap = completed_at + timedelta(hours=WASHED_RED_CELL_HOURS)
+    elif kind is ModificationType.LEUKODEPLETION_POST_STORAGE or (
+            kind in {ModificationType.VOLUME_REDUCTION,
+                     ModificationType.ALIQUOTING} and order.open_system):
+        cap = completed_at + timedelta(hours=OPEN_SYSTEM_HOURS)
+    if cap is None:
+        return order.original_expires_at
+    return min(order.original_expires_at, cap)
