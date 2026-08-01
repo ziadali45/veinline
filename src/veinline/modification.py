@@ -24,7 +24,7 @@ another type is refused rather than ignored.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from fractions import Fraction
 
@@ -40,8 +40,10 @@ from veinline.timeutil import require_all_aware, require_aware
 from veinline.validation import (
     ParseableEnum,
     cleaned_record,
+    ensure_transition,
     require_identifier,
     require_int_range,
+    require_text,
 )
 
 CELLULAR = frozenset({ComponentType.WHOLE_BLOOD, ComponentType.RED_CELLS,
@@ -355,3 +357,127 @@ def modified_expiry(order: ModificationOrder,
     if cap is None:
         return order.original_expires_at
     return min(order.original_expires_at, cap)
+
+
+def _move(order: ModificationOrder, target: OrderStatus, actor: str,
+          at: datetime, *, segregated: bool = False) -> str:
+    """Guard one lifecycle move; return the cleaned actor."""
+    who = require_identifier(actor, "actor")
+    require_aware(at)
+    ensure_transition(order.status, target, TRANSITIONS,
+                      entity="modification_order")
+    if segregated and who == order.requested_by:
+        block("the approver must differ from the requester",
+              "modification_self_approval")
+    previous = order.started_at or order.decision_at or order.requested_at
+    if at < previous:
+        reject("lifecycle moment precedes the previous step",
+               "modification_out_of_order")
+    return who
+
+
+def approve(order: ModificationOrder, *, actor: str,
+            at: datetime) -> ModificationOrder:
+    """Approve a requested order; never by its own requester."""
+    who = _move(order, OrderStatus.APPROVED, actor, at, segregated=True)
+    _check_windows(order, at)
+    _check_remaining(order, at)
+    return replace(order, status=OrderStatus.APPROVED, decision_by=who,
+                   decision_at=at, actor=who)
+
+
+def reject_order(order: ModificationOrder, *, actor: str, at: datetime,
+                 reason: str) -> ModificationOrder:
+    """Reject a requested order with a stated reason, segregated."""
+    who = _move(order, OrderStatus.REJECTED, actor, at, segregated=True)
+    return replace(order, status=OrderStatus.REJECTED, decision_by=who,
+                   decision_at=at, decision_reason=require_text(reason, "reason"),
+                   actor=who)
+
+
+def cancel(order: ModificationOrder, *, actor: str, at: datetime,
+           reason: str) -> ModificationOrder:
+    """Cancel an open order with a stated reason."""
+    who = _move(order, OrderStatus.CANCELLED, actor, at)
+    return replace(order, status=OrderStatus.CANCELLED, decision_by=who,
+                   decision_at=at, decision_reason=require_text(reason, "reason"),
+                   actor=who)
+
+
+def start(order: ModificationOrder, *, actor: str,
+          at: datetime) -> ModificationOrder:
+    """Begin an approved order inside its windows and shelf life."""
+    who = _move(order, OrderStatus.IN_PROGRESS, actor, at)
+    _check_windows(order, at)
+    _check_remaining(order, at)
+    return replace(order, status=OrderStatus.IN_PROGRESS, started_by=who,
+                   started_at=at, actor=who)
+
+
+def complete(order: ModificationOrder, *, actor: str, at: datetime,
+             residual_leukocytes: int = 0) -> ModificationOrder:
+    """Complete an in-progress order and cap the unit expiry.
+
+    Leukodepletion records the measured residual count here, where
+    it is known: a count at or over one million is a failed
+    filtration, refused rather than recorded as leukodepleted.
+    Other types must not carry a count.
+    """
+    who = _move(order, OrderStatus.COMPLETED, actor, at)
+    _check_windows(order, at)
+    if at >= order.original_expires_at:
+        block("the unit expired before the modification completed",
+              "modification_completed_after_expiry")
+    if order.modification_type.is_leukodepletion:
+        require_int_range(residual_leukocytes, "residual_leukocytes",
+                          minimum=1, maximum=MAX_RESIDUAL_LEUKOCYTES,
+                          code="modification_residual_leukocytes_out_of_range")
+    elif residual_leukocytes != 0:
+        reject("residual_leukocytes belongs to leukodepletion only",
+               "modification_parameter_not_applicable")
+    expiry = modified_expiry(order, at)
+    if expiry <= at:
+        block("the modified expiry leaves no usable life",
+              "modification_no_usable_life")
+    residual = (aliquot_residual(order.parent_volume_ml,
+                                 order.aliquot_volumes_ml)
+                if order.modification_type is ModificationType.ALIQUOTING
+                else None)
+    return replace(order, status=OrderStatus.COMPLETED, completed_by=who,
+                   completed_at=at, modified_expires_at=expiry,
+                   residual_leukocytes=residual_leukocytes,
+                   residual_ml=residual, actor=who)
+
+
+def aliquot_children(order: ModificationOrder) -> tuple[AliquotChild, ...]:
+    """Child records for a completed aliquoting order, in sequence."""
+    if order.modification_type is not ModificationType.ALIQUOTING:
+        reject("only an aliquoting order has aliquot children",
+               "modification_not_aliquoting")
+    if order.status is not OrderStatus.COMPLETED or order.modified_expires_at is None:
+        block("aliquot children exist only after completion",
+              "modification_not_completed")
+    return tuple(
+        AliquotChild(aliquot_id=f"{order.order_id}-A{sequence}",
+                     order_id=order.order_id, parent_unit_id=order.unit_id,
+                     sequence=sequence, volume_ml=volume,
+                     expires_at=order.modified_expires_at, actor=order.actor)
+        for sequence, volume in enumerate(order.aliquot_volumes_ml, start=1))
+
+
+def standing(order: ModificationOrder, *, at: datetime) -> OrderStanding:
+    """Judge whether an order can still be performed at ``at``."""
+    require_aware(at)
+    remaining = Fraction(int((order.original_expires_at - at).total_seconds()),
+                         3600)
+    reasons: list[str] = []
+    if not order.status.is_open:
+        reasons.append("order_closed")
+    if at >= order.original_expires_at:
+        reasons.append("unit_expired")
+    elif order.status.is_open and remaining < MIN_REMAINING_HOURS[
+            order.modification_type]:
+        reasons.append("insufficient_shelf_life")
+    return OrderStanding(order_id=order.order_id, status=order.status,
+                         actionable=not reasons, remaining_hours=remaining,
+                         reason_codes=tuple(reasons))
