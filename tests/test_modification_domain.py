@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from fractions import Fraction
 
 import pytest
 
@@ -196,3 +197,109 @@ def test_modified_expiry_exact_per_type() -> None:
     post = order(md.ModificationType.LEUKODEPLETION_POST_STORAGE, dose_gy=0,
                  filter_lot="F-1")
     assert md.modified_expiry(post, done) == done + timedelta(hours=24)
+
+
+def test_lifecycle_segregation_and_transitions() -> None:
+    candidate = md.validate_request(order(), unit())
+    refused("modification_self_approval", lambda: md.approve(
+        candidate, actor="nurse-1", at=REQUESTED))
+    refused("invalid_modification_order_transition", lambda: md.start(
+        candidate, actor="tech-1", at=REQUESTED))
+    refused("modification_out_of_order", lambda: md.approve(
+        candidate, actor="tech-1", at=REQUESTED - timedelta(hours=1)))
+    approved = md.approve(candidate, actor="tech-1", at=REQUESTED)
+    assert approved.decision_by == "tech-1"
+    refused("invalid_modification_order_transition", lambda: md.complete(
+        approved, actor="tech-1", at=REQUESTED))
+    started = md.start(approved, actor="tech-2", at=REQUESTED)
+    done_at = REQUESTED + timedelta(hours=2)
+    completed = md.complete(started, actor="tech-2", at=done_at)
+    assert completed.status is md.OrderStatus.COMPLETED
+    assert completed.modified_expires_at == done_at + timedelta(days=28)
+    assert completed.residual_ml is None
+    refused("invalid_modification_order_transition", lambda: md.cancel(
+        completed, actor="tech-1", at=done_at, reason="too late"))
+
+
+def test_reject_and_cancel_require_reasons() -> None:
+    candidate = order()
+    refused("modification_self_approval", lambda: md.reject_order(
+        candidate, actor="nurse-1", at=REQUESTED, reason="no"))
+    refused("blank_reason", lambda: md.reject_order(
+        candidate, actor="tech-1", at=REQUESTED, reason=" "))
+    rejected = md.reject_order(candidate, actor="tech-1", at=REQUESTED,
+                               reason="not indicated")
+    assert rejected.decision_reason == "not indicated"
+    cancelled = md.cancel(candidate, actor="nurse-1", at=REQUESTED,
+                          reason="patient discharged")
+    assert cancelled.status is md.OrderStatus.CANCELLED
+    approved = md.approve(candidate, actor="tech-1", at=REQUESTED)
+    assert md.cancel(approved, actor="tech-1", at=REQUESTED,
+                     reason="unit recalled").status is md.OrderStatus.CANCELLED
+    started = md.start(approved, actor="tech-1", at=REQUESTED)
+    assert md.cancel(started, actor="tech-1", at=REQUESTED,
+                     reason="irradiator fault").status is md.OrderStatus.CANCELLED
+
+
+def test_complete_leukodepletion_residual_count_exact() -> None:
+    candidate = order(md.ModificationType.LEUKODEPLETION_POST_STORAGE,
+                      dose_gy=0, filter_lot="F-1")
+    started = md.start(md.approve(candidate, actor="tech-1", at=REQUESTED),
+                       actor="tech-1", at=REQUESTED)
+    for count in (0, 1_000_000):
+        refused("modification_residual_leukocytes_out_of_range",
+                lambda count=count: md.complete(
+                    started, actor="tech-1", at=REQUESTED,
+                    residual_leukocytes=count))
+    done = md.complete(started, actor="tech-1", at=REQUESTED,
+                       residual_leukocytes=999_999)
+    assert done.residual_leukocytes == 999_999
+    assert done.modified_expires_at == REQUESTED + timedelta(hours=24)
+    plain = md.start(md.approve(order(), actor="tech-1", at=REQUESTED),
+                     actor="tech-1", at=REQUESTED)
+    refused("modification_parameter_not_applicable", lambda: md.complete(
+        plain, actor="tech-1", at=REQUESTED, residual_leukocytes=5))
+
+
+def test_complete_after_expiry_and_window_refused() -> None:
+    candidate = order(md.ModificationType.WASHING, dose_gy=0, wash_cycles=1)
+    started = md.start(md.approve(candidate, actor="tech-1", at=REQUESTED),
+                       actor="tech-1", at=REQUESTED)
+    refused("modification_completed_after_expiry", lambda: md.complete(
+        started, actor="tech-1", at=candidate.original_expires_at))
+    irradiated = md.start(md.approve(order(), actor="tech-1", at=REQUESTED),
+                          actor="tech-1", at=REQUESTED)
+    refused("modification_irradiation_window_missed", lambda: md.complete(
+        irradiated, actor="tech-1", at=COLLECTED + timedelta(days=15)))
+
+
+def test_aliquot_children_trace_parent_and_expiry() -> None:
+    candidate = order(md.ModificationType.ALIQUOTING, dose_gy=0,
+                      aliquot_volumes_ml=(50, 50, 50, 50, 60), open_system=True)
+    refused("modification_not_completed", lambda: md.aliquot_children(candidate))
+    refused("modification_not_aliquoting", lambda: md.aliquot_children(order()))
+    started = md.start(md.approve(candidate, actor="tech-1", at=REQUESTED),
+                       actor="tech-1", at=REQUESTED)
+    done = md.complete(started, actor="tech-1", at=REQUESTED)
+    children = md.aliquot_children(done)
+    assert [child.aliquot_id for child in children] == [
+        "MO-1-A1", "MO-1-A2", "MO-1-A3", "MO-1-A4", "MO-1-A5"]
+    assert sum(child.volume_ml for child in children) + done.residual_ml == 280
+    assert all(child.parent_unit_id == "U-1" for child in children)
+    assert all(child.expires_at == REQUESTED + timedelta(hours=24)
+               for child in children)
+
+
+def test_standing_reasons_and_remaining_hours() -> None:
+    candidate = order()
+    judged = md.standing(candidate, at=REQUESTED)
+    assert judged.actionable and judged.fits
+    assert judged.remaining_hours == Fraction(40 * 24)
+    short = md.standing(candidate, at=candidate.original_expires_at
+                        - timedelta(hours=47))
+    assert short.reason_codes == ("insufficient_shelf_life",)
+    expired = md.standing(candidate, at=candidate.original_expires_at)
+    assert expired.reason_codes == ("unit_expired",)
+    closed = md.standing(replace(candidate, status=md.OrderStatus.CANCELLED),
+                         at=REQUESTED)
+    assert closed.reason_codes == ("order_closed",)
