@@ -6,10 +6,14 @@ from veinline.migrations.builders import (
     _ACTOR,
     _DONOR_REF,
     _NOTES,
+    _UNIT_REF,
+    _blank_texts,
     _flags,
     _index,
     _int,
+    _ints,
     _migration,
+    _optional_texts,
     _pk,
     _ref,
     _table,
@@ -93,6 +97,64 @@ PART: tuple[tuple[int, str], ...] = (
             ),
             _index("directed_donations_request_idx", "directed_donations",
                    "request_id, donated_on, donation_id"),
+        ),
+    ),
+    (
+        71,
+        _migration(
+            # Component modification orders: one row per prescribed
+            # modification with its segregated lifecycle, and one
+            # per paediatric aliquot child cut from the parent.
+            # Expiry caps and residual arithmetic derive from the
+            # stored snapshots, never from a later unit state.
+            _table(
+                "modification_orders",
+                _pk("order_id"),
+                _UNIT_REF,
+                _texts("component_type modification_type requested_by"
+                       " requested_at collected_at original_expires_at"
+                       " status aliquot_volumes_ml"),
+                _ints("parent_volume_ml dose_gy wash_cycles"
+                      " target_volume_ml residual_leukocytes"),
+                _flags("open_system"),
+                _blank_texts("filter_lot decision_by decision_reason"
+                             " started_by completed_by"),
+                _optional_texts("decision_at started_at completed_at"
+                                " modified_expires_at"),
+                "residual_ml INTEGER",
+                _ACTOR,
+                _NOTES,
+                "CHECK (status IN ('requested', 'approved', 'in_progress',"
+                " 'completed', 'rejected', 'cancelled'))",
+                "CHECK (modification_type IN ('irradiation', 'washing',"
+                " 'volume_reduction', 'aliquoting',"
+                " 'leukodepletion_pre_storage',"
+                " 'leukodepletion_post_storage', 'pathogen_reduction'))",
+                "CHECK (parent_volume_ml > 0 AND dose_gy >= 0"
+                " AND wash_cycles >= 0 AND target_volume_ml >= 0"
+                " AND residual_leukocytes >= 0 AND open_system IN (0, 1))",
+                "CHECK (residual_ml IS NULL OR residual_ml >= 0)",
+            ),
+            _index("modification_orders_unit_idx", "modification_orders",
+                   "unit_id, requested_at, order_id"),
+            _index("modification_orders_status_idx", "modification_orders",
+                   "status, requested_at, order_id"),
+            _table(
+                "modification_aliquots",
+                _pk("aliquot_id"),
+                _ref("order_id", "modification_orders", "order_id"),
+                _ref("parent_unit_id", "component_units", "unit_id"),
+                _ints("sequence volume_ml"),
+                _texts("expires_at"),
+                _ACTOR,
+                _NOTES,
+                "CHECK (sequence >= 1 AND volume_ml > 0)",
+                "UNIQUE (order_id, sequence)",
+            ),
+            _index("modification_aliquots_order_idx",
+                   "modification_aliquots", "order_id, sequence"),
+            _index("modification_aliquots_parent_idx",
+                   "modification_aliquots", "parent_unit_id, aliquot_id"),
         ),
     ),
 )
