@@ -128,6 +128,7 @@ written to the audit trail), and `--version`.
 | `remote-issue` | Remote blood fridge: par stock, electronic issue, excursion, replenishment |
 | `autologous` | Autologous predeposit: schedule, haemoglobin gate, no-crossover units |
 | `directed` | Directed donations: deferral honoured, irradiation, confidential exclusion |
+| `modification` | Modification orders: irradiation, washing, aliquots, leukodepletion |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -348,6 +349,10 @@ guides live in `docs/`:
   honoured for relatives, mandatory irradiation of cellular
   components, confidential unit exclusion, and no release to
   general inventory.
+- `docs/modification.md` — component modification orders: segregated
+  approval, exact dose/volume parameters, expiry caps per type,
+  paediatric aliquot children with exact residual arithmetic, and
+  leukodepletion residual counts.
 
 ## Configuration
 
@@ -457,7 +462,8 @@ Exit codes are stable and safe to script against:
   coverage, a remote fridge below par, holding an excursion,
   or needing replenishment, an autologous programme whose
   schedule is infeasible or whose reserve falls short, or a
-  directed donation not accepted for its patient.
+  directed donation not accepted for its patient, or a modification
+  order open past its unit expiry or no longer actionable.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database, a failed
   health check, a malformed `VEINLINE_SENTRY_DSN`, or an unexpected
