@@ -21,7 +21,7 @@ from veinline.component_store import ComponentStore
 from veinline.failures import reject
 from veinline.modification_store import ModificationStore
 from veinline.records import render_values
-from veinline.store import Store
+from veinline.store import Store, require_actor
 
 _TYPES = ", ".join(item.value for item in md.ModificationType)
 _STATUSES = ", ".join(item.value for item in md.OrderStatus)
@@ -105,6 +105,7 @@ def _emit_order(args: argparse.Namespace, order: md.ModificationOrder,
 
 
 def _request(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    require_actor(args.actor)
     at = cli.at_moment(args)
     unit = ComponentStore(store).get_unit(args.unit)
     order = md.ModificationOrder(
