@@ -64,6 +64,7 @@ from veinline.cli import (
     iron_program_cli,
     logistics_cli,
     maintenance_cli,
+    modification_cli,
     mtp_cli,
     neonatal_cli,
     operator_cli,
@@ -161,6 +162,7 @@ AREAS: tuple[Area, ...] = (
     autologous_cli.AREA,
     directed_cli.AREA,
     antibody_cli.AREA,
+    modification_cli.AREA,
 )
 
 

@@ -182,6 +182,7 @@ _KEY_COLUMNS = {
     # Panel cells are keyed by the (case, cell) pair; the case column
     # is the allowlist key for paging.
     "antibody_panel_cells": "case_id",
+    "modification_orders": "order_id", "modification_aliquots": "aliquot_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and
