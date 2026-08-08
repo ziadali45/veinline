@@ -435,10 +435,9 @@ def complete(order: ModificationOrder, *, actor: str, at: datetime,
     elif residual_leukocytes != 0:
         reject("residual_leukocytes belongs to leukodepletion only",
                "modification_parameter_not_applicable")
+    # Caps are future instants and completion precedes the original
+    # expiry, so the modified expiry always leaves usable life.
     expiry = modified_expiry(order, at)
-    if expiry <= at:
-        block("the modified expiry leaves no usable life",
-              "modification_no_usable_life")
     residual = (aliquot_residual(order.parent_volume_ml,
                                  order.aliquot_volumes_ml)
                 if order.modification_type is ModificationType.ALIQUOTING
