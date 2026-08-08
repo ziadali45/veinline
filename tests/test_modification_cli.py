@@ -44,8 +44,11 @@ def test_aliquot_flow_end_to_end(db: Path) -> None:
              "--at", AT)
     cli_json(db, 0, "--actor", "tech-1", "modification", "start", "MO-1",
              "--at", AT)
-    done = cli_json(db, 0, "--actor", "tech-1", "modification", "complete",
-                    "MO-1", "--at", AT)
+    text_done = cli_text(db, 0, "--actor", "tech-1", "modification",
+                         "complete", "MO-1", "--at", AT)
+    assert "aliquots MO-1-A1,MO-1-A2" in text_done
+    assert "residual 20ml" in text_done
+    done = cli_json(db, 0, "modification", "show", "MO-1", "--at", AT)
     completed = done["order"]
     assert isinstance(completed, dict)
     assert completed["residual_ml"] == 20
