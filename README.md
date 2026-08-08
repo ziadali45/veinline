@@ -130,6 +130,7 @@ written to the audit trail), and `--version`.
 | `directed` | Directed donations: deferral honoured, irradiation, confidential exclusion |
 | `administration` | Bedside administration: two-person check, two clocks, vitals, volume |
 | `antibody` | Antibody investigation: dosage rule-out, 3+3 identification, permanent history |
+| `modification` | Modification orders: irradiation, washing, aliquots, leukodepletion |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -358,6 +359,10 @@ guides live in `docs/`:
 - `docs/antibody.md` — red-cell antibody investigation: dosage-aware
   rule-out, 3+3 identification with exact Fisher p-values, and the
   permanent historical record that survives a negative screen.
+- `docs/modification.md` — component modification orders: segregated
+  approval, exact dose/volume parameters, expiry caps per type,
+  paediatric aliquot children with exact residual arithmetic, and
+  leukodepletion residual counts.
 
 ## Configuration
 
@@ -473,6 +478,8 @@ Exit codes are stable and safe to script against:
   directed donation not accepted for its patient, an antibody panel
   unresolved, or a patient whose historical antibodies require
   antigen-negative units.
+  directed donation not accepted for its patient, or a modification
+  order open past its unit expiry or no longer actionable.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database, a failed
   health check, a malformed `VEINLINE_SENTRY_DSN`, or an unexpected
