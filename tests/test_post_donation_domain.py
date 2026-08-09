@@ -65,3 +65,73 @@ def test_report_validation_refusals() -> None:
 @pytest.mark.parametrize("category", list(pd.PdiCategory))
 def test_category_values_round_trip(category: pd.PdiCategory) -> None:
     assert pd.PdiCategory.parse(category.value) is category
+
+def test_onset_before_donation_always_triggers() -> None:
+    judged = pd.assess(report(pd.PdiCategory.MEDICATION_STARTED, -30),
+                       (unit(pd.ComponentState.IN_STOCK),))
+    assert judged.triggered
+    assert judged.reason_codes == ("within_risk_window", "onset_before_donation")
+    assert judged.dispositions[0].disposition is pd.Disposition.QUARANTINE
+
+
+def test_disposition_matrix_inside_window() -> None:
+    judged = pd.assess(report(), tuple(
+        unit(state, f"U-{index}")
+        for index, state in enumerate(pd.ComponentState)))
+    assert [item.disposition for item in judged.dispositions] == [
+        pd.Disposition.QUARANTINE, pd.Disposition.HOSPITAL_RECALL_NOTICE,
+        pd.Disposition.RECIPIENT_LOOKBACK_REFERRAL, pd.Disposition.NO_ACTION,
+        pd.Disposition.NO_ACTION]
+    assert [item.reason for item in judged.dispositions] == [
+        "within_illness_window", "within_illness_window",
+        "within_illness_window", "already_terminal", "already_terminal"]
+    assert judged.needs_action and judged.has_transfused
+    assert judged.count(pd.Disposition.NO_ACTION) == 2
+    assert judged.count(pd.Disposition.QUARANTINE) == 1
+    assert judged.window_days == 14 and judged.onset_days_after_donation == 3
+
+
+def test_outside_window_every_state_is_no_action() -> None:
+    judged = pd.assess(report(onset_days=15), tuple(
+        unit(state, f"U-{index}")
+        for index, state in enumerate(pd.ComponentState)))
+    assert not judged.triggered and not judged.needs_action
+    assert not judged.has_transfused
+    assert {item.disposition for item in judged.dispositions} == {
+        pd.Disposition.NO_ACTION}
+    assert {item.reason for item in judged.dispositions} == {"outside_risk_window"}
+    empty = pd.assess(report(onset_days=15), ())
+    assert empty.reason_codes == ("outside_risk_window",
+                                  "no_components_from_donation")
+
+
+def test_deferral_recommendation_per_category() -> None:
+    permanent = pd.deferral_recommendation(
+        report(pd.PdiCategory.POSITIVE_TEST_ELSEWHERE, 40))
+    assert permanent.kind is pd.DeferralKind.PERMANENT
+    assert permanent.days is None and permanent.until is None
+    assert permanent.reason == "positive_test_elsewhere"
+    travel = pd.deferral_recommendation(report(pd.PdiCategory.TRAVEL, 60))
+    assert travel.kind is pd.DeferralKind.TEMPORARY and travel.days == 28
+    assert travel.until == DONATED + timedelta(days=88)
+    assert travel.reason == "travel"
+    other_out = pd.deferral_recommendation(report(pd.PdiCategory.OTHER, 15))
+    assert other_out.kind is pd.DeferralKind.NONE and other_out.until is None
+    assert other_out.reason == "outside_window"
+    other_in = pd.deferral_recommendation(report(pd.PdiCategory.OTHER, 2))
+    assert other_in.kind is pd.DeferralKind.TEMPORARY and other_in.days == 14
+    assert other_in.until == DONATED + timedelta(days=16)
+    for category in pd.PdiCategory:
+        assert pd.assess(report(category), ()).deferral.kind is \
+            pd.deferral_recommendation(report(category)).kind
+
+
+def test_component_input_refusals() -> None:
+    refused("pdi_hospital_required", lambda: pd.assess(
+        report(), (pd.AffectedComponent("U-1", pd.ComponentState.ISSUED),)))
+    refused("pdi_hospital_required", lambda: pd.assess(
+        report(), (pd.AffectedComponent("U-1", pd.ComponentState.TRANSFUSED, " "),)))
+    refused("pdi_duplicate_unit", lambda: pd.assess(report(), (
+        unit(pd.ComponentState.IN_STOCK), unit(pd.ComponentState.EXPIRED))))
+    refused("invalid_unit_id", lambda: pd.assess(
+        report(), (pd.AffectedComponent("bad id", pd.ComponentState.IN_STOCK),)))
