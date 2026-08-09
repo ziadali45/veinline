@@ -16,10 +16,10 @@ onset up to the window's last day after donation still does.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from veinline.failures import reject
-from veinline.records import Noted
+from veinline.records import Noted, Reasoned
 from veinline.timeutil import require_aware
 from veinline.validation import ParseableEnum, cleaned_record, require_identifier, require_text
 
@@ -186,3 +186,113 @@ class ComponentDisposition:
     @property
     def needs_action(self) -> bool:
         return self.disposition is not Disposition.NO_ACTION
+
+
+class DeferralKind(ParseableEnum):
+    NONE = "none"
+    TEMPORARY = "temporary"
+    PERMANENT = "permanent"
+
+
+@dataclass(frozen=True)
+class DeferralRecommendation:
+    """Advice for the eligibility area; it decides, this recommends."""
+
+    kind: DeferralKind
+    days: int | None
+    until: date | None
+    reason: str
+
+
+def deferral_recommendation(report: PdiReport) -> DeferralRecommendation:
+    """Derive the donor deferral this report argues for.
+
+    A positive test elsewhere recommends permanent deferral pending
+    the testing area's confirmatory pathway. Every other category
+    defers temporarily from onset, even when the components needed
+    no action: travel after donating does not implicate the unit,
+    but it does defer the next donation. ``other`` outside its
+    window recommends nothing, because nothing is known to defer
+    for.
+    """
+    checked = validate_report(report)
+    if checked.category is PdiCategory.POSITIVE_TEST_ELSEWHERE:
+        return DeferralRecommendation(
+            DeferralKind.PERMANENT, None, None, "positive_test_elsewhere")
+    if checked.category is PdiCategory.OTHER and not checked.within_window:
+        return DeferralRecommendation(DeferralKind.NONE, None, None, "outside_window")
+    days = checked.category.deferral_days
+    assert days is not None  # only a positive test defers permanently
+    return DeferralRecommendation(
+        DeferralKind.TEMPORARY, days, checked.onset_on + timedelta(days=days),
+        checked.category.value)
+
+
+@dataclass(frozen=True)
+class PdiAssessment(Reasoned):
+    """Whether the report implicates components, and what each needs."""
+
+    triggered: bool
+    window_days: int
+    onset_days_after_donation: int
+    dispositions: tuple[ComponentDisposition, ...]
+    deferral: DeferralRecommendation
+
+    @property
+    def needs_action(self) -> bool:
+        return any(item.needs_action for item in self.dispositions)
+
+    @property
+    def has_transfused(self) -> bool:
+        return any(item.disposition is Disposition.RECIPIENT_LOOKBACK_REFERRAL
+                   for item in self.dispositions)
+
+    def count(self, disposition: Disposition) -> int:
+        return sum(item.disposition is disposition for item in self.dispositions)
+
+
+def _disposition(report: PdiReport, component: AffectedComponent) -> ComponentDisposition:
+    unit_id = require_identifier(component.unit_id, "unit_id")
+    hospital = component.hospital_id.strip()
+    if component.state in (ComponentState.ISSUED, ComponentState.TRANSFUSED) and not hospital:
+        reject(f"unit {unit_id} is {component.state.value} but names no hospital",
+               "pdi_hospital_required")
+    if not report.within_window:
+        return ComponentDisposition(unit_id, component.state, Disposition.NO_ACTION,
+                                    "outside_risk_window", hospital)
+    disposition = _TRIGGERED[component.state]
+    reason = ("already_terminal" if component.state in _TERMINAL
+              else f"within_{report.category.value}_window")
+    return ComponentDisposition(unit_id, component.state, disposition, reason, hospital)
+
+
+def assess(report: PdiReport,
+           components: tuple[AffectedComponent, ...]) -> PdiAssessment:
+    """Judge one report against its donation's components.
+
+    Pure: the caller supplies component states as data, so the
+    matrix is exact and testable without a database.
+    """
+    checked = validate_report(report)
+    seen: set[str] = set()
+    dispositions: list[ComponentDisposition] = []
+    for component in components:
+        decided = _disposition(checked, component)
+        if decided.unit_id in seen:
+            reject(f"unit {decided.unit_id} listed twice", "pdi_duplicate_unit")
+        seen.add(decided.unit_id)
+        dispositions.append(decided)
+    reasons: list[str] = []
+    if checked.within_window:
+        reasons.append("within_risk_window")
+        if checked.onset_days_after_donation < 0:
+            reasons.append("onset_before_donation")
+    else:
+        reasons.append("outside_risk_window")
+    if not dispositions:
+        reasons.append("no_components_from_donation")
+    return PdiAssessment(
+        triggered=checked.within_window, window_days=checked.category.window_days,
+        onset_days_after_donation=checked.onset_days_after_donation,
+        dispositions=tuple(dispositions),
+        deferral=deferral_recommendation(checked), reason_codes=tuple(reasons))
