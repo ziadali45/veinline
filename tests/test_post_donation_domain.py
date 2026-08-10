@@ -135,3 +135,70 @@ def test_component_input_refusals() -> None:
         unit(pd.ComponentState.IN_STOCK), unit(pd.ComponentState.EXPIRED))))
     refused("invalid_unit_id", lambda: pd.assess(
         report(), (pd.AffectedComponent("bad id", pd.ComponentState.IN_STOCK),)))
+
+
+def at(day: int, hour: int = 9) -> datetime:
+    return datetime(2027, 1, day, hour, tzinfo=timezone.utc)
+
+
+def test_lifecycle_moves_one_stage_at_a_time() -> None:
+    case = report(onset_days=0, reported_at=at(4))
+    triaged = pd.transition(case, pd.CaseStatus.TRIAGED, at=at(5))
+    assert triaged.status is pd.CaseStatus.TRIAGED and triaged.triaged_at == at(5)
+    actioned = pd.transition(triaged, pd.CaseStatus.ACTIONED, at=at(5, 12))
+    closed = pd.transition(actioned, pd.CaseStatus.CLOSED, at=at(6))
+    assert closed.closed_at == at(6) and closed.actioned_at == at(5, 12)
+    refused("invalid_pdi_transition",
+            lambda: pd.transition(case, pd.CaseStatus.ACTIONED, at=at(5)))
+    refused("invalid_pdi_transition",
+            lambda: pd.transition(closed, pd.CaseStatus.TRIAGED, at=at(7)))
+    refused("invalid_pdi_transition",
+            lambda: pd.transition(case, pd.CaseStatus.RECEIVED, at=at(5)))
+    refused("pdi_stage_before_previous",
+            lambda: pd.transition(case, pd.CaseStatus.TRIAGED, at=at(3)))
+    refused("pdi_stage_before_previous",
+            lambda: pd.transition(triaged, pd.CaseStatus.ACTIONED, at=at(4, 12)))
+
+
+def test_working_day_arithmetic_skips_weekends() -> None:
+    assert pd.add_working_days(date(2027, 1, 4), 1) == date(2027, 1, 5)  # Mon->Tue
+    assert pd.add_working_days(date(2027, 1, 8), 1) == date(2027, 1, 11)  # Fri->Mon
+    assert pd.add_working_days(date(2027, 1, 9), 1) == date(2027, 1, 11)  # Sat->Mon
+    assert pd.add_working_days(date(2027, 1, 10), 1) == date(2027, 1, 11)  # Sun->Mon
+    assert pd.add_working_days(date(2027, 1, 8), 3) == date(2027, 1, 13)
+    assert pd.add_working_days(date(2027, 1, 8), 0) == date(2027, 1, 8)
+
+
+def test_sla_triage_deadline_and_breach() -> None:
+    case = report(onset_days=0, reported_at=at(8))  # Friday
+    judged = pd.assess(case, (unit(pd.ComponentState.IN_STOCK),))
+    verdict = pd.sla_verdict(case, judged, as_of=at(11, 23))
+    assert verdict.triage_deadline == date(2027, 1, 11)
+    assert verdict.hospital_notice_deadline is None
+    assert not verdict.breached and verdict.reason_codes == ()
+    late = pd.sla_verdict(case, judged, as_of=at(12))
+    assert late.triage_breached and late.breached
+    assert late.reason_codes == ("triage_sla_breached",)
+    triaged = pd.transition(case, pd.CaseStatus.TRIAGED, at=at(11))
+    assert not pd.sla_verdict(triaged, judged, as_of=at(20)).breached
+    triaged_late = pd.transition(case, pd.CaseStatus.TRIAGED, at=at(12))
+    assert pd.sla_verdict(triaged_late, judged, as_of=at(12)).triage_breached
+    refused("pdi_as_of_before_report",
+            lambda: pd.sla_verdict(case, judged, as_of=at(7)))
+
+
+def test_sla_hospital_notice_same_day_for_transfused() -> None:
+    case = report(onset_days=0, reported_at=at(9))  # Saturday: no weekend grace
+    judged = pd.assess(case, (unit(pd.ComponentState.TRANSFUSED),))
+    verdict = pd.sla_verdict(case, judged, as_of=at(9, 23))
+    assert verdict.hospital_notice_deadline == date(2027, 1, 9)
+    assert not verdict.hospital_notice_breached
+    assert pd.sla_verdict(case, judged, as_of=at(10)).hospital_notice_breached
+    triaged = pd.transition(case, pd.CaseStatus.TRIAGED, at=at(9, 10))
+    actioned = pd.transition(triaged, pd.CaseStatus.ACTIONED, at=at(9, 12))
+    done = pd.sla_verdict(actioned, judged, as_of=at(20))
+    assert not done.breached
+    slow = pd.transition(triaged, pd.CaseStatus.ACTIONED, at=at(10))
+    breached = pd.sla_verdict(slow, judged, as_of=at(10))
+    assert breached.hospital_notice_breached and not breached.triage_breached
+    assert breached.reason_codes == ("hospital_notice_sla_breached",)
