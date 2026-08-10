@@ -202,3 +202,74 @@ def test_sla_hospital_notice_same_day_for_transfused() -> None:
     breached = pd.sla_verdict(slow, judged, as_of=at(10))
     assert breached.hospital_notice_breached and not breached.triage_breached
     assert breached.reason_codes == ("hospital_notice_sla_breached",)
+
+
+def test_template_selection_by_outcome() -> None:
+    positive = report(pd.PdiCategory.POSITIVE_TEST_ELSEWHERE)
+    assert pd.select_template(positive, pd.assess(positive, ())) is \
+        pd.LetterTemplate.TEST_RESULT_REFERRAL
+    illness = report()
+    assert pd.select_template(illness, pd.assess(illness, ())) is \
+        pd.LetterTemplate.DEFERRAL
+    other_out = report(pd.PdiCategory.OTHER, onset_days=30)
+    assert pd.select_template(other_out, pd.assess(other_out, ())) is \
+        pd.LetterTemplate.THANK_YOU_NO_ACTION
+    other_in = report(pd.PdiCategory.OTHER, onset_days=2)
+    assert pd.select_template(other_in, pd.assess(other_in, ())) is \
+        pd.LetterTemplate.DEFERRAL
+
+
+def test_letter_never_carries_patient_or_component_data() -> None:
+    case = report(details="secret detail PAT-9")
+    judged = pd.assess(case, (unit(pd.ComponentState.TRANSFUSED, "U-77"),
+                               unit(pd.ComponentState.ISSUED, "U-78")))
+    letter = pd.render_letter(case, judged)
+    assert "Dear donor D-1," in letter
+    assert "2027-01-04" in letter and "an illness" in letter
+    assert "wait until 2027-01-21" in letter
+    for leaked in ("PAT-9", "U-77", "U-78", "H-1", "secret detail",
+                   "transfused", "hospital"):
+        assert leaked not in letter
+
+
+def test_letter_wording_per_template() -> None:
+    positive = report(pd.PdiCategory.POSITIVE_TEST_ELSEWHERE)
+    letter = pd.render_letter(positive, pd.assess(positive, ()))
+    assert "confirmatory testing" in letter
+    assert "do not donate again until we have spoken" in letter
+    other_out = report(pd.PdiCategory.OTHER, onset_days=30)
+    letter = pd.render_letter(other_out, pd.assess(other_out, ()))
+    assert "no action is needed" in letter
+    assert "welcome to donate as usual" in letter
+    for category in pd.PdiCategory:
+        case = report(category)
+        assert pd.render_letter(case, pd.assess(case, ())).endswith(
+            "Thank you for helping us keep patients safe.\n")
+
+
+def notification(**changes: object) -> pd.DonorNotification:
+    values: dict[str, object] = {
+        "notification_id": "N-1", "report_id": "PDI-1", "donor_id": "D-1",
+        "template": pd.LetterTemplate.DEFERRAL,
+        "channel": pd.NotificationChannel.LETTER,
+        "dispatched_on": date(2027, 6, 2)}
+    values.update(changes)
+    return pd.DonorNotification(**values)  # type: ignore[arg-type]
+
+
+def test_notification_validation() -> None:
+    case = report()
+    judged = pd.assess(case, ())
+    assert pd.validate_notification(notification(), case, judged).channel is \
+        pd.NotificationChannel.LETTER
+    refused("pdi_notification_report_mismatch", lambda: pd.validate_notification(
+        notification(report_id="PDI-9"), case, judged))
+    refused("pdi_notification_donor_mismatch", lambda: pd.validate_notification(
+        notification(donor_id="D-9"), case, judged))
+    refused("pdi_notification_before_report", lambda: pd.validate_notification(
+        notification(dispatched_on=date(2027, 5, 31)), case, judged))
+    refused("pdi_notification_template_mismatch", lambda: pd.validate_notification(
+        notification(template=pd.LetterTemplate.THANK_YOU_NO_ACTION),
+        case, judged))
+    refused("invalid_notification_id", lambda: pd.validate_notification(
+        notification(notification_id="bad id"), case, judged))
