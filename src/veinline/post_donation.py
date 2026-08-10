@@ -386,3 +386,117 @@ def sla_verdict(report: PdiReport, assessment: PdiAssessment, *,
                       reason_codes=reasons)
 
 
+@dataclass(frozen=True)
+class ComponentAction(Noted):
+    """One stored disposition, mirroring ``pdi_component_actions``."""
+
+    action_id: str
+    report_id: str
+    unit_id: str
+    component_state: ComponentState
+    disposition: Disposition
+    reason: str
+    hospital_id: str = ""
+    actor: str = ""
+
+
+class LetterTemplate(ParseableEnum):
+    DEFERRAL = "deferral"
+    TEST_RESULT_REFERRAL = "test_result_referral"
+    THANK_YOU_NO_ACTION = "thank_you_no_action"
+
+
+class NotificationChannel(ParseableEnum):
+    LETTER = "letter"
+    EMAIL = "email"
+    PHONE = "phone"
+    TEXT = "text"
+    IN_PERSON = "in_person"
+
+
+@dataclass(frozen=True)
+class DonorNotification(Noted):
+    """One recorded dispatch of a donor letter, by channel and date."""
+
+    notification_id: str
+    report_id: str
+    donor_id: str
+    template: LetterTemplate
+    channel: NotificationChannel
+    dispatched_on: date
+    actor: str = ""
+
+
+def select_template(report: PdiReport, assessment: PdiAssessment) -> LetterTemplate:
+    """The letter this outcome calls for, exactly one of three."""
+    if report.category is PdiCategory.POSITIVE_TEST_ELSEWHERE:
+        return LetterTemplate.TEST_RESULT_REFERRAL
+    if assessment.deferral.kind is DeferralKind.NONE:
+        return LetterTemplate.THANK_YOU_NO_ACTION
+    return LetterTemplate.DEFERRAL
+
+
+_CATEGORY_WORDS = {
+    PdiCategory.ILLNESS: "an illness",
+    PdiCategory.MEDICATION_STARTED: "a medicine you started",
+    PdiCategory.RISK_BEHAVIOUR: "something you told us in confidence",
+    PdiCategory.TRAVEL: "travel you told us about",
+    PdiCategory.VACCINATION: "a vaccination",
+    PdiCategory.POSITIVE_TEST_ELSEWHERE: "a test result from elsewhere",
+    PdiCategory.OTHER: "the information you gave us",
+}
+
+
+def render_letter(report: PdiReport, assessment: PdiAssessment) -> str:
+    """Render the donor's letter for the selected template.
+
+    The letter speaks only about the donor: their donation date,
+    what they reported in general words, and what it means for
+    their next donation. It never names a hospital, a component,
+    or another patient, and never quotes the report details back.
+    """
+    checked = validate_report(report)
+    template = select_template(checked, assessment)
+    lines = [
+        f"Dear donor {checked.donor_id},",
+        "",
+        f"Thank you for contacting us about {_CATEGORY_WORDS[checked.category]} "
+        f"after your donation on {checked.donated_on.isoformat()}.",
+    ]
+    if template is LetterTemplate.TEST_RESULT_REFERRAL:
+        lines.append("Please contact the donor centre so we can arrange "
+                     "confirmatory testing and talk through what this means. "
+                     "Please do not donate again until we have spoken.")
+    elif template is LetterTemplate.DEFERRAL:
+        deferral = assessment.deferral
+        if deferral.kind is DeferralKind.PERMANENT:
+            lines.append("We are sorry, but you should not donate again. "
+                         "Please contact the donor centre if you would like "
+                         "to discuss this.")
+        else:
+            lines.append(f"Please wait until {deferral.until} before donating "
+                         "again, so that your next donation is safe for "
+                         "patients and for you.")
+    else:
+        lines.append("We have reviewed what you told us and no action is "
+                     "needed. You remain welcome to donate as usual.")
+    lines += ["", "Thank you for helping us keep patients safe."]
+    return "\n".join(lines) + "\n"
+
+
+def validate_notification(notification: DonorNotification, report: PdiReport,
+                          assessment: PdiAssessment) -> DonorNotification:
+    """Refuse a dispatch that is early, misaddressed, or wrong-template."""
+    checked = validate_report(report)
+    if notification.report_id.strip() != checked.report_id:
+        reject("notification names a different report", "pdi_notification_report_mismatch")
+    if notification.donor_id.strip() != checked.donor_id:
+        reject("notification names a different donor", "pdi_notification_donor_mismatch")
+    if notification.dispatched_on < checked.reported_at.date():
+        reject("notification dispatched before the report",
+               "pdi_notification_before_report")
+    if notification.template is not select_template(checked, assessment):
+        reject(f"template {notification.template.value} does not match the outcome",
+               "pdi_notification_template_mismatch")
+    return cleaned_record(notification, notification_id=require_identifier,
+                          report_id=require_identifier, donor_id=require_identifier)
