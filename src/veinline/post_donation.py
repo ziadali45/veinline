@@ -15,7 +15,7 @@ onset up to the window's last day after donation still does.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 
 from veinline.failures import reject
@@ -296,3 +296,93 @@ def assess(report: PdiReport,
         onset_days_after_donation=checked.onset_days_after_donation,
         dispositions=tuple(dispositions),
         deferral=deferral_recommendation(checked), reason_codes=tuple(reasons))
+
+
+_NEXT_STATUS = {
+    CaseStatus.RECEIVED: CaseStatus.TRIAGED,
+    CaseStatus.TRIAGED: CaseStatus.ACTIONED,
+    CaseStatus.ACTIONED: CaseStatus.CLOSED,
+}
+
+
+def transition(report: PdiReport, to: CaseStatus, *, at: datetime) -> PdiReport:
+    """Move a case one stage: received -> triaged -> actioned -> closed.
+
+    Stages cannot be skipped or revisited, and a stage timestamp
+    cannot precede the report or the stage before it: the SLA
+    verdicts below read these stamps, so they must be honest.
+    """
+    checked = validate_report(report)
+    require_aware(at)
+    if _NEXT_STATUS.get(checked.status) is not to:
+        reject(f"case {checked.report_id} is {checked.status.value}, "
+               f"cannot become {to.value}", "invalid_pdi_transition")
+    previous = (checked.closed_at or checked.actioned_at or checked.triaged_at
+                or checked.reported_at)
+    if at < previous:
+        reject("stage time precedes the previous stage", "pdi_stage_before_previous")
+    if to is CaseStatus.TRIAGED:
+        return replace(checked, status=to, triaged_at=at)
+    if to is CaseStatus.ACTIONED:
+        return replace(checked, status=to, actioned_at=at)
+    return replace(checked, status=to, closed_at=at)
+
+
+_SATURDAY = 5  # weekday() of the first non-working day
+
+
+def add_working_days(start: date, days: int) -> date:
+    """``start`` plus ``days`` Monday-to-Friday working days."""
+    current, remaining = start, days
+    while remaining:
+        current += timedelta(days=1)
+        if current.weekday() < _SATURDAY:
+            remaining -= 1
+    return current
+
+
+@dataclass(frozen=True)
+class SlaVerdict(Reasoned):
+    """Deadlines for one case and whether each was or is breached."""
+
+    triage_deadline: date
+    hospital_notice_deadline: date | None
+    triage_breached: bool
+    hospital_notice_breached: bool
+
+    @property
+    def breached(self) -> bool:
+        return self.triage_breached or self.hospital_notice_breached
+
+
+def sla_verdict(report: PdiReport, assessment: PdiAssessment, *,
+                as_of: datetime) -> SlaVerdict:
+    """Judge the case against its deadlines as of ``as_of``.
+
+    Triage is due within one working day of the report. When a
+    component was already transfused, the hospital notice is due
+    the same calendar day the donor reported -- a weekend does not
+    wait. A stage completed late breaches forever; a stage still
+    pending breaches once its deadline has passed.
+    """
+    checked = validate_report(report)
+    require_aware(as_of)
+    if as_of < checked.reported_at:
+        reject("as-of time precedes the report", "pdi_as_of_before_report")
+    triage_deadline = add_working_days(checked.reported_at.date(), 1)
+    notice_deadline = (checked.reported_at.date()
+                       if assessment.has_transfused else None)
+    triage_breached = (checked.triaged_at or as_of).date() > triage_deadline
+    notice_breached = bool(
+        notice_deadline is not None
+        and (checked.actioned_at or as_of).date() > notice_deadline)
+    reasons = tuple(code for code, breached in (
+        ("triage_sla_breached", triage_breached),
+        ("hospital_notice_sla_breached", notice_breached)) if breached)
+    return SlaVerdict(triage_deadline=triage_deadline,
+                      hospital_notice_deadline=notice_deadline,
+                      triage_breached=triage_breached,
+                      hospital_notice_breached=notice_breached,
+                      reason_codes=reasons)
+
+
