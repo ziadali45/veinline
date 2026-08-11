@@ -5,7 +5,8 @@ from __future__ import annotations
 from datetime import date, datetime, timezone
 
 from conftest import ACTOR, audit_values, refused, seed_donation, seed_unit
-from haemovigilance_helpers import seed_issue
+from haemovigilance_helpers import seed_allocation, seed_issue
+from order_helpers import make_hospital
 from veinline import post_donation as pd
 from veinline.post_donation_store import PostDonationStore
 from veinline.store import Store
@@ -98,3 +99,87 @@ def test_component_states_from_live_rows(store: Store) -> None:
     assert judged.count(pd.Disposition.HOSPITAL_RECALL_NOTICE) == 1
     assert judged.count(pd.Disposition.RECIPIENT_LOOKBACK_REFERRAL) == 1
     assert judged.count(pd.Disposition.NO_ACTION) == 2
+
+
+def unit_status(store: Store, unit_id: str) -> str:
+    row = store.query_one(
+        "SELECT status FROM component_units WHERE unit_id = ?", (unit_id,))
+    assert row is not None
+    return str(row["status"])
+
+
+def test_action_quarantines_stock_and_records_notices(store: Store) -> None:
+    area = seeded(store)
+    seed_unit(store, "U-STOCK", "DON-1", status="available")
+    seed_unit(store, "U-HELD", "DON-1", status="quarantined")
+    seed_unit(store, "U-OLD", "DON-1", status="expired")
+    seed_issue(store, "U-ISSUED", order_id="ORD-1")
+    area.report(make_report(), at=AT, actor=ACTOR)
+    refused("invalid_pdi_transition",
+            lambda: area.action("PDI-1", at=AT, actor=ACTOR))
+    triaged = area.triage("PDI-1", at=AT, actor=ACTOR)
+    assert triaged.status is pd.CaseStatus.TRIAGED
+    judged = area.action("PDI-1", at=AT, actor=ACTOR)
+    assert judged.count(pd.Disposition.QUARANTINE) == 2
+    assert unit_status(store, "U-STOCK") == "quarantined"
+    assert unit_status(store, "U-HELD") == "quarantined"
+    assert unit_status(store, "U-ISSUED") == "issued"
+    actions = area.actions("PDI-1")
+    assert [(item.unit_id, item.disposition) for item in actions] == [
+        ("U-HELD", pd.Disposition.QUARANTINE),
+        ("U-ISSUED", pd.Disposition.HOSPITAL_RECALL_NOTICE),
+        ("U-OLD", pd.Disposition.NO_ACTION),
+        ("U-STOCK", pd.Disposition.QUARANTINE)]
+    assert actions[1].hospital_id == "H-1"
+    assert area.get("PDI-1").status is pd.CaseStatus.ACTIONED
+    refused("invalid_pdi_transition",
+            lambda: area.action("PDI-1", at=AT, actor=ACTOR))
+    closed = area.close("PDI-1", at=AT, actor=ACTOR)
+    assert closed.status is pd.CaseStatus.CLOSED
+    actions_audit = audit_values(store, "action")
+    assert "unit.quarantine" in actions_audit
+    assert actions_audit[-1] == "post_donation.closed"
+
+
+def test_action_releases_reservation(store: Store) -> None:
+    area = seeded(store)
+    make_hospital(store, "H-1")
+    seed_unit(store, "U-RES", "DON-1", status="reserved")
+    store.execute(
+        "INSERT INTO hospital_orders (order_id, hospital_id, status, urgency,"
+        " placed_at, required_by, placed_by) VALUES ('ORD-1', 'H-1',"
+        " 'open', 'routine', ?, ?, ?)",
+        (format_datetime(AT), format_datetime(AT), ACTOR))
+    store.execute(
+        "INSERT INTO order_lines (line_id, order_id, component_type,"
+        " patient_group, patient_ref, quantity, required_by) VALUES"
+        " ('ORD-1-L1', 'ORD-1', 'red_cells', 'O-', 'PAT-1', 1, ?)",
+        (format_datetime(AT),))
+    allocation_id = seed_allocation(
+        store, "U-RES", line_id="ORD-1-L1", order_id="ORD-1", status="reserved")
+    area.report(make_report(), at=AT, actor=ACTOR)
+    area.triage("PDI-1", at=AT, actor=ACTOR)
+    area.action("PDI-1", at=AT, actor=ACTOR)
+    assert unit_status(store, "U-RES") == "quarantined"
+    row = store.query_one(
+        "SELECT status, release_reason FROM allocations WHERE allocation_id = ?",
+        (allocation_id,))
+    assert row is not None and row["status"] == "released"
+    assert "post-donation" in str(row["release_reason"])
+
+
+def test_action_outside_window_touches_nothing(store: Store) -> None:
+    area = seeded(store)
+    seed_unit(store, "U-STOCK", "DON-1", status="available")
+    area.report(make_report(onset_on=date(2027, 2, 1),
+                            reported_at=datetime(2027, 2, 2, 9, 0,
+                                                 tzinfo=timezone.utc)),
+                at=datetime(2027, 2, 2, 9, 0, tzinfo=timezone.utc), actor=ACTOR)
+    area.triage("PDI-1", at=datetime(2027, 2, 2, 10, 0, tzinfo=timezone.utc),
+                actor=ACTOR)
+    judged = area.action(
+        "PDI-1", at=datetime(2027, 2, 2, 11, 0, tzinfo=timezone.utc),
+        actor=ACTOR)
+    assert not judged.triggered and not judged.needs_action
+    assert unit_status(store, "U-STOCK") == "available"
+    assert area.actions("PDI-1")[0].reason == "outside_risk_window"
