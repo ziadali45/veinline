@@ -19,8 +19,9 @@ from dataclasses import replace
 from datetime import datetime
 
 from veinline import post_donation as pd
-from veinline.failures import missing, reject
+from veinline.failures import block, missing, reject
 from veinline.repository import Repository
+from veinline.timeutil import format_datetime
 from veinline.validation import validate_page
 
 _IN_STOCK = {"available", "reserved", "quarantined", "return_quarantine"}
@@ -132,4 +133,102 @@ class PostDonationStore(Repository):
         """Judge the stored report against live component states."""
         report = self.get(report_id)
         return pd.assess(report, self.components(report.donation_id))
+    def _advance(self, report_id: str, to: pd.CaseStatus, *, at: datetime,
+                 actor: str) -> pd.PdiReport:
+        with self._write(actor, at) as recorder:
+            current = self.get(report_id)
+            moved = pd.transition(current, to, at=at)
+            field = {pd.CaseStatus.TRIAGED: "triaged_at",
+                     pd.CaseStatus.ACTIONED: "actioned_at",
+                     pd.CaseStatus.CLOSED: "closed_at"}[to]
+            stamp = getattr(moved, field)
+            changed = self._update_guarded(
+                "pdi_reports", moved.report_id,
+                {"status": to.value, field: format_datetime(stamp)},
+                ("status", current.status.value))
+            if changed != 1:
+                block(f"case {moved.report_id} changed during {to.value}",
+                      "pdi_case_changed")
+            self._audit_event(recorder, f"post_donation.{to.value}",
+                              moved.report_id, f"donor {moved.donor_id}")
+        return moved
+
+    def triage(self, report_id: str, *, at: datetime, actor: str) -> pd.PdiReport:
+        return self._advance(report_id, pd.CaseStatus.TRIAGED, at=at, actor=actor)
+
+    def close(self, report_id: str, *, at: datetime, actor: str) -> pd.PdiReport:
+        return self._advance(report_id, pd.CaseStatus.CLOSED, at=at, actor=actor)
+
+    def action(self, report_id: str, *, at: datetime,
+               actor: str) -> pd.PdiAssessment:
+        """Action a triaged case: store dispositions, quarantine stock.
+
+        In-stock units move to quarantine in the same transaction,
+        releasing any reservation they held; issued and transfused
+        units are recorded as a hospital recall notice and a
+        recipient-lookback referral for the areas that own them.
+        """
+        with self._write(actor, at) as recorder:
+            report = self.get(report_id)
+            rows = self._component_rows((report.donation_id,))[report.donation_id]
+            judged = pd.assess(report, tuple(item for item, _ in rows))
+            moved = pd.transition(report, pd.CaseStatus.ACTIONED, at=at)
+            raw_status = {item.unit_id: raw for item, raw in rows}
+            for decided in judged.dispositions:
+                self._insert("pdi_component_actions", pd.ComponentAction(
+                    action_id=f"PDIA-{report.report_id}-{decided.unit_id}",
+                    report_id=report.report_id, unit_id=decided.unit_id,
+                    component_state=decided.state,
+                    disposition=decided.disposition, reason=decided.reason,
+                    hospital_id=decided.hospital_id, actor=recorder))
+                if decided.disposition is pd.Disposition.QUARANTINE:
+                    self._quarantine(decided.unit_id,
+                                     raw_status[decided.unit_id], at, recorder)
+            self._update("pdi_reports", report.report_id,
+                         {"status": moved.status.value,
+                          "actioned_at": format_datetime(at)})
+            self._audit_event(
+                recorder, "post_donation.actioned", report.report_id,
+                f"triggered {judged.triggered} "
+                f"quarantine {judged.count(pd.Disposition.QUARANTINE)} "
+                f"hospital_notices "
+                f"{judged.count(pd.Disposition.HOSPITAL_RECALL_NOTICE)} "
+                f"lookback_referrals "
+                f"{judged.count(pd.Disposition.RECIPIENT_LOOKBACK_REFERRAL)} "
+                f"no_action {judged.count(pd.Disposition.NO_ACTION)}")
+        return judged
+
+    def _quarantine(self, unit_id: str, raw_status: str, at: datetime,
+                    actor: str) -> None:
+        if raw_status == "reserved":
+            self._release_reservation(unit_id, at, actor)
+        if raw_status in ("available", "reserved"):
+            moved = self._update_guarded(
+                "component_units", unit_id, {"status": "quarantined"},
+                ("status", raw_status))
+            if moved != 1:
+                block(f"unit {unit_id} changed during quarantine",
+                      "pdi_unit_changed")
+            self._audit(actor, "unit.quarantine", "component_unit", unit_id,
+                        "post-donation information quarantine")
+
+    def _release_reservation(self, unit_id: str, at: datetime, actor: str) -> None:
+        row = self._query_one(
+            "SELECT allocation_id FROM allocations"
+            " WHERE unit_id = ? AND status = 'reserved'", (unit_id,))
+        if row is None:
+            return
+        allocation_id = str(row["allocation_id"])
+        self._update("allocations", allocation_id, {
+            "status": "released", "released_at": format_datetime(at),
+            "release_reason": "post-donation information quarantine"})
+        self._audit_event(actor, "allocation.released", allocation_id,
+                          f"unit={unit_id} post-donation quarantine")
+
+    def actions(self, report_id: str) -> tuple[pd.ComponentAction, ...]:
+        self.get(report_id)
+        return self._query_records(
+            pd.ComponentAction,
+            "SELECT * FROM pdi_component_actions WHERE report_id = ?"
+            " ORDER BY unit_id", (report_id.strip(),))
 
