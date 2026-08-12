@@ -195,6 +195,8 @@ READ_VERBS = frozenset({
 # the hospital, so the verb alone cannot decide. Area-scoped reads
 # are listed here and checked with the area in hand.
 READ_VERBS_BY_AREA = {"qc": frozenset({"status"}), "ferritin": frozenset({"status"}),
+                      # Post-donation letter only renders; notify records.
+                      "post-donation": frozenset({"letter"}),
                       # MTP assess only judges criteria; competency assess mutates.
                       "mtp": frozenset({"assess"}),
                       # Threshold assess only judges a decision;
@@ -240,6 +242,9 @@ MUTATION_VERBS_BY_AREA = {"pbm": frozenset({"screen", "plan", "salvage", "episod
                           # prescriptions and bedside checks; the
                           # generic check/plan reads are other areas'.
                           "administration": frozenset({"plan", "check"})}
+                          # Post-donation action quarantines units;
+                          # ``action`` alone is the committee container.
+                          "post-donation": frozenset({"action"})}
 
 
 def minimum_role(area: str) -> Role:

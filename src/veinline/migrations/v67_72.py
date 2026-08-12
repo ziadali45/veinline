@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from veinline.migrations.builders import (
     _ACTOR,
+    _DONATION_REF,
     _DONOR_REF,
     _NOTES,
     _blank_texts,
@@ -298,6 +299,70 @@ PART: tuple[tuple[int, str], ...] = (
                    "modification_aliquots", "order_id, sequence"),
             _index("modification_aliquots_parent_idx",
                    "modification_aliquots", "parent_unit_id, aliquot_id"),
+        72,
+        _migration(
+            # Post-donation information: one row per donor-initiated
+            # report, one per component disposition the report
+            # triggered, and one per donor notification dispatched.
+            # The report detail is the donor's own account; component
+            # actions name a hospital for recall notices but never a
+            # recipient, and notifications never carry patient data.
+            _table(
+                "pdi_reports",
+                _pk("report_id"),
+                _DONOR_REF,
+                _DONATION_REF,
+                _texts("donated_on reported_at onset_on category details"
+                       " channel status"),
+                _optional_texts("triaged_at actioned_at closed_at"),
+                _ACTOR,
+                _NOTES,
+                "CHECK (category IN ('illness', 'medication_started',"
+                " 'risk_behaviour', 'travel', 'vaccination',"
+                " 'positive_test_elsewhere', 'other'))",
+                "CHECK (channel IN ('phone', 'email', 'in_person',"
+                " 'web_form', 'letter', 'clinician'))",
+                "CHECK (status IN ('received', 'triaged', 'actioned',"
+                " 'closed'))",
+                "CHECK (onset_on <= substr(reported_at, 1, 10))",
+                "CHECK (donated_on <= substr(reported_at, 1, 10))",
+            ),
+            _index("pdi_reports_status_idx", "pdi_reports",
+                   "status, reported_at, report_id"),
+            _index("pdi_reports_donation_idx", "pdi_reports",
+                   "donation_id, reported_at, report_id"),
+            _table(
+                "pdi_component_actions",
+                _pk("action_id"),
+                _ref("report_id", "pdi_reports", "report_id"),
+                _ref("unit_id", "component_units", "unit_id"),
+                _texts("component_state disposition reason hospital_id"),
+                _ACTOR,
+                _NOTES,
+                "CHECK (component_state IN ('in_stock', 'issued',"
+                " 'transfused', 'expired', 'discarded'))",
+                "CHECK (disposition IN ('quarantine',"
+                " 'hospital_recall_notice',"
+                " 'recipient_lookback_referral', 'no_action'))",
+                "UNIQUE (report_id, unit_id)",
+            ),
+            _index("pdi_actions_report_idx", "pdi_component_actions",
+                   "report_id, unit_id"),
+            _table(
+                "pdi_notifications",
+                _pk("notification_id"),
+                _ref("report_id", "pdi_reports", "report_id"),
+                _DONOR_REF,
+                _texts("template channel dispatched_on"),
+                _ACTOR,
+                _NOTES,
+                "CHECK (template IN ('deferral',"
+                " 'test_result_referral', 'thank_you_no_action'))",
+                "CHECK (channel IN ('letter', 'email', 'phone',"
+                " 'text', 'in_person'))",
+            ),
+            _index("pdi_notifications_report_idx", "pdi_notifications",
+                   "report_id, dispatched_on, notification_id"),
         ),
     ),
 )

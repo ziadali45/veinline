@@ -131,6 +131,7 @@ written to the audit trail), and `--version`.
 | `administration` | Bedside administration: two-person check, two clocks, vitals, volume |
 | `antibody` | Antibody investigation: dosage rule-out, 3+3 identification, permanent history |
 | `modification` | Modification orders: irradiation, washing, aliquots, leukodepletion |
+| `post-donation` | Post-donation information: risk windows, quarantine, donor letters |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -363,6 +364,10 @@ guides live in `docs/`:
   approval, exact dose/volume parameters, expiry caps per type,
   paediatric aliquot children with exact residual arithmetic, and
   leukodepletion residual counts.
+- `docs/post-donation.md` — post-donation information: category
+  risk windows, component quarantine and hospital/lookback
+  dispositions, triage and same-day hospital-notice SLAs, and
+  donor notification letters that carry no patient data.
 
 ## Configuration
 
@@ -480,6 +485,10 @@ Exit codes are stable and safe to script against:
   antigen-negative units.
   directed donation not accepted for its patient, or a modification
   order open past its unit expiry or no longer actionable.
+  directed donation not accepted for its patient, or a
+  post-donation report needing component action, a hospital
+  notice or lookback referral still owed, or an open or
+  SLA-breached post-donation case.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database, a failed
   health check, a malformed `VEINLINE_SENTRY_DSN`, or an unexpected
