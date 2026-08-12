@@ -192,6 +192,8 @@ READ_VERBS = frozenset({
 # the hospital, so the verb alone cannot decide. Area-scoped reads
 # are listed here and checked with the area in hand.
 READ_VERBS_BY_AREA = {"qc": frozenset({"status"}), "ferritin": frozenset({"status"}),
+                      # Post-donation letter only renders; notify records.
+                      "post-donation": frozenset({"letter"}),
                       # MTP assess only judges criteria; competency assess mutates.
                       "mtp": frozenset({"assess"}),
                       # Threshold assess only judges a decision;
