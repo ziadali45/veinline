@@ -253,3 +253,12 @@ def test_standing_summary_and_overdue(store: Store) -> None:
     assert [item.report_id for item in area.overdue(as_of=tuesday)] == ["PDI-2"]
     late = area.summary(as_of=tuesday)
     assert (late.total, late.received, late.sla_breached) == (2, 1, 1)
+
+
+def test_action_reserved_without_allocation_row(store: Store) -> None:
+    area = seeded(store)
+    seed_unit(store, "U-RES", "DON-1", status="reserved")
+    area.report(make_report(), at=AT, actor=ACTOR)
+    area.triage("PDI-1", at=AT, actor=ACTOR)
+    area.action("PDI-1", at=AT, actor=ACTOR)
+    assert unit_status(store, "U-RES") == "quarantined"
