@@ -468,15 +468,11 @@ def render_letter(report: PdiReport, assessment: PdiAssessment) -> str:
                      "confirmatory testing and talk through what this means. "
                      "Please do not donate again until we have spoken.")
     elif template is LetterTemplate.DEFERRAL:
-        deferral = assessment.deferral
-        if deferral.kind is DeferralKind.PERMANENT:
-            lines.append("We are sorry, but you should not donate again. "
-                         "Please contact the donor centre if you would like "
-                         "to discuss this.")
-        else:
-            lines.append(f"Please wait until {deferral.until} before donating "
-                         "again, so that your next donation is safe for "
-                         "patients and for you.")
+        # A permanent recommendation is always the positive-test
+        # referral above, so a deferral letter always names a date.
+        lines.append(f"Please wait until {assessment.deferral.until} before "
+                     "donating again, so that your next donation is safe "
+                     "for patients and for you.")
     else:
         lines.append("We have reviewed what you told us and no action is "
                      "needed. You remain welcome to donate as usual.")
