@@ -183,6 +183,8 @@ _KEY_COLUMNS = {
     # is the allowlist key for paging.
     "antibody_panel_cells": "case_id",
     "modification_orders": "order_id", "modification_aliquots": "aliquot_id",
+    "pdi_reports": "report_id", "pdi_component_actions": "action_id",
+    "pdi_notifications": "notification_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and
