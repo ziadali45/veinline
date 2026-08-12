@@ -183,3 +183,73 @@ def test_action_outside_window_touches_nothing(store: Store) -> None:
     assert not judged.triggered and not judged.needs_action
     assert unit_status(store, "U-STOCK") == "available"
     assert area.actions("PDI-1")[0].reason == "outside_risk_window"
+
+
+def actioned_case(store: Store) -> PostDonationStore:
+    area = seeded(store)
+    seed_unit(store, "U-STOCK", "DON-1", status="available")
+    area.report(make_report(), at=AT, actor=ACTOR)
+    area.triage("PDI-1", at=AT, actor=ACTOR)
+    area.action("PDI-1", at=AT, actor=ACTOR)
+    return area
+
+
+def make_notification(**changes: object) -> pd.DonorNotification:
+    values: dict[str, object] = {
+        "notification_id": "N-1", "report_id": "PDI-1", "donor_id": "D-1",
+        "template": pd.LetterTemplate.DEFERRAL,
+        "channel": pd.NotificationChannel.LETTER,
+        "dispatched_on": date(2026, 12, 24)}
+    values.update(changes)
+    return pd.DonorNotification(**values)  # type: ignore[arg-type]
+
+
+def test_notify_records_dispatch(store: Store) -> None:
+    area = actioned_case(store)
+    sent = area.notify(make_notification(), at=AT, actor=ACTOR)
+    assert sent.actor == ACTOR
+    assert area.notifications("PDI-1") == (sent,)
+    refused("duplicate_pdi_notification",
+            lambda: area.notify(make_notification(), at=AT, actor=ACTOR))
+    refused("pdi_notification_template_mismatch", lambda: area.notify(
+        make_notification(notification_id="N-2",
+                          template=pd.LetterTemplate.THANK_YOU_NO_ACTION),
+        at=AT, actor=ACTOR))
+    assert audit_values(store, "action")[-1] == "post_donation.notified"
+
+
+def test_notify_before_action_refused(store: Store) -> None:
+    area = seeded(store)
+    area.report(make_report(), at=AT, actor=ACTOR)
+    refused("pdi_notify_before_action",
+            lambda: area.notify(make_notification(), at=AT, actor=ACTOR))
+    area.triage("PDI-1", at=AT, actor=ACTOR)
+    refused("pdi_notify_before_action",
+            lambda: area.notify(make_notification(), at=AT, actor=ACTOR))
+
+
+def test_standing_summary_and_overdue(store: Store) -> None:
+    area = actioned_case(store)
+    area.notify(make_notification(), at=AT, actor=ACTOR)
+    standing = area.standing("PDI-1", as_of=AT)
+    assert standing.report.status is pd.CaseStatus.ACTIONED
+    assert standing.assessment.triggered and not standing.sla.breached
+    assert len(standing.actions) == 1 and len(standing.notifications) == 1
+    summary = area.summary(as_of=AT)
+    assert (summary.total, summary.actioned, summary.closed) == (1, 1, 0)
+    assert summary.triggered_open == 1 and summary.sla_breached == 0
+    assert summary.quarantined == 1 and summary.notifications_sent == 1
+    assert summary.hospital_notices == 0 and summary.lookback_referrals == 0
+    assert area.overdue(as_of=AT) == ()
+    # A second case reported Friday and left received breaches triage
+    # once Monday (one working day) has passed.
+    friday = datetime(2026, 12, 25, 9, 0, tzinfo=timezone.utc)
+    area.report(make_report("PDI-2", reported_at=friday,
+                            onset_on=date(2026, 12, 24)),
+                at=friday, actor=ACTOR)
+    monday = datetime(2026, 12, 28, 9, 0, tzinfo=timezone.utc)
+    assert area.overdue(as_of=monday) == ()
+    tuesday = datetime(2026, 12, 29, 9, 0, tzinfo=timezone.utc)
+    assert [item.report_id for item in area.overdue(as_of=tuesday)] == ["PDI-2"]
+    late = area.summary(as_of=tuesday)
+    assert (late.total, late.received, late.sla_breached) == (2, 1, 1)

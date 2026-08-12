@@ -15,7 +15,7 @@ reported details.
 from __future__ import annotations
 
 import sqlite3
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import datetime
 
 from veinline import post_donation as pd
@@ -30,6 +30,34 @@ _TERMINAL = {"expired": pd.ComponentState.EXPIRED,
              "pooled": pd.ComponentState.DISCARDED,
              "split": pd.ComponentState.DISCARDED}
 
+
+
+@dataclass(frozen=True)
+class CaseStanding:
+    """One case whole: report, judgement, SLA, actions, letters."""
+
+    report: pd.PdiReport
+    assessment: pd.PdiAssessment
+    sla: pd.SlaVerdict
+    actions: tuple[pd.ComponentAction, ...]
+    notifications: tuple[pd.DonorNotification, ...]
+
+
+@dataclass(frozen=True)
+class PdiSummary:
+    """Queue counts and breaches as of one moment."""
+
+    total: int
+    received: int
+    triaged: int
+    actioned: int
+    closed: int
+    triggered_open: int
+    sla_breached: int
+    quarantined: int
+    hospital_notices: int
+    lookback_referrals: int
+    notifications_sent: int
 
 
 class PostDonationStore(Repository):
@@ -231,4 +259,81 @@ class PostDonationStore(Repository):
             pd.ComponentAction,
             "SELECT * FROM pdi_component_actions WHERE report_id = ?"
             " ORDER BY unit_id", (report_id.strip(),))
+    def notify(self, notification: pd.DonorNotification, *, at: datetime,
+               actor: str) -> pd.DonorNotification:
+        """Record dispatch of the donor letter for an actioned case."""
+        with self._write(actor, at) as recorder:
+            report = self.get(notification.report_id)
+            if report.status not in (pd.CaseStatus.ACTIONED, pd.CaseStatus.CLOSED):
+                reject("donor letter follows actioning the case",
+                       "pdi_notify_before_action")
+            judged = self.assess(report.report_id)
+            checked = pd.validate_notification(
+                replace(notification, actor=recorder), report, judged)
+            self._require_new("pdi_notifications", checked.notification_id,
+                              "duplicate_pdi_notification")
+            self._insert("pdi_notifications", checked)
+            self._audit_event(
+                recorder, "post_donation.notified", checked.report_id,
+                f"donor {checked.donor_id} {checked.template.value} "
+                f"via {checked.channel.value} "
+                f"on {checked.dispatched_on.isoformat()}")
+        return checked
 
+    def notifications(self, report_id: str) -> tuple[pd.DonorNotification, ...]:
+        self.get(report_id)
+        return self._query_records(
+            pd.DonorNotification,
+            "SELECT * FROM pdi_notifications WHERE report_id = ?"
+            " ORDER BY dispatched_on, notification_id", (report_id.strip(),))
+
+    def standing(self, report_id: str, *, as_of: datetime) -> CaseStanding:
+        report = self.get(report_id)
+        judged = self.assess(report_id)
+        return CaseStanding(
+            report=report, assessment=judged,
+            sla=pd.sla_verdict(report, judged, as_of=as_of),
+            actions=self.actions(report_id),
+            notifications=self.notifications(report_id))
+
+    def _open_judged(self) -> list[tuple[pd.PdiReport, pd.PdiAssessment]]:
+        """Open cases with assessments, in two queries however many."""
+        reports = self._query_records(
+            pd.PdiReport,
+            "SELECT * FROM pdi_reports WHERE status != 'closed'"
+            " ORDER BY reported_at, report_id")
+        grouped = self._component_rows(
+            tuple({report.donation_id for report in reports}))
+        return [(report, pd.assess(
+            report, tuple(item for item, _ in grouped[report.donation_id])))
+            for report in reports]
+
+    def summary(self, *, as_of: datetime) -> PdiSummary:
+        """Queue standing; breaches judged live over open cases."""
+        counts = {str(row["status"]): int(row["n"]) for row in self._query(
+            "SELECT status, COUNT(*) AS n FROM pdi_reports GROUP BY status")}
+        dispositions = {
+            str(row["disposition"]): int(row["n"]) for row in self._query(
+                "SELECT disposition, COUNT(*) AS n"
+                " FROM pdi_component_actions GROUP BY disposition")}
+        open_cases = self._open_judged()
+        return PdiSummary(
+            total=sum(counts.values()), received=counts.get("received", 0),
+            triaged=counts.get("triaged", 0), actioned=counts.get("actioned", 0),
+            closed=counts.get("closed", 0),
+            triggered_open=sum(judged.triggered for _, judged in open_cases),
+            sla_breached=sum(
+                pd.sla_verdict(report, judged, as_of=as_of).breached
+                for report, judged in open_cases),
+            quarantined=dispositions.get("quarantine", 0),
+            hospital_notices=dispositions.get("hospital_recall_notice", 0),
+            lookback_referrals=dispositions.get(
+                "recipient_lookback_referral", 0),
+            notifications_sent=self._count(
+                "SELECT COUNT(*) FROM pdi_notifications"))
+
+    def overdue(self, *, as_of: datetime) -> tuple[pd.PdiReport, ...]:
+        """Open cases breaching an SLA deadline as of ``as_of``."""
+        return tuple(
+            report for report, judged in self._open_judged()
+            if pd.sla_verdict(report, judged, as_of=as_of).breached)
