@@ -63,12 +63,15 @@ cannot vanish unrecorded.
 
 ```bash
 uv run veinline --db service.db init
-uv run veinline --db service.db --actor nurse-1 modification request MO-1 --unit U-1 --type aliquoting --aliquots 50,50,50,50,60 --open-system --at 2027-01-03T09:00
-uv run veinline --db service.db --actor tech-1 modification approve MO-1 --at 2027-01-03T09:05
-uv run veinline --db service.db --actor tech-1 modification start MO-1 --at 2027-01-03T09:10
-uv run veinline --db service.db --actor tech-1 modification complete MO-1 --at 2027-01-03T09:40
-uv run veinline --db service.db modification show MO-1 --at 2027-01-03T10:00
-uv run veinline --db service.db modification summary --at 2027-01-03T10:00
+uv run veinline --db service.db --actor nurse-1 donor add --id D-1 --name "Ada Example" --blood-group O- --date-of-birth 1990-04-02 --sex female --weight-kg 68
+uv run veinline --db service.db --actor nurse-1 donation collect --id DON-1 --donor D-1 --type whole_blood --volume-ml 450 --haemoglobin 140 --collected-at 2026-12-20T09:30
+uv run veinline --db service.db --actor tech-1 component derive DON-1 --at 2026-12-20T11:00 --yield red_cells:280 --yield plasma:220
+uv run veinline --db service.db --actor nurse-1 modification request MO-1 --unit DON-1-RC1 --type aliquoting --aliquots 50,50,50,50,60 --open-system --at 2026-12-22T09:00
+uv run veinline --db service.db --actor tech-1 modification approve MO-1 --at 2026-12-22T09:05
+uv run veinline --db service.db --actor tech-1 modification start MO-1 --at 2026-12-22T09:10
+uv run veinline --db service.db --actor tech-1 modification complete MO-1 --at 2026-12-22T09:40
+uv run veinline --db service.db modification show MO-1 --at 2026-12-22T10:00
+uv run veinline --db service.db modification summary --at 2026-12-22T10:00
 ```
 
 `show` exits `1` while an open order can no longer be performed
