@@ -35,16 +35,9 @@ from datetime import date
 from fractions import Fraction
 from math import comb
 
+from veinline import validation
 from veinline.failures import reject
 from veinline.records import Noted, Reasoned
-from veinline.validation import (
-    ParseableEnum,
-    cleaned_record,
-    normalise_names,
-    require_identifier,
-    require_int_range,
-    transitioned,
-)
 
 # Panel antigens in reporting order: Rh, Kell, Duffy, Kidd, MNS,
 # P, Lewis, Lutheran and Xg, as printed on a commercial panel sheet.
@@ -73,7 +66,7 @@ IDENTIFICATION_MINIMUM = 3
 
 def normalise_antigens(names: tuple[str, ...]) -> tuple[str, ...]:
     """Validate panel antigen names, returned in reporting order."""
-    return normalise_names(
+    return validation.normalise_names(
         names, ANTIGENS, label="antigen", unknown_code="unknown_antigen",
         duplicate_message="antigens must not repeat within one profile",
         duplicate_code="duplicate_antigen", order=ANTIGEN_ORDER)
@@ -91,13 +84,13 @@ def specificity_name(antigen: str) -> str:
     return f"anti-{checked}"
 
 
-class ScreenResult(ParseableEnum):
+class ScreenResult(validation.ParseableEnum):
     POSITIVE = "positive"
     NEGATIVE = "negative"
     INCONCLUSIVE = "inconclusive"
 
 
-class CaseStatus(ParseableEnum):
+class CaseStatus(validation.ParseableEnum):
     OPEN = "open"
     INVESTIGATING = "investigating"
     CONCLUDED = "concluded"
@@ -152,16 +145,16 @@ def validate_case(case: InvestigationCase) -> InvestigationCase:
     if case.status.is_final and case.closed_on is None:
         reject("a closed or cancelled case needs its closing date",
                "antibody_closed_on_required")
-    return cleaned_record(case, case_id=require_identifier,
-                          patient_ref=require_identifier,
-                          sample_id=require_identifier)
+    return validation.cleaned_record(case, case_id=validation.require_identifier,
+                          patient_ref=validation.require_identifier,
+                          sample_id=validation.require_identifier)
 
 
 def move_case(case: InvestigationCase, target: CaseStatus, *,
               on: date) -> InvestigationCase:
     """Move a case along its status machine, stamping final states."""
     checked = validate_case(case)
-    moved = transitioned(checked, target, CASE_TRANSITIONS, entity="antibody_case")
+    moved = validation.transitioned(checked, target, CASE_TRANSITIONS, entity="antibody_case")
     if target.is_final:
         if on < checked.opened_on:
             reject("closing date precedes the investigation opening",
@@ -201,7 +194,7 @@ class PanelCell(Noted):
 
 
 def _checked_grade(grade: int, field: str) -> int:
-    return require_int_range(grade, field, minimum=0, maximum=MAX_GRADE,
+    return validation.require_int_range(grade, field, minimum=0, maximum=MAX_GRADE,
                              code="antibody_grade_out_of_range")
 
 
@@ -218,13 +211,13 @@ def validate_cell(cell: PanelCell) -> PanelCell:
     _checked_grade(cell.grade, "grade")
     if cell.enzyme_grade is not None:
         _checked_grade(cell.enzyme_grade, "enzyme_grade")
-    return cleaned_record(cell, case_id=require_identifier,
-                          cell_id=require_identifier,
+    return validation.cleaned_record(cell, case_id=validation.require_identifier,
+                          cell_id=validation.require_identifier,
                           homozygous_antigens=homozygous,
                           heterozygous_antigens=heterozygous)
 
 
-class Verdict(ParseableEnum):
+class Verdict(validation.ParseableEnum):
     """Standing of one specificity against the panel as recorded."""
 
     IDENTIFIED = "identified"
@@ -472,6 +465,6 @@ class HistoricalAntibody(Noted):
 
 def validate_history(record: HistoricalAntibody) -> HistoricalAntibody:
     (specificity,) = normalise_antigens((record.specificity,))
-    return cleaned_record(record, history_id=require_identifier,
-                          patient_ref=require_identifier,
+    return validation.cleaned_record(record, history_id=validation.require_identifier,
+                          patient_ref=validation.require_identifier,
                           specificity=specificity)
