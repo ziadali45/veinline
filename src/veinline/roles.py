@@ -241,7 +241,7 @@ MUTATION_VERBS_BY_AREA = {"pbm": frozenset({"screen", "plan", "salvage", "episod
                           # Administration plan/check record audited
                           # prescriptions and bedside checks; the
                           # generic check/plan reads are other areas'.
-                          "administration": frozenset({"plan", "check"})}
+                          "administration": frozenset({"plan", "check"}),
                           # Post-donation action quarantines units;
                           # ``action`` alone is the committee container.
                           "post-donation": frozenset({"action"})}
