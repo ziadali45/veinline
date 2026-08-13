@@ -187,6 +187,9 @@ PART: tuple[tuple[int, str], ...] = (
             _index("administration_vitals_episode_idx",
                    "administration_vitals",
                    "episode_id, observed_at, observation_id"),
+        ),
+    ),
+    (
         70,
         _migration(
             # Red-cell antibody investigation: one row per case opened
@@ -244,6 +247,9 @@ PART: tuple[tuple[int, str], ...] = (
             ),
             "        CREATE UNIQUE INDEX antibody_history_patient_idx\n"
             "            ON antibody_history (patient_ref, specificity);\n",
+        ),
+    ),
+    (
         71,
         _migration(
             # Component modification orders: one row per prescribed
@@ -299,6 +305,9 @@ PART: tuple[tuple[int, str], ...] = (
                    "modification_aliquots", "order_id, sequence"),
             _index("modification_aliquots_parent_idx",
                    "modification_aliquots", "parent_unit_id, aliquot_id"),
+        ),
+    ),
+    (
         72,
         _migration(
             # Post-donation information: one row per donor-initiated
