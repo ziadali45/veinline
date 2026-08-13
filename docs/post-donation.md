@@ -11,8 +11,10 @@ referrals to the areas that own them.
 
 ```bash
 uv run veinline --db service.db init
-# DON-1 was collected from D-1 on 2026-12-20 and a unit is in stock.
-uv run veinline --db service.db --actor nurse-1 post-donation report PDI-1 --donor D-1 --donation DON-1 --donated-on 2026-12-20 --onset 2026-12-23 --category illness --details "fever since Tuesday" --channel phone --at 2026-12-24T09:00 # exit 1: action needed
+uv run veinline --db service.db --actor nurse-1 donor add --id D-1 --name "Ada Example" --blood-group O- --date-of-birth 1990-04-02 --sex female --weight-kg 68
+uv run veinline --db service.db --actor nurse-1 donation collect --id DON-1 --donor D-1 --type whole_blood --volume-ml 450 --haemoglobin 140 --collected-at 2026-12-20T09:30
+uv run veinline --db service.db --actor tech-1 component derive DON-1 --at 2026-12-20T11:00 --yield red_cells:280 --yield plasma:220
+uv run veinline --db service.db --actor nurse-1 post-donation report PDI-1 --donor D-1 --donation DON-1 --donated-on 2026-12-20 --onset 2026-12-23 --category illness --details "fever since Tuesday" --channel phone --at 2026-12-24T09:00 # exit 1
 uv run veinline --db service.db --actor nurse-1 post-donation triage PDI-1 --at 2026-12-24T10:00
 uv run veinline --db service.db --actor nurse-1 post-donation action PDI-1 --at 2026-12-24T11:00
 uv run veinline --db service.db post-donation letter PDI-1

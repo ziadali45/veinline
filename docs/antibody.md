@@ -12,9 +12,9 @@ the antiglobulin phase plus an optional enzyme phase.
 uv run veinline --db service.db init
 uv run veinline --db service.db --actor nurse-1 antibody open AB-1 --ref PAT-9 --sample SMP-1 --screen positive --at 2027-01-10T09:00
 uv run veinline --db service.db --actor nurse-1 antibody cell AB-1 1 --homozygous K --heterozygous C,e --grade 3 --at 2027-01-10T10:00
-uv run veinline --db service.db antibody analyse AB-1 # exit 1 until resolved
+uv run veinline --db service.db antibody analyse AB-1 # exit 1
 uv run veinline --db service.db --actor nurse-1 antibody conclude AB-1 --specificities K --at 2027-01-10T12:00
-uv run veinline --db service.db antibody history --ref PAT-9 # exit 1: anti-K stands
+uv run veinline --db service.db antibody history --ref PAT-9 # exit 1
 ```
 
 ## Ruling out needs the right dose
