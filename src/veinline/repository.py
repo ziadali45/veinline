@@ -158,6 +158,31 @@ class Repository:
     def _require_new(self, table: str, value: str, code: str) -> None:
         require_new(self._store, table, value, code)
 
+    def _insert_new(self, table: str, record: object, *, key: str, code: str,
+                    recorder: str, action: str, detail: str,
+                    entity: str | None = None) -> None:
+        """Insert one new record and audit it, refusing a duplicate key.
+
+        The record-new sequence every area spells alike; callers run
+        their own guards first and this inside ``_write``, so the row
+        and its audit commit or roll back together.
+        """
+        self._require_new(table, key, code)
+        self._insert(table, record)
+        self._audit_event(recorder, action, entity or key, detail)
+
+    def _rows_for(self, record_type: type[RecordT], table: str, column: str,
+                  value: str, order: str | None = None) -> tuple[RecordT, ...]:
+        """Every row of one table belonging to one owner, in order.
+
+        Table and column are internal literals validated against the
+        allowlists; the owner value is bound, never interpolated.
+        """
+        sql = f"SELECT * FROM {_table(table)} WHERE {_column(column)} = ?"
+        if order is not None:
+            sql += f" ORDER BY {order}"
+        return self._query_records(record_type, sql, (value,))
+
     def _update(self, table: str, value: str, changes: dict[str, object]) -> None:
         update(self._store, table, value, changes)
 
@@ -228,8 +253,10 @@ class Repository:
 
         ``None`` filter values are dropped (the caller did not supply
         that filter); enum values are stored by their value. Column
-        names are internal literals validated by ``page``.
+        names are internal literals validated by ``page``. Paging is
+        validated here, so list methods need not repeat the check.
         """
+        validate_page(limit, offset)
         conditions = [
             (f"{_column(column)} = ?", value.value if isinstance(value, Enum) else value)
             for column, value in filters.items()
