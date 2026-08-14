@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from conftest import ACTOR, NOW, audit_values, refused, seed_donation, seed_unit
+from conftest import ACTOR, NOW, audit_values, build, refused, seed_donation, seed_unit
 from veinline import modification as md
 from veinline.blood import ComponentType
 from veinline.component_store import ComponentStore
@@ -26,13 +26,11 @@ def seeded(store: Store, unit_id: str = "U-1", **changes: object) -> Modificatio
 def order(order_id: str = "MO-1", unit_id: str = "U-1",
           kind: md.ModificationType = md.ModificationType.IRRADIATION,
           **changes: object) -> md.ModificationOrder:
-    values: dict[str, object] = {
+    return build(md.ModificationOrder, {
         "order_id": order_id, "unit_id": unit_id,
         "component_type": ComponentType.RED_CELLS, "modification_type": kind,
         "requested_by": ACTOR, "requested_at": NOW, "collected_at": COLLECTED,
-        "original_expires_at": EXPIRES, "parent_volume_ml": 280, "dose_gy": 25}
-    values.update(changes)
-    return md.ModificationOrder(**values)  # type: ignore[arg-type]
+        "original_expires_at": EXPIRES, "parent_volume_ml": 280, "dose_gy": 25}, changes)
 
 
 def drive(area: ModificationStore, order_id: str = "MO-1",

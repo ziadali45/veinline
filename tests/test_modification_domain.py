@@ -8,44 +8,34 @@ from fractions import Fraction
 
 import pytest
 
+from conftest import build, refused
 from veinline import modification as md
 from veinline.blood import BloodGroup, ComponentType
 from veinline.components import ComponentStatus, ComponentUnit
-from veinline.errors import VeinlineError
 
 COLLECTED = datetime(2027, 1, 1, 9, 0, tzinfo=timezone.utc)
 REQUESTED = COLLECTED + timedelta(days=2)
 
 
 def unit(component: ComponentType = ComponentType.RED_CELLS, **changes: object) -> ComponentUnit:
-    values: dict[str, object] = {
+    return build(ComponentUnit, {
         "unit_id": "U-1", "donation_id": "DON-1", "parent_unit_id": None,
         "component_type": component, "blood_group": BloodGroup.O_NEG,
         "status": ComponentStatus.AVAILABLE, "volume_ml": 280,
         "collected_at": COLLECTED, "expires_at": COLLECTED + timedelta(days=42),
-        "created_at": COLLECTED}
-    values.update(changes)
-    return ComponentUnit(**values)  # type: ignore[arg-type]
+        "created_at": COLLECTED}, changes)
 
 
 def order(kind: md.ModificationType = md.ModificationType.IRRADIATION,
           component: ComponentType = ComponentType.RED_CELLS,
           **changes: object) -> md.ModificationOrder:
     base = unit(component)
-    values: dict[str, object] = {
+    return build(md.ModificationOrder, {
         "order_id": "MO-1", "unit_id": "U-1", "component_type": component,
         "modification_type": kind, "requested_by": "nurse-1",
         "requested_at": REQUESTED, "collected_at": base.collected_at,
         "original_expires_at": base.expires_at, "parent_volume_ml": 280,
-        "dose_gy": 25}
-    values.update(changes)
-    return md.ModificationOrder(**values)  # type: ignore[arg-type]
-
-
-def refused(code: str, call: object) -> None:
-    with pytest.raises(VeinlineError) as caught:
-        call()  # type: ignore[operator]
-    assert caught.value.code == code
+        "dose_gy": 25}, changes)
 
 
 def test_allowed_matrix_is_exact() -> None:

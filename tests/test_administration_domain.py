@@ -2,55 +2,20 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
 from fractions import Fraction
 
 import pytest
 
+from administration_helpers import at, check, episode, vitals
 from conftest import refused
 from veinline import administration as adm
 from veinline import administration_monitoring as mon
 from veinline.blood import ComponentType
 
-T0 = datetime(2027, 1, 1, 9, 0, tzinfo=timezone.utc)
-
-
-def at(minutes: int) -> datetime:
-    return T0 + timedelta(minutes=minutes)
-
-
-def episode(**changes: object) -> adm.Episode:
-    values: dict[str, object] = {
-        "episode_id": "EP-1", "patient_ref": "PAT-9", "unit_id": "U-100",
-        "component_type": ComponentType.RED_CELLS, "indication": "anaemia",
-        "prescribed_volume_ml": 280, "prescribed_rate_ml_hr": 400,
-        "consent_confirmed": True, "planned_at": T0}
-    values.update(changes)
-    return adm.Episode(**values)  # type: ignore[arg-type]
-
-
-def check(**changes: object) -> adm.BedsideCheck:
-    values: dict[str, object] = {
-        "check_id": "CHK-1", "episode_id": "EP-1", "checker_one": "nurse-1",
-        "checker_two": "nurse-2", "unit_match": True, "patient_match": True,
-        "checked_at": at(10)}
-    values.update(changes)
-    return adm.BedsideCheck(**values)  # type: ignore[arg-type]
-
 
 def event(kind: adm.EventKind, minutes: int, infused: int = 0) -> adm.AdministrationEvent:
     return adm.AdministrationEvent(event_id=f"EV-{minutes}", episode_id="EP-1", kind=kind,
                                    occurred_at=at(minutes), infused_volume_ml=infused)
-
-
-def vitals(phase: mon.VitalsPhase = mon.VitalsPhase.BASELINE, minutes: int = 5,
-           **changes: object) -> mon.VitalsObservation:
-    values: dict[str, object] = {
-        "observation_id": f"OBS-{minutes}", "episode_id": "EP-1", "phase": phase,
-        "observed_at": at(minutes), "temperature_tenths_c": 365, "pulse_bpm": 72,
-        "systolic_mmhg": 120, "diastolic_mmhg": 80}
-    values.update(changes)
-    return mon.VitalsObservation(**values)  # type: ignore[arg-type]
 
 
 def test_validate_episode_exact_and_refusals() -> None:
