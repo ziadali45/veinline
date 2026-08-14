@@ -7,28 +7,24 @@ from fractions import Fraction
 
 import pytest
 
-from conftest import raises_code
+from conftest import build, raises_code
 from veinline import antibody as ab
 
 
 def case(**changes: object) -> ab.InvestigationCase:
-    values: dict[str, object] = {
+    return build(ab.InvestigationCase, {
         "case_id": "AB-1", "patient_ref": "PAT-9", "sample_id": "SMP-1",
         "screen_result": ab.ScreenResult.POSITIVE,
-        "opened_on": date(2027, 1, 10)}
-    values.update(changes)
-    return ab.InvestigationCase(**values)  # type: ignore[arg-type]
+        "opened_on": date(2027, 1, 10)}, changes)
 
 
 def cell(cell_id: str, homozygous: tuple[str, ...] = (),
          heterozygous: tuple[str, ...] = (), grade: int = 0,
          **changes: object) -> ab.PanelCell:
-    values: dict[str, object] = {
+    return build(ab.PanelCell, {
         "case_id": "AB-1", "cell_id": cell_id,
         "homozygous_antigens": homozygous,
-        "heterozygous_antigens": heterozygous, "grade": grade}
-    values.update(changes)
-    return ab.PanelCell(**values)  # type: ignore[arg-type]
+        "heterozygous_antigens": heterozygous, "grade": grade}, changes)
 
 
 def anti_k_panel() -> tuple[ab.PanelCell, ...]:

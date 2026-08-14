@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timezone
 
-from conftest import ACTOR, audit_values, refused, seed_donation, seed_unit
+from conftest import ACTOR, audit_values, build, refused, seed_donation, seed_unit
 from haemovigilance_helpers import seed_allocation, seed_issue
 from order_helpers import make_hospital
 from veinline import post_donation as pd
@@ -17,13 +17,11 @@ DONATED = date(2026, 12, 20)  # seed_donation collects four days before NOW
 
 
 def make_report(report_id: str = "PDI-1", **changes: object) -> pd.PdiReport:
-    values: dict[str, object] = {
+    return build(pd.PdiReport, {
         "report_id": report_id, "donor_id": "D-1", "donation_id": "DON-1",
         "donated_on": DONATED, "reported_at": AT, "onset_on": date(2026, 12, 23),
         "category": pd.PdiCategory.ILLNESS, "details": "fever since Tuesday",
-        "channel": pd.ReporterChannel.PHONE}
-    values.update(changes)
-    return pd.PdiReport(**values)  # type: ignore[arg-type]
+        "channel": pd.ReporterChannel.PHONE}, changes)
 
 
 def seeded(store: Store) -> PostDonationStore:
@@ -195,13 +193,11 @@ def actioned_case(store: Store) -> PostDonationStore:
 
 
 def make_notification(**changes: object) -> pd.DonorNotification:
-    values: dict[str, object] = {
+    return build(pd.DonorNotification, {
         "notification_id": "N-1", "report_id": "PDI-1", "donor_id": "D-1",
         "template": pd.LetterTemplate.DEFERRAL,
         "channel": pd.NotificationChannel.LETTER,
-        "dispatched_on": date(2026, 12, 24)}
-    values.update(changes)
-    return pd.DonorNotification(**values)  # type: ignore[arg-type]
+        "dispatched_on": date(2026, 12, 24)}, changes)
 
 
 def test_notify_records_dispatch(store: Store) -> None:
