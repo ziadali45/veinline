@@ -16,7 +16,6 @@ from datetime import date, datetime
 
 from veinline import directed as dd
 from veinline.repository import Repository
-from veinline.validation import validate_page
 
 
 class DirectedStore(Repository):
@@ -43,7 +42,6 @@ class DirectedStore(Repository):
     def list_requests(self, *, status: dd.RequestStatus | None = None,
                       limit: int = 100,
                       offset: int = 0) -> tuple[dd.DirectedRequest, ...]:
-        validate_page(limit, offset)
         return self._page("directed_requests", {"status": status},
                           "needed_by, request_id", dd.DirectedRequest,
                           limit=limit, offset=offset)

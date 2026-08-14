@@ -18,7 +18,7 @@ from datetime import date, datetime
 from veinline import antibody as ab
 from veinline.failures import block
 from veinline.repository import Repository
-from veinline.validation import require_identifier, validate_page
+from veinline.validation import require_identifier
 
 
 class AntibodyStore(Repository):
@@ -31,13 +31,11 @@ class AntibodyStore(Repository):
             if checked.status is not ab.CaseStatus.OPEN:
                 block("a new investigation case opens in open status",
                       "antibody_case_not_open")
-            self._require_new("antibody_cases", checked.case_id,
-                              "duplicate_antibody_case")
-            self._insert("antibody_cases", checked)
-            self._audit_event(
-                recorder, "antibody.case", checked.case_id,
-                f"{checked.patient_ref} sample {checked.sample_id} "
-                f"screen {checked.screen_result.value}")
+            self._insert_new(
+                "antibody_cases", checked, key=checked.case_id,
+                code="duplicate_antibody_case", recorder=recorder, action="antibody.case",
+                detail=(f"{checked.patient_ref} sample {checked.sample_id} "
+                        f"screen {checked.screen_result.value}"))
         return checked
 
     def get_case(self, case_id: str) -> ab.InvestigationCase:
@@ -47,7 +45,6 @@ class AntibodyStore(Repository):
     def list_cases(self, *, patient_ref: str | None = None,
                    status: ab.CaseStatus | None = None, limit: int = 100,
                    offset: int = 0) -> tuple[ab.InvestigationCase, ...]:
-        validate_page(limit, offset)
         return self._page(
             "antibody_cases",
             {"patient_ref": patient_ref.strip() if patient_ref else None,
@@ -57,10 +54,8 @@ class AntibodyStore(Repository):
 
     def cells(self, case_id: str) -> tuple[ab.PanelCell, ...]:
         self.get_case(case_id)
-        return self._query_records(
-            ab.PanelCell,
-            "SELECT * FROM antibody_panel_cells WHERE case_id = ?"
-            " ORDER BY cell_id", (case_id.strip(),))
+        return self._rows_for(ab.PanelCell, "antibody_panel_cells", "case_id",
+                              case_id.strip(), "cell_id")
 
     def analysis(self, case_id: str) -> ab.PanelAnalysis:
         """The live rule-out and identification verdict for a case."""
@@ -137,10 +132,8 @@ class AntibodyStore(Repository):
     def conclusion(self, case_id: str) -> ab.Conclusion | None:
         """The signed-off conclusion for a case, if one exists."""
         self.get_case(case_id)
-        rows = self._query_records(
-            ab.Conclusion,
-            "SELECT * FROM antibody_conclusions WHERE case_id = ?",
-            (case_id.strip(),))
+        rows = self._rows_for(ab.Conclusion, "antibody_conclusions", "case_id",
+                              case_id.strip())
         return rows[0] if rows else None
 
     def conclude(self, case_id: str, specificities: tuple[str, ...], *,
@@ -185,11 +178,9 @@ class AntibodyStore(Repository):
                                on: date, source_case_id: str,
                                recorder: str) -> ab.HistoricalAntibody | None:
         """Insert a history row unless the patient already carries it."""
-        existing = self._query_records(
-            ab.HistoricalAntibody,
-            "SELECT * FROM antibody_history"
-            " WHERE patient_ref = ? AND specificity = ?",
-            (patient_ref, specificity))
+        existing = [row for row in self._rows_for(
+            ab.HistoricalAntibody, "antibody_history", "patient_ref", patient_ref)
+            if row.specificity == specificity]
         if existing:
             return None
         record = ab.validate_history(ab.HistoricalAntibody(
@@ -218,8 +209,6 @@ class AntibodyStore(Repository):
                 record, actor=recorder,
                 clinically_significant=ab.is_clinically_significant(
                     record.specificity)))
-            self._require_new("antibody_history", checked.history_id,
-                              "duplicate_historical_antibody")
             if self._exists(
                     "SELECT 1 FROM antibody_history"
                     " WHERE patient_ref = ? AND specificity = ?",
@@ -227,12 +216,13 @@ class AntibodyStore(Repository):
                 block(f"{checked.patient_ref} already carries "
                       f"{ab.specificity_name(checked.specificity)}",
                       "duplicate_historical_antibody")
-            self._insert("antibody_history", checked)
-            self._audit_event(
-                recorder, "antibody.history", checked.history_id,
-                f"{checked.patient_ref} "
-                f"{ab.specificity_name(checked.specificity)} "
-                f"first identified {checked.first_identified_on.isoformat()}")
+            self._insert_new(
+                "antibody_history", checked, key=checked.history_id,
+                code="duplicate_historical_antibody", recorder=recorder,
+                action="antibody.history",
+                detail=(f"{checked.patient_ref} "
+                        f"{ab.specificity_name(checked.specificity)} "
+                        f"first identified {checked.first_identified_on.isoformat()}"))
         return checked
 
     def history(self, patient_ref: str) -> tuple[ab.HistoricalAntibody, ...]:
@@ -242,10 +232,8 @@ class AntibodyStore(Repository):
         record alone, whatever the latest screen showed.
         """
         cleaned = require_identifier(patient_ref, "patient_ref")
-        rows = self._query_records(
-            ab.HistoricalAntibody,
-            "SELECT * FROM antibody_history WHERE patient_ref = ?",
-            (cleaned,))
+        rows = self._rows_for(ab.HistoricalAntibody, "antibody_history",
+                              "patient_ref", cleaned)
         order = {name: index for index, name in enumerate(ab.ANTIGEN_ORDER)}
         return tuple(sorted(rows, key=lambda row: order[row.specificity]))
 
