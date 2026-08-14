@@ -22,9 +22,9 @@ from veinline.records import render_values
 from veinline.store import Store
 from veinline.timeutil import parse_date
 
-_CATEGORIES = ", ".join(item.value for item in pd.PdiCategory)
-_CHANNELS = ", ".join(item.value for item in pd.ReporterChannel)
-_NOTIFY_CHANNELS = ", ".join(item.value for item in pd.NotificationChannel)
+_CATEGORIES = cli.enum_help(pd.PdiCategory)
+_CHANNELS = cli.enum_help(pd.ReporterChannel)
+_NOTIFY_CHANNELS = cli.enum_help(pd.NotificationChannel)
 
 
 def register(sub: cli.SubParsers) -> None:
@@ -45,9 +45,7 @@ def register(sub: cli.SubParsers) -> None:
             ("triage", "mark a received case triaged"),
             ("action", "quarantine stock, record notices; exit 1 on follow-up"),
             ("close", "close an actioned case")):
-        stage = commands.add_parser(verb, help=help_text)
-        stage.add_argument("report_id")
-        cli.add_mutation_arguments(stage)
+        cli.add_command(commands, verb, help_text, "report_id", mutation=True)
     notify = commands.add_parser("notify", help="record donor letter dispatch")
     notify.add_argument("notification_id")
     notify.add_argument("--report", required=True, help="report identifier")
@@ -55,23 +53,18 @@ def register(sub: cli.SubParsers) -> None:
     notify.add_argument("--dispatched-on", required=True,
                         help="dispatch date, YYYY-MM-DD")
     cli.add_mutation_arguments(notify)
-    letter = commands.add_parser("letter", help="render the donor letter")
-    letter.add_argument("report_id")
-    standing = commands.add_parser(
-        "standing", help="judge a case; exit 1 while open or breached")
-    standing.add_argument("report_id")
-    cli.add_at_argument(standing)
+    cli.add_command(commands, "letter", "render the donor letter", "report_id")
+    cli.add_command(commands, "standing", "judge a case; exit 1 while open or breached",
+                    "report_id", at=True)
     listing = commands.add_parser("list", help="list post-donation reports")
     listing.add_argument("--status", default=None,
                          help="received, triaged, actioned, or closed")
     listing.add_argument("--donor", default=None, help="donor identifier")
     listing.add_argument("--category", default=None, help=_CATEGORIES)
     cli.add_page_arguments(listing)
-    summary = commands.add_parser(
-        "summary", help="queue counts; exit 1 while a case breaches SLA")
-    cli.add_at_argument(summary)
-    overdue = commands.add_parser("overdue", help="open cases breaching SLA")
-    cli.add_at_argument(overdue)
+    cli.add_command(commands, "summary", "queue counts; exit 1 while a case breaches SLA",
+                    at=True)
+    cli.add_command(commands, "overdue", "open cases breaching SLA", at=True)
 
 
 def _assessment_payload(judged: pd.PdiAssessment) -> dict[str, object]:
@@ -137,8 +130,7 @@ def _stage(args: argparse.Namespace, store: Store, out: TextIO,
         return 1 if follow_up else 0
     advance = area.triage if verb == "triage" else area.close
     report = advance(args.report_id, at=at, actor=args.actor)
-    return cli.emit(args, {"report": render_values(report)},
-                    _report_line(report), out)
+    return cli.emit_record(args, "report", report, _report_line(report), out)
 
 
 def _notify(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -155,7 +147,7 @@ def _notify(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     text = (f"{sent.notification_id}\treport {sent.report_id}"
             f"\tdonor {sent.donor_id}\t{sent.template.value}"
             f"\tvia {sent.channel.value} on {sent.dispatched_on.isoformat()}")
-    return cli.emit(args, {"notification": render_values(sent)}, text, out)
+    return cli.emit_record(args, "notification", sent, text, out)
 
 
 def _letter(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -196,24 +188,21 @@ def _standing(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     return cli.emit_verdict(args, payload, text, out, ok=ok)
 
 
-def _list(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    reports = PostDonationStore(store).list_reports(
-        status=cli.parse_or_none(pd.CaseStatus, args.status),
-        donor_id=args.donor,
-        category=cli.parse_or_none(pd.PdiCategory, args.category),
-        **cli.page_kwargs(args))
-    return cli.emit_listing(
-        args, "reports", [render_values(item) for item in reports],
-        [_report_line(item) for item in reports], "no reports", out=out)
+_list = cli.list_handler(
+    "reports",
+    lambda args, store: PostDonationStore(store).list_reports(
+        status=cli.parse_or_none(pd.CaseStatus, args.status), donor_id=args.donor,
+        category=cli.parse_or_none(pd.PdiCategory, args.category), **cli.page_kwargs(args)),
+    _report_line, "no reports")
 
 
-def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    summary = PostDonationStore(store).summary(as_of=cli.at_moment(args))
-    text = (f"total {summary.total}\treceived {summary.received}"
-            f"\ttriaged {summary.triaged}\tactioned {summary.actioned}"
-            f"\tclosed {summary.closed}\tsla breached {summary.sla_breached}")
-    return cli.emit_verdict(args, {"summary": render_values(summary)}, text,
-                            out, ok=summary.sla_breached == 0)
+_summary = cli.summary_handler(
+    lambda args, store: PostDonationStore(store).summary(as_of=cli.at_moment(args)),
+    lambda summary: {"summary": render_values(summary)},
+    lambda summary: (f"total {summary.total}\treceived {summary.received}"
+                     f"\ttriaged {summary.triaged}\tactioned {summary.actioned}"
+                     f"\tclosed {summary.closed}\tsla breached {summary.sla_breached}"),
+    lambda summary: summary.sla_breached == 0)
 
 
 def _overdue(args: argparse.Namespace, store: Store, out: TextIO) -> int:

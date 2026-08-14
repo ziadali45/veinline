@@ -310,3 +310,71 @@ def emit_records(
     entries = [render_values(record) for record in records]
     return emit_listing(args, key, entries, [line(record) for record in records],
                         empty_text, out=out)
+
+
+def enum_help(enum_type: type[ParseableEnum]) -> str:
+    """Enum values comma-joined, for ``--help`` text listing choices."""
+    return ", ".join(str(member.value) for member in enum_type)
+
+
+def add_command(commands: SubParsers, verb: str, help_text: str, *positionals: str,
+                mutation: bool = False, at: bool = False,
+                page: bool = False) -> argparse.ArgumentParser:
+    """One subcommand parser with its positional ids and shared flags.
+
+    Areas whose subcommand is just an identifier plus the shared
+    mutation/moment/paging flags spell it through here; a parser
+    with flags of its own still adds them on the returned parser.
+    """
+    parser = commands.add_parser(verb, help=help_text)
+    for positional in positionals:
+        parser.add_argument(positional)
+    if mutation:
+        add_mutation_arguments(parser)
+    if at:
+        add_at_argument(parser)
+    if page:
+        add_page_arguments(parser)
+    return parser
+
+
+def record_handler(key: str, line: Callable[[RecordT], str],
+                   call: Callable[[argparse.Namespace, Store], RecordT]) -> Handler:
+    """Handler emitting the one record ``call`` returns, under ``key``.
+
+    Move-style verbs (approve, start, close, ...) differ only in the
+    store call they make; the emission is the area's record line.
+    """
+
+    def handler(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+        record = call(args, store)
+        return emit_record(args, key, record, line(record), out)
+
+    return handler
+
+
+def list_handler(key: str,
+                 fetch: Callable[[argparse.Namespace, Store], Sequence[RecordT]],
+                 line: Callable[[RecordT], str], empty_text: str) -> Handler:
+    """Handler listing the records ``fetch`` returns, one line each."""
+
+    def handler(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+        return emit_records(args, key, fetch(args, store), line, empty_text, out=out)
+
+    return handler
+
+
+SummaryT = TypeVar("SummaryT")
+
+
+def summary_handler(fetch: Callable[[argparse.Namespace, Store], SummaryT],
+                    payload: Callable[[SummaryT], dict[str, object]],
+                    text: Callable[[SummaryT], str],
+                    ok: Callable[[SummaryT], bool]) -> Handler:
+    """Handler judging one summary: payload, line, and exit verdict."""
+
+    def handler(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+        summary = fetch(args, store)
+        return emit_verdict(args, payload(summary), text(summary), out, ok=ok(summary))
+
+    return handler
