@@ -18,7 +18,7 @@ from datetime import date, timedelta
 from fractions import Fraction
 
 from veinline.failures import reject
-from veinline.records import Noted, Reasoned
+from veinline.records import Acted, Reasoned
 from veinline.validation import ParseableEnum, cleaned_record, require_identifier
 
 # One predeposit donation a week at most; closer spacing outruns
@@ -44,7 +44,7 @@ class ProgrammeStatus(ParseableEnum):
 
 
 @dataclass(frozen=True)
-class AutologousProgramme(Noted):
+class AutologousProgramme(Acted):
     """One patient's predeposit plan against a scheduled operation."""
 
     programme_id: str
@@ -53,7 +53,6 @@ class AutologousProgramme(Noted):
     units_requested: int
     enrolled_on: date
     status: ProgrammeStatus = ProgrammeStatus.ACTIVE
-    actor: str = ""
 
 
 def validate_programme(programme: AutologousProgramme) -> AutologousProgramme:
@@ -136,7 +135,7 @@ UNIT_TRANSITIONS: dict[UnitStatus, frozenset[UnitStatus]] = {
 
 
 @dataclass(frozen=True)
-class AutologousUnit(Noted):
+class AutologousUnit(Acted):
     """One banked predeposit unit, labelled for its patient only."""
 
     unit_id: str
@@ -145,7 +144,6 @@ class AutologousUnit(Noted):
     expires_on: date
     haemoglobin_g_l: Fraction
     status: UnitStatus = UnitStatus.BANKED
-    actor: str = ""
 
 
 def bank_unit(unit_id: str, programme: AutologousProgramme, *,

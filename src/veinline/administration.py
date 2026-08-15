@@ -22,7 +22,7 @@ from fractions import Fraction
 from veinline import validation
 from veinline.blood import ComponentType
 from veinline.failures import block, reject
-from veinline.records import Noted, Reasoned
+from veinline.records import Acted, Reasoned
 from veinline.timeutil import elapsed_minutes, require_aware
 
 # Maximum wall minutes from start to finish per component, pauses
@@ -77,7 +77,7 @@ class WastageReason(validation.ParseableEnum):
 
 
 @dataclass(frozen=True)
-class Episode(Noted):
+class Episode(Acted):
     """One prescribed unit for one patient, and where it stands."""
 
     episode_id: str
@@ -94,7 +94,6 @@ class Episode(Noted):
     ended_at: datetime | None = None
     infused_volume_ml: int = 0
     wastage_reason: str = ""
-    actor: str = ""
 
 
 def validate_episode(episode: Episode) -> Episode:
@@ -121,7 +120,7 @@ def validate_episode(episode: Episode) -> Episode:
 
 
 @dataclass(frozen=True)
-class BedsideCheck(Noted):
+class BedsideCheck(Acted):
     """The two-person identity check at the bedside, as recorded."""
 
     check_id: str
@@ -131,7 +130,6 @@ class BedsideCheck(Noted):
     unit_match: bool
     patient_match: bool
     checked_at: datetime
-    actor: str = ""
 
 
 @dataclass(frozen=True)
@@ -159,7 +157,7 @@ def assess_check(check: BedsideCheck) -> CheckVerdict:
 
 
 @dataclass(frozen=True)
-class AdministrationEvent(Noted):
+class AdministrationEvent(Acted):
     """One start, pause, resume, or end, with volume so far."""
 
     event_id: str
@@ -168,7 +166,6 @@ class AdministrationEvent(Noted):
     occurred_at: datetime
     infused_volume_ml: int = 0
     reason: str = ""
-    actor: str = ""
 
 
 def moved(episode: Episode, target: EpisodeStatus, **changes: object) -> Episode:

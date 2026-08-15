@@ -23,7 +23,7 @@ from fractions import Fraction
 from veinline import validation
 from veinline.administration import Episode, EpisodeStatus
 from veinline.failures import reject
-from veinline.records import Noted, Reasoned
+from veinline.records import Acted, Reasoned
 from veinline.timeutil import require_aware
 
 # Reaction-suspect thresholds against baseline (service policy).
@@ -53,7 +53,7 @@ class VitalsPhase(validation.ParseableEnum):
 
 
 @dataclass(frozen=True)
-class VitalsObservation(Noted):
+class VitalsObservation(Acted):
     """One observation set; temperature in exact tenths of a degree."""
 
     observation_id: str
@@ -64,7 +64,6 @@ class VitalsObservation(Noted):
     pulse_bpm: int
     systolic_mmhg: int
     diastolic_mmhg: int
-    actor: str = ""
 
     @property
     def temperature_c(self) -> Fraction:
