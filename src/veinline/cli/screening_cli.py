@@ -13,20 +13,7 @@ from __future__ import annotations
 import argparse
 from typing import TYPE_CHECKING, TextIO
 
-from veinline.cli.common import (
-    DbArea,
-    Handler,
-    SubParsers,
-    add_notes_argument,
-    add_page_arguments,
-    area_run,
-    command_group,
-    emit,
-    emit_listing,
-    iso_or_none,
-    log,
-    on_date,
-)
+from veinline.cli import common as cli
 from veinline.deferral_rule_store import DeferralRuleStore, RecordedScreening
 from veinline.deferral_rules import (
     DatedAnswer,
@@ -76,8 +63,9 @@ def _add_answer_arguments(parser: argparse.ArgumentParser) -> None:
                         help="KIND:YYYY-MM-DD, or KIND alone for permanent kinds; repeatable")
 
 
-def register(sub: SubParsers) -> None:
-    commands = command_group(sub, "screening", "donor screening questionnaire and deferral rules")
+def register(sub: cli.SubParsers) -> None:
+    commands = cli.command_group(sub, "screening",
+                                 "donor screening questionnaire and deferral rules")
     commands.add_parser("questions", help="list the screening questionnaire")
     commands.add_parser("rules", help="list the versioned deferral rule catalogue")
     evaluate = commands.add_parser("evaluate", help="judge answers without recording")
@@ -86,10 +74,10 @@ def register(sub: SubParsers) -> None:
     record.add_argument("donor_id")
     record.add_argument("--id", required=True, help="unique screening identifier")
     _add_answer_arguments(record)
-    add_notes_argument(record)
+    cli.add_notes_argument(record)
     history = commands.add_parser("history", help="list a donor's recorded screenings")
     history.add_argument("donor_id")
-    add_page_arguments(history)
+    cli.add_page_arguments(history)
 
 
 def _kind_and_rest(text: str, enum_type: type[ParseableT], field: str) -> tuple[ParseableT, str]:
@@ -145,8 +133,8 @@ def _outcome_payload(outcome: ScreeningOutcome) -> dict[str, object]:
     return {
         "screened_on": outcome.screened_on.isoformat(), "eligible": outcome.eligible,
         "permanent": outcome.permanent,
-        "earliest_eligible_on": iso_or_none(outcome.earliest_eligible_on),
-        "reassess_on": iso_or_none(outcome.reassess_on),
+        "earliest_eligible_on": cli.iso_or_none(outcome.earliest_eligible_on),
+        "reassess_on": cli.iso_or_none(outcome.reassess_on),
         "catalogue_version": outcome.catalogue_version,
         "rule_codes": list(outcome.rule_codes),
         "findings": [render_values(finding) for finding in outcome.findings],
@@ -159,7 +147,7 @@ def _outcome_lines(outcome: ScreeningOutcome, subject: str) -> list[str]:
     verdict = "permanently deferred" if outcome.permanent else "deferred"
     lines = [f"{subject} is {verdict} on {outcome.screened_on}"]
     for finding in outcome.findings:
-        until = iso_or_none(finding.eligible_on) or (
+        until = cli.iso_or_none(finding.eligible_on) or (
             "permanent" if finding.kind.value == "permanent" else "open-ended")
         lines.append(f"{finding.rule_code}\t{finding.kind.value}\t{until}\t{finding.detail}")
     if outcome.earliest_eligible_on is not None:
@@ -173,7 +161,7 @@ def _questions(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     questions = DeferralRuleStore(store).questions()
     entries = [render_values(question) for question in questions]
     lines = [f"{q.question_id}\t{q.prompt}\t({q.answer_hint})" for q in questions]
-    return emit_listing(args, "questions", entries, lines, "no questions", out=out)
+    return cli.emit_listing(args, "questions", entries, lines, "no questions", out=out)
 
 
 def _rules(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -184,12 +172,12 @@ def _rules(args: argparse.Namespace, store: Store, out: TextIO) -> int:
              for rule in rules]
     payload: dict[str, object] = {"catalogue_version": version, "rules": entries,
                                   "count": len(entries)}
-    return emit(args, payload, "\n".join([f"catalogue {version}", *lines]), out)
+    return cli.emit(args, payload, "\n".join([f"catalogue {version}", *lines]), out)
 
 
 def _evaluate(args: argparse.Namespace, _store: Store, out: TextIO) -> int:
-    outcome = evaluate_screening(_answers(args), on=on_date(args))
-    emit(args, _outcome_payload(outcome), "\n".join(_outcome_lines(outcome, "donor")), out)
+    outcome = evaluate_screening(_answers(args), on=cli.on_date(args))
+    cli.emit(args, _outcome_payload(outcome), "\n".join(_outcome_lines(outcome, "donor")), out)
     return 0 if outcome.eligible else 1
 
 
@@ -204,13 +192,14 @@ def _recorded_payload(recorded: RecordedScreening) -> dict[str, object]:
 
 def _record(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     recorded = DeferralRuleStore(store).record_screening(
-        args.id, args.donor_id, on_date(args), _answers(args), actor=args.actor, notes=args.notes)
-    log.info("screening.recorded", screening_id=recorded.screening_id,
+        args.id, args.donor_id, cli.on_date(args), _answers(args), actor=args.actor,
+        notes=args.notes)
+    cli.log.info("screening.recorded", screening_id=recorded.screening_id,
              donor_id=recorded.donor_id, eligible=recorded.outcome.eligible, actor=args.actor)
     lines = _outcome_lines(recorded.outcome, recorded.donor_id)
     if recorded.deferral_id is not None:
         lines.append(f"deferral {recorded.deferral_id}")
-    emit(args, {"screening": _recorded_payload(recorded)}, "\n".join(lines), out)
+    cli.emit(args, {"screening": _recorded_payload(recorded)}, "\n".join(lines), out)
     return 0 if recorded.outcome.eligible else 1
 
 
@@ -226,13 +215,13 @@ def _history(args: argparse.Namespace, store: Store, out: TextIO) -> int:
                      f"\tdeferral {recorded.deferral_id or '-'}")
     payload: dict[str, object] = {"donor_id": args.donor_id, "screenings": entries,
                                   "count": len(entries)}
-    return emit(args, payload, "\n".join(lines) or "no screenings recorded", out)
+    return cli.emit(args, payload, "\n".join(lines) or "no screenings recorded", out)
 
 
-_HANDLERS: dict[str, Handler] = {
+_HANDLERS: dict[str, cli.Handler] = {
     "questions": _questions, "rules": _rules, "evaluate": _evaluate,
     "record": _record, "history": _history,
 }
 
-run = area_run(_HANDLERS, "screening_command")
-AREA = DbArea("screening", register, run)
+run = cli.area_run(_HANDLERS, "screening_command")
+AREA = cli.DbArea("screening", register, run)
