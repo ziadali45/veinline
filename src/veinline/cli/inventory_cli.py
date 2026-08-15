@@ -14,21 +14,8 @@ from __future__ import annotations
 import argparse
 from typing import TYPE_CHECKING, TextIO
 
+from veinline.cli import common as cli
 from veinline.cli import stock_commands, temperature_commands
-from veinline.cli.common import (
-    DbArea,
-    SubParsers,
-    add_at_argument,
-    add_notes_argument,
-    add_page_arguments,
-    at_moment,
-    command_group,
-    emit,
-    emit_record,
-    emit_records,
-    emit_scoped_listing,
-    log,
-)
 from veinline.cli.inventory_context import Handler, Stores
 from veinline.cli.inventory_payloads import emit_stock_units, location_line, movement_line
 from veinline.failures import reject
@@ -44,15 +31,15 @@ if TYPE_CHECKING:
     from veinline.store import Store
 
 
-def register(sub: SubParsers) -> None:
-    commands = command_group(sub, "inventory", "storage locations, stock, and temperature")
+def register(sub: cli.SubParsers) -> None:
+    commands = cli.command_group(sub, "inventory", "storage locations, stock, and temperature")
     _register_locations(commands)
     _register_movements(commands)
     stock_commands.register_stock_commands(commands)
     temperature_commands.register_temperature_commands(commands)
 
 
-def _register_locations(commands: SubParsers) -> None:
+def _register_locations(commands: cli.SubParsers) -> None:
     location_add = commands.add_parser("location-add", help="register a storage location")
     location_add.add_argument("--id", required=True, help="unique location identifier")
     location_add.add_argument("--name", required=True, help="human-readable name")
@@ -63,12 +50,12 @@ def _register_locations(commands: SubParsers) -> None:
     location_add.add_argument("--temp-min", type=float, default=None, help="band minimum, Celsius")
     location_add.add_argument("--temp-max", type=float, default=None, help="band maximum, Celsius")
     location_add.add_argument("--capacity", type=int, required=True, help="capacity in units")
-    add_notes_argument(location_add)
+    cli.add_notes_argument(location_add)
     location_listing = commands.add_parser("location-list", help="list storage locations")
     location_listing.add_argument("--kind", default=None)
     location_status_help = "active, maintenance, decommissioned"
     location_listing.add_argument("--status", default=None, help=location_status_help)
-    add_page_arguments(location_listing)
+    cli.add_page_arguments(location_listing)
     location_show = commands.add_parser("location-show", help="show a location and its occupancy")
     location_show.add_argument("location_id")
     location_status = commands.add_parser("location-status", help="change a location's status")
@@ -76,7 +63,7 @@ def _register_locations(commands: SubParsers) -> None:
     location_status.add_argument("status", help="active, maintenance, or decommissioned")
 
 
-def _register_movements(commands: SubParsers) -> None:
+def _register_movements(commands: cli.SubParsers) -> None:
     for name, help_text in (
         ("place", "place an unplaced unit into a location"),
         ("move", "move a placed unit to another location"),
@@ -85,12 +72,12 @@ def _register_movements(commands: SubParsers) -> None:
         movement_parser.add_argument("unit_id")
         movement_parser.add_argument("location_id")
         movement_parser.add_argument("--reason", required=True, help="why the unit is moving")
-        add_at_argument(movement_parser)
+        cli.add_at_argument(movement_parser)
     movement_history = commands.add_parser("history", help="show a unit's movement history")
     movement_history.add_argument("unit_id")
     location_units = commands.add_parser("units", help="list units in a location, FEFO order")
     location_units.add_argument("location_id")
-    add_page_arguments(location_units)
+    cli.add_page_arguments(location_units)
 
 
 def _location_add(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
@@ -105,8 +92,8 @@ def _location_add(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
         temp_max_celsius=float(high), capacity_units=args.capacity, notes=args.notes,
     )
     location = stores.locations.create_location(new_location, actor=args.actor)
-    log.info("inventory.location_added", location_id=location.location_id, actor=args.actor)
-    return emit_record(args, "location", location, location_line(location), out)
+    cli.log.info("inventory.location_added", location_id=location.location_id, actor=args.actor)
+    return cli.emit_record(args, "location", location, location_line(location), out)
 
 
 def _location_list(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
@@ -115,7 +102,7 @@ def _location_list(args: argparse.Namespace, stores: Stores, out: TextIO) -> int
         status=LocationStatus.parse(args.status) if args.status else None,
         limit=args.limit, offset=args.offset,
     )
-    return emit_records(args, "locations", locations, location_line,
+    return cli.emit_records(args, "locations", locations, location_line,
                         "no locations registered", out=out)
 
 
@@ -124,14 +111,14 @@ def _location_show(args: argparse.Namespace, stores: Stores, out: TextIO) -> int
     occupancy = {s.value: n for s, n in stores.locations.occupancy(args.location_id).items()}
     occupancy_lines = [location_line(location)] + [f"{name}\t{n}" for name, n in occupancy.items()]
     shown: dict[str, object] = {"location": render_values(location), "occupancy": occupancy}
-    return emit(args, shown, "\n".join(occupancy_lines), out)
+    return cli.emit(args, shown, "\n".join(occupancy_lines), out)
 
 
 def _location_status(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
     location = stores.locations.transition_location(
         args.location_id, LocationStatus.parse(args.status), actor=args.actor
     )
-    return emit_record(args, "location", location, location_line(location), out)
+    return cli.emit_record(args, "location", location, location_line(location), out)
 
 
 def _relocate(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
@@ -141,15 +128,15 @@ def _relocate(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
         else stores.placements.move_unit
     )
     movement = operation(
-        args.unit_id, args.location_id, actor=args.actor, at=at_moment(args), reason=args.reason
+        args.unit_id, args.location_id, actor=args.actor, at=cli.at_moment(args), reason=args.reason
     )
-    log.info("inventory.moved", unit_id=args.unit_id, to=args.location_id, actor=args.actor)
-    return emit_record(args, "movement", movement, movement_line(movement), out)
+    cli.log.info("inventory.moved", unit_id=args.unit_id, to=args.location_id, actor=args.actor)
+    return cli.emit_record(args, "movement", movement, movement_line(movement), out)
 
 
 def _history(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
     movements = stores.placements.unit_location_history(args.unit_id)
-    return emit_scoped_listing(args, "movements", [render_values(m) for m in movements],
+    return cli.emit_scoped_listing(args, "movements", [render_values(m) for m in movements],
                         [movement_line(m) for m in movements], f"{args.unit_id} has not moved",
                         out=out, unit_id=args.unit_id)
 
@@ -178,4 +165,4 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     return _HANDLERS[args.inventory_command](args, stores, out)
 
 
-AREA = DbArea("inventory", register, run)
+AREA = cli.DbArea("inventory", register, run)

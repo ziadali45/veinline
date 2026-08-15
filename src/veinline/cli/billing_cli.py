@@ -24,20 +24,7 @@ from veinline.billing import (
     summarise_lines,
 )
 from veinline.billing_store import BillingStore, InvoiceDetail
-from veinline.cli.common import (
-    DbArea,
-    SubParsers,
-    add_notes_argument,
-    add_page_arguments,
-    area_run,
-    command_group,
-    emit,
-    emit_listing,
-    emit_record,
-    emit_records,
-    log,
-    on_date,
-)
+from veinline.cli import common as cli
 from veinline.failures import reject
 from veinline.records import render_values
 from veinline.store import Store
@@ -95,10 +82,10 @@ def _emit_invoice(args: argparse.Namespace, detail: InvoiceDetail, out: TextIO) 
     if detail.credit_note:
         text_lines.append(f"credit note {detail.credit_note.credit_note_id}"
                           f"\t{format_money(detail.credit_note.credited_minor)} credited")
-    return emit(args, payload, "\n".join(text_lines), out)
+    return cli.emit(args, payload, "\n".join(text_lines), out)
 
 
-def _register_catalogue(commands: SubParsers) -> None:
+def _register_catalogue(commands: cli.SubParsers) -> None:
     add = commands.add_parser("price-list-add", help="add a price list (minor units)")
     add.add_argument("--id", required=True, help="unique price list identifier")
     add.add_argument("--effective-from", required=True, help="effective date, YYYY-MM-DD")
@@ -108,7 +95,7 @@ def _register_catalogue(commands: SubParsers) -> None:
     add.add_argument("--washed-surcharge-minor", type=int, default=0)
     add.add_argument("--emergency-delivery-fee-minor", type=int, default=0)
     listing = commands.add_parser("price-lists", help="list price lists")
-    add_page_arguments(listing)
+    cli.add_page_arguments(listing)
     contract = commands.add_parser("contract-add", help="add a hospital contract")
     contract.add_argument("--id", required=True, help="unique contract identifier")
     contract.add_argument("--hospital", required=True)
@@ -119,22 +106,22 @@ def _register_catalogue(commands: SubParsers) -> None:
     contract.add_argument("--starts-on", required=True, help="start date, YYYY-MM-DD")
     contract.add_argument("--ends-on", default=None, help="end date, YYYY-MM-DD")
     contract.add_argument("--status", default="active", help="draft or active")
-    add_notes_argument(contract)
+    cli.add_notes_argument(contract)
     contracts = commands.add_parser("contracts", help="list hospital contracts")
     contracts.add_argument("--hospital", default=None)
     contracts.add_argument("--status", default=None,
                            help="draft, active, expired, or terminated")
-    add_page_arguments(contracts)
+    cli.add_page_arguments(contracts)
 
 
-def _register_invoices(commands: SubParsers) -> None:
+def _register_invoices(commands: cli.SubParsers) -> None:
     generate = commands.add_parser("invoice-generate",
                                    help="invoice a hospital for a period")
     generate.add_argument("--hospital", required=True)
     generate.add_argument("--period-start", required=True, help="YYYY-MM-DD")
     generate.add_argument("--period-end", required=True, help="YYYY-MM-DD")
     generate.add_argument("--id", default=None, help="invoice identifier (derived if omitted)")
-    add_notes_argument(generate)
+    cli.add_notes_argument(generate)
     for name, help_text in (("invoice-issue", "issue a draft invoice"),
                             ("invoice-pay", "record an invoice paid"),
                             ("invoice-cancel", "cancel a draft or issued invoice")):
@@ -145,18 +132,18 @@ def _register_invoices(commands: SubParsers) -> None:
     invoices.add_argument("--hospital", default=None)
     invoices.add_argument("--status", default=None,
                           help="draft, issued, paid, overdue, or cancelled")
-    add_page_arguments(invoices)
+    cli.add_page_arguments(invoices)
     statement = commands.add_parser("statement", help="hospital statement and balance")
     statement.add_argument("hospital_id")
     statement.add_argument("--on", default=None, help="as-of date, YYYY-MM-DD")
     overdue = commands.add_parser("overdue", help="invoices past due (exit 1 if any)")
     overdue.add_argument("--hospital", default=None)
     overdue.add_argument("--on", default=None, help="as-of date, YYYY-MM-DD")
-    add_page_arguments(overdue)
+    cli.add_page_arguments(overdue)
 
 
-def register(sub: SubParsers) -> None:
-    commands = command_group(sub, "billing", "price lists, contracts, invoices, statements")
+def register(sub: cli.SubParsers) -> None:
+    commands = cli.command_group(sub, "billing", "price lists, contracts, invoices, statements")
     _register_catalogue(commands)
     _register_invoices(commands)
 
@@ -176,12 +163,12 @@ def _price_list_add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         washed_surcharge_minor=args.washed_surcharge_minor,
         emergency_delivery_fee_minor=args.emergency_delivery_fee_minor)
     created = BillingStore(store).create_price_list(new_tariff, actor=args.actor)
-    return emit_record(args, "price_list", created, _price_list_line(created), out)
+    return cli.emit_record(args, "price_list", created, _price_list_line(created), out)
 
 
 def _price_lists(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     listed = BillingStore(store).list_price_lists(limit=args.limit, offset=args.offset)
-    return emit_records(args, "price_lists", listed, _price_list_line,
+    return cli.emit_records(args, "price_lists", listed, _price_list_line,
                         "no price lists found", out=out)
 
 
@@ -193,14 +180,14 @@ def _contract_add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         ends_on=parse_date_or_none(args.ends_on, "ends-on"),
         status=parse_contract_status(args.status), notes=args.notes)
     created = BillingStore(store).create_contract(contract, actor=args.actor)
-    return emit(args, {"contract": _flat(created)}, _contract_line(created), out)
+    return cli.emit(args, {"contract": _flat(created)}, _contract_line(created), out)
 
 
 def _contracts(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     listed = BillingStore(store).list_contracts(
         hospital_id=args.hospital, limit=args.limit, offset=args.offset,
         status=parse_contract_status(args.status) if args.status else None)
-    return emit_listing(args, "contracts", [_flat(item) for item in listed],
+    return cli.emit_listing(args, "contracts", [_flat(item) for item in listed],
                  [_contract_line(item) for item in listed], "no contracts found", out=out)
 
 
@@ -209,7 +196,7 @@ def _invoice_generate(args: argparse.Namespace, store: Store, out: TextIO) -> in
         args.hospital, parse_date(args.period_start, "period-start"),
         parse_date(args.period_end, "period-end"), actor=args.actor,
         invoice_id=args.id, notes=args.notes)
-    log.info("billing.invoice_generated", invoice_id=detail.invoice.invoice_id,
+    cli.log.info("billing.invoice_generated", invoice_id=detail.invoice.invoice_id,
              hospital_id=args.hospital, total_minor=detail.invoice.total_minor)
     return _emit_invoice(args, detail, out)
 
@@ -231,12 +218,12 @@ def _invoices(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     listed = BillingStore(store).list_invoices(
         status=parse_invoice_status(args.status) if args.status else None,
         hospital_id=args.hospital, limit=args.limit, offset=args.offset)
-    return emit_listing(args, "invoices", [_flat(item) for item in listed],
+    return cli.emit_listing(args, "invoices", [_flat(item) for item in listed],
                  [_invoice_line(item) for item in listed], "no invoices found", out=out)
 
 
 def _statement(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    statement = BillingStore(store).statement(args.hospital_id, as_of=on_date(args))
+    statement = BillingStore(store).statement(args.hospital_id, as_of=cli.on_date(args))
     payload: dict[str, object] = {"hospital_id": statement.customer_id,
         "as_of": statement.as_of.isoformat(),
         "balance_minor": statement.balance_minor, "overdue_minor": statement.overdue_minor,
@@ -250,18 +237,18 @@ def _statement(args: argparse.Namespace, store: Store, out: TextIO) -> int:
              f"\tdraft {format_money(statement.draft_minor)}"
              f"\tcredited {format_money(statement.credits_minor)}"]
     lines += [_invoice_line(invoice) for invoice in statement.invoices]
-    return emit(args, payload, "\n".join(lines), out)
+    return cli.emit(args, payload, "\n".join(lines), out)
 
 
 def _overdue(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    on = on_date(args)
+    on = cli.on_date(args)
     listed = BillingStore(store).overdue_invoices(
         on, hospital_id=args.hospital, limit=args.limit, offset=args.offset)
     payload: dict[str, object] = {"on": on.isoformat(), "count": len(listed),
         "total_minor": sum(invoice.total_minor for invoice in listed),
         "invoices": [_flat(invoice) for invoice in listed]}
     lines = [_invoice_line(invoice) for invoice in listed]
-    emit(args, payload, "\n".join(lines) or f"no invoices overdue on {on.isoformat()}", out)
+    cli.emit(args, payload, "\n".join(lines) or f"no invoices overdue on {on.isoformat()}", out)
     return 1 if listed else 0
 
 
@@ -275,4 +262,4 @@ _HANDLERS = {
     "invoices": _invoices, "statement": _statement, "overdue": _overdue}
 
 
-AREA = DbArea("billing", register, area_run(_HANDLERS, "billing_command"))
+AREA = cli.DbArea("billing", register, cli.area_run(_HANDLERS, "billing_command"))
