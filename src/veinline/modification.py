@@ -36,7 +36,7 @@ from veinline.components import (
     ComponentUnit,
 )
 from veinline.failures import block, reject
-from veinline.records import Noted, Reasoned
+from veinline.records import Acted, Reasoned
 from veinline.timeutil import require_all_aware, require_aware
 
 CELLULAR = frozenset({ComponentType.WHOLE_BLOOD, ComponentType.RED_CELLS,
@@ -127,7 +127,7 @@ TRANSITIONS: dict[OrderStatus, frozenset[OrderStatus]] = {
 
 
 @dataclass(frozen=True)
-class ModificationOrder(Noted):
+class ModificationOrder(Acted):
     """One prescribed modification of one unit, with its lifecycle."""
 
     order_id: str
@@ -156,11 +156,10 @@ class ModificationOrder(Noted):
     completed_at: datetime | None = None
     modified_expires_at: datetime | None = None
     residual_ml: int | None = None
-    actor: str = ""
 
 
 @dataclass(frozen=True)
-class AliquotChild(Noted):
+class AliquotChild(Acted):
     """One paediatric aliquot cut from a parent unit by an order."""
 
     aliquot_id: str
@@ -169,7 +168,6 @@ class AliquotChild(Noted):
     sequence: int
     volume_ml: int
     expires_at: datetime
-    actor: str = ""
 
 
 @dataclass(frozen=True)

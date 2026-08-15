@@ -37,7 +37,7 @@ from math import comb
 
 from veinline import validation
 from veinline.failures import reject
-from veinline.records import Noted, Reasoned
+from veinline.records import Acted, Reasoned
 
 # Panel antigens in reporting order: Rh, Kell, Duffy, Kidd, MNS,
 # P, Lewis, Lutheran and Xg, as printed on a commercial panel sheet.
@@ -125,7 +125,7 @@ CASE_TRANSITIONS: dict[CaseStatus, frozenset[CaseStatus]] = {
 
 
 @dataclass(frozen=True)
-class InvestigationCase(Noted):
+class InvestigationCase(Acted):
     """One antibody investigation opened against one patient sample."""
 
     case_id: str
@@ -135,7 +135,6 @@ class InvestigationCase(Noted):
     opened_on: date
     status: CaseStatus = CaseStatus.OPEN
     closed_on: date | None = None
-    actor: str = ""
 
 
 def validate_case(case: InvestigationCase) -> InvestigationCase:
@@ -164,7 +163,7 @@ def move_case(case: InvestigationCase, target: CaseStatus, *,
 
 
 @dataclass(frozen=True)
-class PanelCell(Noted):
+class PanelCell(Acted):
     """One reagent panel cell: antigen doses and reaction grades.
 
     ``homozygous_antigens`` are carried in double dose and
@@ -180,7 +179,6 @@ class PanelCell(Noted):
     heterozygous_antigens: tuple[str, ...] = ()
     grade: int = 0
     enzyme_grade: int | None = None
-    actor: str = ""
 
     def dose(self, antigen: str) -> int:
         """Copies of ``antigen`` this cell carries: 0, 1 or 2."""
@@ -415,7 +413,7 @@ def analyse_panel(cells: tuple[PanelCell, ...]) -> PanelAnalysis:
 
 
 @dataclass(frozen=True)
-class Conclusion(Noted):
+class Conclusion(Acted):
     """The signed-off answer for one case.
 
     ``antigen_negative_required`` is derived, never asserted: the
@@ -427,7 +425,6 @@ class Conclusion(Noted):
     clinically_significant: bool
     antigen_negative_required: tuple[str, ...]
     concluded_on: date
-    actor: str = ""
 
 
 def build_conclusion(case: InvestigationCase, specificities: tuple[str, ...],
@@ -446,7 +443,7 @@ def build_conclusion(case: InvestigationCase, specificities: tuple[str, ...],
 
 
 @dataclass(frozen=True)
-class HistoricalAntibody(Noted):
+class HistoricalAntibody(Acted):
     """A specificity on the patient's permanent record.
 
     Evanescence means a later negative screen never deletes this row:
@@ -460,7 +457,6 @@ class HistoricalAntibody(Noted):
     first_identified_on: date
     source_case_id: str = ""
     clinically_significant: bool = True
-    actor: str = ""
 
 
 def validate_history(record: HistoricalAntibody) -> HistoricalAntibody:
