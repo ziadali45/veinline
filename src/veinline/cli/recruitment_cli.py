@@ -16,22 +16,7 @@ from fractions import Fraction
 from typing import TYPE_CHECKING, TextIO
 
 from veinline.blood import BloodGroup, ComponentType
-from veinline.cli.common import (
-    DbArea,
-    Handler,
-    SubParsers,
-    add_at_argument,
-    add_notes_argument,
-    add_page_arguments,
-    area_run,
-    at_moment,
-    command_group,
-    emit,
-    emit_record,
-    emit_records,
-    fraction_payload,
-    log,
-)
+from veinline.cli import common as cli
 from veinline.failures import reject
 from veinline.records import RecordT, render_values
 from veinline.recruitment import (
@@ -78,8 +63,8 @@ def _preference_line(preference: ContactPreference) -> str:
     return f"{preference.donor_id}\t{state}\tpreferred channel {channel}"
 
 
-def register(sub: SubParsers) -> None:
-    commands = command_group(sub, "recruitment", "donor recruitment campaigns and invitations")
+def register(sub: cli.SubParsers) -> None:
+    commands = cli.command_group(sub, "recruitment", "donor recruitment campaigns and invitations")
     def command(name: str, help_text: str, *positionals: str) -> argparse.ArgumentParser:
         parser = commands.add_parser(name, help=help_text)
         for positional in positionals:
@@ -98,40 +83,40 @@ def register(sub: SubParsers) -> None:
     for flag in ("--starts-on", "--ends-on"):
         add.add_argument(flag, required=True, help="campaign date, YYYY-MM-DD")
     add.add_argument("--goal-units", type=int, required=True)
-    add_notes_argument(add)
+    cli.add_notes_argument(add)
     status = command("campaign-status", "activate, complete, or cancel", "campaign_id")
     status.add_argument("--status", required=True, help="active, completed, or cancelled")
     campaigns = command("campaigns", "list campaigns")
     campaigns.add_argument("--status", default=None)
-    add_page_arguments(campaigns)
+    cli.add_page_arguments(campaigns)
     candidates = command("candidates", "preview recruitable donors", "campaign_id")
     optional(candidates, "--on", "assessment date, YYYY-MM-DD")
     optional(candidates, "--channel", "default contact channel")
-    add_page_arguments(candidates)
+    cli.add_page_arguments(candidates)
     invite = command("invite", "invite one donor or a selected pool", "campaign_id")
     invite.add_argument("donor_id", nargs="?", default=None)
     invite.add_argument("--select", type=int, default=None,
                         help="invite this many selected candidates instead of one donor")
     optional(invite, "--channel", "contact channel; default is the donor's preference")
     optional(invite, "--on", "eligibility assessment date, YYYY-MM-DD")
-    add_at_argument(invite)
-    add_notes_argument(invite)
+    cli.add_at_argument(invite)
+    cli.add_notes_argument(invite)
     invitations = command("invitations", "list invitations")
     for flag in ("--campaign", "--donor", "--status"):
         invitations.add_argument(flag, default=None)
-    add_page_arguments(invitations)
+    cli.add_page_arguments(invitations)
     respond = command("respond", "record a donor's answer", "campaign_id", "donor_id")
     respond.add_argument("--status", required=True,
                          help="responded, booked, donated, declined, or no_response")
-    add_at_argument(respond)
+    cli.add_at_argument(respond)
     command("progress", "campaign funnel vs goal; exit 1 short", "campaign_id")
     for verb, help_text in (("opt-out", "stop all recruitment contact for a donor"),
                             ("opt-in", "allow recruitment contact again")):
         parser = command(verb, help_text, "donor_id")
         if verb == "opt-in":
             optional(parser, "--channel", "preferred contact channel")
-        add_at_argument(parser)
-        add_notes_argument(parser)
+        cli.add_at_argument(parser)
+        cli.add_notes_argument(parser)
 
 
 def _channel(text: str | None) -> ContactChannel | None:
@@ -141,22 +126,22 @@ def _channel(text: str | None) -> ContactChannel | None:
 
 
 def _record(key: str, line: Callable[[RecordT], str],
-            produce: Callable[[argparse.Namespace, Store], RecordT]) -> Handler:
+            produce: Callable[[argparse.Namespace, Store], RecordT]) -> cli.Handler:
     """Handler emitting the one record ``produce`` returns, exit 0."""
 
     def handler(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         record = produce(args, store)
-        return emit_record(args, key, record, line(record), out)
+        return cli.emit_record(args, key, record, line(record), out)
 
     return handler
 
 
 def _listing(key: str, line: Callable[[RecordT], str], empty: str,
-             produce: Callable[[argparse.Namespace, Store], Sequence[RecordT]]) -> Handler:
+             produce: Callable[[argparse.Namespace, Store], Sequence[RecordT]]) -> cli.Handler:
     """Handler emitting the records ``produce`` returns, exit 0."""
 
     def handler(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-        return emit_records(args, key, produce(args, store), line, empty, out=out)
+        return cli.emit_records(args, key, produce(args, store), line, empty, out=out)
 
     return handler
 
@@ -169,7 +154,7 @@ def _campaign_add(args: argparse.Namespace, store: Store) -> Campaign:
         required_antigens=tuple(args.antigen), starts_on=parse_date(args.starts_on, "starts-on"),
         ends_on=parse_date(args.ends_on, "ends-on"), goal_units=args.goal_units,
         notes=args.notes), actor=args.actor)
-    log.info("campaign.added", campaign_id=campaign.campaign_id, actor=args.actor)
+    cli.log.info("campaign.added", campaign_id=campaign.campaign_id, actor=args.actor)
     return campaign
 
 
@@ -197,20 +182,20 @@ def _invite(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         reject("invite either one donor or --select a pool, not both", "invite_target_ambiguous")
     if args.select is not None:
         invited = recruitment.invite_selected(
-            args.campaign_id, args.select, actor=args.actor, at=at_moment(args), on=on,
+            args.campaign_id, args.select, actor=args.actor, at=cli.at_moment(args), on=on,
             channel=_channel(args.channel))
         lines = [_invitation_line(invitation) for invitation in invited]
         payload = {"campaign_id": args.campaign_id, "requested": args.select,
                    "invitations": [render_values(item) for item in invited],
                    "count": len(invited)}
-        emit(args, payload, "\n".join(lines) or "no recruitable donors", out)
+        cli.emit(args, payload, "\n".join(lines) or "no recruitable donors", out)
         return 0 if len(invited) == args.select else 1
     if args.donor_id is None:
         reject("invite needs a donor id or --select count", "invite_target_required")
     invitation = recruitment.invite(
         args.campaign_id, args.donor_id, actor=args.actor, channel=_channel(args.channel),
-        at=at_moment(args), on=on, notes=args.notes)
-    return emit_record(args, "invitation", invitation, _invitation_line(invitation), out)
+        at=cli.at_moment(args), on=on, notes=args.notes)
+    return cli.emit_record(args, "invitation", invitation, _invitation_line(invitation), out)
 
 
 def _invitations(args: argparse.Namespace, store: Store) -> tuple[Invitation, ...]:
@@ -223,7 +208,7 @@ def _invitations(args: argparse.Namespace, store: Store) -> tuple[Invitation, ..
 def _respond(args: argparse.Namespace, store: Store) -> Invitation:
     return RecruitmentStore(store).respond(
         args.campaign_id, args.donor_id, InvitationStatus.parse(args.status),
-        actor=args.actor, at=at_moment(args))
+        actor=args.actor, at=cli.at_moment(args))
 
 
 def _progress_payload(progress: CampaignProgress) -> dict[str, object]:
@@ -235,7 +220,7 @@ def _progress_payload(progress: CampaignProgress) -> dict[str, object]:
         "shortfall": progress.shortfall, "goal_met": progress.goal_met,
     }
     for name in ("response_rate", "booking_rate", "donation_rate", "goal_fraction"):
-        payload[name] = fraction_payload(getattr(progress, name))
+        payload[name] = cli.fraction_payload(getattr(progress, name))
     return payload
 
 
@@ -253,22 +238,22 @@ def _progress(args: argparse.Namespace, store: Store, out: TextIO) -> int:
             f"\tdonated {progress.donated}/{progress.goal_units}"
             f"\tdeclined {progress.declined}\tno response {progress.no_response}"
             f"\t{rates}\tgoal {progress.goal_fraction}")
-    emit(args, {"progress": _progress_payload(progress)}, text, out)
+    cli.emit(args, {"progress": _progress_payload(progress)}, text, out)
     return 0 if progress.goal_met else 1
 
 
 def _opt_out(args: argparse.Namespace, store: Store) -> ContactPreference:
     return RecruitmentStore(store).opt_out(
-        args.donor_id, actor=args.actor, at=at_moment(args), notes=args.notes)
+        args.donor_id, actor=args.actor, at=cli.at_moment(args), notes=args.notes)
 
 
 def _opt_in(args: argparse.Namespace, store: Store) -> ContactPreference:
     return RecruitmentStore(store).opt_in(
-        args.donor_id, actor=args.actor, at=at_moment(args), channel=_channel(args.channel),
+        args.donor_id, actor=args.actor, at=cli.at_moment(args), channel=_channel(args.channel),
         notes=args.notes)
 
 
-_HANDLERS: dict[str, Handler] = {
+_HANDLERS: dict[str, cli.Handler] = {
     "campaign-add": _record("campaign", _campaign_line, _campaign_add),
     "campaign-status": _record("campaign", _campaign_line, _campaign_status),
     "campaigns": _listing("campaigns", _campaign_line, "no campaigns", _campaigns),
@@ -281,5 +266,5 @@ _HANDLERS: dict[str, Handler] = {
     "opt-in": _record("preference", _preference_line, _opt_in),
 }
 
-run = area_run(_HANDLERS, "recruitment_command")
-AREA = DbArea("recruitment", register, run)
+run = cli.area_run(_HANDLERS, "recruitment_command")
+AREA = cli.DbArea("recruitment", register, run)
