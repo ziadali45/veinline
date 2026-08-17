@@ -8,23 +8,16 @@ from dataclasses import dataclass
 from datetime import datetime
 from fractions import Fraction
 
+from veinline import validation
 from veinline.blood import ComponentType
 from veinline.failures import reject
 from veinline.records import Noted
 from veinline.timeutil import require_aware
-from veinline.validation import (
-    ParseableEnum,
-    cleaned_record,
-    require_exact_in_band,
-    require_identifier,
-    require_int_range,
-    require_text,
-)
 
 MIN_OVERRIDE_JUSTIFICATION_CHARS = 10
 
 
-class ThresholdContext(ParseableEnum):
+class ThresholdContext(validation.ParseableEnum):
     """Indication (red cells/plasma/cryo) or procedure (platelets)."""
 
     STABLE_RESTRICTIVE = "stable_restrictive"
@@ -57,7 +50,7 @@ class ThresholdContext(ParseableEnum):
     TRAUMA_BLEEDING = "trauma_bleeding"
 
 
-class OverrideReason(ParseableEnum):
+class OverrideReason(validation.ParseableEnum):
     """Why a decision departs from the threshold, captured verbatim."""
 
     NONE = "none"
@@ -73,7 +66,7 @@ class OverrideReason(ParseableEnum):
     CLINICIAN_JUDGEMENT = "clinician_judgement"
 
 
-class Trigger(ParseableEnum):
+class Trigger(validation.ParseableEnum):
     BELOW = "below"  # indicated strictly below the threshold
     ABOVE = "above"  # indicated strictly above it (INR)
     ALWAYS = "always"  # physiology/ratio-driven, number lags the loss
@@ -203,14 +196,14 @@ def _validate_measurement(decision: ThresholdDecision) -> None:
             reject(f"{field} does not judge {decision.context.value}",
                    "measurement_not_applicable")
     if decision.hb_g_l is not None:
-        require_int_range(decision.hb_g_l, "hb_g_l", minimum=20, maximum=200)
+        validation.require_int_range(decision.hb_g_l, "hb_g_l", minimum=20, maximum=200)
     if decision.platelet_count is not None:
-        require_int_range(decision.platelet_count, "platelet_count",
+        validation.require_int_range(decision.platelet_count, "platelet_count",
                           minimum=0, maximum=2000)
     if decision.inr is not None:
-        require_exact_in_band(decision.inr, "inr", (Fraction(1, 2), Fraction(20)))
+        validation.require_exact_in_band(decision.inr, "inr", (Fraction(1, 2), Fraction(20)))
     if decision.fibrinogen_g_l is not None:
-        require_exact_in_band(decision.fibrinogen_g_l, "fibrinogen_g_l",
+        validation.require_exact_in_band(decision.fibrinogen_g_l, "fibrinogen_g_l",
                               (Fraction(0), Fraction(10)))
 
 
@@ -218,11 +211,11 @@ def _validate_weight_and_units(decision: ThresholdDecision) -> None:
     if decision.is_plasma:
         if decision.weight_grams is None:
             reject("weight is required to dose plasma at 15 mL/kg", "missing_weight")
-        require_int_range(decision.weight_grams, "weight_grams",
+        validation.require_int_range(decision.weight_grams, "weight_grams",
                           minimum=3_000, maximum=300_000)
     elif decision.weight_grams is not None:
         reject("weight only doses plasma decisions", "weight_not_applicable")
-    require_int_range(decision.units_given, "units_given", minimum=0,
+    validation.require_int_range(decision.units_given, "units_given", minimum=0,
                       maximum=MAX_UNITS[decision.component_type])
     if decision.reassessed_between_units and decision.units_given <= 1:
         reject("reassessment between units needs more than one unit",
@@ -248,9 +241,9 @@ def validate_decision(decision: ThresholdDecision) -> ThresholdDecision:
     _validate_weight_and_units(decision)
     justification = _validate_override(decision)
     require_aware(decision.decided_at)
-    return cleaned_record(decision, decision_id=require_identifier,
-                          patient_ref=require_identifier,
-                          recorded_by=(require_text, "actor"),
+    return validation.cleaned_record(decision, decision_id=validation.require_identifier,
+                          patient_ref=validation.require_identifier,
+                          recorded_by=(validation.require_text, "actor"),
                           override_justification=justification)
 
 

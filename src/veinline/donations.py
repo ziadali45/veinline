@@ -14,19 +14,12 @@ from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
 
+from veinline import validation
 from veinline.blood import BloodGroup
 from veinline.failures import reject
 from veinline.labels import format_label
 from veinline.records import Noted
 from veinline.timeutil import require_aware
-from veinline.validation import (
-    ParseableEnum,
-    ensure_transition,
-    require_identifier,
-    require_int_range,
-    require_optional_identifier,
-    require_text,
-)
 
 # Outside this band a haemoglobin reading is a data-entry error, not a
 # donor result, so it is refused rather than assessed.
@@ -34,7 +27,7 @@ MIN_PLAUSIBLE_HAEMOGLOBIN_G_L = 50
 MAX_PLAUSIBLE_HAEMOGLOBIN_G_L = 220
 
 
-class DonationKind(ParseableEnum):
+class DonationKind(validation.ParseableEnum):
     """The two assessment kinds the eligibility policy understands."""
 
     WHOLE_BLOOD = "whole_blood"
@@ -65,7 +58,7 @@ class DonationTypePolicy:
     interval_kind: IntervalKind
 
 
-class DonationType(ParseableEnum):
+class DonationType(validation.ParseableEnum):
     WHOLE_BLOOD = "whole_blood"
     PLATELET_APHERESIS = "platelet_apheresis"
     PLASMA_APHERESIS = "plasma_apheresis"
@@ -119,19 +112,19 @@ def suitable_for_component_preparation(donation_type: DonationType, volume_ml: i
 
 def require_recordable_volume(donation_type: DonationType, volume_ml: int) -> int:
     policy = donation_type.policy
-    return require_int_range(
+    return validation.require_int_range(
         volume_ml, "volume_ml", minimum=policy.min_recordable_ml, maximum=policy.max_recordable_ml
     )
 
 
 def require_plausible_haemoglobin(haemoglobin_g_l: int) -> int:
-    return require_int_range(
+    return validation.require_int_range(
         haemoglobin_g_l, "haemoglobin_g_l", minimum=MIN_PLAUSIBLE_HAEMOGLOBIN_G_L,
         maximum=MAX_PLAUSIBLE_HAEMOGLOBIN_G_L,
     )
 
 
-class DonationStatus(ParseableEnum):
+class DonationStatus(validation.ParseableEnum):
     COLLECTED = "collected"
     QUARANTINED = "quarantined"
     RELEASED = "released"
@@ -158,9 +151,9 @@ def ensure_donation_transition(
     Discarding always requires a recorded reason: a unit leaving the
     inventory without one breaks traceability.
     """
-    ensure_transition(current, target, DONATION_TRANSITIONS, entity="donation")
+    validation.ensure_transition(current, target, DONATION_TRANSITIONS, entity="donation")
     if target is DonationStatus.DISCARDED:
-        return require_text(reason, "discard_reason")
+        return validation.require_text(reason, "discard_reason")
     return reason.strip()
 
 
@@ -193,9 +186,9 @@ class Donation(Noted):
 
 def validate_donation(donation: Donation, *, now: datetime) -> Donation:
     """Return a normalised donation, refusing implausible captures."""
-    require_identifier(donation.donation_id, "donation_id")
-    require_identifier(donation.donor_id, "donor_id")
-    require_optional_identifier(donation.session_id, "session_id")
+    validation.require_identifier(donation.donation_id, "donation_id")
+    validation.require_identifier(donation.donor_id, "donor_id")
+    validation.require_optional_identifier(donation.session_id, "session_id")
     require_recordable_volume(donation.donation_type, donation.volume_ml)
     if donation.haemoglobin_g_l is not None:
         require_plausible_haemoglobin(donation.haemoglobin_g_l)
