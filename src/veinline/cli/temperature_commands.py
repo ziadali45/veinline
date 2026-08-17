@@ -6,15 +6,7 @@ import argparse
 from datetime import datetime
 from typing import TextIO
 
-from veinline.cli.common import (
-    SubParsers,
-    add_at_argument,
-    add_datetime_argument,
-    add_notes_argument,
-    at_moment,
-    emit_record,
-    emit_scoped_listing,
-)
+from veinline.cli import common as cli
 from veinline.cli.inventory_context import Handler, Stores
 from veinline.cli.inventory_payloads import excursion_line, excursion_payload
 from veinline.records import render_values
@@ -22,20 +14,20 @@ from veinline.timeutil import parse_datetime_or_none
 
 
 def _add_window_arguments(parser: argparse.ArgumentParser) -> None:
-    add_datetime_argument(parser, "--since")
-    add_datetime_argument(parser, "--until")
+    cli.add_datetime_argument(parser, "--since")
+    cli.add_datetime_argument(parser, "--until")
 
 
 def _window(args: argparse.Namespace) -> tuple[datetime | None, datetime | None]:
     return parse_datetime_or_none(args.since, "since"), parse_datetime_or_none(args.until, "until")
 
 
-def register_temperature_commands(commands: SubParsers) -> None:
+def register_temperature_commands(commands: cli.SubParsers) -> None:
     reading_record = commands.add_parser("temperature-record", help="record a temperature reading")
     reading_record.add_argument("location_id")
     reading_record.add_argument("--celsius", type=float, required=True)
-    add_at_argument(reading_record)
-    add_notes_argument(reading_record)
+    cli.add_at_argument(reading_record)
+    cli.add_notes_argument(reading_record)
     reading_listing = commands.add_parser("temperature-list", help="list temperature readings")
     reading_listing.add_argument("location_id")
     _add_window_arguments(reading_listing)
@@ -47,17 +39,17 @@ def register_temperature_commands(commands: SubParsers) -> None:
     flag_help = "hold available units present during an excursion"
     excursion_flag = commands.add_parser("flag-excursion", help=flag_help)
     excursion_flag.add_argument("location_id")
-    add_at_argument(excursion_flag)
-    add_datetime_argument(excursion_flag, "--since")
+    cli.add_at_argument(excursion_flag)
+    cli.add_datetime_argument(excursion_flag, "--since")
 
 
 def temperature_record(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
     reading = stores.temperature.record_reading(
-        args.location_id, args.celsius, actor=args.actor, at=at_moment(args), notes=args.notes
+        args.location_id, args.celsius, actor=args.actor, at=cli.at_moment(args), notes=args.notes
     )
     recorded_at = reading.recorded_at.isoformat()
     recorded_text = f"recorded {reading.celsius} C at {reading.location_id} ({recorded_at})"
-    return emit_record(args, "reading", reading, recorded_text, out)
+    return cli.emit_record(args, "reading", reading, recorded_text, out)
 
 
 def temperature_list(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
@@ -66,7 +58,7 @@ def temperature_list(args: argparse.Namespace, stores: Stores, out: TextIO) -> i
         args.location_id, since=since, until=until, limit=args.limit
     )
     reading_lines = [f"{r.recorded_at.isoformat()}\t{r.celsius} C\t{r.actor}" for r in readings]
-    return emit_scoped_listing(args, "readings",
+    return cli.emit_scoped_listing(args, "readings",
                                [render_values(r) for r in readings], reading_lines,
                         f"no readings for {args.location_id}", out=out,
                         location_id=args.location_id)
@@ -75,7 +67,7 @@ def temperature_list(args: argparse.Namespace, stores: Stores, out: TextIO) -> i
 def excursions(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
     since, until = _window(args)
     found = stores.temperature.excursions(args.location_id, since=since, until=until)
-    emit_scoped_listing(args, "excursions", [excursion_payload(e) for e in found],
+    cli.emit_scoped_listing(args, "excursions", [excursion_payload(e) for e in found],
                         [excursion_line(item) for item in found],
                         f"no excursions at {args.location_id}", out=out,
                         location_id=args.location_id)
@@ -84,10 +76,10 @@ def excursions(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
 
 def flag_excursion(args: argparse.Namespace, stores: Stores, out: TextIO) -> int:
     held = stores.temperature.flag_excursion_units(
-        args.location_id, actor=args.actor, at=at_moment(args),
+        args.location_id, actor=args.actor, at=cli.at_moment(args),
         since=parse_datetime_or_none(args.since, "since"),
     )
-    return emit_scoped_listing(args, "held_unit_ids", list(held),
+    return cli.emit_scoped_listing(args, "held_unit_ids", list(held),
                         [f"held {unit_id}" for unit_id in held], "no units held", out=out,
                         location_id=args.location_id)
 
