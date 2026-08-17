@@ -16,15 +16,7 @@ from fractions import Fraction
 from typing import TYPE_CHECKING, TextIO
 
 from veinline.blood import BloodGroup, ComponentType
-from veinline.cli.common import (
-    DbArea,
-    SubParsers,
-    command_group,
-    emit,
-    exact_fraction,
-    moment_or_now,
-)
-from veinline.cli.common import fraction_payload as _fraction
+from veinline.cli import common as cli
 from veinline.failures import reject
 from veinline.forecasting import ForecastMethod
 from veinline.records import render_values
@@ -58,8 +50,8 @@ def _forecast_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--cover-days", type=int, default=5, help="desired cover days")
 
 
-def register(sub: SubParsers) -> None:
-    commands = command_group(
+def register(sub: cli.SubParsers) -> None:
+    commands = cli.command_group(
         sub, "report", "operational reports and demand forecasting (read-only)")
     collections = commands.add_parser("collections", help="collections by period/site/type")
     _period_arguments(collections)
@@ -95,14 +87,15 @@ def _collections(args: argparse.Namespace, reports: ReportingStore, out: TextIO)
         "total_donations": sum(row.donations for row in rows),
         "total_volume_ml": sum(row.volume_ml for row in rows),
         "balance": [{**render_values(row), "net": row.balance.net,
-                     "collected_per_issued": _fraction(row.balance.ratio)} for row in balance],
+                     "collected_per_issued": cli.fraction_payload(row.balance.ratio)}
+                    for row in balance],
     }
     lines = [f"{r.period}\t{r.site}\t{r.donation_type.value}\tdonations {r.donations}"
              f"\tdonors {r.donors}\tvolume_ml {r.volume_ml}" for r in rows]
     lines += [f"balance\t{r.blood_group.value}\tcollected {r.collected_donations}"
               f"\tissued {r.issued_units}\tnet {r.balance.net}"
               f"\tcollected_per_issued {_fraction_text(r.balance.ratio)}" for r in balance]
-    return emit(args, payload, "\n".join(lines) or "no collections in period", out)
+    return cli.emit(args, payload, "\n".join(lines) or "no collections in period", out)
 
 
 def _issues(args: argparse.Namespace, reports: ReportingStore, out: TextIO) -> int:
@@ -113,7 +106,7 @@ def _issues(args: argparse.Namespace, reports: ReportingStore, out: TextIO) -> i
                                   "total_units": sum(row.units for row in rows)}
     lines = [f"{r.hospital_id}\t{r.hospital_name}\t{r.component_type.value}\t{r.blood_group.value}"
              f"\tissue_notes {r.issue_notes}\tunits {r.units}" for r in rows]
-    return emit(args, payload, "\n".join(lines) or "no issues in period", out)
+    return cli.emit(args, payload, "\n".join(lines) or "no issues in period", out)
 
 
 def _wastage(args: argparse.Namespace, reports: ReportingStore, out: TextIO) -> int:
@@ -121,7 +114,8 @@ def _wastage(args: argparse.Namespace, reports: ReportingStore, out: TextIO) -> 
     rows = reports.wastage(date_from, date_to)
     payload = {
         "from": args.date_from, "to": args.date_to,
-        "wastage": [{**render_values(row), "wastage_rate": _fraction(row.rate)} for row in rows],
+        "wastage": [{**render_values(row), "wastage_rate": cli.fraction_payload(row.rate)}
+                    for row in rows],
         "total_issued": sum(row.issued for row in rows),
         "total_expired": sum(row.expired for row in rows),
         "total_discarded": sum(row.discarded for row in rows),
@@ -129,14 +123,14 @@ def _wastage(args: argparse.Namespace, reports: ReportingStore, out: TextIO) -> 
     lines = [f"{r.component_type.value}\t{r.blood_group.value}\tissued {r.issued}"
              f"\texpired {r.expired}\tdiscarded {r.discarded}"
              f"\twastage_rate {_fraction_text(r.rate)}" for r in rows]
-    return emit(args, payload, "\n".join(lines) or "no resolved units in period", out)
+    return cli.emit(args, payload, "\n".join(lines) or "no resolved units in period", out)
 
 
 def _cover_rows(args: argparse.Namespace, reports: ReportingStore) -> tuple[CoverRow, ...]:
     return reports.cover_report(
-        now=moment_or_now(args.now, "now"), history_days=args.history_days,
+        now=cli.moment_or_now(args.now, "now"), history_days=args.history_days,
         horizon_days=args.horizon_days, method=ForecastMethod.parse(args.method),
-        window=args.window, alpha=exact_fraction(args.alpha, "alpha"), lead_days=args.lead_days,
+        window=args.window, alpha=cli.exact_fraction(args.alpha, "alpha"), lead_days=args.lead_days,
         cover_days=args.cover_days)
 
 
@@ -144,13 +138,14 @@ def _cover_payload(args: argparse.Namespace, rows: tuple[CoverRow, ...]) -> dict
     return {
         "method": ForecastMethod.parse(args.method).value, "history_days": args.history_days,
         "horizon_days": args.horizon_days, "window": args.window,
-        "alpha": _fraction(exact_fraction(args.alpha, "alpha")),
+        "alpha": cli.fraction_payload(cli.exact_fraction(args.alpha, "alpha")),
         "lead_days": args.lead_days, "cover_days": args.cover_days,
         "flagged_cells": sum(row.flagged for row in rows),
         "cells": [{**{key: value for key, value in render_values(row).items()
                       if key not in ("forecast_daily", "cover")},
-                   "forecast_daily": _fraction(row.forecast_daily),
-                   "cover_days_exact": _fraction(row.cover), "below_target": row.below_target,
+                   "forecast_daily": cli.fraction_payload(row.forecast_daily),
+                   "cover_days_exact": cli.fraction_payload(row.cover),
+                   "below_target": row.below_target,
                    "forecast_shortage": row.forecast_shortage} for row in rows],
     }
 
@@ -167,7 +162,7 @@ def _cover_line(row: CoverRow) -> str:
 
 def _emit_cover(args: argparse.Namespace, rows: tuple[CoverRow, ...],
                 payload: dict[str, object], lines: list[str], out: TextIO) -> int:
-    emit(args, payload, "\n".join(lines) or "no managed stock cells", out)
+    cli.emit(args, payload, "\n".join(lines) or "no managed stock cells", out)
     return 1 if any(row.flagged for row in rows) else 0
 
 
@@ -188,7 +183,7 @@ def _forecast(args: argparse.Namespace, reports: ReportingStore, out: TextIO) ->
         group = BloodGroup.parse(args.blood_group)
         rows = tuple(row for row in rows
                      if row.component_type is component and row.blood_group is group)
-        demand = reports.demand_series(component, group, now=moment_or_now(args.now, "now"),
+        demand = reports.demand_series(component, group, now=cli.moment_or_now(args.now, "now"),
                                        history_days=args.history_days)
         payload = {**_cover_payload(args, rows),
                    "demand_series": [{"day": p.day.isoformat(), "units": p.units}
@@ -204,14 +199,15 @@ def _retention(args: argparse.Namespace, reports: ReportingStore, out: TextIO) -
     payload = {
         "as_of": as_of.isoformat(), "lapsed_days": report.lapsed_days,
         "total_donors": report.total_donors, "repeat_donors": report.repeat_donors,
-        "repeat_rate": _fraction(report.repeat_rate), "lapsed_count": report.lapsed_count,
+        "repeat_rate": cli.fraction_payload(report.repeat_rate),
+        "lapsed_count": report.lapsed_count,
         "lapsed": [render_values(donor) for donor in report.lapsed],
     }
     lines = [f"donors {report.total_donors}\trepeat {report.repeat_donors}"
              f"\trepeat_rate {_fraction_text(report.repeat_rate)}\tlapsed {report.lapsed_count}"]
     lines += [f"lapsed\t{d.donor_id}\tlast {d.last_donation_on.isoformat()}"
               f"\tdonations {d.donations}" for d in report.lapsed]
-    return emit(args, payload, "\n".join(lines), out)
+    return cli.emit(args, payload, "\n".join(lines), out)
 
 
 def _turnaround(args: argparse.Namespace, reports: ReportingStore, out: TextIO) -> int:
@@ -220,15 +216,16 @@ def _turnaround(args: argparse.Namespace, reports: ReportingStore, out: TextIO) 
     median_hours = None if report.median_seconds is None else report.median_seconds / 3600
     payload = {
         "from": args.date_from, "to": args.date_to, "releases": report.releases,
-        "median_seconds": _fraction(report.median_seconds), "median_hours": _fraction(median_hours),
-        "mean_seconds": _fraction(report.mean_seconds),
+        "median_seconds": cli.fraction_payload(report.median_seconds),
+        "median_hours": cli.fraction_payload(median_hours),
+        "mean_seconds": cli.fraction_payload(report.mean_seconds),
         "fastest_seconds": report.fastest_seconds, "slowest_seconds": report.slowest_seconds,
     }
     text = (f"releases {report.releases}\tmedian_hours {_fraction_text(median_hours)}"
             f"\tmedian_seconds {_fraction_text(report.median_seconds)}"
             f"\tmean_seconds {_fraction_text(report.mean_seconds)}"
             f"\tfastest_seconds {report.fastest_seconds}\tslowest_seconds {report.slowest_seconds}")
-    return emit(args, payload, text, out)
+    return cli.emit(args, payload, text, out)
 
 
 _HANDLERS = {"collections": _collections, "issues": _issues, "wastage": _wastage,
@@ -240,4 +237,4 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     return _HANDLERS[args.report_command](args, ReportingStore(store), out)
 
 
-AREA = DbArea("report", register, run)
+AREA = cli.DbArea("report", register, run)

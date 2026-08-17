@@ -10,20 +10,8 @@ from __future__ import annotations
 import argparse
 from typing import TextIO
 
+from veinline.cli import common as cli
 from veinline.cli.assessment_commands import ASSESSMENT_COMMANDS, register_assessment_commands
-from veinline.cli.common import (
-    DbArea,
-    SubParsers,
-    add_datetime_argument,
-    add_notes_argument,
-    add_page_arguments,
-    command_group,
-    emit,
-    emit_listing,
-    iso_or_none,
-    log,
-    moment_or_now,
-)
 from veinline.donation_reports import collection_totals, donor_history
 from veinline.donation_store import DonationStore
 from veinline.donations import Donation, DonationStatus, DonationType
@@ -53,11 +41,11 @@ def _donation_line(donation: Donation) -> str:
 
 
 def _emit_donation(args: argparse.Namespace, donation: Donation, out: TextIO) -> int:
-    return emit(args, {"donation": donation_payload(donation)}, _donation_line(donation), out)
+    return cli.emit(args, {"donation": donation_payload(donation)}, _donation_line(donation), out)
 
 
-def register(sub: SubParsers) -> None:
-    donation_sub = command_group(sub, "donation", "donations, assessment, and deferral")
+def register(sub: cli.SubParsers) -> None:
+    donation_sub = cli.command_group(sub, "donation", "donations, assessment, and deferral")
     collect = donation_sub.add_parser("collect", help="collect a donation from a donor")
     collect.add_argument("--id", required=True, help="unique donation identifier (bag label id)")
     collect.add_argument("--donor", required=True, help="donor identifier")
@@ -65,9 +53,9 @@ def register(sub: SubParsers) -> None:
     collect.add_argument("--type", required=True, help=type_help)
     collect.add_argument("--volume-ml", type=int, required=True)
     collect.add_argument("--haemoglobin", type=int, required=True, help="haemoglobin in g/L")
-    add_datetime_argument(collect, "--collected-at")
+    cli.add_datetime_argument(collect, "--collected-at")
     collect.add_argument("--session", default=None, help="open session identifier")
-    add_notes_argument(collect)
+    cli.add_notes_argument(collect)
     donation_show = donation_sub.add_parser("show", help="show one donation")
     donation_show.add_argument("donation_id")
     donation_listing = donation_sub.add_parser("list", help="list donations")
@@ -79,7 +67,7 @@ def register(sub: SubParsers) -> None:
     for flag, dest, bound in (("--from", "date_from", "earliest"), ("--to", "date_to", "latest")):
         donation_bound_help = f"{bound} date, YYYY-MM-DD"
         donation_listing.add_argument(flag, dest=dest, default=None, help=donation_bound_help)
-    add_page_arguments(donation_listing)
+    cli.add_page_arguments(donation_listing)
     for name in _LIFECYCLE:
         lifecycle_parser = donation_sub.add_parser(name, help=f"{name} a donation")
         lifecycle_parser.add_argument("donation_id")
@@ -101,11 +89,11 @@ def register(sub: SubParsers) -> None:
 def _run_collect(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     collected = DonationStore(store).collect_donation(
         args.id, args.donor, DonationType.parse(args.type),
-        moment_or_now(args.collected_at, "collected-at"), volume_ml=args.volume_ml,
+        cli.moment_or_now(args.collected_at, "collected-at"), volume_ml=args.volume_ml,
         haemoglobin_g_l=args.haemoglobin, actor=args.actor, session_id=args.session,
         notes=args.notes,
     )
-    log.info("donation.collected", donation_id=collected.donation_id, actor=args.actor)
+    cli.log.info("donation.collected", donation_id=collected.donation_id, actor=args.actor)
     return _emit_donation(args, collected, out)
 
 
@@ -130,7 +118,7 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         )
         entries = [donation_payload(item) for item in listed]
         lines = [_donation_line(item) for item in listed]
-        emit_listing(args, "donations", entries, lines, "no donations found", out=out)
+        cli.emit_listing(args, "donations", entries, lines, "no donations found", out=out)
     elif command in _LIFECYCLE:
         reason = getattr(args, "reason", "")
         moved = donations.transition_donation(
@@ -145,14 +133,14 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
             "by_type": history.by_type, "by_status": history.by_status,
             "total_volume_ml": history.total_volume_ml,
             "last_donation_at": format_datetime(last_at) if last_at else None,
-            "last_whole_blood_on": iso_or_none(history.last_whole_blood_on),
-            "last_platelet_on": iso_or_none(history.last_platelet_on),
+            "last_whole_blood_on": cli.iso_or_none(history.last_whole_blood_on),
+            "last_platelet_on": cli.iso_or_none(history.last_platelet_on),
         }
         text = (
             f"{history.donor_id}\t{history.total_donations} donations"
             f"\t{history.total_volume_ml}ml total"
         )
-        emit(args, payload, text, out)
+        cli.emit(args, payload, text, out)
     elif command == "totals":
         donation_type = DonationType.parse(args.type) if args.type else None
         status = DonationStatus.parse(args.status) if args.status else None
@@ -173,7 +161,7 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
             "totals": entries, "total_donations": sum(row.donations for row in rows),
             "total_volume_ml": sum(row.volume_ml for row in rows),
         }
-        emit(args, totals, "\n".join(lines) or "no donations in range", out)
+        cli.emit(args, totals, "\n".join(lines) or "no donations in range", out)
     elif command == "label-check":
         parsed = parse_label(args.label)  # malformed input exits 2 via the error handler
         payload = {
@@ -181,9 +169,9 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
             "valid": parsed.is_valid, "expected_label": format_label(parsed.donation_id),
         }
         verdict = "valid" if parsed.is_valid else "invalid: check characters do not match"
-        emit(args, payload, f"{args.label.strip()}: {verdict}", out)
+        cli.emit(args, payload, f"{args.label.strip()}: {verdict}", out)
         result = 0 if parsed.is_valid else 1
     return result
 
 
-AREA = DbArea("donation", register, run)
+AREA = cli.DbArea("donation", register, run)
