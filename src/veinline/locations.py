@@ -11,22 +11,16 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
+from veinline import validation
 from veinline.blood import COMPONENT_SPECS, ComponentType
 from veinline.failures import reject
 from veinline.records import Noted
-from veinline.validation import (
-    ParseableEnum,
-    require_identifier,
-    require_int_range,
-    require_text,
-    transition_refusal,
-)
 
 MIN_CAPACITY_UNITS = 1
 MAX_CAPACITY_UNITS = 100_000
 
 
-class LocationKind(ParseableEnum):
+class LocationKind(validation.ParseableEnum):
     REFRIGERATOR = "refrigerator"
     FREEZER = "freezer"
     PLATELET_INCUBATOR = "platelet_incubator"
@@ -57,7 +51,7 @@ _KIND_ENVELOPES: dict[LocationKind, tuple[float, float]] = {
 }
 
 
-class LocationStatus(ParseableEnum):
+class LocationStatus(validation.ParseableEnum):
     ACTIVE = "active"
     MAINTENANCE = "maintenance"
     DECOMMISSIONED = "decommissioned"
@@ -74,7 +68,7 @@ _LOCATION_TRANSITIONS: dict[LocationStatus, frozenset[LocationStatus]] = {
 
 def location_transition_refusal(current: LocationStatus, target: LocationStatus) -> str | None:
     """Stable refusal code for a status change, or None when allowed."""
-    return transition_refusal(current, target, _LOCATION_TRANSITIONS, entity="location")
+    return validation.transition_refusal(current, target, _LOCATION_TRANSITIONS, entity="location")
 
 
 @dataclass(frozen=True)
@@ -94,8 +88,8 @@ class StorageLocation(Noted):
 
 def validate_location(location: StorageLocation) -> StorageLocation:
     """Return a normalised location or raise with a stable code."""
-    location_id = require_identifier(location.location_id, "location_id")
-    name = require_text(location.name, "location_name")
+    location_id = validation.require_identifier(location.location_id, "location_id")
+    name = validation.require_text(location.name, "location_name")
     low, high = location.temp_min_celsius, location.temp_max_celsius
     # NaN fails every comparison below, so reject it explicitly first.
     if low != low or high != high:  # noqa: PLR0124 - deliberate NaN check
@@ -106,7 +100,7 @@ def validate_location(location: StorageLocation) -> StorageLocation:
     if low < envelope_low or high > envelope_high:
         envelope_msg = f"band {low}..{high} exceeds {location.kind.value} envelope"
         reject(f"{envelope_msg} {envelope_low}..{envelope_high}", "band_outside_envelope")
-    capacity = require_int_range(location.capacity_units, "capacity_units",
+    capacity = validation.require_int_range(location.capacity_units, "capacity_units",
                                  minimum=MIN_CAPACITY_UNITS, maximum=MAX_CAPACITY_UNITS)
     return replace(location, location_id=location_id, name=name, capacity_units=capacity,
                    notes=location.notes.strip())
