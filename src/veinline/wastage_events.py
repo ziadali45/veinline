@@ -8,22 +8,16 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from fractions import Fraction
 
+from veinline import validation
 from veinline.billing import require_minor_units
 from veinline.blood import BloodGroup, ComponentType
 from veinline.failures import reject
 from veinline.forecasting import checked_units
 from veinline.records import Noted
 from veinline.timeutil import require_aware
-from veinline.validation import (
-    ParseableEnum,
-    parse_enum,
-    require_identifier,
-    require_int_range,
-    require_optional_identifier,
-)
 
 
-class ReasonCategory(ParseableEnum):
+class ReasonCategory(validation.ParseableEnum):
     """The family a root cause belongs to, for Pareto roll-up."""
 
     EXPIRY = "expiry"
@@ -34,7 +28,7 @@ class ReasonCategory(ParseableEnum):
     ADMINISTRATIVE = "administrative"
 
 
-class WastageReason(ParseableEnum):
+class WastageReason(validation.ParseableEnum):
     """Why one unit was wasted; the root cause, not the outcome.
 
     ``expired`` is a unit that reached its expiry unused.
@@ -59,7 +53,7 @@ class WastageReason(ParseableEnum):
 
     @classmethod
     def parse(cls, text: str) -> WastageReason:
-        return parse_enum(cls, text, field="reason")
+        return validation.parse_enum(cls, text, field="reason")
 
     @property
     def category(self) -> ReasonCategory:
@@ -146,11 +140,11 @@ def validate_wastage_event(event: WastageEvent) -> WastageEvent:
                "wastage_notes_required")
     return replace(
         event,
-        event_id=require_identifier(event.event_id, "event_id"),
-        unit_id=require_identifier(event.unit_id, "unit_id"),
-        location_id=require_optional_identifier(event.location_id, "location_id"),
-        recorded_by=require_identifier(event.recorded_by, "recorded_by"),
-        volume_ml=require_int_range(event.volume_ml, "volume_ml", minimum=1,
+        event_id=validation.require_identifier(event.event_id, "event_id"),
+        unit_id=validation.require_identifier(event.unit_id, "unit_id"),
+        location_id=validation.require_optional_identifier(event.location_id, "location_id"),
+        recorded_by=validation.require_identifier(event.recorded_by, "recorded_by"),
+        volume_ml=validation.require_int_range(event.volume_ml, "volume_ml", minimum=1,
                                     maximum=MAX_WASTED_VOLUME_ML),
         unit_cost_minor=require_minor_units(event.unit_cost_minor, "unit_cost_minor"),
         notes=notes)

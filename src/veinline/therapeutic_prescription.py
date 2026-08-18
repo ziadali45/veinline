@@ -16,16 +16,10 @@ from datetime import datetime
 from decimal import Decimal, InvalidOperation, localcontext
 from fractions import Fraction
 
+from veinline import validation
 from veinline.failures import reject
 from veinline.records import Noted
 from veinline.timeutil import require_aware
-from veinline.validation import (
-    ParseableEnum,
-    parse_weight_grams,
-    require_identifier,
-    require_int_range,
-    require_text,
-)
 
 BLOOD_VOLUME_ML_PER_KG = 70
 MIN_WEIGHT_GRAMS, MAX_WEIGHT_GRAMS = 5_000, 300_000
@@ -37,7 +31,7 @@ MAX_PROCESSED_ML = 20_000
 ALBUMIN_BOTTLE_ML, PLASMA_UNIT_ML, RED_CELL_UNIT_RBC_ML = 500, 250, 180
 
 
-class DiagnosisCategory(ParseableEnum):
+class DiagnosisCategory(validation.ParseableEnum):
     NEUROLOGICAL = "neurological"
     HAEMATOLOGICAL = "haematological"
     RENAL = "renal"
@@ -47,7 +41,7 @@ class DiagnosisCategory(ParseableEnum):
     OTHER = "other"
 
 
-class TherapeuticProcedure(ParseableEnum):
+class TherapeuticProcedure(validation.ParseableEnum):
     PLASMA_EXCHANGE = "plasma_exchange"
     RED_CELL_EXCHANGE = "red_cell_exchange"
     PLATELET_DEPLETION = "platelet_depletion"
@@ -77,7 +71,7 @@ _DEFAULT_BLOOD_VOLUMES = {
 }
 
 
-class ReplacementKind(ParseableEnum):
+class ReplacementKind(validation.ParseableEnum):
     ALBUMIN = "albumin"
     PLASMA = "plasma"
     RED_CELLS = "red_cells"
@@ -161,7 +155,7 @@ class _PlannedSessions:
 
 def parse_weight_kg(text: str) -> int:
     """Exact kilograms to whole grams within the therapeutic range."""
-    return parse_weight_grams(text, minimum=MIN_WEIGHT_GRAMS, maximum=MAX_WEIGHT_GRAMS,
+    return validation.parse_weight_grams(text, minimum=MIN_WEIGHT_GRAMS, maximum=MAX_WEIGHT_GRAMS,
                               outside="therapeutic range")
 
 
@@ -212,13 +206,14 @@ class TherapeuticPatient(_PatientRef, Noted):
 
 def validate_patient(patient: TherapeuticPatient) -> TherapeuticPatient:
     require_aware(patient.registered_at)
-    require_int_range(patient.weight_grams, "weight_grams", minimum=MIN_WEIGHT_GRAMS,
+    validation.require_int_range(patient.weight_grams, "weight_grams", minimum=MIN_WEIGHT_GRAMS,
                       maximum=MAX_WEIGHT_GRAMS,
                       message=f"weight {patient.weight_grams}g outside therapeutic range")
     validate_haematocrit(patient.haematocrit)
-    return replace(patient, patient_ref=require_identifier(patient.patient_ref, "patient_ref"),
-                   registered_by=require_text(patient.registered_by, "registered_by"),
-                   notes=patient.notes.strip())
+    return replace(
+        patient, patient_ref=validation.require_identifier(patient.patient_ref, "patient_ref"),
+        registered_by=validation.require_text(patient.registered_by, "registered_by"),
+        notes=patient.notes.strip())
 
 
 @dataclass(frozen=True)
@@ -291,7 +286,8 @@ def prescribe(patient: TherapeuticPatient, procedure: TherapeuticProcedure, *,
 
 def fraction_remaining_after(patient: TherapeuticPatient, rbc_exchanged_ml: int) -> Decimal:
     """Patient-cell fraction left after exchanging that much red-cell volume."""
-    require_int_range(rbc_exchanged_ml, "rbc_exchanged_ml", minimum=0, maximum=MAX_PROCESSED_ML,
+    validation.require_int_range(
+        rbc_exchanged_ml, "rbc_exchanged_ml", minimum=0, maximum=MAX_PROCESSED_ML,
                       message=f"exchanged {rbc_exchanged_ml}ml outside 0..{MAX_PROCESSED_ML}")
     with _exact_decimal():
         ratio = Decimal(rbc_exchanged_ml) / _decimal_of(patient.red_cell_volume_ml)
@@ -320,7 +316,7 @@ def replacement_requirement(procedure: TherapeuticProcedure, kind: ReplacementKi
     content. Depletion and photopheresis return the patient's own
     cells, so no replacement is counted for them.
     """
-    require_int_range(exchange_ml, "exchange_ml", minimum=1, maximum=MAX_PROCESSED_ML,
+    validation.require_int_range(exchange_ml, "exchange_ml", minimum=1, maximum=MAX_PROCESSED_ML,
                       message=f"exchange {exchange_ml}ml outside 1..{MAX_PROCESSED_ML}")
     _require_replacement_allowed(procedure, kind)
     unit_ml = kind.unit_ml
