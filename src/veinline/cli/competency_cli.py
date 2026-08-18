@@ -13,18 +13,8 @@ from __future__ import annotations
 import argparse
 from typing import TextIO
 
+from veinline import competency as comp
 from veinline.cli import common as cli
-from veinline.competency import (
-    AssessmentMethod,
-    AssessmentOutcome,
-    CompetencyArea,
-    CompetencyAssessment,
-    CompetencyDefinition,
-    StaffMember,
-    Standing,
-    TrainingRecord,
-    renewal_due,
-)
 from veinline.competency_store import CompetencyStore
 from veinline.records import render_values
 from veinline.store import Store
@@ -33,7 +23,7 @@ from veinline.timeutil import parse_date
 _AREAS = "collection, testing, components, inventory, dispatch, or clinical"
 
 
-def _standing_line(cell: Standing) -> str:
+def _standing_line(cell: comp.Standing) -> str:
     due = f"\trenewal due {cell.renewal_due.isoformat()}" if cell.renewal_due else ""
     late = f"\t{cell.days_overdue} days overdue" if cell.days_overdue else ""
     return (f"{cell.operator_name}\t{cell.competency_id}\t{cell.area.value}"
@@ -92,9 +82,9 @@ def register(sub: cli.SubParsers) -> None:
 
 
 def _define(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    definition = CompetencyDefinition(
-        args.id, args.title, CompetencyArea.parse(args.area),
-        AssessmentMethod.parse(args.method), args.validity_months)
+    definition = comp.CompetencyDefinition(
+        args.id, args.title, comp.CompetencyArea.parse(args.area),
+        comp.AssessmentMethod.parse(args.method), args.validity_months)
     defined = CompetencyStore(store).define_competency(definition, actor=args.actor)
     cli.log.info("competency.defined", competency_id=defined.competency_id, actor=args.actor)
     return cli.emit_record(args, "competency", defined,
@@ -103,7 +93,7 @@ def _define(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 
 
 def _staff_add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    member = StaffMember(args.id, args.operator, args.name, args.job_title)
+    member = comp.StaffMember(args.id, args.operator, args.name, args.job_title)
     added = CompetencyStore(store).add_staff(member, actor=args.actor)
     return cli.emit_record(args, "staff_member", added,
                 f"{added.staff_id}\t{added.operator_name}\t{added.full_name}"
@@ -111,7 +101,7 @@ def _staff_add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 
 
 def _train(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    record = TrainingRecord(args.id, args.staff, args.competency,
+    record = comp.TrainingRecord(args.id, args.staff, args.competency,
                             parse_date(args.on, "on"), args.trainer, notes=args.notes)
     trained = CompetencyStore(store).record_training(record, actor=args.actor)
     return cli.emit_record(args, "training_record", trained,
@@ -121,12 +111,12 @@ def _train(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 
 def _record_assessment(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     competency = CompetencyStore(store)
-    assessment = CompetencyAssessment(
+    assessment = comp.CompetencyAssessment(
         args.id, args.staff, args.competency, parse_date(args.on, "on"), args.assessor,
-        AssessmentOutcome.parse(args.outcome), args.evidence, notes=args.notes)
+        comp.AssessmentOutcome.parse(args.outcome), args.evidence, notes=args.notes)
     recorded = competency.record_assessment(assessment, actor=args.actor)
-    due = (renewal_due(competency.get_definition(recorded.competency_id), recorded)
-           if recorded.outcome is AssessmentOutcome.COMPETENT else None)
+    due = (comp.renewal_due(competency.get_definition(recorded.competency_id), recorded)
+           if recorded.outcome is comp.AssessmentOutcome.COMPETENT else None)
     payload: dict[str, object] = {
         "assessment": render_values(recorded, renewal_due=due.isoformat() if due else None)}
     text = (f"{recorded.assessment_id}\t{recorded.staff_id}\t{recorded.competency_id}"
@@ -137,7 +127,7 @@ def _record_assessment(args: argparse.Namespace, store: Store, out: TextIO) -> i
 
 def _matrix(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     on = cli.on_date(args)
-    area = CompetencyArea.parse(args.area) if args.area else None
+    area = comp.CompetencyArea.parse(args.area) if args.area else None
     matrix = CompetencyStore(store).matrix(on, within_days=args.within_days, area=area)
     payload: dict[str, object] = {
         "on": on.isoformat(), "within_days": args.within_days,
@@ -166,7 +156,7 @@ def _renewal_chase(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 
 def _check(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     verdict = CompetencyStore(store).check_actor(
-        args.operator_name, CompetencyArea.parse(args.area), cli.on_date(args))
+        args.operator_name, comp.CompetencyArea.parse(args.area), cli.on_date(args))
     if verdict.authorised:
         text = (f"{verdict.operator_name} is competent for {verdict.area.value}"
                 f" on {verdict.on.isoformat()}")
