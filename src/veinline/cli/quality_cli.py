@@ -11,45 +11,35 @@ from __future__ import annotations
 import argparse
 from typing import TextIO
 
+from veinline import quality as qa
 from veinline.cli import common as cli
-from veinline.quality import (
-    CapaAction,
-    CapaKind,
-    CapaStatus,
-    DocumentRecord,
-    DocumentStatus,
-    Nonconformance,
-    NonconformanceSeverity,
-    NonconformanceStatus,
-    QualityArea,
-)
 from veinline.quality_store import QualityStore
 from veinline.records import render_values
 from veinline.store import Store
 from veinline.timeutil import parse_date, parse_date_or_none
 
 
-def _nc_line(record: Nonconformance) -> str:
+def _nc_line(record: qa.Nonconformance) -> str:
     link = f"\t{record.linked_entity_type}:{record.linked_entity_id}" \
         if record.linked_entity_id else ""
     return (f"{record.nonconformance_id}\t{record.area.value}\t{record.severity.value}"
             f"\t{record.status.value}\t{record.description}{link}")
 
 
-def _capa_line(action: CapaAction) -> str:
+def _capa_line(action: qa.CapaAction) -> str:
     return (f"{action.capa_id}\t{action.nonconformance_id}\t{action.kind.value}"
             f"\t{action.status.value}\tdue {action.due_date.isoformat()}\t{action.owner}"
             f"\t{action.description}")
 
 
-def _document_line(document: DocumentRecord) -> str:
+def _document_line(document: qa.DocumentRecord) -> str:
     effective = document.effective_date.isoformat() if document.effective_date else "-"
     return (f"{document.document_id}\tv{document.version}\t{document.status.value}"
             f"\teffective {effective}\treview due {document.review_due_date.isoformat()}"
             f"\t{document.title}")
 
 
-def _emit_nc(args: argparse.Namespace, record: Nonconformance, out: TextIO) -> int:
+def _emit_nc(args: argparse.Namespace, record: qa.Nonconformance, out: TextIO) -> int:
     return cli.emit_record(args, "nonconformance", record, _nc_line(record), out)
 
 
@@ -128,8 +118,8 @@ def register(sub: cli.SubParsers) -> None:
 
 
 def _raise(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    record = Nonconformance(
-        args.id, QualityArea.parse(args.area), NonconformanceSeverity.parse(args.severity),
+    record = qa.Nonconformance(
+        args.id, qa.QualityArea.parse(args.area), qa.NonconformanceSeverity.parse(args.severity),
         args.description, cli.moment_or_now(args.reported_at, "reported-at"),
         args.reported_by or args.actor, root_cause=args.root_cause,
         linked_entity_type=args.linked_type, linked_entity_id=args.linked_id)
@@ -140,9 +130,9 @@ def _raise(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 
 def _list(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     records = QualityStore(store).list_nonconformances(
-        area=QualityArea.parse(args.area) if args.area else None,
-        severity=NonconformanceSeverity.parse(args.severity) if args.severity else None,
-        status=NonconformanceStatus.parse(args.status) if args.status else None,
+        area=qa.QualityArea.parse(args.area) if args.area else None,
+        severity=qa.NonconformanceSeverity.parse(args.severity) if args.severity else None,
+        status=qa.NonconformanceStatus.parse(args.status) if args.status else None,
         limit=args.limit, offset=args.offset)
     return cli.emit_records(args, "nonconformances", records, _nc_line,
                         "no nonconformances found", out=out)
@@ -172,7 +162,7 @@ def _close(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 
 
 def _capa_add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    action = CapaAction(args.id, args.nonconformance, CapaKind.parse(args.kind),
+    action = qa.CapaAction(args.id, args.nonconformance, qa.CapaKind.parse(args.kind),
                         args.description, args.owner, parse_date(args.due, "due"))
     added = QualityStore(store).add_capa_action(action, actor=args.actor)
     return cli.emit_record(args, "capa_action", added, _capa_line(added), out)
@@ -180,7 +170,7 @@ def _capa_add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 
 def _capa_progress(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     moved = QualityStore(store).progress_capa_action(
-        args.capa_id, CapaStatus.parse(args.status), actor=args.actor, at=cli.at_moment(args))
+        args.capa_id, qa.CapaStatus.parse(args.status), actor=args.actor, at=cli.at_moment(args))
     return cli.emit_record(args, "capa_action", moved, _capa_line(moved), out)
 
 
@@ -192,9 +182,9 @@ def _capa_verify(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 
 
 def _document_add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    document = DocumentRecord(
+    document = qa.DocumentRecord(
         args.id, args.title, args.version, parse_date(args.review_due, "review-due"),
-        status=DocumentStatus.parse(args.status),
+        status=qa.DocumentStatus.parse(args.status),
         effective_date=parse_date_or_none(args.effective, "effective"))
     added = QualityStore(store).register_document(document, actor=args.actor)
     return cli.emit_record(args, "document", added, _document_line(added), out)
@@ -203,7 +193,7 @@ def _document_add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 def _document_supersede(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     quality = QualityStore(store)
     title = args.title or quality.get_document(args.document_id).title
-    replacement = DocumentRecord(
+    replacement = qa.DocumentRecord(
         args.id, title, args.version, parse_date(args.review_due, "review-due"),
         effective_date=parse_date(args.effective, "effective"))
     superseding = quality.supersede_document(args.document_id, replacement, actor=args.actor)
@@ -212,7 +202,7 @@ def _document_supersede(args: argparse.Namespace, store: Store, out: TextIO) -> 
 
 def _documents(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     listed = QualityStore(store).list_documents(
-        status=DocumentStatus.parse(args.status) if args.status else None,
+        status=qa.DocumentStatus.parse(args.status) if args.status else None,
         limit=args.limit, offset=args.offset)
     return cli.emit_records(args, "documents", listed, _document_line,
                             "no documents found", out=out)
