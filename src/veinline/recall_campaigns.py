@@ -11,6 +11,7 @@ from fractions import Fraction
 from itertools import pairwise
 from math import ceil
 
+from veinline import validation
 from veinline.failures import reject
 from veinline.recall_segment import (
     CHANNELS,
@@ -28,13 +29,6 @@ from veinline.recall_segment import (
     validate_mix,
 )
 from veinline.records import Noted
-from veinline.validation import (
-    cleaned_record,
-    exact_rate,
-    require_identifier,
-    require_int_range,
-    require_text,
-)
 
 __all__ = [
     "CHANNELS",
@@ -85,17 +79,17 @@ _FUNNEL = ("contacted", "responses", "bookings", "donations", "usable_units")
 
 def validate_outcome(outcome: CampaignOutcome) -> CampaignOutcome:
     """The funnel only narrows: each stage is bounded by the last."""
-    require_int_range(outcome.day_index, "day_index", minimum=1,
+    validation.require_int_range(outcome.day_index, "day_index", minimum=1,
                       maximum=MAX_DURATION_DAYS)
     for field in _FUNNEL:
-        require_int_range(getattr(outcome, field), field, minimum=0, maximum=MAX_SEGMENT)
-    require_int_range(outcome.spend_minor, "spend_minor", minimum=0, maximum=MAX_MINOR)
+        validation.require_int_range(getattr(outcome, field), field, minimum=0, maximum=MAX_SEGMENT)
+    validation.require_int_range(outcome.spend_minor, "spend_minor", minimum=0, maximum=MAX_MINOR)
     for upper, lower in pairwise(_FUNNEL):
         if getattr(outcome, lower) > getattr(outcome, upper):
             reject(f"{lower} {getattr(outcome, lower)} exceeds {upper}"
                    f" {getattr(outcome, upper)}", "funnel_widens")
-    return cleaned_record(outcome, outcome_id=require_identifier,
-                          campaign_id=require_identifier, actor=require_text)
+    return validation.cleaned_record(outcome, outcome_id=validation.require_identifier,
+                          campaign_id=validation.require_identifier, actor=validation.require_text)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -188,12 +182,12 @@ def assess(campaign: RecallCampaign,
     remaining_units = max(checked.target_usable_units - totals["usable_units"], 0)
     remaining_contacts = checked.segment_size - totals["contacted"]
     remaining_days = checked.duration_days - elapsed
-    overall = exact_rate(totals["usable_units"], totals["contacted"])
-    response_rate = exact_rate(totals["responses"], totals["contacted"])
-    cost_per_usable = exact_rate(totals["spend_minor"], totals["usable_units"])
+    overall = validation.exact_rate(totals["usable_units"], totals["contacted"])
+    response_rate = validation.exact_rate(totals["responses"], totals["contacted"])
+    cost_per_usable = validation.exact_rate(totals["spend_minor"], totals["usable_units"])
     required_per_day = (Fraction(remaining_units, remaining_days)
                         if remaining_days else None)
-    bookings_per_day = exact_rate(totals["bookings"], elapsed)
+    bookings_per_day = validation.exact_rate(totals["bookings"], elapsed)
     utilisation = (bookings_per_day / checked.daily_booking_capacity
                    if bookings_per_day is not None else None)
     headroom = (checked.daily_booking_capacity - bookings_per_day
@@ -202,9 +196,9 @@ def assess(campaign: RecallCampaign,
         campaign=checked, days_recorded=len(outcomes), elapsed_days=elapsed,
         **totals,
         response_rate=response_rate,
-        booking_rate=exact_rate(totals["bookings"], totals["responses"]),
-        donation_rate=exact_rate(totals["donations"], totals["bookings"]),
-        usable_rate=exact_rate(totals["usable_units"], totals["donations"]),
+        booking_rate=validation.exact_rate(totals["bookings"], totals["responses"]),
+        donation_rate=validation.exact_rate(totals["donations"], totals["bookings"]),
+        usable_rate=validation.exact_rate(totals["usable_units"], totals["donations"]),
         overall_rate=overall,
         target_progress=Fraction(totals["usable_units"], checked.target_usable_units),
         remaining_units=remaining_units, remaining_contacts=remaining_contacts,
@@ -220,12 +214,12 @@ def assess(campaign: RecallCampaign,
                                     if overall else None),
         days_to_target=(ceil(Fraction(remaining_units * elapsed, totals["usable_units"]))
                         if totals["usable_units"] and elapsed else None),
-        cost_per_contact_minor=exact_rate(totals["spend_minor"], totals["contacted"]),
-        cost_per_response_minor=exact_rate(totals["spend_minor"], totals["responses"]),
-        cost_per_booking_minor=exact_rate(totals["spend_minor"], totals["bookings"]),
-        cost_per_donation_minor=exact_rate(totals["spend_minor"], totals["donations"]),
+        cost_per_contact_minor=validation.exact_rate(totals["spend_minor"], totals["contacted"]),
+        cost_per_response_minor=validation.exact_rate(totals["spend_minor"], totals["responses"]),
+        cost_per_booking_minor=validation.exact_rate(totals["spend_minor"], totals["bookings"]),
+        cost_per_donation_minor=validation.exact_rate(totals["spend_minor"], totals["donations"]),
         cost_per_usable_minor=cost_per_usable,
-        budget_used=exact_rate(totals["spend_minor"], checked.budget_minor),
+        budget_used=validation.exact_rate(totals["spend_minor"], checked.budget_minor),
         budget_remaining_minor=checked.budget_minor - totals["spend_minor"],
         stop_reasons=_stop_reasons(checked, totals, elapsed, response_rate,
                                    cost_per_usable))
