@@ -13,37 +13,23 @@ import argparse
 from datetime import date
 from typing import TextIO
 
+from veinline import consumables as cons
+from veinline import equipment as eq
 from veinline.cli import common as cli
 from veinline.consumable_store import ConsumableStore
-from veinline.consumables import (
-    ConsumableItemType,
-    LotStatus,
-    LowStockLine,
-    ReagentLot,
-    StockMovement,
-    StorageBand,
-)
-from veinline.equipment import (
-    CheckKind,
-    CheckOutcome,
-    Equipment,
-    EquipmentKind,
-    EquipmentStatus,
-    OverdueEquipment,
-)
 from veinline.equipment_store import EquipmentStore
 from veinline.records import render_values
 from veinline.store import Store
 from veinline.timeutil import parse_date, parse_date_or_none
 
 
-def _lot_line(lot: ReagentLot, on: date) -> str:
+def _lot_line(lot: cons.ReagentLot, on: date) -> str:
     return (f"{lot.lot_id}\t{lot.item_type.value}\t{lot.lot_number}\t{lot.quantity}"
             f"\t{lot.storage_band.value}\t{lot.effective_status(on).value}"
             f"\texpires {lot.expiry_date.isoformat()}")
 
 
-def _movement_line(movement: StockMovement) -> str:
+def _movement_line(movement: cons.StockMovement) -> str:
     session = f"\tsession {movement.session_id}" if movement.session_id else ""
     reason = f"\t{movement.reason}" if movement.reason else ""
     return (f"{movement.movement_id}\t{movement.lot_id}\t{movement.kind.value}"
@@ -99,12 +85,12 @@ def register_consumables(sub: cli.SubParsers) -> None:
 
 
 def _receive(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    lot = ReagentLot(
-        lot_id=args.id, item_type=ConsumableItemType.parse(args.item_type),
+    lot = cons.ReagentLot(
+        lot_id=args.id, item_type=cons.ConsumableItemType.parse(args.item_type),
         lot_number=args.lot_number, expiry_date=parse_date(args.expiry, "expiry"),
-        quantity=args.quantity, storage_band=StorageBand.parse(args.storage_band),
+        quantity=args.quantity, storage_band=cons.StorageBand.parse(args.storage_band),
         received_at=cli.moment_or_now(args.at, "at"),
-        status=LotStatus.QUARANTINED if args.quarantined else LotStatus.IN_STOCK)
+        status=cons.LotStatus.QUARANTINED if args.quarantined else cons.LotStatus.IN_STOCK)
     received = ConsumableStore(store).receive_lot(
         lot, actor=args.actor, par_level=args.par_level, reason=args.reason)
     cli.log.info("consumables.received", lot_id=received.lot_id, actor=args.actor)
@@ -115,8 +101,8 @@ def _receive(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 def _lots(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     on = cli.on_date(args)
     lots = ConsumableStore(store).list_lots(
-        item_type=ConsumableItemType.parse(args.item_type) if args.item_type else None,
-        status=LotStatus.parse(args.status) if args.status else None,
+        item_type=cons.ConsumableItemType.parse(args.item_type) if args.item_type else None,
+        status=cons.LotStatus.parse(args.status) if args.status else None,
         limit=args.limit, offset=args.offset)
     entries = [render_values(lot, effective_status=lot.effective_status(on).value)
                for lot in lots]
@@ -126,7 +112,7 @@ def _lots(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 
 def _issue(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     movements = ConsumableStore(store).issue_to_session(
-        ConsumableItemType.parse(args.item_type), args.quantity, args.session,
+        cons.ConsumableItemType.parse(args.item_type), args.quantity, args.session,
         actor=args.actor, at=cli.at_moment(args), reason=args.reason)
     cli.log.info("consumables.issued", session_id=args.session, actor=args.actor)
     return cli.emit_listing(args, "movements", [render_values(movement) for movement in movements],
@@ -148,7 +134,7 @@ def _waste_or_adjust(args: argparse.Namespace, store: Store, out: TextIO) -> int
     return cli.emit(args, payload, _movement_line(movement), out)
 
 
-def _low_stock_line(line: LowStockLine) -> str:
+def _low_stock_line(line: cons.LowStockLine) -> str:
     state = f"LOW deficit {line.deficit}" if line.is_low else "ok"
     return (f"{line.item_type.value}\tavailable {line.available}\tpar {line.par_level}"
             f"\t{state}")
@@ -171,7 +157,7 @@ _CONSUMABLE_HANDLERS = {"receive": _receive, "lots": _lots, "issue": _issue,
                         "waste": _waste_or_adjust, "adjust": _waste_or_adjust,
                         "low-stock": _low_stock}
 
-def _equipment_line(item: Equipment) -> str:
+def _equipment_line(item: eq.Equipment) -> str:
     calibration = item.calibration_due.isoformat() if item.calibration_due else "-"
     return (f"{item.equipment_id}\t{item.kind.value}\t{item.serial_number}\t{item.location}"
             f"\t{item.status.value}\tcalibration due {calibration}"
@@ -210,12 +196,12 @@ def register_equipment(sub: cli.SubParsers) -> None:
 
 
 def _add_equipment(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    item = Equipment(
-        equipment_id=args.id, kind=EquipmentKind.parse(args.kind), serial_number=args.serial,
+    item = eq.Equipment(
+        equipment_id=args.id, kind=eq.EquipmentKind.parse(args.kind), serial_number=args.serial,
         location=args.location,
         calibration_due=parse_date_or_none(args.calibration_due, "calibration-due"),
         maintenance_due=parse_date(args.maintenance_due, "maintenance-due"),
-        status=EquipmentStatus.parse(args.status))
+        status=eq.EquipmentStatus.parse(args.status))
     added = EquipmentStore(store).add_equipment(item, actor=args.actor)
     cli.log.info("equipment.added", equipment_id=added.equipment_id, actor=args.actor)
     return cli.emit_record(args, "equipment", added, _equipment_line(added), out)
@@ -223,19 +209,19 @@ def _add_equipment(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 
 def _list_equipment(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     items = EquipmentStore(store).list_equipment(
-        kind=EquipmentKind.parse(args.kind) if args.kind else None,
-        status=EquipmentStatus.parse(args.status) if args.status else None,
+        kind=eq.EquipmentKind.parse(args.kind) if args.kind else None,
+        status=eq.EquipmentStatus.parse(args.status) if args.status else None,
         limit=args.limit, offset=args.offset)
     return cli.emit_listing(args, "equipment", [render_values(item) for item in items],
                  [_equipment_line(item) for item in items], "no equipment found", out=out)
 
 
 def _record_check(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    kind = (CheckKind.CALIBRATION if args.equipment_command == "calibrate"
-            else CheckKind.MAINTENANCE)
+    kind = (eq.CheckKind.CALIBRATION if args.equipment_command == "calibrate"
+            else eq.CheckKind.MAINTENANCE)
     equipment = EquipmentStore(store)
     check = equipment.record_check(
-        args.equipment_id, kind, CheckOutcome.parse(args.outcome),
+        args.equipment_id, kind, eq.CheckOutcome.parse(args.outcome),
         parse_date(args.next_due, "next-due"), actor=args.actor, at=cli.at_moment(args),
         notes=args.notes)
     item = equipment.get_equipment(args.equipment_id)
@@ -248,7 +234,7 @@ def _record_check(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     return cli.emit(args, payload, text, out)
 
 
-def _overdue_line(entry: OverdueEquipment) -> str:
+def _overdue_line(entry: eq.OverdueEquipment) -> str:
     kinds = ", ".join(kind.value for kind in entry.overdue_kinds)
     return f"{_equipment_line(entry.equipment)}\toverdue {kinds} by {entry.days_overdue} days"
 

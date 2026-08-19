@@ -15,20 +15,11 @@ from collections.abc import Callable, Sequence
 from fractions import Fraction
 from typing import TYPE_CHECKING, TextIO
 
+from veinline import recruitment as rec
 from veinline.blood import BloodGroup, ComponentType
 from veinline.cli import common as cli
 from veinline.failures import reject
 from veinline.records import RecordT, render_values
-from veinline.recruitment import (
-    Campaign,
-    CampaignProgress,
-    CampaignStatus,
-    ContactChannel,
-    ContactPreference,
-    Invitation,
-    InvitationStatus,
-    RecruitmentCandidate,
-)
 from veinline.recruitment_store import RecruitmentStore
 from veinline.timeutil import parse_date, parse_date_or_none
 
@@ -36,7 +27,7 @@ if TYPE_CHECKING:
     from veinline.store import Store
 
 
-def _campaign_line(campaign: Campaign) -> str:
+def _campaign_line(campaign: rec.Campaign) -> str:
     group = campaign.blood_group.value if campaign.blood_group else "any"
     antigens = ",".join(campaign.required_antigens) or "-"
     return (f"{campaign.campaign_id}\t{campaign.name}\t{campaign.status.value}"
@@ -44,20 +35,20 @@ def _campaign_line(campaign: Campaign) -> str:
             f"\t{campaign.starts_on}..{campaign.ends_on}\tgoal {campaign.goal_units}")
 
 
-def _invitation_line(invitation: Invitation) -> str:
+def _invitation_line(invitation: rec.Invitation) -> str:
     answered = invitation.responded_at.isoformat() if invitation.responded_at else "-"
     return (f"{invitation.campaign_id}\t{invitation.donor_id}\t{invitation.status.value}"
             f"\tvia {invitation.channel.value}\tinvited {invitation.invited_at.isoformat()}"
             f"\tresponded {answered}")
 
 
-def _candidate_line(candidate: RecruitmentCandidate) -> str:
+def _candidate_line(candidate: rec.RecruitmentCandidate) -> str:
     last = candidate.last_donation_on.isoformat() if candidate.last_donation_on else "never"
     return (f"{candidate.donor_id}\t{candidate.blood_group.value}"
             f"\tvia {candidate.channel.value}\tlast donation {last}")
 
 
-def _preference_line(preference: ContactPreference) -> str:
+def _preference_line(preference: rec.ContactPreference) -> str:
     state = "opted out" if preference.opted_out else "opted in"
     channel = preference.preferred_channel.value if preference.preferred_channel else "any"
     return f"{preference.donor_id}\t{state}\tpreferred channel {channel}"
@@ -119,8 +110,8 @@ def register(sub: cli.SubParsers) -> None:
         cli.add_notes_argument(parser)
 
 
-def _channel(text: str | None) -> ContactChannel | None:
-    return ContactChannel.parse(text) if text else None
+def _channel(text: str | None) -> rec.ContactChannel | None:
+    return rec.ContactChannel.parse(text) if text else None
 
 
 
@@ -146,8 +137,8 @@ def _listing(key: str, line: Callable[[RecordT], str], empty: str,
     return handler
 
 
-def _campaign_add(args: argparse.Namespace, store: Store) -> Campaign:
-    campaign = RecruitmentStore(store).add_campaign(Campaign(
+def _campaign_add(args: argparse.Namespace, store: Store) -> rec.Campaign:
+    campaign = RecruitmentStore(store).add_campaign(rec.Campaign(
         campaign_id=args.id, name=args.name,
         component_type=ComponentType.parse(args.component_type),
         blood_group=BloodGroup.parse(args.blood_group) if args.blood_group else None,
@@ -158,18 +149,18 @@ def _campaign_add(args: argparse.Namespace, store: Store) -> Campaign:
     return campaign
 
 
-def _campaign_status(args: argparse.Namespace, store: Store) -> Campaign:
+def _campaign_status(args: argparse.Namespace, store: Store) -> rec.Campaign:
     return RecruitmentStore(store).transition_campaign(
-        args.campaign_id, CampaignStatus.parse(args.status), actor=args.actor)
+        args.campaign_id, rec.CampaignStatus.parse(args.status), actor=args.actor)
 
 
-def _campaigns(args: argparse.Namespace, store: Store) -> tuple[Campaign, ...]:
-    status = CampaignStatus.parse(args.status) if args.status else None
+def _campaigns(args: argparse.Namespace, store: Store) -> tuple[rec.Campaign, ...]:
+    status = rec.CampaignStatus.parse(args.status) if args.status else None
     return RecruitmentStore(store).list_campaigns(
         status=status, limit=args.limit, offset=args.offset)
 
 
-def _candidates(args: argparse.Namespace, store: Store) -> tuple[RecruitmentCandidate, ...]:
+def _candidates(args: argparse.Namespace, store: Store) -> tuple[rec.RecruitmentCandidate, ...]:
     return RecruitmentStore(store).select_candidates(
         args.campaign_id, limit=args.limit, offset=args.offset,
         on=parse_date_or_none(args.on, "on"), channel=_channel(args.channel))
@@ -198,20 +189,20 @@ def _invite(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     return cli.emit_record(args, "invitation", invitation, _invitation_line(invitation), out)
 
 
-def _invitations(args: argparse.Namespace, store: Store) -> tuple[Invitation, ...]:
-    status = InvitationStatus.parse(args.status) if args.status else None
+def _invitations(args: argparse.Namespace, store: Store) -> tuple[rec.Invitation, ...]:
+    status = rec.InvitationStatus.parse(args.status) if args.status else None
     return RecruitmentStore(store).list_invitations(
         campaign_id=args.campaign, donor_id=args.donor, status=status, limit=args.limit,
         offset=args.offset)
 
 
-def _respond(args: argparse.Namespace, store: Store) -> Invitation:
+def _respond(args: argparse.Namespace, store: Store) -> rec.Invitation:
     return RecruitmentStore(store).respond(
-        args.campaign_id, args.donor_id, InvitationStatus.parse(args.status),
+        args.campaign_id, args.donor_id, rec.InvitationStatus.parse(args.status),
         actor=args.actor, at=cli.at_moment(args))
 
 
-def _progress_payload(progress: CampaignProgress) -> dict[str, object]:
+def _progress_payload(progress: rec.CampaignProgress) -> dict[str, object]:
     payload: dict[str, object] = {
         "campaign_id": progress.campaign_id, "goal_units": progress.goal_units,
         "invited": progress.invited, "responded": progress.responded,
@@ -242,12 +233,12 @@ def _progress(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     return 0 if progress.goal_met else 1
 
 
-def _opt_out(args: argparse.Namespace, store: Store) -> ContactPreference:
+def _opt_out(args: argparse.Namespace, store: Store) -> rec.ContactPreference:
     return RecruitmentStore(store).opt_out(
         args.donor_id, actor=args.actor, at=cli.at_moment(args), notes=args.notes)
 
 
-def _opt_in(args: argparse.Namespace, store: Store) -> ContactPreference:
+def _opt_in(args: argparse.Namespace, store: Store) -> rec.ContactPreference:
     return RecruitmentStore(store).opt_in(
         args.donor_id, actor=args.actor, at=cli.at_moment(args), channel=_channel(args.channel),
         notes=args.notes)
