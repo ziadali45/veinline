@@ -180,6 +180,23 @@ def _temporary_sibling(target: Path) -> Path:
     return temporary
 
 
+def atomic_write_owner_only(target: Path, content: bytes) -> None:
+    """Write ``content`` to ``target`` atomically, owner-only (0600).
+
+    Shared by backup manifests and data exports: both carry donor
+    records, and neither may appear half-written at its final path.
+    """
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = _temporary_sibling(target)
+    try:
+        _write_owner_only(temporary, content)
+        temporary.replace(target)
+        _owner_only(target)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
+
+
 def create_backup(store: Store, target: Path, *, actor: str, force: bool = False) -> BackupReport:
     """Snapshot ``store`` to ``target`` with its manifest sidecar.
 
