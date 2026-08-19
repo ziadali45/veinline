@@ -5,7 +5,7 @@ Keep a Changelog and versions follow Semantic Versioning.
 
 ## [Unreleased]
 
-## [0.25.2] - 2024-09-08
+## [0.25.2] - 2026-09-08
 
 ### Fixed
 
@@ -13,7 +13,7 @@ Keep a Changelog and versions follow Semantic Versioning.
   per-unit fetches; remaining bare asserts in production paths are
   typed guards with stable codes.
 
-## [0.25.1] - 2024-09-04
+## [0.25.1] - 2026-09-04
 
 ### Fixed
 
@@ -24,7 +24,7 @@ Keep a Changelog and versions follow Semantic Versioning.
   per-area run-on list had repeated fragments); duplicate
   changelog section headings merged.
 
-## [0.25.0] - 2024-09-02
+## [0.25.0] - 2026-09-02
 
 ### Added
 
@@ -45,7 +45,7 @@ Keep a Changelog and versions follow Semantic Versioning.
   builders and namespace unification cut filtered duplication
   to 8.84% under the 9% ceiling.
 
-## [0.24.0] - 2024-07-22
+## [0.24.0] - 2026-07-22
 
 ### Added
 
@@ -67,7 +67,7 @@ Keep a Changelog and versions follow Semantic Versioning.
   shared CLI verdict emission; filtered duplication under the
   9% ceiling. Public imports unchanged.
 
-## [0.23.0] - 2024-05-15
+## [0.23.0] - 2026-05-15
 
 ### Added
 
@@ -85,7 +85,7 @@ Keep a Changelog and versions follow Semantic Versioning.
   Hb/platelet/INR/fibrinogen thresholds, single-unit policy,
   reassessment windows, override capture, appropriateness classes.
 
-## [0.22.0] - 2024-04-30
+## [0.22.0] - 2026-04-30
 
 ### Added
 
@@ -98,7 +98,7 @@ Keep a Changelog and versions follow Semantic Versioning.
 
 - Split pbm 580 and maintenance 579 at real seams.
 
-## [0.21.0] - 2024-04-10
+## [0.21.0] - 2026-04-10
 
 ### Added
 
@@ -112,7 +112,7 @@ Keep a Changelog and versions follow Semantic Versioning.
 - Split retention 628, haemoglobin 614, rostering 613, and
   appointments 598 at real seams; public imports unchanged.
 
-## [0.20.0] - 2024-03-15
+## [0.20.0] - 2026-03-15
 
 ### Added
 
@@ -137,7 +137,7 @@ Keep a Changelog and versions follow Semantic Versioning.
   and `docs/observability.md`. Health checks now report tampered
   contents (garbage audit timestamps) as failed instead of raising.
 
-## [0.19.0] - 2024-02-27
+## [0.19.0] - 2026-02-27
 
 ### Added
 
@@ -148,7 +148,7 @@ Keep a Changelog and versions follow Semantic Versioning.
 - Plasma for fractionation (migration v59): pool assembly,
   inventory hold, shipment, yields, lookback.
 
-## [0.18.0] - 2024-01-31
+## [0.18.0] - 2026-01-31
 
 ### Added
 
@@ -162,7 +162,7 @@ Keep a Changelog and versions follow Semantic Versioning.
   travel deferrals, cardiovascular criteria, individual risk
   assessment.
 
-## [0.17.0] - 2024-01-03
+## [0.17.0] - 2026-01-03
 
 ### Added
 
