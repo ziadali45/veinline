@@ -7,7 +7,7 @@ import stat
 from pathlib import Path
 
 from conftest import ACTOR, refused
-from veinline.backup import create_backup, manifest_path, verify_backup
+from veinline.backup import create_backup, manifest_path, restore_backup, verify_backup
 from veinline.hospital_store import HospitalStore
 from veinline.orders import Hospital
 from veinline.store import Store
@@ -82,3 +82,44 @@ def test_tampered_manifest_counts_fail_verification(
     report = verify_backup(target)
     assert not report.ok
     assert any(problem.startswith("table_counts_mismatch") for problem in report.problems)
+
+
+def test_restore_round_trip_exact_counts(store_with_donor: Store, tmp_path: Path) -> None:
+    target = seeded_backup(store_with_donor, tmp_path)
+    restored_path = tmp_path / "restored" / "service.db"
+    report = restore_backup(target, restored_path, actor=ACTOR)
+    assert report.ok and report.path == str(restored_path)
+    assert stat.S_IMODE(restored_path.stat().st_mode) == 0o600
+    with Store(restored_path) as restored:
+        assert restored.count_donors() == report.table_counts["donors"] == 1
+        assert HospitalStore(restored).get_hospital("H-1").name == "General"
+        assert restored.schema_version == report.schema_version
+
+
+def test_restore_refuses_existing_target_unless_forced(
+        store_with_donor: Store, tmp_path: Path) -> None:
+    target = seeded_backup(store_with_donor, tmp_path)
+    restored_path = tmp_path / "service.db"
+    restored_path.write_bytes(b"old database")
+    stale_wal = tmp_path / "service.db-wal"
+    stale_wal.write_bytes(b"stale")
+    refused("restore_target_exists",
+            lambda: restore_backup(target, restored_path, actor=ACTOR))
+    assert restored_path.read_bytes() == b"old database"
+    restore_backup(target, restored_path, actor=ACTOR, force=True)
+    assert not stale_wal.exists()
+    with Store(restored_path) as restored:
+        assert restored.count_donors() == 1
+
+
+def test_restore_refuses_corrupt_backup_and_itself(
+        store_with_donor: Store, tmp_path: Path) -> None:
+    target = seeded_backup(store_with_donor, tmp_path)
+    with target.open("ab") as handle:
+        handle.write(b"tampered")
+    restored_path = tmp_path / "restored.db"
+    refused("backup_invalid", lambda: restore_backup(target, restored_path, actor=ACTOR))
+    assert not restored_path.exists()
+    refused("restore_target_is_backup",
+            lambda: restore_backup(target, target, actor=ACTOR, force=True))
+    refused("blank_actor", lambda: restore_backup(target, restored_path, actor=""))
