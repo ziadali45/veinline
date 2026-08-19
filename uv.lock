@@ -1366,7 +1366,7 @@ dev = [
 requires-dist = [
     { name = "prometheus-client", specifier = ">=0.27.0" },
     { name = "sentry-sdk", specifier = ">=3.1.0" },
-    { name = "structlog", specifier = ">=24.4" },
+    { name = "structlog", specifier = ">=24.1" },
 ]
 
 [package.metadata.requires-dev]
