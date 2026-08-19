@@ -77,6 +77,16 @@ class Store:
             if sidecar.exists():
                 sidecar.chmod(stat.S_IRUSR | stat.S_IWUSR)
 
+    def backup_into(self, destination: sqlite3.Connection) -> None:
+        """Copy this database into ``destination`` via the backup API.
+
+        SQLite's online backup takes a consistent snapshot even while
+        the source is in WAL mode, unlike copying the file, which can
+        miss pages still living in the ``-wal`` sidecar.
+        """
+        self._check_thread()
+        self._conn.backup(destination)
+
     def close(self) -> None:
         self._conn.close()
 
