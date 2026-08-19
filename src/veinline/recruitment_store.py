@@ -13,37 +13,23 @@ from __future__ import annotations
 import json
 from datetime import date, datetime, timedelta
 
+from veinline import recruitment as rec
 from veinline.donation_store import PLATELET_WINDOW_DAYS, DonationStore, HistoryFacts
 from veinline.donations import DONATION_TYPE_POLICIES, IntervalKind
 from veinline.donors import Donor
 from veinline.failures import block, block_if, missing
 from veinline.records import from_row
-from veinline.recruitment import (
-    Campaign,
-    CampaignProgress,
-    CampaignStatus,
-    ContactChannel,
-    ContactPreference,
-    Invitation,
-    InvitationStatus,
-    RecruitmentCandidate,
-    campaign_progress,
-    candidate_refusal,
-    channel_for,
-    respond_invitation,
-    validate_invitation,
-)
 from veinline.recruitment_campaigns import RecruitmentCampaignMixin, _transition_detail
 from veinline.repository import Repository
 from veinline.timeutil import format_datetime, utc_now
 from veinline.validation import require_int_range, validate_page
 
 
-def _refusal_with_facts(campaign: Campaign, donor: Donor, *, preference: ContactPreference,
+def _refusal_with_facts(campaign: rec.Campaign, donor: Donor, *, preference: rec.ContactPreference,
                         negatives: tuple[str, ...] | None, facts: HistoryFacts,
                         on: date) -> str | None:
     """The one store-side spelling of the domain refusal inputs."""
-    return candidate_refusal(
+    return rec.candidate_refusal(
         campaign, donor, on=on, opted_out=preference.opted_out, negative_antigens=negatives,
         last_whole_blood_on=facts.last_whole_blood_on,
         last_platelet_on=facts.last_platelet_on,
@@ -54,8 +40,8 @@ class RecruitmentStore(RecruitmentCampaignMixin, Repository):
     """Campaigns, invitations, and contact preferences over one store."""
 
     def invite(self, campaign_id: str, donor_id: str, *, actor: str,
-               channel: ContactChannel | None = None, at: datetime | None = None,
-               on: date | None = None, notes: str = "") -> Invitation:
+               channel: rec.ContactChannel | None = None, at: datetime | None = None,
+               on: date | None = None, notes: str = "") -> rec.Invitation:
         """Invite one donor, refusing anyone selection would skip.
 
         Eligibility is assessed on ``on`` (default the invitation
@@ -71,7 +57,7 @@ class RecruitmentStore(RecruitmentCampaignMixin, Repository):
                       "campaign_window_closed")
             donor = self._store.get_donor(donor_id.strip())
             preference = self.get_preference(donor.donor_id)
-            chosen = channel_for(preference, channel)
+            chosen = rec.channel_for(preference, channel)
             if self._exists("SELECT 1 FROM invitations WHERE campaign_id = ?"
                             " AND donor_id = ?", (campaign.campaign_id, donor.donor_id)):
                 block(f"donor {donor.donor_id} is already invited to "
@@ -79,8 +65,8 @@ class RecruitmentStore(RecruitmentCampaignMixin, Repository):
             refusal = self._refusal(campaign, donor, preference, on or invited_at.date())
             block_if(refusal, f"donor {donor.donor_id} cannot be invited to "
                      f"{campaign.campaign_id}: {refusal}")
-            invitation = validate_invitation(Invitation(
-                campaign.campaign_id, donor.donor_id, chosen, InvitationStatus.INVITED,
+            invitation = rec.validate_invitation(rec.Invitation(
+                campaign.campaign_id, donor.donor_id, chosen, rec.InvitationStatus.INVITED,
                 invited_at, notes=notes))
             self._insert("invitations", invitation)
             self._audit_event(inviter, "invitation.invited",
@@ -88,34 +74,34 @@ class RecruitmentStore(RecruitmentCampaignMixin, Repository):
                               f"via {chosen.value}")
         return self.get_invitation(campaign_id, donor_id)
 
-    def get_invitation(self, campaign_id: str, donor_id: str) -> Invitation:
+    def get_invitation(self, campaign_id: str, donor_id: str) -> rec.Invitation:
         row = self._query_one(
             "SELECT * FROM invitations WHERE campaign_id = ? AND donor_id = ?",
             (campaign_id.strip(), donor_id.strip()))
         if row is None:
             missing(f"donor {donor_id.strip()} has no invitation to {campaign_id.strip()}",
                     "invitation_not_found")
-        return from_row(Invitation, row)
+        return from_row(rec.Invitation, row)
 
     def list_invitations(self, *, campaign_id: str | None = None,
                          donor_id: str | None = None,
-                         status: InvitationStatus | None = None, limit: int = 100,
-                         offset: int = 0) -> tuple[Invitation, ...]:
+                         status: rec.InvitationStatus | None = None, limit: int = 100,
+                         offset: int = 0) -> tuple[rec.Invitation, ...]:
         filters: dict[str, object] = {"campaign_id": campaign_id, "donor_id": donor_id,
                                       "status": status}
-        return self._page("invitations", filters, "campaign_id, donor_id", Invitation,
+        return self._page("invitations", filters, "campaign_id, donor_id", rec.Invitation,
                           limit=limit, offset=offset)
 
-    def respond(self, campaign_id: str, donor_id: str, target: InvitationStatus, *,
-                actor: str, at: datetime | None = None) -> Invitation:
+    def respond(self, campaign_id: str, donor_id: str, target: rec.InvitationStatus, *,
+                actor: str, at: datetime | None = None) -> rec.Invitation:
         """Record a donor's answer, booking, donation, or silence."""
         answered_at = at or utc_now()
         with self._write(actor, at=answered_at) as recorder:
             campaign = self.get_campaign(campaign_id)
-            if campaign.status is CampaignStatus.CANCELLED:
+            if campaign.status is rec.CampaignStatus.CANCELLED:
                 block(f"campaign {campaign.campaign_id} is cancelled", "campaign_cancelled")
             current = self.get_invitation(campaign_id, donor_id)
-            moved = respond_invitation(current, target, at=answered_at)
+            moved = rec.respond_invitation(current, target, at=answered_at)
             self._execute("UPDATE invitations SET status = ?, responded_at = ?"
                 " WHERE campaign_id = ? AND donor_id = ?",
                 (moved.status.value,
@@ -126,18 +112,18 @@ class RecruitmentStore(RecruitmentCampaignMixin, Repository):
                               _transition_detail(current.status, moved.status))
         return self.get_invitation(campaign_id, donor_id)
 
-    def progress(self, campaign_id: str) -> CampaignProgress:
+    def progress(self, campaign_id: str) -> rec.CampaignProgress:
         """The campaign funnel, grouped in SQL and folded exactly."""
         campaign = self.get_campaign(campaign_id)
         rows = self._query("SELECT status, COUNT(*) AS n FROM invitations"
                            " WHERE campaign_id = ? GROUP BY status", (campaign.campaign_id,))
-        statuses = [InvitationStatus.parse(str(row["status"]))
+        statuses = [rec.InvitationStatus.parse(str(row["status"]))
                     for row in rows for _ in range(int(row["n"]))]
-        return campaign_progress(campaign, statuses)
+        return rec.campaign_progress(campaign, statuses)
 
     def select_candidates(self, campaign_id: str, *, on: date | None = None,
-                          channel: ContactChannel | None = None, limit: int = 100,
-                          offset: int = 0) -> tuple[RecruitmentCandidate, ...]:
+                          channel: rec.ContactChannel | None = None, limit: int = 100,
+                          offset: int = 0) -> tuple[rec.RecruitmentCandidate, ...]:
         """Donors who may be invited, in donor-id order, one page.
 
         Assessed on ``on`` (default the campaign's first day):
@@ -156,7 +142,7 @@ class RecruitmentStore(RecruitmentCampaignMixin, Repository):
         invited = {str(row["donor_id"]) for row in self._query(
             "SELECT donor_id FROM invitations WHERE campaign_id = ?",
             (campaign.campaign_id,))}
-        preferences = {str(row["donor_id"]): from_row(ContactPreference, row)
+        preferences = {str(row["donor_id"]): from_row(rec.ContactPreference, row)
                        for row in self._query("SELECT * FROM contact_preferences")}
         negatives = self._all_negative_antigens()
         history = self._history_by_donor(assessed_on)
@@ -165,20 +151,20 @@ class RecruitmentStore(RecruitmentCampaignMixin, Repository):
         for donor in (from_row(Donor, row) for row in donor_rows):
             if donor.donor_id in invited:
                 continue
-            preference = preferences.get(donor.donor_id, ContactPreference(donor.donor_id))
+            preference = preferences.get(donor.donor_id, rec.ContactPreference(donor.donor_id))
             facts, last_on = history.get(donor.donor_id, (HistoryFacts(None, None, 0), None))
             refusal = _refusal_with_facts(campaign, donor, preference=preference,
                                           negatives=negatives.get(donor.donor_id), facts=facts,
                                           on=assessed_on)
             if refusal is None:
-                chosen = preference.preferred_channel or channel or ContactChannel.EMAIL
-                candidates.append(RecruitmentCandidate(donor.donor_id, donor.blood_group,
+                chosen = preference.preferred_channel or channel or rec.ContactChannel.EMAIL
+                candidates.append(rec.RecruitmentCandidate(donor.donor_id, donor.blood_group,
                                                        chosen, last_on))
         return tuple(candidates[offset:offset + limit])
 
     def invite_selected(self, campaign_id: str, count: int, *, actor: str,
                         at: datetime | None = None, on: date | None = None,
-                        channel: ContactChannel | None = None) -> tuple[Invitation, ...]:
+                        channel: rec.ContactChannel | None = None) -> tuple[rec.Invitation, ...]:
         """Invite up to ``count`` selected donors in one transaction.
 
         Fewer invitations than ``count`` means the recruitable pool
@@ -235,7 +221,7 @@ class RecruitmentStore(RecruitmentCampaignMixin, Repository):
             history[str(row["donor_id"])] = (facts, last_any)
         return history
 
-    def _refusal(self, campaign: Campaign, donor: Donor, preference: ContactPreference,
+    def _refusal(self, campaign: rec.Campaign, donor: Donor, preference: rec.ContactPreference,
                  on: date) -> str | None:
         """Domain refusal fed by phenotype and real donation history."""
         facts = DonationStore(self._store).history_facts(donor.donor_id, on)

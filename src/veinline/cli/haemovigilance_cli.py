@@ -5,16 +5,8 @@ from __future__ import annotations
 import argparse
 from typing import TextIO, TypeVar
 
+from veinline import haemovigilance as hv
 from veinline.cli import common as cli
-from veinline.haemovigilance import (
-    AdverseEvent,
-    AdverseReactionType,
-    EventOutcome,
-    Imputability,
-    InvestigationStatus,
-    OnsetTiming,
-    recall_decision,
-)
 from veinline.haemovigilance_store import HaemovigilanceStore, RecallReport
 from veinline.reactions import ReactionSeverity
 from veinline.records import render_values
@@ -30,19 +22,19 @@ def _optional(enum_type: type[EnumT], text: str | None) -> EnumT | None:
     return enum_type.parse(text) if text else None
 
 
-def event_payload(event: AdverseEvent) -> dict[str, object]:
-    decision = recall_decision(event)
+def event_payload(event: hv.AdverseEvent) -> dict[str, object]:
+    decision = hv.recall_decision(event)
     return render_values(event, recall_required=decision.required,
                          recall_reason=decision.reason)
 
 
-def _event_line(event: AdverseEvent) -> str:
+def _event_line(event: hv.AdverseEvent) -> str:
     return (f"{event.event_id}\t{event.unit_id}\t{event.hospital_id}"
             f"\t{event.reaction_type.value}\t{event.severity.value}"
             f"\t{event.imputability.value}\t{event.status.value}")
 
 
-def _emit_event(args: argparse.Namespace, event: AdverseEvent, out: TextIO) -> int:
+def _emit_event(args: argparse.Namespace, event: hv.AdverseEvent, out: TextIO) -> int:
     return cli.emit(args, {"event": event_payload(event)}, _event_line(event), out)
 
 
@@ -121,20 +113,20 @@ def register(sub: cli.SubParsers) -> None:
 def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     vigilance = HaemovigilanceStore(store)
     if args.vigilance_command == "report":
-        event = AdverseEvent(
+        event = hv.AdverseEvent(
             args.id, args.unit, args.hospital,
-            parse_datetime(args.reported_at, "reported-at"), OnsetTiming.parse(args.onset),
-            AdverseReactionType.parse(args.type), ReactionSeverity.parse(args.severity),
-            Imputability.parse(args.imputability), EventOutcome.parse(args.outcome),
+            parse_datetime(args.reported_at, "reported-at"), hv.OnsetTiming.parse(args.onset),
+            hv.AdverseReactionType.parse(args.type), ReactionSeverity.parse(args.severity),
+            hv.Imputability.parse(args.imputability), hv.EventOutcome.parse(args.outcome),
             args.description)
         recorded = vigilance.report_event(event, actor=args.actor)
         cli.log.info("vigilance.reported", event_id=recorded.event_id, actor=args.actor)
         return _emit_event(args, recorded, out)
     if args.vigilance_command == "list":
         listed = vigilance.list_events(
-            status=_optional(InvestigationStatus, args.status), hospital_id=args.hospital,
-            unit_id=args.unit, reaction_type=_optional(AdverseReactionType, args.type),
-            imputability=_optional(Imputability, args.imputability),
+            status=_optional(hv.InvestigationStatus, args.status), hospital_id=args.hospital,
+            unit_id=args.unit, reaction_type=_optional(hv.AdverseReactionType, args.type),
+            imputability=_optional(hv.Imputability, args.imputability),
             limit=args.limit, offset=args.offset)
         return cli.emit_listing(args, "events", [event_payload(item) for item in listed],
                      [_event_line(item) for item in listed], "no adverse events found", out=out)
@@ -154,8 +146,8 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     if args.vigilance_command == "conclude":
         final_event = vigilance.conclude_event(
             args.event_id, findings=args.findings, actor=args.actor,
-            imputability=_optional(Imputability, args.imputability),
-            outcome=_optional(EventOutcome, args.outcome), at=cli.at_moment(args))
+            imputability=_optional(hv.Imputability, args.imputability),
+            outcome=_optional(hv.EventOutcome, args.outcome), at=cli.at_moment(args))
         return _emit_event(args, final_event, out)
     # recall: finding siblings in stock (or already issued elsewhere)
     # is a partial/negative answer, exit 1 with the full payload.
