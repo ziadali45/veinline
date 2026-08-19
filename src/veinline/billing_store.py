@@ -14,19 +14,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
 
-from veinline.billing import (
-    CreditNote,
-    Invoice,
-    InvoiceLine,
-    InvoiceLineKind,
-    InvoiceStatus,
-    PriceList,
-    compute_totals,
-    credit_note_for,
-    invoice_transition_refusal,
-    validate_invoice,
-    validate_invoice_line,
-)
+from veinline import billing as bill
 from veinline.billing_catalogue import BillingCatalogueMixin, _period_text
 from veinline.blood import ComponentType
 from veinline.failures import block, reject
@@ -43,12 +31,12 @@ _LINES_JOIN = " JOIN invoices v ON v.invoice_id = l.invoice_id"
 
 @dataclass(frozen=True)
 class InvoiceDetail:
-    invoice: Invoice
-    lines: tuple[InvoiceLine, ...]
+    invoice: bill.Invoice
+    lines: tuple[bill.InvoiceLine, ...]
 
     @property
-    def credit_note(self) -> CreditNote | None:
-        return credit_note_for(self.invoice, self.lines)
+    def credit_note(self) -> bill.CreditNote | None:
+        return bill.credit_note_for(self.invoice, self.lines)
 
 
 @dataclass(frozen=True)
@@ -61,7 +49,7 @@ class HospitalStatement:
 
     customer_id: str
     as_of: date
-    invoices: tuple[Invoice, ...]
+    invoices: tuple[bill.Invoice, ...]
     balance_minor: int
     overdue_minor: int
     paid_minor: int
@@ -72,7 +60,7 @@ class HospitalStatement:
 class BillingStore(BillingCatalogueMixin, Repository):
     """Price lists, contracts, and invoices over a shared store."""
 
-    def _already_on_invoice(self, kind: InvoiceLineKind, unit_ids: list[str]) -> list[str]:
+    def _already_on_invoice(self, kind: bill.InvoiceLineKind, unit_ids: list[str]) -> list[str]:
         """Units already charged/credited on a non-cancelled invoice."""
         if not unit_ids:
             return []
@@ -104,31 +92,31 @@ class BillingStore(BillingCatalogueMixin, Repository):
         return self._query(sql, (hospital_id, start.isoformat(), end.isoformat()))
 
     def _unit_charges(
-        self, tariff: PriceList, row: sqlite3.Row
-    ) -> list[tuple[InvoiceLineKind, int, str]]:
+        self, tariff: bill.PriceList, row: sqlite3.Row
+    ) -> list[tuple[bill.InvoiceLineKind, int, str]]:
         """Charge elements for one unit: component plus processing done."""
         component = ComponentType.parse(str(row["component_type"]))
-        charges = [(InvoiceLineKind.COMPONENT, tariff.price_for(component),
+        charges = [(bill.InvoiceLineKind.COMPONENT, tariff.price_for(component),
                     f"{component.value} unit {row['unit_id']}")]
         if row["irradiated_at"]:
-            charges.append((InvoiceLineKind.IRRADIATED, tariff.irradiated_surcharge_minor,
+            charges.append((bill.InvoiceLineKind.IRRADIATED, tariff.irradiated_surcharge_minor,
                             f"irradiation of {row['unit_id']}"))
         if row["washed_at"]:
-            charges.append((InvoiceLineKind.WASHED, tariff.washed_surcharge_minor,
+            charges.append((bill.InvoiceLineKind.WASHED, tariff.washed_surcharge_minor,
                             f"washing of {row['unit_id']}"))
         return charges
 
     def _build_lines(
-        self, invoice_id: str, tariff: PriceList,
+        self, invoice_id: str, tariff: bill.PriceList,
         charges: list[sqlite3.Row], credits: list[sqlite3.Row],
-    ) -> tuple[InvoiceLine, ...]:
-        lines: list[InvoiceLine] = []
+    ) -> tuple[bill.InvoiceLine, ...]:
+        lines: list[bill.InvoiceLine] = []
 
-        def add(kind: InvoiceLineKind, quantity: int, price: int, description: str,
+        def add(kind: bill.InvoiceLineKind, quantity: int, price: int, description: str,
                 row: sqlite3.Row | None, *, unit: bool = True) -> None:
             component = (ComponentType.parse(str(row["component_type"]))
                          if row is not None and unit else None)
-            lines.append(validate_invoice_line(InvoiceLine(
+            lines.append(bill.validate_invoice_line(bill.InvoiceLine(
                 line_id=f"{invoice_id}-L{len(lines) + 1}", invoice_id=invoice_id, kind=kind,
                 description=description, quantity=quantity, unit_price_minor=price,
                 amount_minor=quantity * price, component_type=component,
@@ -142,11 +130,11 @@ class BillingStore(BillingCatalogueMixin, Repository):
             if row["urgency"] == "emergency":
                 emergency_issues.setdefault(str(row["issue_id"]), row)
         for issue_id in sorted(emergency_issues):
-            add(InvoiceLineKind.EMERGENCY_DELIVERY, 1, tariff.emergency_delivery_fee_minor,
+            add(bill.InvoiceLineKind.EMERGENCY_DELIVERY, 1, tariff.emergency_delivery_fee_minor,
                 f"emergency delivery {issue_id}", emergency_issues[issue_id], unit=False)
         for row in credits:
             credited = sum(price for _, price, _ in self._unit_charges(tariff, row))
-            add(InvoiceLineKind.CREDIT, -1, credited,
+            add(bill.InvoiceLineKind.CREDIT, -1, credited,
                 f"returned unit {row['unit_id']} credited", row)
         return tuple(lines)
 
@@ -175,11 +163,11 @@ class BillingStore(BillingCatalogueMixin, Repository):
                 block(f"nothing issued or returned for {hospital_id} in"
                       f" {_period_text(period_start, period_end)}", "nothing_to_invoice")
             billed = self._already_on_invoice(
-                InvoiceLineKind.COMPONENT, [str(row["unit_id"]) for row in charges])
+                bill.InvoiceLineKind.COMPONENT, [str(row["unit_id"]) for row in charges])
             if billed:
                 block(f"units already invoiced: {', '.join(billed)}", "double_invoice")
             credited = self._already_on_invoice(
-                InvoiceLineKind.CREDIT, [str(row["unit_id"]) for row in credits])
+                bill.InvoiceLineKind.CREDIT, [str(row["unit_id"]) for row in credits])
             if credited:
                 block(f"units already credited: {', '.join(credited)}", "double_credit")
             derived = invoice_id or (f"INV-{hospital_id}-{period_start:%Y%m%d}"
@@ -187,11 +175,11 @@ class BillingStore(BillingCatalogueMixin, Repository):
             checked_id = require_identifier(derived, "invoice_id")
             self._require_new("invoices", checked_id, "duplicate_invoice")
             lines = self._build_lines(checked_id, tariff, charges, credits)
-            invoice = validate_invoice(Invoice(
+            invoice = bill.validate_invoice(bill.Invoice(
                 invoice_id=checked_id, hospital_id=hospital_id,
                 contract_id=contract.contract_id, period_start=period_start,
                 period_end=period_end, terms=contract.terms,
-                totals=compute_totals(lines, contract.terms), notes=notes), lines)
+                totals=bill.compute_totals(lines, contract.terms), notes=notes), lines)
             self._insert("invoices", invoice)
             for invoice_line in lines:
                 self._insert("invoice_lines", invoice_line)
@@ -202,21 +190,21 @@ class BillingStore(BillingCatalogueMixin, Repository):
         return self.get_invoice(checked_id)
 
     def get_invoice(self, invoice_id: str) -> InvoiceDetail:
-        invoice = self._get("invoices", invoice_id, "invoice_not_found", Invoice)
+        invoice = self._get("invoices", invoice_id, "invoice_not_found", bill.Invoice)
         rows = self._query("SELECT * FROM invoice_lines WHERE invoice_id = ? ORDER BY line_id",
                            (invoice_id,))
         # Line ids end in -L<seq>; order numerically, not lexically.
-        lines = sorted((from_row(InvoiceLine, row) for row in rows),
+        lines = sorted((from_row(bill.InvoiceLine, row) for row in rows),
                        key=lambda line: int(line.line_id.rsplit("-L", 1)[1]))
         return InvoiceDetail(invoice, tuple(lines))
 
     def list_invoices(self, *, hospital_id: str | None = None,
-                      status: InvoiceStatus | None = None, limit: int = 100,
-                      offset: int = 0) -> tuple[Invoice, ...]:
+                      status: bill.InvoiceStatus | None = None, limit: int = 100,
+                      offset: int = 0) -> tuple[bill.Invoice, ...]:
         return self._page("invoices", {"hospital_id": hospital_id, "status": status},
-                          "period_start, invoice_id", Invoice, limit=limit, offset=offset)
+                          "period_start, invoice_id", bill.Invoice, limit=limit, offset=offset)
 
-    def transition_invoice(self, invoice_id: str, target: InvoiceStatus, *, actor: str,
+    def transition_invoice(self, invoice_id: str, target: bill.InvoiceStatus, *, actor: str,
                            on: date | None = None) -> InvoiceDetail:
         """Move an invoice through its guarded lifecycle.
 
@@ -228,17 +216,17 @@ class BillingStore(BillingCatalogueMixin, Repository):
         with self._write(actor) as invoice_changer:
             current = self.get_invoice(invoice_id).invoice
             self._guard_transition(invoice_id, current.status.value, target.value,
-                                   invoice_transition_refusal(current.status, target))
+                                   bill.invoice_transition_refusal(current.status, target))
             changes: dict[str, object] = {"status": target.value}
-            if target is InvoiceStatus.ISSUED:
+            if target is bill.InvoiceStatus.ISSUED:
                 changes["issued_on"] = effective.isoformat()
                 due = current.terms.due_date(effective)
                 changes["due_date"] = due.isoformat()
-            elif target is InvoiceStatus.PAID:
+            elif target is bill.InvoiceStatus.PAID:
                 if current.issued_on is not None and effective < current.issued_on:
                     reject("paid_on is before the invoice was issued", "payment_before_issue")
                 changes["paid_on"] = effective.isoformat()
-            elif target is InvoiceStatus.OVERDUE and not current.is_overdue_on(effective):
+            elif target is bill.InvoiceStatus.OVERDUE and not current.is_overdue_on(effective):
                 block(f"invoice {invoice_id} is not past due on {effective.isoformat()}",
                       "invoice_not_overdue_yet")
             self._update("invoices", invoice_id, changes)
@@ -249,13 +237,13 @@ class BillingStore(BillingCatalogueMixin, Repository):
 
     def overdue_invoices(
         self, on: date, *, hospital_id: str | None = None, limit: int = 100, offset: int = 0
-    ) -> tuple[Invoice, ...]:
+    ) -> tuple[bill.Invoice, ...]:
         """Open invoices past due on ``on`` (stored overdue included)."""
         scope = " AND hospital_id = ?" if hospital_id else ""
         params: tuple[object, ...] = (on.isoformat(),)
         if hospital_id:
             params = (*params, hospital_id)
-        return self._query_records(Invoice, "SELECT * FROM invoices WHERE (status = 'overdue'"
+        return self._query_records(bill.Invoice, "SELECT * FROM invoices WHERE (status = 'overdue'"
                            f" OR (status = 'issued' AND due_date < ?)){scope}"
                            " ORDER BY due_date, invoice_id LIMIT ? OFFSET ?",
                            (*params, *validate_page(limit, offset)))
@@ -272,13 +260,13 @@ class BillingStore(BillingCatalogueMixin, Repository):
             " WHERE v.hospital_id = ? AND v.status != 'cancelled' AND l.kind = 'credit'",
             (hospital_id,))
 
-        def total_where(matches: Callable[[Invoice], bool]) -> int:
+        def total_where(matches: Callable[[bill.Invoice], bool]) -> int:
             return sum(item.total_minor for item in invoices if matches(item))
 
         return HospitalStatement(
             customer_id=hospital_id, as_of=effective, invoices=invoices,
             balance_minor=total_where(lambda item: item.status.is_open),
             overdue_minor=total_where(lambda item: item.is_overdue_on(effective)),
-            paid_minor=total_where(lambda item: item.status is InvoiceStatus.PAID),
-            draft_minor=total_where(lambda item: item.status is InvoiceStatus.DRAFT),
+            paid_minor=total_where(lambda item: item.status is bill.InvoiceStatus.PAID),
+            draft_minor=total_where(lambda item: item.status is bill.InvoiceStatus.DRAFT),
             credits_minor=int(credited_row["credited"]) if credited_row else 0)
