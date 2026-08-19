@@ -8,15 +8,7 @@ from __future__ import annotations
 import sqlite3
 from datetime import date
 
-from veinline.billing import (
-    Contract,
-    ContractStatus,
-    PriceList,
-    PriceListItem,
-    contract_transition_refusal,
-    validate_contract,
-    validate_price_list,
-)
+from veinline import billing as bill
 from veinline.blood import ComponentType
 from veinline.failures import block, block_if, missing
 from veinline.hospital_store import HospitalStore
@@ -34,8 +26,8 @@ def _period_text(start: date, end: date) -> str:
 class BillingCatalogueMixin(Repository):
     """Methods split from BillingStore; composed by it."""
 
-    def _active_contracts(self, hospital_id: str) -> tuple[Contract, ...]:
-        return self.list_contracts(hospital_id=hospital_id, status=ContractStatus.ACTIVE,
+    def _active_contracts(self, hospital_id: str) -> tuple[bill.Contract, ...]:
+        return self.list_contracts(hospital_id=hospital_id, status=bill.ContractStatus.ACTIVE,
                                    limit=1000)
 
     @staticmethod
@@ -43,8 +35,8 @@ class BillingCatalogueMixin(Repository):
                           refusal: str | None) -> None:
         block_if(refusal, f"{entity_id}: {current} -> {target}")
 
-    def create_price_list(self, price_list: PriceList, *, actor: str) -> PriceList:
-        checked = validate_price_list(price_list)
+    def create_price_list(self, price_list: bill.PriceList, *, actor: str) -> bill.PriceList:
+        checked = bill.validate_price_list(price_list)
         with self._write(actor) as tariff_creator:
             self._require_new("price_lists", checked.price_list_id, "duplicate_price_list")
             self._execute(
@@ -60,32 +52,32 @@ class BillingCatalogueMixin(Repository):
             self._audit_event(tariff_creator, "price_list.create", checked.price_list_id, detail)
         return self.get_price_list(checked.price_list_id)
 
-    def _price_list_from(self, row: sqlite3.Row) -> PriceList:
+    def _price_list_from(self, row: sqlite3.Row) -> bill.PriceList:
         item_rows = self._query(
             "SELECT component_type, unit_price_minor FROM price_list_items"
             " WHERE price_list_id = ? ORDER BY component_type", (row["price_list_id"],))
-        items = tuple(PriceListItem(ComponentType.parse(str(item["component_type"])),
+        items = tuple(bill.PriceListItem(ComponentType.parse(str(item["component_type"])),
                                     int(item["unit_price_minor"])) for item in item_rows)
-        return PriceList(
+        return bill.PriceList(
             price_list_id=str(row["price_list_id"]),
             effective_from=date.fromisoformat(str(row["effective_from"])), items=items,
             irradiated_surcharge_minor=int(row["irradiated_surcharge_minor"]),
             washed_surcharge_minor=int(row["washed_surcharge_minor"]),
             emergency_delivery_fee_minor=int(row["emergency_delivery_fee_minor"]))
 
-    def get_price_list(self, price_list_id: str) -> PriceList:
+    def get_price_list(self, price_list_id: str) -> bill.PriceList:
         row = self._query_one("SELECT * FROM price_lists WHERE price_list_id = ?",
                               (price_list_id,))
         if row is None:
             missing(f"price_list_id {price_list_id} not found", "price_list_not_found")
         return self._price_list_from(row)
 
-    def list_price_lists(self, *, limit: int = 100, offset: int = 0) -> tuple[PriceList, ...]:
+    def list_price_lists(self, *, limit: int = 100, offset: int = 0) -> tuple[bill.PriceList, ...]:
         rows = self._query("SELECT * FROM price_lists ORDER BY effective_from, price_list_id"
                            " LIMIT ? OFFSET ?", validate_page(limit, offset))
         return tuple(self._price_list_from(row) for row in rows)
 
-    def _refuse_overlapping_active(self, contract: Contract) -> None:
+    def _refuse_overlapping_active(self, contract: bill.Contract) -> None:
         """One active contract per hospital over any shared day."""
         for other in self._active_contracts(contract.hospital_id):
             if other.contract_id == contract.contract_id:
@@ -96,15 +88,15 @@ class BillingCatalogueMixin(Repository):
                 block(f"hospital {contract.hospital_id} already has active contract"
                       f" {other.contract_id} covering those dates", "active_contract_exists")
 
-    def create_contract(self, contract: Contract, *, actor: str) -> Contract:
-        checked = validate_contract(contract)
-        if checked.status not in (ContractStatus.DRAFT, ContractStatus.ACTIVE):
+    def create_contract(self, contract: bill.Contract, *, actor: str) -> bill.Contract:
+        checked = bill.validate_contract(contract)
+        if checked.status not in (bill.ContractStatus.DRAFT, bill.ContractStatus.ACTIVE):
             block("a new contract starts draft or active", "contract_must_start_draft_or_active")
         with self._write(actor) as contract_creator:
             HospitalStore(self._store).get_hospital(checked.hospital_id)
             self.get_price_list(checked.price_list_id)
             self._require_new("contracts", checked.contract_id, "duplicate_contract")
-            if checked.status is ContractStatus.ACTIVE:
+            if checked.status is bill.ContractStatus.ACTIVE:
                 self._refuse_overlapping_active(checked)
             self._insert("contracts", checked)
             detail = (f"{checked.hospital_id} on {checked.price_list_id},"
@@ -114,22 +106,22 @@ class BillingCatalogueMixin(Repository):
             self._audit_event(contract_creator, "contract.create", checked.contract_id, detail)
         return self.get_contract(checked.contract_id)
 
-    def get_contract(self, contract_id: str) -> Contract:
-        return self._get("contracts", contract_id, "contract_not_found", Contract)
+    def get_contract(self, contract_id: str) -> bill.Contract:
+        return self._get("contracts", contract_id, "contract_not_found", bill.Contract)
 
     def list_contracts(self, *, hospital_id: str | None = None,
-                       status: ContractStatus | None = None, limit: int = 100,
-                       offset: int = 0) -> tuple[Contract, ...]:
+                       status: bill.ContractStatus | None = None, limit: int = 100,
+                       offset: int = 0) -> tuple[bill.Contract, ...]:
         return self._page("contracts", {"hospital_id": hospital_id, "status": status},
-                          "starts_on, contract_id", Contract, limit=limit, offset=offset)
+                          "starts_on, contract_id", bill.Contract, limit=limit, offset=offset)
 
     def transition_contract(
-        self, contract_id: str, target: ContractStatus, *, actor: str) -> Contract:
+        self, contract_id: str, target: bill.ContractStatus, *, actor: str) -> bill.Contract:
         with self._write(actor) as contract_changer:
             current = self.get_contract(contract_id)
             self._guard_transition(contract_id, current.status.value, target.value,
-                                   contract_transition_refusal(current.status, target))
-            if target is ContractStatus.ACTIVE:
+                                   bill.contract_transition_refusal(current.status, target))
+            if target is bill.ContractStatus.ACTIVE:
                 self._refuse_overlapping_active(current)
             self._update("contracts", contract_id, {"status": target.value})
             self._audit_event(contract_changer, f"contract.{target.value}", contract_id,
@@ -137,7 +129,7 @@ class BillingCatalogueMixin(Repository):
         return self.get_contract(contract_id)
 
     def active_contract_for(self, hospital_id: str, period_start: date,
-                            period_end: date) -> Contract:
+                            period_end: date) -> bill.Contract:
         """The active contract covering a period, or a typed refusal."""
         HospitalStore(self._store).get_hospital(hospital_id)
         for contract in self._active_contracts(hospital_id):
