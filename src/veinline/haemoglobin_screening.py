@@ -11,13 +11,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from fractions import Fraction
 
+from veinline import haemoglobin_indices as idx
 from veinline.haemoglobin_hplc import HplcFractions, HplcInterpretation, interpret_hplc
-from veinline.haemoglobin_indices import (
-    MentzerReading,
-    RedCellIndices,
-    mentzer_reading,
-    validate_indices,
-)
 from veinline.haemoglobin_variants import HbVariant
 from veinline.validation import ParseableEnum
 
@@ -35,7 +30,7 @@ class ScreeningStep(ParseableEnum):
 class ScreeningDecision:
     step: ScreeningStep
     mentzer_index: Fraction
-    mentzer_reading: MentzerReading
+    mentzer_reading: idx.MentzerReading
     suggested: HbVariant | None
     reasons: tuple[str, ...]
     next_tests: tuple[str, ...]  # ordered follow-up tests
@@ -48,7 +43,7 @@ class ScreeningDecision:
         return self.suggested is not None and self.suggested is not HbVariant.AA
 
 
-def screen_donor(indices: RedCellIndices, *, ferritin_ng_ml: Fraction | None = None,
+def screen_donor(indices: idx.RedCellIndices, *, ferritin_ng_ml: Fraction | None = None,
                  hplc: HplcFractions | None = None,
                  confirmed: HbVariant | None = None) -> ScreeningDecision:
     """Indices -> (iron studies) -> HPLC -> confirmation, in order.
@@ -64,8 +59,8 @@ def screen_donor(indices: RedCellIndices, *, ferritin_ng_ml: Fraction | None = N
     points at alpha-thalassaemia, which HPLC cannot see, so that
     combination goes to genotype confirmation instead of closing.
     """
-    validate_indices(indices)
-    reading = mentzer_reading(indices)
+    idx.validate_indices(indices)
+    reading = idx.mentzer_reading(indices)
 
     def decide(step: ScreeningStep, suggested: HbVariant | None,
                reasons: tuple[str, ...], tests: tuple[str, ...]) -> ScreeningDecision:
@@ -90,11 +85,12 @@ _Decide = Callable[[ScreeningStep, "HbVariant | None", tuple[str, ...],
                     tuple[str, ...]], ScreeningDecision]
 
 
-def _hplc_decision(decide: _Decide, indices: RedCellIndices, reading: MentzerReading,
+def _hplc_decision(decide: _Decide, indices: idx.RedCellIndices,
+                   reading: idx.MentzerReading,
                    read: HplcInterpretation) -> ScreeningDecision:
     """Screening once HPLC exists: confirm, genotype, or close."""
     if read.suggested is HbVariant.AA and indices.microcytic_hypochromic \
-            and reading is MentzerReading.THALASSAEMIA_LIKELY:
+            and reading is idx.MentzerReading.THALASSAEMIA_LIKELY:
         return decide(ScreeningStep.CONFIRMATION_REQUIRED, HbVariant.ALPHA_THAL_TRAIT,
                     ("normal_hplc", "thalassaemia_side_indices"),
                     ("alpha_globin_genotype",))
@@ -107,13 +103,13 @@ def _hplc_decision(decide: _Decide, indices: RedCellIndices, reading: MentzerRea
     return decide(ScreeningStep.NO_FURTHER_ACTION, HbVariant.AA, read.reasons, ())
 
 
-def _indices_decision(decide: _Decide, reading: MentzerReading,
+def _indices_decision(decide: _Decide, reading: idx.MentzerReading,
                       ferritin_ng_ml: Fraction | None) -> ScreeningDecision:
     """Microcytic-hypochromic, no HPLC yet: split on Mentzer/ferritin."""
     rows = (
-        (reading is MentzerReading.THALASSAEMIA_LIKELY, ScreeningStep.HPLC_REQUIRED,
+        (reading is idx.MentzerReading.THALASSAEMIA_LIKELY, ScreeningStep.HPLC_REQUIRED,
          ("microcytic_hypochromic", "mentzer_below_13"), ("hplc",)),
-        (reading is MentzerReading.INDETERMINATE, ScreeningStep.HPLC_REQUIRED,
+        (reading is idx.MentzerReading.INDETERMINATE, ScreeningStep.HPLC_REQUIRED,
          ("microcytic_hypochromic", "mentzer_on_13"), ("hplc", "ferritin")),
         (ferritin_ng_ml is None, ScreeningStep.IRON_STUDIES_FIRST,
          ("microcytic_hypochromic", "mentzer_above_13"), ("ferritin",)),
