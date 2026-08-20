@@ -30,11 +30,7 @@ from fractions import Fraction
 
 from veinline import validation
 from veinline.blood import ComponentType
-from veinline.components import (
-    IRRADIATED_RED_CELL_DAYS,
-    WASHED_RED_CELL_HOURS,
-    ComponentUnit,
-)
+from veinline.components import IRRADIATED_RED_CELL_DAYS, WASHED_RED_CELL_HOURS, ComponentUnit
 from veinline.failures import block, reject
 from veinline.records import Acted, Reasoned
 from veinline.timeutil import require_all_aware, require_aware

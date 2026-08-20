@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import date, datetime, timezone
 
-from conftest import ACTOR, audit_values, make_donor, refused
+from conftest import ACTOR, audit_values, build, make_donor, refused
 from veinline import directed as dd
 from veinline.blood import BloodGroup, ComponentType
 from veinline.directed_store import DirectedStore
@@ -23,12 +23,10 @@ def request() -> dd.DirectedRequest:
 
 def donation(donation_id: str = "DD-1", donor_id: str = "D-1",
              **changes: object) -> dd.DirectedDonation:
-    values: dict[str, object] = {
+    return build(dd.DirectedDonation, {
         "donation_id": donation_id, "request_id": "DR-1", "donor_id": donor_id,
         "donor_group": BloodGroup.O_NEG, "relationship": dd.Relationship.SIBLING,
-        "donated_on": date(2027, 1, 10)}
-    values.update(changes)
-    return dd.DirectedDonation(**values)  # type: ignore[arg-type]
+        "donated_on": date(2027, 1, 10)}, changes)
 
 
 def opened(store: Store) -> DirectedStore:
