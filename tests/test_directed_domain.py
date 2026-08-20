@@ -6,6 +6,7 @@ from datetime import date
 
 import pytest
 
+from conftest import build
 from veinline import directed as dd
 from veinline.blood import BloodGroup, ComponentType
 from veinline.errors import VeinlineError
@@ -19,12 +20,10 @@ def request(component: ComponentType = ComponentType.RED_CELLS) -> dd.DirectedRe
 
 
 def donation(group: BloodGroup = BloodGroup.O_NEG, **changes: object) -> dd.DirectedDonation:
-    values: dict[str, object] = {
+    return build(dd.DirectedDonation, {
         "donation_id": "DD-1", "request_id": "DR-1", "donor_id": "D-1",
         "donor_group": group, "relationship": dd.Relationship.SIBLING,
-        "donated_on": date(2027, 1, 10)}
-    values.update(changes)
-    return dd.DirectedDonation(**values)  # type: ignore[arg-type]
+        "donated_on": date(2027, 1, 10)}, changes)
 
 
 def test_compatible_eligible_sibling_accepted_with_irradiation() -> None:
