@@ -14,31 +14,24 @@ from __future__ import annotations
 import argparse
 from typing import TYPE_CHECKING, TextIO
 
+from veinline import stemcell as stem
 from veinline.blood import BloodGroup
 from veinline.cli import common as cli
 from veinline.records import render_values
-from veinline.stemcell import (
-    CordUnit,
-    CordUnitStatus,
-    DiscardReason,
-    ProcessingStatus,
-    UnitMatch,
-    parse_hla_typing,
-)
 from veinline.stemcell_store import StemcellStore
 
 if TYPE_CHECKING:
     from veinline.store import Store
 
 
-def _unit_payload(unit: CordUnit) -> dict[str, object]:
+def _unit_payload(unit: stem.CordUnit) -> dict[str, object]:
     payload = render_values(unit)
     payload["hla"] = {"a": list(unit.hla.a), "b": list(unit.hla.b), "dr": list(unit.hla.dr)}
     payload["searchable"] = unit.searchable
     return payload
 
 
-def _unit_line(unit: CordUnit) -> str:
+def _unit_line(unit: stem.CordUnit) -> str:
     where = f"{unit.cryo_tank}/{unit.cryo_position}" if unit.cryo_tank else "-"
     return (f"{unit.unit_id}\t{unit.blood_group.value}\t{unit.status.value}/"
             f"{unit.processing_status.value}\t{unit.volume_ml} ml\t"
@@ -109,15 +102,15 @@ def register(sub: cli.SubParsers) -> None:
 
 
 def _run_unit_add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    typing = parse_hla_typing(args.hla_a, args.hla_b, args.hla_dr)
-    unit = StemcellStore(store).add_unit(CordUnit(
+    typing = stem.parse_hla_typing(args.hla_a, args.hla_b, args.hla_dr)
+    unit = StemcellStore(store).add_unit(stem.CordUnit(
         unit_id=args.unit_id, collected_at=cli.moment_or_now(args.collected_at, "collected-at"),
         collection_site=args.collection_site, volume_ml=args.volume_ml,
         total_nucleated_cells=args.tnc, cd34_cells=args.cd34,
         hla_a_one=typing.a[0], hla_a_two=typing.a[1], hla_b_one=typing.b[0],
         hla_b_two=typing.b[1], hla_dr_one=typing.dr[0], hla_dr_two=typing.dr[1],
         blood_group=BloodGroup.parse(args.blood_group),
-        processing_status=ProcessingStatus.parse(args.processing_status),
+        processing_status=stem.ProcessingStatus.parse(args.processing_status),
         cryo_tank=args.cryo_tank, cryo_position=args.cryo_position, notes=args.notes),
         actor=args.actor)
     cli.log.info("stemcell.unit_added", unit_id=unit.unit_id, actor=args.actor)
@@ -126,8 +119,8 @@ def _run_unit_add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 
 def _run_units(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     units = StemcellStore(store).list_units(
-        status=cli.parse_or_none(CordUnitStatus, args.status),
-        processing_status=cli.parse_or_none(ProcessingStatus, args.processing_status),
+        status=cli.parse_or_none(stem.CordUnitStatus, args.status),
+        processing_status=cli.parse_or_none(stem.ProcessingStatus, args.processing_status),
         blood_group=cli.parse_or_none(BloodGroup, args.blood_group),
         cryo_tank=args.cryo_tank, **cli.page_kwargs(args))
     entries = [_unit_payload(unit) for unit in units]
@@ -136,7 +129,7 @@ def _run_units(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 
 
 
-def _match_payload(match: UnitMatch) -> dict[str, object]:
+def _match_payload(match: stem.UnitMatch) -> dict[str, object]:
     return {
         "unit": _unit_payload(match.unit), "adequate": match.adequate,
         "refusal_codes": list(match.refusal_codes),
@@ -150,7 +143,7 @@ def _match_payload(match: UnitMatch) -> dict[str, object]:
     }
 
 
-def _match_line(match: UnitMatch) -> str:
+def _match_line(match: stem.UnitMatch) -> str:
     verdict = "adequate" if match.adequate else "not adequate: " + ",".join(match.refusal_codes)
     return (f"{match.unit.unit_id}\t{match.grade.label}\t"
             f"TNC/kg {match.dose.tnc_per_kg}\tCD34/kg {match.dose.cd34_per_kg}\t{verdict}")
@@ -158,7 +151,7 @@ def _match_line(match: UnitMatch) -> str:
 
 def _run_search(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     outcome = StemcellStore(store).search(
-        parse_hla_typing(args.hla_a, args.hla_b, args.hla_dr), args.weight_kg,
+        stem.parse_hla_typing(args.hla_a, args.hla_b, args.hla_dr), args.weight_kg,
         min_matched=args.min_match,
         blood_group=cli.parse_or_none(BloodGroup, args.blood_group), **cli.page_kwargs(args))
     payload: dict[str, object] = {
@@ -179,7 +172,7 @@ def _run_search(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 def _run_reserve(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     match = StemcellStore(store).reserve(
         args.unit_id, args.recipient,
-        parse_hla_typing(args.hla_a, args.hla_b, args.hla_dr), args.weight_kg,
+        stem.parse_hla_typing(args.hla_a, args.hla_b, args.hla_dr), args.weight_kg,
         actor=args.actor, at=cli.at_moment(args), min_matched=args.min_match)
     cli.log.info("stemcell.unit_reserved", unit_id=match.unit.unit_id, actor=args.actor)
     return cli.emit(args, {"match": _match_payload(match)},
@@ -193,7 +186,7 @@ def _run_release(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 
 
 def _run_discard(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    unit = StemcellStore(store).discard(args.unit_id, DiscardReason.parse(args.reason),
+    unit = StemcellStore(store).discard(args.unit_id, stem.DiscardReason.parse(args.reason),
                                         actor=args.actor, at=cli.at_moment(args),
                                         notes=args.notes)
     return cli.emit(args, {"unit": _unit_payload(unit)},

@@ -5,27 +5,21 @@ from __future__ import annotations
 import argparse
 from typing import TYPE_CHECKING, TextIO
 
+from veinline import phenotypes as pheno
 from veinline.blood import BloodGroup
 from veinline.cli import common as cli
 from veinline.cli.common import add_snapshot_record_arguments
 from veinline.phenotype_store import PhenotypeStore
-from veinline.phenotypes import (
-    DonorPhenotype,
-    PhenotypedDonor,
-    PhenotypeMethod,
-    classify_rare,
-    phenotype_completeness,
-)
 from veinline.timeutil import parse_date_or_none
 
 if TYPE_CHECKING:
     from veinline.store import Store
 
 
-def _phenotype_view(phenotype: DonorPhenotype) -> tuple[dict[str, object], str]:
+def _phenotype_view(phenotype: pheno.DonorPhenotype) -> tuple[dict[str, object], str]:
     """JSON payload and text line for one phenotype, computed together."""
-    completeness = phenotype_completeness(phenotype)
-    classification = classify_rare(phenotype)
+    completeness = pheno.phenotype_completeness(phenotype)
+    classification = pheno.classify_rare(phenotype)
     payload = {
         "donor_id": phenotype.donor_id,
         "negative_antigens": list(phenotype.negative_antigens),
@@ -49,12 +43,12 @@ def _phenotype_view(phenotype: DonorPhenotype) -> tuple[dict[str, object], str]:
     return payload, line
 
 
-def _entry_payload(entry: PhenotypedDonor) -> dict[str, object]:
+def _entry_payload(entry: pheno.PhenotypedDonor) -> dict[str, object]:
     return {**_phenotype_view(entry.phenotype)[0], "blood_group": entry.blood_group.value,
             "active": entry.active}
 
 
-def _entry_line(entry: PhenotypedDonor) -> str:
+def _entry_line(entry: pheno.PhenotypedDonor) -> str:
     labels = ", ".join(entry.classification.labels) or "-"
     state = "active" if entry.active else "inactive"
     negatives = ",".join(entry.phenotype.negative_antigens) or "-"
@@ -97,10 +91,10 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     phenotype_store = PhenotypeStore(store)
     if args.phenotype_command == "record":
         recorded_phenotype = phenotype_store.record_phenotype(
-            DonorPhenotype(donor_id=args.donor_id, negative_antigens=tuple(args.negative),
+            pheno.DonorPhenotype(donor_id=args.donor_id, negative_antigens=tuple(args.negative),
                            positive_antigens=tuple(args.positive),
                            tested_at=cli.moment_or_now(args.tested_at, "tested-at"),
-                           method=PhenotypeMethod.parse(args.method), bombay=args.bombay,
+                           method=pheno.PhenotypeMethod.parse(args.method), bombay=args.bombay,
                            notes=args.notes),
             actor=args.actor, correction_reason=args.correction_reason)
         cli.log.info("phenotype.recorded", donor_id=recorded_phenotype.donor_id, actor=args.actor)
