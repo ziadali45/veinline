@@ -10,25 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
-from veinline.apheresis import (
-    ApheresisMachine,
-    Appointment,
-    AppointmentStatus,
-    IntervalFacts,
-    MachineStatus,
-    Procedure,
-    check_appointment_timing,
-    check_booking_horizon,
-    donor_clash,
-    ensure_appointment_transition,
-    ensure_machine_transition,
-    interval_days_for,
-    interval_refusal,
-    slots_clash,
-    utilisation_percent,
-    validate_appointment,
-    validate_machine,
-)
+from veinline import apheresis as aph
 from veinline.donation_store import DonationStore
 from veinline.donors import Donor
 from veinline.failures import block
@@ -53,13 +35,15 @@ _HOLDING = "status IN ('booked', 'checked_in', 'completed')"
 class ApheresisStore(Repository):
     """Apheresis scheduling over a shared store."""
 
-    def get_machine(self, machine_id: str) -> ApheresisMachine:
-        return self._get("apheresis_machines", machine_id, "machine_not_found", ApheresisMachine)
+    def get_machine(self, machine_id: str) -> aph.ApheresisMachine:
+        return self._get("apheresis_machines", machine_id, "machine_not_found",
+                         aph.ApheresisMachine)
 
-    def register_machine(self, machine: ApheresisMachine, *, actor: str) -> ApheresisMachine:
+    def register_machine(self, machine: aph.ApheresisMachine, *,
+                         actor: str) -> aph.ApheresisMachine:
         with self._write(actor) as registrar:
-            checked = validate_machine(machine)
-            if checked.status is not MachineStatus.ACTIVE:
+            checked = aph.validate_machine(machine)
+            if checked.status is not aph.MachineStatus.ACTIVE:
                 block("a new machine starts active; move it explicitly",
                       "machine_must_start_active")
             self._require_new("apheresis_machines", checked.machine_id, "duplicate_machine")
@@ -68,9 +52,9 @@ class ApheresisStore(Repository):
             self._audit_event(registrar, "apheresis_machine.register", checked.machine_id, detail)
         return checked
 
-    def list_machines(self, *, site: str | None = None, status: MachineStatus | None = None,
-                      procedure: Procedure | None = None, limit: int = 100,
-                      offset: int = 0) -> tuple[ApheresisMachine, ...]:
+    def list_machines(self, *, site: str | None = None, status: aph.MachineStatus | None = None,
+                      procedure: aph.Procedure | None = None, limit: int = 100,
+                      offset: int = 0) -> tuple[aph.ApheresisMachine, ...]:
         capable = ("EXISTS (SELECT 1 FROM json_each(procedures) WHERE value = ?)",
                    procedure.value if procedure else None)
         machine_filters: list[tuple[str, object]] = [
@@ -78,10 +62,10 @@ class ApheresisStore(Repository):
             capable,
         ]
         return page_records(self._store, "apheresis_machines", chosen(machine_filters),
-                            "site, machine_id", (limit, offset), record_type=ApheresisMachine)
+                            "site, machine_id", (limit, offset), record_type=aph.ApheresisMachine)
 
-    def transition_machine(self, machine_id: str, target: MachineStatus, *, actor: str,
-                           at: datetime | None = None) -> ApheresisMachine:
+    def transition_machine(self, machine_id: str, target: aph.MachineStatus, *, actor: str,
+                           at: datetime | None = None) -> aph.ApheresisMachine:
         """Move a machine's status; booked machines stay in service.
 
         Leaving active with future held appointments would strand
@@ -90,8 +74,8 @@ class ApheresisStore(Repository):
         as_of = at or utc_now()
         with self._write(actor, as_of) as changer:
             current = self.get_machine(machine_id)
-            ensure_machine_transition(current.status, target)
-            if target is not MachineStatus.ACTIVE:
+            aph.ensure_machine_transition(current.status, target)
+            if target is not aph.MachineStatus.ACTIVE:
                 held = self._count(
                     "SELECT COUNT(*) FROM apheresis_appointments WHERE machine_id = ?"
                     " AND status IN ('booked', 'checked_in') AND starts_at >= ?",
@@ -104,18 +88,18 @@ class ApheresisStore(Repository):
                               f"{current.status.value}->{target.value}")
         return self.get_machine(machine_id)
 
-    def get_appointment(self, appointment_id: str) -> Appointment:
+    def get_appointment(self, appointment_id: str) -> aph.Appointment:
         return self._get("apheresis_appointments", appointment_id, "appointment_not_found",
-                         Appointment)
+                         aph.Appointment)
 
-    def _holding(self, column: str, value: str) -> tuple[Appointment, ...]:
+    def _holding(self, column: str, value: str) -> tuple[aph.Appointment, ...]:
         return self._query_records(
-            Appointment,
+            aph.Appointment,
             f"SELECT * FROM apheresis_appointments WHERE {column} = ? AND {_HOLDING}"
             " ORDER BY starts_at, appointment_id", (value,))
 
-    def _check_donor_clear(self, donor: Donor, candidate: Appointment,
-                           others: tuple[Appointment, ...]) -> None:
+    def _check_donor_clear(self, donor: Donor, candidate: aph.Appointment,
+                           others: tuple[aph.Appointment, ...]) -> None:
         """Deferral and interval clearance for the appointment day."""
         on = candidate.starts_at.date()
         if donor.permanently_deferred:
@@ -128,60 +112,60 @@ class ApheresisStore(Repository):
             "SELECT MAX(substr(collected_at, 1, 10)) AS last_plasma FROM donations"
             " WHERE donor_id = ? AND donation_type = 'plasma_apheresis'"
             " AND substr(collected_at, 1, 10) <= ?", (donor.donor_id, on.isoformat()))
-        facts = IntervalFacts(
+        facts = aph.IntervalFacts(
             last_whole_blood_on=history.last_whole_blood_on,
             last_platelet_on=history.last_platelet_on,
             last_plasma_on=(date.fromisoformat(str(plasma_row["last_plasma"]))
                             if plasma_row and plasma_row["last_plasma"] else None),
             platelet_donations_last_year=history.platelet_donations_last_year)
         same = [other for other in others if other.procedure is candidate.procedure]
-        gap = interval_days_for(candidate.procedure)
+        gap = aph.interval_days_for(candidate.procedure)
         for neighbour in same:
             if abs((neighbour.starts_at.date() - on).days) < gap:
-                code = interval_refusal(candidate.procedure, on, IntervalFacts(
+                code = aph.interval_refusal(candidate.procedure, on, aph.IntervalFacts(
                     last_whole_blood_on=neighbour.starts_at.date(),
                     last_platelet_on=neighbour.starts_at.date(),
                     last_plasma_on=neighbour.starts_at.date()))
                 block(f"donor {donor.donor_id} has a {candidate.procedure.value} appointment"
                       f" on {neighbour.starts_at.date().isoformat()} inside the {gap}-day"
                       f" interval", code or "interval_not_met")
-        if candidate.procedure is Procedure.PLATELET:
+        if candidate.procedure is aph.Procedure.PLATELET:
             recent = [o for o in same if on - timedelta(days=365) < o.starts_at.date() <= on]
-            facts = IntervalFacts(facts.last_whole_blood_on, facts.last_platelet_on,
+            facts = aph.IntervalFacts(facts.last_whole_blood_on, facts.last_platelet_on,
                                   facts.last_plasma_on,
                                   facts.platelet_donations_last_year + len(recent))
-        refusal = interval_refusal(candidate.procedure, on, facts)
+        refusal = aph.interval_refusal(candidate.procedure, on, facts)
         if refusal:
             block(f"donor {donor.donor_id} does not meet the {candidate.procedure.value}"
                   f" interval on {on.isoformat()}", refusal)
 
-    def book_appointment(self, appointment: Appointment, *, actor: str,
-                         now: datetime | None = None) -> Appointment:
+    def book_appointment(self, appointment: aph.Appointment, *, actor: str,
+                         now: datetime | None = None) -> aph.Appointment:
         """Book one slot, checking every scheduling rule in one transaction."""
         booking_moment = now or utc_now()
         with self._write(actor, booking_moment) as booker:
-            candidate = validate_appointment(appointment)
-            if candidate.status is not AppointmentStatus.BOOKED:
+            candidate = aph.validate_appointment(appointment)
+            if candidate.status is not aph.AppointmentStatus.BOOKED:
                 block("a new appointment starts booked", "appointment_must_start_booked")
             self._require_new("apheresis_appointments", candidate.appointment_id,
                               "duplicate_appointment")
             donor = self._store.get_donor(candidate.donor_id)
             machine = self.get_machine(candidate.machine_id)
-            if machine.status is not MachineStatus.ACTIVE:
+            if machine.status is not aph.MachineStatus.ACTIVE:
                 block(f"machine {machine.machine_id} is {machine.status.value}, not active",
                       "machine_not_active")
             if not machine.supports(candidate.procedure):
                 block(f"machine {machine.machine_id} does not support"
                       f" {candidate.procedure.value}", "procedure_not_supported")
-            check_booking_horizon(candidate.starts_at, booking_moment)
+            aph.check_booking_horizon(candidate.starts_at, booking_moment)
             for held in self._holding("machine_id", candidate.machine_id):
-                if slots_clash(candidate, held):
+                if aph.slots_clash(candidate, held):
                     block(f"machine {candidate.machine_id} is held by {held.appointment_id}"
                           f" until {held.buffered_end.isoformat()} with turnover",
                           "slot_conflict")
             donor_held = self._holding("donor_id", candidate.donor_id)
             for held in donor_held:
-                if donor_clash(candidate, held):
+                if aph.donor_clash(candidate, held):
                     block(f"donor {candidate.donor_id} already has appointment"
                           f" {held.appointment_id} then", "donor_double_booked")
             self._check_donor_clear(donor, candidate, donor_held)
@@ -192,32 +176,32 @@ class ApheresisStore(Repository):
                               detail)
         return candidate
 
-    def _move(self, appointment_id: str, target: AppointmentStatus, *, actor: str,
-              at: datetime | None) -> Appointment:
+    def _move(self, appointment_id: str, target: aph.AppointmentStatus, *, actor: str,
+              at: datetime | None) -> aph.Appointment:
         moved_at = at or utc_now()
         with self._write(actor, moved_at) as mover:
             current = self.get_appointment(appointment_id)
-            ensure_appointment_transition(current.status, target)
-            check_appointment_timing(current, target, moved_at)
+            aph.ensure_appointment_transition(current.status, target)
+            aph.check_appointment_timing(current, target, moved_at)
             self._update("apheresis_appointments", appointment_id, {"status": target.value})
             self._audit_event(mover, f"apheresis_appointment.{target.value}", appointment_id,
                               f"{current.status.value}->{target.value} at {moved_at.isoformat()}")
         return self.get_appointment(appointment_id)
 
-    def cancel(self, appt_id: str, *, actor: str, at: datetime | None = None) -> Appointment:
-        return self._move(appt_id, AppointmentStatus.CANCELLED, actor=actor, at=at)
+    def cancel(self, appt_id: str, *, actor: str, at: datetime | None = None) -> aph.Appointment:
+        return self._move(appt_id, aph.AppointmentStatus.CANCELLED, actor=actor, at=at)
 
-    def check_in(self, appt_id: str, *, actor: str, at: datetime | None = None) -> Appointment:
-        return self._move(appt_id, AppointmentStatus.CHECKED_IN, actor=actor, at=at)
+    def check_in(self, appt_id: str, *, actor: str, at: datetime | None = None) -> aph.Appointment:
+        return self._move(appt_id, aph.AppointmentStatus.CHECKED_IN, actor=actor, at=at)
 
-    def complete(self, appt_id: str, *, actor: str, at: datetime | None = None) -> Appointment:
-        return self._move(appt_id, AppointmentStatus.COMPLETED, actor=actor, at=at)
+    def complete(self, appt_id: str, *, actor: str, at: datetime | None = None) -> aph.Appointment:
+        return self._move(appt_id, aph.AppointmentStatus.COMPLETED, actor=actor, at=at)
 
-    def no_show(self, appt_id: str, *, actor: str, at: datetime | None = None) -> Appointment:
-        return self._move(appt_id, AppointmentStatus.NO_SHOW, actor=actor, at=at)
+    def no_show(self, appt_id: str, *, actor: str, at: datetime | None = None) -> aph.Appointment:
+        return self._move(appt_id, aph.AppointmentStatus.NO_SHOW, actor=actor, at=at)
 
     def day_schedule(self, day: date, *, machine_id: str | None = None,
-                     site: str | None = None) -> tuple[Appointment, ...]:
+                     site: str | None = None) -> tuple[aph.Appointment, ...]:
         """One day's held appointments, optionally for a machine or site."""
         if machine_id is not None:
             self.get_machine(machine_id)
@@ -227,14 +211,14 @@ class ApheresisStore(Repository):
         ]
         filters = chosen(scope)
         where = " AND ".join(condition for condition, _ in filters)
-        return self._query_records(Appointment,
+        return self._query_records(aph.Appointment,
             "SELECT a.* FROM apheresis_appointments a"
             " JOIN apheresis_machines m ON m.machine_id = a.machine_id"
             f" WHERE a.{_HOLDING} AND {where} ORDER BY a.starts_at, a.machine_id,"
             " a.appointment_id", tuple(value for _, value in filters))
 
     def donor_upcoming(self, donor_id: str, *, now: datetime | None = None,
-                       limit: int = 100) -> tuple[Appointment, ...]:
+                       limit: int = 100) -> tuple[aph.Appointment, ...]:
         """A donor's booked or checked-in appointments from ``now`` on."""
         self._store.get_donor(donor_id)
         from_moment = now or utc_now()
@@ -242,7 +226,7 @@ class ApheresisStore(Repository):
             self._store, "apheresis_appointments",
             [("donor_id = ?", donor_id), ("status IN (?, ?)", ("booked", "checked_in")),
              ("starts_at >= ?", format_datetime(from_moment))],
-            "starts_at, appointment_id", (limit, 0), record_type=Appointment)
+            "starts_at, appointment_id", (limit, 0), record_type=aph.Appointment)
 
     def utilisation(self, day: date, *, machine_id: str | None = None, site: str | None = None,
                     available_minutes: int = 480) -> tuple[MachineUtilisation, ...]:
@@ -252,7 +236,7 @@ class ApheresisStore(Repository):
         procedure minutes; turnover is excluded, so a fully packed
         day can still read under 100 percent.
         """
-        utilisation_percent(0, available_minutes)
+        aph.utilisation_percent(0, available_minutes)
         machines = ([self.get_machine(machine_id)] if machine_id
                     else list(self.list_machines(site=site, limit=1000)))
         schedule = self.day_schedule(day, site=site)
@@ -262,5 +246,5 @@ class ApheresisStore(Repository):
             booked_minutes = sum(a.duration_minutes for a in mine)
             rows.append(MachineUtilisation(
                 machine.machine_id, machine.site, day, len(mine), booked_minutes,
-                available_minutes, utilisation_percent(booked_minutes, available_minutes)))
+                available_minutes, aph.utilisation_percent(booked_minutes, available_minutes)))
         return tuple(rows)
