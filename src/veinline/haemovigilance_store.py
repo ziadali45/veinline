@@ -14,21 +14,10 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime
 
+from veinline import haemovigilance as hv
 from veinline.component_records import fetch_unit, trace_unit, units_for_donation
 from veinline.components import ComponentStatus
 from veinline.failures import block
-from veinline.haemovigilance import (
-    AdverseEvent,
-    AdverseReactionType,
-    EventOutcome,
-    Imputability,
-    InvestigationStatus,
-    Recall,
-    RecallDecision,
-    RecalledUnit,
-    recall_decision,
-    validate_adverse_event,
-)
 from veinline.hospital_store import HospitalStore
 from veinline.records import from_row
 from veinline.repository import Repository
@@ -49,14 +38,14 @@ class IssuedSibling:
 class RecallReport:
     """Outcome of one recall decision against an adverse event."""
 
-    event: AdverseEvent
-    decision: RecallDecision
-    recall: Recall | None
-    quarantined: tuple[RecalledUnit, ...] = ()
+    event: hv.AdverseEvent
+    decision: hv.RecallDecision
+    recall: hv.Recall | None
+    quarantined: tuple[hv.RecalledUnit, ...] = ()
     already_quarantined: tuple[str, ...] = ()
     issued_siblings: tuple[IssuedSibling, ...] = ()
 
-    def _affected(self, pick: Callable[[RecalledUnit | IssuedSibling], str | None],
+    def _affected(self, pick: Callable[[hv.RecalledUnit | IssuedSibling], str | None],
                   ) -> tuple[str, ...]:
         picked = {pick(unit) for unit in self.quarantined}
         picked |= {pick(sibling) for sibling in self.issued_siblings}
@@ -74,15 +63,15 @@ class RecallReport:
 class HaemovigilanceStore(Repository):
     """Adverse events and sibling recalls over a shared ``Store``."""
 
-    def get_event(self, event_id: str) -> AdverseEvent:
-        return self._get("adverse_events", event_id, "adverse_event_not_found", AdverseEvent)
+    def get_event(self, event_id: str) -> hv.AdverseEvent:
+        return self._get("adverse_events", event_id, "adverse_event_not_found", hv.AdverseEvent)
 
-    def report_event(self, event: AdverseEvent, *, actor: str,
-                     now: datetime | None = None) -> AdverseEvent:
+    def report_event(self, event: hv.AdverseEvent, *, actor: str,
+                     now: datetime | None = None) -> hv.AdverseEvent:
         """File a hospital report against an issued unit."""
         with self._write(actor) as reporter:
-            cleaned = validate_adverse_event(event, now=now or utc_now())
-            if cleaned.status is not InvestigationStatus.REPORTED:
+            cleaned = hv.validate_adverse_event(event, now=now or utc_now())
+            if cleaned.status is not hv.InvestigationStatus.REPORTED:
                 block("a new adverse event starts as reported", "event_must_start_reported")
             unit = fetch_unit(self._store, cleaned.unit_id)
             if unit.status is not ComponentStatus.ISSUED:
@@ -97,7 +86,7 @@ class HaemovigilanceStore(Repository):
             self._audit_event(reporter, "vigilance.report", cleaned.event_id, detail)
             return self.get_event(cleaned.event_id)
 
-    def _check_issue(self, event: AdverseEvent) -> None:
+    def _check_issue(self, event: hv.AdverseEvent) -> None:
         """The report must match the unit's issue note and follow it."""
         issue_row = self._query_one(
             "SELECT i.hospital_id, i.issued_at FROM issue_units iu"
@@ -111,22 +100,22 @@ class HaemovigilanceStore(Repository):
         if event.reported_at < stored_datetime(str(issue_row["issued_at"])):
             block("reported_at cannot be before the unit was issued", "reported_before_issue")
 
-    def list_events(self, *, status: InvestigationStatus | None = None,
+    def list_events(self, *, status: hv.InvestigationStatus | None = None,
                     hospital_id: str | None = None, unit_id: str | None = None,
-                    reaction_type: AdverseReactionType | None = None,
-                    imputability: Imputability | None = None, limit: int = 100,
-                    offset: int = 0) -> tuple[AdverseEvent, ...]:
+                    reaction_type: hv.AdverseReactionType | None = None,
+                    imputability: hv.Imputability | None = None, limit: int = 100,
+                    offset: int = 0) -> tuple[hv.AdverseEvent, ...]:
         filters: dict[str, object] = {"status": status, "hospital_id": hospital_id,
                                       "unit_id": unit_id, "reaction_type": reaction_type,
                                       "imputability": imputability}
-        return self._page("adverse_events", filters, "reported_at, event_id", AdverseEvent,
+        return self._page("adverse_events", filters, "reported_at, event_id", hv.AdverseEvent,
                           limit=limit, offset=offset)
 
-    def investigate_event(self, event_id: str, *, actor: str, notes: str = "") -> AdverseEvent:
+    def investigate_event(self, event_id: str, *, actor: str, notes: str = "") -> hv.AdverseEvent:
         """Open the investigation, appending any interim notes."""
         with self._write(actor) as investigator:
             reported_event = self.get_event(event_id)
-            moved = reported_event.transition_to(InvestigationStatus.UNDER_INVESTIGATION)
+            moved = reported_event.transition_to(hv.InvestigationStatus.UNDER_INVESTIGATION)
             findings = _append_notes(reported_event.findings, notes)
             self._update("adverse_events", event_id,
                          {"status": moved.status.value, "findings": findings})
@@ -134,9 +123,9 @@ class HaemovigilanceStore(Repository):
             return self.get_event(event_id)
 
     def conclude_event(self, event_id: str, *, findings: str, actor: str,
-                       imputability: Imputability | None = None,
-                       outcome: EventOutcome | None = None, at: datetime | None = None,
-                       ) -> AdverseEvent:
+                       imputability: hv.Imputability | None = None,
+                       outcome: hv.EventOutcome | None = None, at: datetime | None = None,
+                       ) -> hv.AdverseEvent:
         """Conclude with findings and the final imputability/outcome.
 
         The investigation may revise both from the hospital's initial
@@ -145,11 +134,11 @@ class HaemovigilanceStore(Repository):
         concluded_at = at or utc_now()
         with self._write(actor, at=concluded_at) as concluder:
             concluding_event = self.get_event(event_id)
-            moved = concluding_event.transition_to(InvestigationStatus.CONCLUDED)
+            moved = concluding_event.transition_to(hv.InvestigationStatus.CONCLUDED)
             # validate_adverse_event refuses a conclusion backdated
             # before the report, and findings that are blank.
             appended = _append_notes(concluding_event.findings, require_text(findings, "findings"))
-            final = validate_adverse_event(replace(
+            final = hv.validate_adverse_event(replace(
                 concluding_event, status=moved.status, findings=appended,
                 imputability=imputability or concluding_event.imputability,
                 outcome=outcome or concluding_event.outcome, concluded_at=concluded_at),
@@ -176,14 +165,14 @@ class HaemovigilanceStore(Repository):
         initiated_at = at or utc_now()
         with self._write(actor, at=initiated_at) as recaller:
             event = self.get_event(event_id)
-            decision = recall_decision(event)
+            decision = hv.recall_decision(event)
             if not decision.required:
                 self._audit_event(recaller, "vigilance.recall_not_required", event_id,
                                   decision.reason)
                 return RecallReport(event=event, decision=decision, recall=None)
             if self._exists("SELECT 1 FROM recalls WHERE event_id = ?", (event_id,)):
                 block(f"event {event_id} already has a recall", "recall_already_initiated")
-            recall = Recall(require_identifier(recall_id or f"REC-{event_id}", "recall_id"),
+            recall = hv.Recall(require_identifier(recall_id or f"REC-{event_id}", "recall_id"),
                             event_id, initiated_at, recaller, decision.reason)
             self._require_new("recalls", recall.recall_id, "duplicate_recall")
             self._insert("recalls", recall)
@@ -195,19 +184,19 @@ class HaemovigilanceStore(Repository):
                                 quarantined=tuple(quarantined),
                                 already_quarantined=tuple(held), issued_siblings=tuple(issued))
 
-    def find_recall(self, event_id: str) -> tuple[Recall, tuple[RecalledUnit, ...]] | None:
+    def find_recall(self, event_id: str) -> tuple[hv.Recall, tuple[hv.RecalledUnit, ...]] | None:
         """The stored recall for an event and its quarantined units."""
         self.get_event(event_id)
         recall_row = self._query_one("SELECT * FROM recalls WHERE event_id = ?", (event_id,))
         if recall_row is None:
             return None
-        recall = from_row(Recall, recall_row)
+        recall = from_row(hv.Recall, recall_row)
         units = self._query_records(
-            RecalledUnit, "SELECT * FROM recall_units WHERE recall_id = ? ORDER BY unit_id",
+            hv.RecalledUnit, "SELECT * FROM recall_units WHERE recall_id = ? ORDER BY unit_id",
             (recall.recall_id,))
         return recall, units
 
-    def _sibling_rows(self, event: AdverseEvent) -> list[tuple[str, str]]:
+    def _sibling_rows(self, event: hv.AdverseEvent) -> list[tuple[str, str]]:
         """(unit_id, status) for every other unit of the donation(s).
 
         Lineage is followed through ``component_parents`` so split
@@ -226,9 +215,9 @@ class HaemovigilanceStore(Repository):
         siblings.pop(event.unit_id, None)
         return sorted(siblings.items())
 
-    def _quarantine_siblings(self, event: AdverseEvent, recall: Recall, actor: str,
-                             ) -> tuple[list[RecalledUnit], list[str], list[IssuedSibling]]:
-        quarantined: list[RecalledUnit] = []
+    def _quarantine_siblings(self, event: hv.AdverseEvent, recall: hv.Recall, actor: str,
+                             ) -> tuple[list[hv.RecalledUnit], list[str], list[IssuedSibling]]:
+        quarantined: list[hv.RecalledUnit] = []
         already_held: list[str] = []
         issued: list[IssuedSibling] = []
         for unit_id, status in self._sibling_rows(event):
@@ -240,8 +229,8 @@ class HaemovigilanceStore(Repository):
                 issued.append(self._issued_sibling(unit_id))
         return quarantined, already_held, issued
 
-    def _quarantine_one(self, recall: Recall, unit_id: str, previous_status: str,
-                        actor: str) -> RecalledUnit:
+    def _quarantine_one(self, recall: hv.Recall, unit_id: str, previous_status: str,
+                        actor: str) -> hv.RecalledUnit:
         allocation_id = order_id = hospital_id = None
         if previous_status == "reserved":
             allocation_id, order_id, hospital_id = self._cancel_reservation(
@@ -250,7 +239,7 @@ class HaemovigilanceStore(Repository):
                                      ("status", previous_status))
         if moved != 1:
             block(f"sibling unit {unit_id} changed during recall", "recall_unit_changed")
-        recalled = RecalledUnit(recall.recall_id, unit_id, previous_status,
+        recalled = hv.RecalledUnit(recall.recall_id, unit_id, previous_status,
                                 recall.initiated_at, allocation_id, order_id, hospital_id)
         self._execute("INSERT INTO recall_units (recall_id, unit_id, previous_status,"
                       " quarantined_at, allocation_id, order_id, hospital_id)"
@@ -262,7 +251,7 @@ class HaemovigilanceStore(Repository):
                     f"recall={recall.recall_id} event={recall.event_id} {recall.reason}")
         return recalled
 
-    def _cancel_reservation(self, recall: Recall, unit_id: str, actor: str,
+    def _cancel_reservation(self, recall: hv.Recall, unit_id: str, actor: str,
                             ) -> tuple[str | None, str | None, str | None]:
         allocation_row = self._query_one(
             "SELECT a.allocation_id, a.order_id, o.hospital_id FROM allocations a"

@@ -23,7 +23,7 @@ from datetime import date, timedelta
 
 from veinline.blood import BloodGroup, ComponentType, compatible
 from veinline.failures import reject
-from veinline.records import Noted, Reasoned
+from veinline.records import Acted, Reasoned
 from veinline.validation import ParseableEnum, cleaned_record, require_identifier
 
 # Cellular components carry viable lymphocytes; plasma and
@@ -59,7 +59,7 @@ class RequestStatus(ParseableEnum):
 
 
 @dataclass(frozen=True)
-class DirectedRequest(Noted):
+class DirectedRequest(Acted):
     """One patient's directed-donation request and its terms."""
 
     request_id: str
@@ -70,7 +70,6 @@ class DirectedRequest(Noted):
     needed_by: date
     requested_on: date
     status: RequestStatus = RequestStatus.OPEN
-    actor: str = ""
 
 
 def validate_request(request: DirectedRequest) -> DirectedRequest:
@@ -84,7 +83,7 @@ def validate_request(request: DirectedRequest) -> DirectedRequest:
 
 
 @dataclass(frozen=True)
-class DirectedDonation(Noted):
+class DirectedDonation(Acted):
     """One directed donation, judged before it is collected."""
 
     donation_id: str
@@ -95,7 +94,6 @@ class DirectedDonation(Noted):
     donated_on: date
     confidential_exclusion: bool = False
     irradiated: bool = False
-    actor: str = ""
 
 
 @dataclass(frozen=True)

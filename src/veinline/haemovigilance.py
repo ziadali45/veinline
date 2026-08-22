@@ -12,19 +12,13 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from datetime import datetime
 
+from veinline import validation
 from veinline.failures import reject
 from veinline.reactions import ReactionSeverity
 from veinline.timeutil import require_aware
-from veinline.validation import (
-    ParseableEnum,
-    parse_enum,
-    require_identifier,
-    require_text,
-    transitioned,
-)
 
 
-class OnsetTiming(ParseableEnum):
+class OnsetTiming(validation.ParseableEnum):
     """When symptoms began relative to the transfusion."""
 
     IMMEDIATE = "immediate"
@@ -33,7 +27,7 @@ class OnsetTiming(ParseableEnum):
 
 # Not a ParseableEnum: the parse field is "reaction_type", matching
 # the stored column, not the class-derived "adverse_reaction_type".
-class AdverseReactionType(ParseableEnum):
+class AdverseReactionType(validation.ParseableEnum):
     FEBRILE = "febrile"
     ALLERGIC = "allergic"
     HAEMOLYTIC = "haemolytic"
@@ -44,10 +38,10 @@ class AdverseReactionType(ParseableEnum):
 
     @classmethod
     def parse(cls, text: str) -> AdverseReactionType:
-        return parse_enum(cls, text, field="reaction_type")
+        return validation.parse_enum(cls, text, field="reaction_type")
 
 
-class Imputability(ParseableEnum):
+class Imputability(validation.ParseableEnum):
     """How strongly the transfusion is blamed for the reaction."""
 
     DEFINITE = "definite"
@@ -57,7 +51,7 @@ class Imputability(ParseableEnum):
     EXCLUDED = "excluded"
 
 
-class EventOutcome(ParseableEnum):
+class EventOutcome(validation.ParseableEnum):
     RECOVERED = "recovered"
     RECOVERING = "recovering"
     SEQUELAE = "sequelae"
@@ -65,7 +59,7 @@ class EventOutcome(ParseableEnum):
     UNKNOWN = "unknown"
 
 
-class InvestigationStatus(ParseableEnum):
+class InvestigationStatus(validation.ParseableEnum):
     REPORTED = "reported"
     UNDER_INVESTIGATION = "under_investigation"
     CONCLUDED = "concluded"
@@ -107,16 +101,16 @@ class AdverseEvent:
         return self.status is InvestigationStatus.CONCLUDED
 
     def transition_to(self, target: InvestigationStatus) -> AdverseEvent:
-        return transitioned(self, target, INVESTIGATION_TRANSITIONS,
+        return validation.transitioned(self, target, INVESTIGATION_TRANSITIONS,
                             entity="adverse_event")
 
 
 def validate_adverse_event(event: AdverseEvent, *, now: datetime) -> AdverseEvent:
     """Return a normalised event, refusing inconsistent records."""
-    require_identifier(event.event_id, "event_id")
-    require_identifier(event.unit_id, "unit_id")
-    require_identifier(event.hospital_id, "hospital_id")
-    description = require_text(event.description, "description")
+    validation.require_identifier(event.event_id, "event_id")
+    validation.require_identifier(event.unit_id, "unit_id")
+    validation.require_identifier(event.hospital_id, "hospital_id")
+    description = validation.require_text(event.description, "description")
     require_aware(event.reported_at, message="reported_at must carry a timezone")
     # A death is the gravest severity by definition; recording it as
     # mild or moderate would hide it from every severity chase list.

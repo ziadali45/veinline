@@ -10,15 +10,10 @@ from dataclasses import dataclass
 from datetime import datetime
 from fractions import Fraction
 
+from veinline import validation
 from veinline.blood import COMPONENT_SPECS, ComponentType
 from veinline.failures import reject
 from veinline.records import Noted, Reasoned
-from veinline.validation import (
-    ParseableEnum,
-    require_exact_in_band,
-    require_identifier,
-    require_int_range,
-)
 
 # Plausibility window shared with the temperature record: wider than
 # every storage band, narrow enough to refuse a Fahrenheit slip.
@@ -33,10 +28,10 @@ def band_for(component: ComponentType) -> tuple[Fraction, Fraction]:
 
 def exact_celsius(value: Fraction, field: str) -> Fraction:
     """One exact temperature inside the plausible window."""
-    return require_exact_in_band(value, field, _PLAUSIBLE)
+    return validation.require_exact_in_band(value, field, _PLAUSIBLE)
 
 
-class QualificationOutcome(ParseableEnum):
+class QualificationOutcome(validation.ParseableEnum):
     QUALIFIED = "qualified"
     FAILED = "failed"
 
@@ -78,7 +73,7 @@ def _median(values: tuple[Fraction, ...]) -> Fraction:
     return (ordered[middle - 1] + ordered[middle]) / 2
 
 
-class ExcursionDisposition(ParseableEnum):
+class ExcursionDisposition(validation.ParseableEnum):
     ACCEPT = "accept"
     QUARANTINE = "quarantine"
     REJECT = "reject"
@@ -139,7 +134,7 @@ def assess_excursion(component: ComponentType, readings: tuple[Fraction, ...], *
     """
     if not readings:
         reject("excursion assessment needs at least one reading", "no_temperature_readings")
-    require_int_range(interval_minutes, "interval_minutes", minimum=1, maximum=1440)
+    validation.require_int_range(interval_minutes, "interval_minutes", minimum=1, maximum=1440)
     band_low, band_high = band_for(component)
     checked = tuple(exact_celsius(reading, "reading") for reading in readings)
     hours = Fraction(interval_minutes, 60)
@@ -211,7 +206,7 @@ def assess_mapping(component: ComponentType, series: tuple[ProbeSeries, ...], *,
     if len(counts) != 1 or counts.pop() < MIN_MAPPING_READINGS:
         reject("mapping probes must each carry the same number of readings, at least two",
                "mapping_reading_counts_differ")
-    ids = [require_identifier(probe.probe_id, "probe_id") for probe in series]
+    ids = [validation.require_identifier(probe.probe_id, "probe_id") for probe in series]
     if len(set(ids)) != len(ids):
         reject("mapping probe identifiers must be unique", "duplicate_mapping_probe")
     band_low, band_high = band_for(component)

@@ -11,24 +11,7 @@ from __future__ import annotations
 
 from datetime import date
 
-from veinline.competency import (
-    Authorisation,
-    CompetencyArea,
-    CompetencyAssessment,
-    CompetencyDefinition,
-    CompetencyLedger,
-    StaffMember,
-    Standing,
-    TrainingMatrix,
-    TrainingRecord,
-    authorise,
-    build_matrix,
-    renewal_report,
-    validate_assessment,
-    validate_definition,
-    validate_staff_member,
-    validate_training,
-)
+from veinline import competency as comp
 from veinline.failures import block
 from veinline.records import from_row
 from veinline.repository import Repository
@@ -39,10 +22,10 @@ class CompetencyStore(Repository):
     """Competency ledger over a shared store; one transaction per mutation."""
 
     def define_competency(
-        self, definition: CompetencyDefinition, *, actor: str,
-    ) -> CompetencyDefinition:
+        self, definition: comp.CompetencyDefinition, *, actor: str,
+    ) -> comp.CompetencyDefinition:
         """Register a definition; one title per area, however cased."""
-        checked = validate_definition(definition)
+        checked = comp.validate_definition(definition)
         with self._write(actor) as definer:
             self._require_new("competency_definitions", checked.competency_id,
                               "duplicate_competency")
@@ -59,24 +42,24 @@ class CompetencyStore(Repository):
                         checked.competency_id, detail)
         return self.get_definition(checked.competency_id)
 
-    def get_definition(self, competency_id: str) -> CompetencyDefinition:
+    def get_definition(self, competency_id: str) -> comp.CompetencyDefinition:
         return self._get("competency_definitions", competency_id.strip(),
-                         "competency_not_found", CompetencyDefinition)
+                         "competency_not_found", comp.CompetencyDefinition)
 
     def list_definitions(
-        self, *, area: CompetencyArea | None = None, limit: int = 100, offset: int = 0,
-    ) -> tuple[CompetencyDefinition, ...]:
-        return self._page("competency_definitions", {"area": area},
-                          "area, competency_id", CompetencyDefinition, limit=limit, offset=offset)
+        self, *, area: comp.CompetencyArea | None = None, limit: int = 100, offset: int = 0,
+    ) -> tuple[comp.CompetencyDefinition, ...]:
+        return self._page("competency_definitions", {"area": area}, "area, competency_id",
+                          comp.CompetencyDefinition, limit=limit, offset=offset)
 
-    def add_staff(self, member: StaffMember, *, actor: str) -> StaffMember:
+    def add_staff(self, member: comp.StaffMember, *, actor: str) -> comp.StaffMember:
         """Register a person; one staff record per operator name.
 
         The operator name is the join to the audit trail, so a second
         record claiming it would make authorisation checks ambiguous
         about whose assessments count.
         """
-        checked = validate_staff_member(member)
+        checked = comp.validate_staff_member(member)
         with self._write(actor) as enroller:
             self._require_new("staff_members", checked.staff_id, "duplicate_staff")
             if self.find_staff_by_operator(checked.operator_name) is not None:
@@ -89,28 +72,29 @@ class CompetencyStore(Repository):
             self._audit(enroller, "staff.add", "staff_member", checked.staff_id, detail)
         return self.get_staff(checked.staff_id)
 
-    def get_staff(self, staff_id: str) -> StaffMember:
-        return self._get("staff_members", staff_id.strip(), "staff_not_found", StaffMember)
+    def get_staff(self, staff_id: str) -> comp.StaffMember:
+        return self._get("staff_members", staff_id.strip(), "staff_not_found", comp.StaffMember)
 
-    def find_staff_by_operator(self, operator_name: str) -> StaffMember | None:
+    def find_staff_by_operator(self, operator_name: str) -> comp.StaffMember | None:
         row = self._query_one("SELECT * FROM staff_members WHERE operator_name = ?",
                               (operator_name.strip(),))
-        return None if row is None else from_row(StaffMember, row)
+        return None if row is None else from_row(comp.StaffMember, row)
 
     def list_staff(
         self, *, limit: int = 100, offset: int = 0,
-    ) -> tuple[StaffMember, ...]:
-        return self._page("staff_members", {}, "operator_name", StaffMember, limit=limit,
+    ) -> tuple[comp.StaffMember, ...]:
+        return self._page("staff_members", {}, "operator_name", comp.StaffMember, limit=limit,
                           offset=offset)
 
     def _subject_pair(
         self, staff_id: str, competency_id: str,
-    ) -> tuple[StaffMember, CompetencyDefinition]:
+    ) -> tuple[comp.StaffMember, comp.CompetencyDefinition]:
         """Resolve a ledger record's person and skill, or refuse not-found."""
         return self.get_staff(staff_id), self.get_definition(competency_id)
 
     def _has_training(
-        self, member: StaffMember, definition: CompetencyDefinition, comparison: str, day: date,
+        self, member: comp.StaffMember, definition: comp.CompetencyDefinition,
+        comparison: str, day: date,
     ) -> bool:
         """Training on (``=``) or on/before (``<=``) a day; comparison is a literal."""
         return self._exists(
@@ -118,9 +102,9 @@ class CompetencyStore(Repository):
             f" AND trained_on {comparison} ?",
             (member.staff_id, definition.competency_id, day.isoformat()))
 
-    def record_training(self, record: TrainingRecord, *, actor: str) -> TrainingRecord:
+    def record_training(self, record: comp.TrainingRecord, *, actor: str) -> comp.TrainingRecord:
         """Ledger teaching; the same person, skill, and day once only."""
-        checked = validate_training(record)
+        checked = comp.validate_training(record)
         with self._write(actor) as recorder:
             member, definition = self._subject_pair(checked.staff_id, checked.competency_id)
             self._require_new("training_records", checked.training_id, "duplicate_training")
@@ -135,8 +119,8 @@ class CompetencyStore(Repository):
         return checked
 
     def record_assessment(
-        self, assessment: CompetencyAssessment, *, actor: str,
-    ) -> CompetencyAssessment:
+        self, assessment: comp.CompetencyAssessment, *, actor: str,
+    ) -> comp.CompetencyAssessment:
         """Ledger a verdict; nobody assesses themselves, training comes first.
 
         The assessor is named separately from the recording actor so a
@@ -145,7 +129,7 @@ class CompetencyStore(Repository):
         no earlier training on record is refused: assessment confirms
         teaching, it does not replace it.
         """
-        checked = validate_assessment(assessment)
+        checked = comp.validate_assessment(assessment)
         with self._write(actor) as filer:
             member, definition = self._subject_pair(checked.staff_id, checked.competency_id)
             self._require_new("competency_assessments", checked.assessment_id,
@@ -167,32 +151,33 @@ class CompetencyStore(Repository):
 
     def list_training(
         self, *, staff_id: str | None = None, limit: int = 1000, offset: int = 0,
-    ) -> tuple[TrainingRecord, ...]:
+    ) -> tuple[comp.TrainingRecord, ...]:
         return self._page("training_records", {"staff_id": staff_id}, "trained_on, training_id",
-                          TrainingRecord, limit=limit, offset=offset)
+                          comp.TrainingRecord, limit=limit, offset=offset)
 
     def list_assessments(self, *, staff_id: str | None = None, limit: int = 1000,
-                         offset: int = 0) -> tuple[CompetencyAssessment, ...]:
+                         offset: int = 0) -> tuple[comp.CompetencyAssessment, ...]:
         return self._page("competency_assessments", {"staff_id": staff_id},
-                          "assessed_on, assessment_id", CompetencyAssessment, limit=limit,
+                          "assessed_on, assessment_id", comp.CompetencyAssessment, limit=limit,
                           offset=offset)
 
-    def _ledger(self, area: CompetencyArea | None) -> CompetencyLedger:
-        return CompetencyLedger(self.list_staff(limit=1000),
+    def _ledger(self, area: comp.CompetencyArea | None) -> comp.CompetencyLedger:
+        return comp.CompetencyLedger(self.list_staff(limit=1000),
                                 self.list_definitions(area=area, limit=1000),
                                 self.list_training(), self.list_assessments())
 
     def matrix(
-        self, on: date, *, within_days: int = 30, area: CompetencyArea | None = None,
-    ) -> TrainingMatrix:
+        self, on: date, *, within_days: int = 30, area: comp.CompetencyArea | None = None,
+    ) -> comp.TrainingMatrix:
         """Training matrix summary as of ``on``, optionally one area only."""
-        return build_matrix(self._ledger(area), on, within_days=within_days)
+        return comp.build_matrix(self._ledger(area), on, within_days=within_days)
 
-    def overdue(self, on: date, *, within_days: int = 30) -> tuple[Standing, ...]:
+    def overdue(self, on: date, *, within_days: int = 30) -> tuple[comp.Standing, ...]:
         """Expired, not-yet, awaiting, and due-soon cells, worst first."""
-        return renewal_report(self._ledger(None), on, within_days=within_days)
+        return comp.renewal_report(self._ledger(None), on, within_days=within_days)
 
-    def check_actor(self, operator_name: str, area: CompetencyArea, on: date) -> Authorisation:
+    def check_actor(self, operator_name: str, area: comp.CompetencyArea,
+                    on: date) -> comp.Authorisation:
         """Authorisation verdict for an audit actor name in one area.
 
         This is the query half of the documented hook: it answers
@@ -202,15 +187,15 @@ class CompetencyStore(Repository):
         enforcement is deliberately untouched by this area.
         """
         member = self.find_staff_by_operator(operator_name)
-        ledger = CompetencyLedger(
+        ledger = comp.CompetencyLedger(
             (member,) if member else (), self.list_definitions(limit=1000),
             self.list_training(staff_id=member.staff_id) if member else (),
             self.list_assessments(staff_id=member.staff_id) if member else ())
-        return authorise(member, operator_name.strip(), area, ledger, on)
+        return comp.authorise(member, operator_name.strip(), area, ledger, on)
 
     def require_competent(
-        self, actor: str, area: CompetencyArea, on: date | None = None,
-    ) -> Authorisation:
+        self, actor: str, area: comp.CompetencyArea, on: date | None = None,
+    ) -> comp.Authorisation:
         """Refuse (exit 1, ``not_competent``) unless ``actor`` may work in ``area``.
 
         The enforcement hook, ready to wire into a command area when

@@ -20,16 +20,11 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from fractions import Fraction
 
+from veinline import validation
 from veinline.administration import Episode, EpisodeStatus
 from veinline.failures import reject
-from veinline.records import Noted, Reasoned
+from veinline.records import Acted, Reasoned
 from veinline.timeutil import require_aware
-from veinline.validation import (
-    ParseableEnum,
-    cleaned_record,
-    require_identifier,
-    require_int_range,
-)
 
 # Reaction-suspect thresholds against baseline (service policy).
 TEMP_RISE_TENTHS = 10            # 1.0C rise ...
@@ -45,7 +40,7 @@ FIFTEEN_MINUTES = timedelta(minutes=15)
 ONE_HOUR = timedelta(hours=1)
 
 
-class VitalsPhase(ParseableEnum):
+class VitalsPhase(validation.ParseableEnum):
     BASELINE = "baseline"
     FIFTEEN_MINUTE = "fifteen_minute"
     HOURLY = "hourly"
@@ -58,7 +53,7 @@ class VitalsPhase(ParseableEnum):
 
 
 @dataclass(frozen=True)
-class VitalsObservation(Noted):
+class VitalsObservation(Acted):
     """One observation set; temperature in exact tenths of a degree."""
 
     observation_id: str
@@ -69,7 +64,6 @@ class VitalsObservation(Noted):
     pulse_bpm: int
     systolic_mmhg: int
     diastolic_mmhg: int
-    actor: str = ""
 
     @property
     def temperature_c(self) -> Fraction:
@@ -79,19 +73,19 @@ class VitalsObservation(Noted):
 def validate_vitals(observation: VitalsObservation) -> VitalsObservation:
     """Refuse implausible observations; return the record cleaned."""
     require_aware(observation.observed_at)
-    require_int_range(observation.temperature_tenths_c, "temperature_tenths_c",
+    validation.require_int_range(observation.temperature_tenths_c, "temperature_tenths_c",
                       minimum=300, maximum=450, code="administration_temperature_out_of_range")
-    require_int_range(observation.pulse_bpm, "pulse_bpm", minimum=20, maximum=250,
+    validation.require_int_range(observation.pulse_bpm, "pulse_bpm", minimum=20, maximum=250,
                       code="administration_pulse_out_of_range")
-    require_int_range(observation.systolic_mmhg, "systolic_mmhg", minimum=40, maximum=300,
-                      code="administration_systolic_out_of_range")
-    require_int_range(observation.diastolic_mmhg, "diastolic_mmhg", minimum=20, maximum=200,
-                      code="administration_diastolic_out_of_range")
+    validation.require_int_range(observation.systolic_mmhg, "systolic_mmhg", minimum=40,
+                                 maximum=300, code="administration_systolic_out_of_range")
+    validation.require_int_range(observation.diastolic_mmhg, "diastolic_mmhg", minimum=20,
+                                 maximum=200, code="administration_diastolic_out_of_range")
     if observation.systolic_mmhg <= observation.diastolic_mmhg:
         reject("systolic pressure must exceed diastolic",
                "administration_blood_pressure_inverted")
-    return cleaned_record(observation, observation_id=require_identifier,
-                          episode_id=require_identifier)
+    return validation.cleaned_record(observation, observation_id=validation.require_identifier,
+                          episode_id=validation.require_identifier)
 
 
 @dataclass(frozen=True)

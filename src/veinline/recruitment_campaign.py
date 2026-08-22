@@ -7,19 +7,13 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 
+from veinline import validation
 from veinline.blood import BloodGroup, ComponentType
 from veinline.failures import reject
 from veinline.orders import normalise_antigens
 from veinline.phenotypes import ANTIGEN_ORDER
 from veinline.records import Noted
 from veinline.timeutil import require_aware
-from veinline.validation import (
-    ParseableEnum,
-    ensure_transition,
-    require_identifier,
-    require_int_range,
-    require_text,
-)
 
 MAX_GOAL_UNITS = 100_000
 
@@ -27,7 +21,7 @@ MAX_GOAL_UNITS = 100_000
 MAX_CAMPAIGN_DAYS = 366
 
 
-class CampaignStatus(ParseableEnum):
+class CampaignStatus(validation.ParseableEnum):
     DRAFT = "draft"
     ACTIVE = "active"
     COMPLETED = "completed"
@@ -50,7 +44,7 @@ CAMPAIGN_TRANSITIONS: dict[CampaignStatus, frozenset[CampaignStatus]] = {
 }
 
 
-class ContactChannel(ParseableEnum):
+class ContactChannel(validation.ParseableEnum):
     EMAIL = "email"
     SMS = "sms"
     PHONE = "phone"
@@ -80,8 +74,8 @@ class Campaign(Noted):
 
 def validate_campaign(campaign: Campaign) -> Campaign:
     """Normalise a campaign, refusing an unusable target or window."""
-    campaign_id = require_identifier(campaign.campaign_id, "campaign_id")
-    name = require_text(campaign.name, "campaign_name",
+    campaign_id = validation.require_identifier(campaign.campaign_id, "campaign_id")
+    name = validation.require_text(campaign.name, "campaign_name",
                         message="campaign name must not be blank")
     antigens = normalise_antigens(campaign.required_antigens)
     if antigens and campaign.component_type not in (
@@ -93,7 +87,8 @@ def validate_campaign(campaign: Campaign) -> Campaign:
         reject("campaign end must not be before its start", "bad_campaign_window")
     if (campaign.ends_on - campaign.starts_on).days + 1 > MAX_CAMPAIGN_DAYS:
         reject(f"campaign window exceeds {MAX_CAMPAIGN_DAYS} days", "campaign_window_too_long")
-    require_int_range(campaign.goal_units, "goal_units", minimum=1, maximum=MAX_GOAL_UNITS)
+    validation.require_int_range(
+        campaign.goal_units, "goal_units", minimum=1, maximum=MAX_GOAL_UNITS)
     ordered = tuple(name for name in ANTIGEN_ORDER if name in antigens)
     return replace(campaign, campaign_id=campaign_id, name=name, required_antigens=ordered,
                    notes=campaign.notes.strip())
@@ -101,11 +96,11 @@ def validate_campaign(campaign: Campaign) -> Campaign:
 
 def transition_campaign(campaign: Campaign, target: CampaignStatus) -> Campaign:
     """Move a campaign to ``target`` if its lifecycle allows it."""
-    ensure_transition(campaign.status, target, CAMPAIGN_TRANSITIONS, entity="campaign")
+    validation.ensure_transition(campaign.status, target, CAMPAIGN_TRANSITIONS, entity="campaign")
     return replace(campaign, status=target)
 
 
-class InvitationStatus(ParseableEnum):
+class InvitationStatus(validation.ParseableEnum):
     INVITED = "invited"
     RESPONDED = "responded"
     BOOKED = "booked"
@@ -162,8 +157,8 @@ class Invitation(Noted):
 
 def validate_invitation(invitation: Invitation) -> Invitation:
     """Normalise an invitation, refusing inconsistent answer timing."""
-    campaign_id = require_identifier(invitation.campaign_id, "campaign_id")
-    donor_id = require_identifier(invitation.donor_id, "donor_id")
+    campaign_id = validation.require_identifier(invitation.campaign_id, "campaign_id")
+    donor_id = validation.require_identifier(invitation.donor_id, "donor_id")
     require_aware(invitation.invited_at)
     answered = invitation.responded_at
     if invitation.status.is_response and answered is None:
@@ -183,7 +178,8 @@ def validate_invitation(invitation: Invitation) -> Invitation:
 def respond_invitation(invitation: Invitation, target: InvitationStatus,
                        *, at: datetime) -> Invitation:
     """Move an invitation through the funnel, stamping a first answer."""
-    ensure_transition(invitation.status, target, INVITATION_TRANSITIONS, entity="invitation")
+    validation.ensure_transition(
+        invitation.status, target, INVITATION_TRANSITIONS, entity="invitation")
     require_aware(at)
     if at < invitation.invited_at:
         reject("answer recorded before the invitation was sent", "responded_before_invited")

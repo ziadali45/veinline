@@ -8,18 +8,11 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime
 from decimal import Decimal
 
+from veinline import validation
 from veinline.failures import reject
 from veinline.lab_qc import require_qc_decimal
 from veinline.records import Noted
 from veinline.timeutil import require_aware
-from veinline.validation import (
-    ParseableEnum,
-    cleaned_record,
-    parse_enum,
-    require_identifier,
-    require_text,
-    transitioned,
-)
 
 MAX_DISTRIBUTIONS_PER_YEAR = 52
 
@@ -31,7 +24,7 @@ def _require_positive_sd(assigned_sd: Decimal) -> Decimal:
                "assigned_sd_not_positive")
     return checked
 
-class EqaDiscipline(ParseableEnum):
+class EqaDiscipline(validation.ParseableEnum):
     BLOOD_GROUPING = "blood_grouping"
     INFECTIOUS_SCREENING = "infectious_screening"
     HAEMATOLOGY = "haematology"
@@ -40,7 +33,7 @@ class EqaDiscipline(ParseableEnum):
 
     @classmethod
     def parse(cls, text: str) -> EqaDiscipline:
-        return parse_enum(cls, text, field="discipline")
+        return validation.parse_enum(cls, text, field="discipline")
 
 
 @dataclass(frozen=True)
@@ -59,11 +52,12 @@ def validate_scheme(scheme: EqaScheme) -> EqaScheme:
     if not 1 <= scheme.distributions_per_year <= MAX_DISTRIBUTIONS_PER_YEAR:
         reject("distributions_per_year must be between 1 and "
                f"{MAX_DISTRIBUTIONS_PER_YEAR}", "distributions_per_year_out_of_range")
-    return cleaned_record(scheme, scheme_id=require_identifier, name=require_text,
-                          provider=require_text)
+    return validation.cleaned_record(
+        scheme, scheme_id=validation.require_identifier, name=validation.require_text,
+        provider=validation.require_text)
 
 
-class DistributionStatus(ParseableEnum):
+class DistributionStatus(validation.ParseableEnum):
     PLANNED = "planned"
     OPEN = "open"
     SUBMITTED = "submitted"
@@ -73,7 +67,7 @@ class DistributionStatus(ParseableEnum):
 
     @classmethod
     def parse(cls, text: str) -> DistributionStatus:
-        return parse_enum(cls, text, field="distribution_status")
+        return validation.parse_enum(cls, text, field="distribution_status")
 
 
 # A round is planned, opened when the samples arrive, submitted once
@@ -105,7 +99,7 @@ class EqaDistribution(Noted):
     status: DistributionStatus = DistributionStatus.PLANNED
 
     def transition_to(self, target: DistributionStatus) -> EqaDistribution:
-        return transitioned(self, target, DISTRIBUTION_TRANSITIONS,
+        return validation.transitioned(self, target, DISTRIBUTION_TRANSITIONS,
                             entity="distribution")
 
     def is_overdue(self, on: date) -> bool:
@@ -117,8 +111,9 @@ class EqaDistribution(Noted):
 def validate_distribution(distribution: EqaDistribution) -> EqaDistribution:
     if distribution.closes_on < distribution.issued_on:
         reject("closes_on cannot be before issued_on", "closes_before_issued")
-    return cleaned_record(distribution, distribution_id=require_identifier,
-                          scheme_id=require_identifier, reference=require_text)
+    return validation.cleaned_record(
+        distribution, distribution_id=validation.require_identifier,
+        scheme_id=validation.require_identifier, reference=validation.require_text)
 
 
 @dataclass(frozen=True)
@@ -151,9 +146,10 @@ def validate_sample(sample: EqaSample) -> EqaSample:
     if sample.assigned_value is not None and sample.assigned_sd is not None:
         assigned = require_qc_decimal(sample.assigned_value, "assigned_value")
         sd = _require_positive_sd(sample.assigned_sd)
-    return cleaned_record(sample, sample_id=require_identifier,
-                          distribution_id=require_identifier, analyte=require_identifier,
-                          unit=require_text, assigned_value=assigned, assigned_sd=sd)
+    return validation.cleaned_record(
+        sample, sample_id=validation.require_identifier,
+        distribution_id=validation.require_identifier, analyte=validation.require_identifier,
+        unit=validation.require_text, assigned_value=assigned, assigned_sd=sd)
 
 
 @dataclass(frozen=True)
@@ -172,14 +168,15 @@ class ParticipantResult(Noted):
 
 def validate_result(result: ParticipantResult) -> ParticipantResult:
     require_aware(result.reported_at, message="reported_at must carry a timezone")
-    return replace(result, result_id=require_identifier(result.result_id, "result_id"),
-                   distribution_id=require_identifier(result.distribution_id,
+    return replace(result, result_id=validation.require_identifier(result.result_id, "result_id"),
+                   distribution_id=validation.require_identifier(result.distribution_id,
                                                       "distribution_id"),
-                   sample_id=require_identifier(result.sample_id, "sample_id"),
-                   participant_id=require_identifier(result.participant_id, "participant_id"),
+                   sample_id=validation.require_identifier(result.sample_id, "sample_id"),
+                   participant_id=validation.require_identifier(
+                       result.participant_id, "participant_id"),
                    value=require_qc_decimal(result.value, "value"),
-                   method=require_text(result.method, "method"),
-                   reported_by=require_text(result.reported_by, "reported_by"),
+                   method=validation.require_text(result.method, "method"),
+                   reported_by=validation.require_text(result.reported_by, "reported_by"),
                    notes=result.notes.strip())
 
 

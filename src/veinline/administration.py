@@ -19,18 +19,11 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from fractions import Fraction
 
+from veinline import validation
 from veinline.blood import ComponentType
 from veinline.failures import block, reject
-from veinline.records import Noted, Reasoned
+from veinline.records import Acted, Reasoned
 from veinline.timeutil import elapsed_minutes, require_aware
-from veinline.validation import (
-    ParseableEnum,
-    cleaned_record,
-    ensure_transition,
-    require_identifier,
-    require_int_range,
-    require_text,
-)
 
 # Maximum wall minutes from start to finish per component, pauses
 # included. Cellular and plasma units get the standard four hours;
@@ -42,7 +35,7 @@ MAX_DURATION_MINUTES: dict[ComponentType, int] = {
 }
 MIN_VOLUME_ML, MAX_VOLUME_ML = 5, 1500
 MIN_RATE_ML_HR, MAX_RATE_ML_HR = 5, 1000
-class EpisodeStatus(ParseableEnum):
+class EpisodeStatus(validation.ParseableEnum):
     PLANNED = "planned"
     CHECKING = "checking"
     RUNNING = "running"
@@ -66,7 +59,7 @@ TRANSITIONS: dict[EpisodeStatus, frozenset[EpisodeStatus]] = {
 }
 
 
-class EventKind(ParseableEnum):
+class EventKind(validation.ParseableEnum):
     STARTED = "started"
     INTERRUPTED = "interrupted"
     RESUMED = "resumed"
@@ -74,7 +67,7 @@ class EventKind(ParseableEnum):
     ABANDONED = "abandoned"
 
 
-class WastageReason(ParseableEnum):
+class WastageReason(validation.ParseableEnum):
     REACTION_SUSPECTED = "reaction_suspected"
     PATIENT_DETERIORATION = "patient_deterioration"
     UNIT_DEFECT = "unit_defect"
@@ -84,7 +77,7 @@ class WastageReason(ParseableEnum):
 
 
 @dataclass(frozen=True)
-class Episode(Noted):
+class Episode(Acted):
     """One prescribed unit for one patient, and where it stands."""
 
     episode_id: str
@@ -101,7 +94,6 @@ class Episode(Noted):
     ended_at: datetime | None = None
     infused_volume_ml: int = 0
     wastage_reason: str = ""
-    actor: str = ""
 
 
 def validate_episode(episode: Episode) -> Episode:
@@ -110,10 +102,10 @@ def validate_episode(episode: Episode) -> Episode:
     if not episode.consent_confirmed:
         reject("transfusion consent is not confirmed for this episode",
                "administration_consent_not_confirmed")
-    require_int_range(episode.prescribed_volume_ml, "prescribed_volume_ml",
+    validation.require_int_range(episode.prescribed_volume_ml, "prescribed_volume_ml",
                       minimum=MIN_VOLUME_ML, maximum=MAX_VOLUME_ML,
                       code="administration_volume_out_of_range")
-    require_int_range(episode.prescribed_rate_ml_hr, "prescribed_rate_ml_hr",
+    validation.require_int_range(episode.prescribed_rate_ml_hr, "prescribed_rate_ml_hr",
                       minimum=MIN_RATE_ML_HR, maximum=MAX_RATE_ML_HR,
                       code="administration_rate_out_of_range")
     implied = Fraction(episode.prescribed_volume_ml * 60, episode.prescribed_rate_ml_hr)
@@ -121,13 +113,14 @@ def validate_episode(episode: Episode) -> Episode:
         reject(f"prescribed rate needs {implied} minutes, beyond the "
                f"{MAX_DURATION_MINUTES[episode.component_type]}-minute maximum for "
                f"{episode.component_type.value}", "administration_prescribed_rate_too_slow")
-    return cleaned_record(episode, episode_id=require_identifier,
-                          patient_ref=require_identifier, unit_id=require_identifier,
-                          indication=require_text)
+    return validation.cleaned_record(
+        episode, episode_id=validation.require_identifier,
+        patient_ref=validation.require_identifier, unit_id=validation.require_identifier,
+        indication=validation.require_text)
 
 
 @dataclass(frozen=True)
-class BedsideCheck(Noted):
+class BedsideCheck(Acted):
     """The two-person identity check at the bedside, as recorded."""
 
     check_id: str
@@ -137,7 +130,6 @@ class BedsideCheck(Noted):
     unit_match: bool
     patient_match: bool
     checked_at: datetime
-    actor: str = ""
 
 
 @dataclass(frozen=True)
@@ -150,10 +142,10 @@ class CheckVerdict(Reasoned):
 def assess_check(check: BedsideCheck) -> CheckVerdict:
     """Judge one bedside check; every failure is a named code."""
     require_aware(check.checked_at)
-    cleaned = cleaned_record(check, check_id=require_identifier,
-                             episode_id=require_identifier,
-                             checker_one=require_identifier,
-                             checker_two=require_identifier)
+    cleaned = validation.cleaned_record(check, check_id=validation.require_identifier,
+                             episode_id=validation.require_identifier,
+                             checker_one=validation.require_identifier,
+                             checker_two=validation.require_identifier)
     reasons: list[str] = []
     if cleaned.checker_one == cleaned.checker_two:
         reasons.append("administration_checkers_not_distinct")
@@ -165,7 +157,7 @@ def assess_check(check: BedsideCheck) -> CheckVerdict:
 
 
 @dataclass(frozen=True)
-class AdministrationEvent(Noted):
+class AdministrationEvent(Acted):
     """One start, pause, resume, or end, with volume so far."""
 
     event_id: str
@@ -174,12 +166,11 @@ class AdministrationEvent(Noted):
     occurred_at: datetime
     infused_volume_ml: int = 0
     reason: str = ""
-    actor: str = ""
 
 
 def moved(episode: Episode, target: EpisodeStatus, **changes: object) -> Episode:
     """``episode`` in ``target`` status, refused if the table forbids it."""
-    ensure_transition(episode.status, target, TRANSITIONS, entity="administration")
+    validation.ensure_transition(episode.status, target, TRANSITIONS, entity="administration")
     return replace(episode, status=target, **changes)  # type: ignore[arg-type]
 
 

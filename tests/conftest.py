@@ -16,6 +16,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from typing import TypeVar
 
 import pytest
 
@@ -29,6 +30,18 @@ from veinline.timeutil import format_datetime
 TODAY = date(2026, 12, 24)
 NOW = datetime(2026, 12, 24, 9, 30, tzinfo=timezone.utc)
 ACTOR = "nurse-1"
+
+RecordT = TypeVar("RecordT")
+
+
+def build(record_type: type[RecordT], defaults: dict[str, object],
+          changes: dict[str, object]) -> RecordT:
+    """One record from factory defaults with per-test overrides.
+
+    Area factories spell their defaults once and pass the caller's
+    ``**changes`` through here instead of repeating the merge.
+    """
+    return record_type(**{**defaults, **changes})  # type: ignore[arg-type]
 
 
 def refused(code: str, call: Callable[[], object]) -> None:

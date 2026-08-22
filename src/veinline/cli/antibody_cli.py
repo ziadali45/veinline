@@ -53,9 +53,8 @@ def register(sub: cli.SubParsers) -> None:
     cell.add_argument("--enzyme-grade", type=int, default=None,
                       help="enzyme-phase reaction grade 0..4")
     cli.add_mutation_arguments(cell)
-    analyse = commands.add_parser(
-        "analyse", help="rule-out and identification verdict; exit 1 unresolved")
-    analyse.add_argument("case_id")
+    cli.add_command(commands, "analyse",
+                    "rule-out and identification verdict; exit 1 unresolved", "case_id")
     conclude = commands.add_parser(
         "conclude", help="sign off specificities; writes permanent history")
     conclude.add_argument("case_id")
@@ -67,9 +66,7 @@ def register(sub: cli.SubParsers) -> None:
                             ("resume", "return an inconclusive case to work"),
                             ("close", "close a concluded or inconclusive case"),
                             ("cancel", "cancel an open investigation")):
-        command = commands.add_parser(verb, help=help_text)
-        command.add_argument("case_id")
-        cli.add_mutation_arguments(command)
+        cli.add_command(commands, verb, help_text, "case_id", mutation=True)
     history = commands.add_parser(
         "history", help="permanent historical antibodies; exit 1 if units "
                         "must be antigen-negative")
@@ -105,8 +102,7 @@ def _open(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         screen_result=ab.ScreenResult.parse(args.screen),
         opened_on=at.date(), actor=args.actor, notes=args.notes)
     stored = AntibodyStore(store).open_case(case, at=at, actor=args.actor)
-    return cli.emit(args, {"case": render_values(stored)},
-                    _case_line(stored), out)
+    return cli.emit_record(args, "case", stored, _case_line(stored), out)
 
 
 def _cell(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -184,16 +180,14 @@ def _conclude(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 
 
 def _move(verb: str) -> cli.Handler:
-    def handler(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    def call(args: argparse.Namespace, store: Store) -> ab.InvestigationCase:
         area = AntibodyStore(store)
         moves = {"inconclusive": area.mark_inconclusive,
                  "resume": area.resume, "close": area.close_case,
                  "cancel": area.cancel_case}
-        case = moves[verb](args.case_id, at=cli.at_moment(args),
-                           actor=args.actor)
-        return cli.emit(args, {"case": render_values(case)},
-                        _case_line(case), out)
-    return handler
+        return moves[verb](args.case_id, at=cli.at_moment(args), actor=args.actor)
+
+    return cli.record_handler("case", _case_line, call)
 
 
 def _history(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -227,13 +221,12 @@ def _history_record(args: argparse.Namespace, store: Store,
     return cli.emit(args, {"history": render_values(stored)}, text, out)
 
 
-def _list(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    cases = AntibodyStore(store).list_cases(
-        patient_ref=args.patient,
-        status=cli.parse_or_none(ab.CaseStatus, args.status),
-        **cli.page_kwargs(args))
-    return cli.emit_records(args, "cases", cases, _case_line,
-                            "no cases", out=out)
+_list = cli.list_handler(
+    "cases",
+    lambda args, store: AntibodyStore(store).list_cases(
+        patient_ref=args.patient, status=cli.parse_or_none(ab.CaseStatus, args.status),
+        **cli.page_kwargs(args)),
+    _case_line, "no cases")
 
 
 AREA = cli.DbArea("antibody", register, cli.area_run(
