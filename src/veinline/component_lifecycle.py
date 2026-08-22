@@ -11,25 +11,18 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import datetime
 
+from veinline import components as units
 from veinline.component_records import ANCESTOR_CTE, ComponentRepository
-from veinline.components import (
-    ComponentStatus,
-    ComponentUnit,
-    DiscardReason,
-    ProcessingAction,
-    apply_processing,
-    validate_discard,
-)
 from veinline.donations import DonationStatus
 from veinline.failures import block
 from veinline.timeutil import format_datetime
 
 # Stamp column per action; a closed enum mapping, never operator input.
-_STAMP_COLUMNS: dict[ProcessingAction, str] = {
-    ProcessingAction.IRRADIATE: "irradiated_at",
-    ProcessingAction.WASH: "washed_at",
-    ProcessingAction.FREEZE: "frozen_at",
-    ProcessingAction.THAW: "thawed_at",
+_STAMP_COLUMNS: dict[units.ProcessingAction, str] = {
+    units.ProcessingAction.IRRADIATE: "irradiated_at",
+    units.ProcessingAction.WASH: "washed_at",
+    units.ProcessingAction.FREEZE: "frozen_at",
+    units.ProcessingAction.THAW: "thawed_at",
 }
 
 
@@ -37,10 +30,10 @@ class ComponentLifecycle(ComponentRepository):
     """Post-preparation writes against one Veinline database."""
 
     def process_unit(
-        self, unit_id: str, action: ProcessingAction, *, actor: str, at: datetime
-    ) -> ComponentUnit:
+        self, unit_id: str, action: units.ProcessingAction, *, actor: str, at: datetime
+    ) -> units.ComponentUnit:
         with self._write(actor, at) as who:
-            processed = apply_processing(self._fetch(unit_id), action, at)
+            processed = units.apply_processing(self._fetch(unit_id), action, at)
             self._update("component_units", unit_id,
                          {_STAMP_COLUMNS[action]: format_datetime(at),
                           "expires_at": format_datetime(processed.expires_at)})
@@ -49,12 +42,12 @@ class ComponentLifecycle(ComponentRepository):
             return processed
 
     def discard_unit(
-        self, unit_id: str, reason: DiscardReason, *, actor: str, notes: str = ""
-    ) -> ComponentUnit:
-        cleaned = validate_discard(reason, notes)
+        self, unit_id: str, reason: units.DiscardReason, *, actor: str, notes: str = ""
+    ) -> units.ComponentUnit:
+        cleaned = units.validate_discard(reason, notes)
         with self._write(actor) as who:
             unit = self._fetch(unit_id)
-            moved = unit.transition_to(ComponentStatus.DISCARDED, discard_reason=reason)
+            moved = unit.transition_to(units.ComponentStatus.DISCARDED, discard_reason=reason)
             final_notes = cleaned or unit.notes
             self._update("component_units", unit_id,
                          {"status": "discarded", "discard_reason": reason.value,
@@ -63,30 +56,30 @@ class ComponentLifecycle(ComponentRepository):
                              reason.value + (f": {cleaned}" if cleaned else ""))
             return replace(moved, notes=final_notes)
 
-    def expire_unit(self, unit_id: str, *, actor: str, at: datetime) -> ComponentUnit:
+    def expire_unit(self, unit_id: str, *, actor: str, at: datetime) -> units.ComponentUnit:
         with self._write(actor, at) as who:
             unit = self._fetch(unit_id)
             if at < unit.expires_at:
                 block(f"{unit_id} expires {unit.expires_at.isoformat()}", "unit_not_expired_yet")
-            moved = self._move(unit, ComponentStatus.EXPIRED)
+            moved = self._move(unit, units.ComponentStatus.EXPIRED)
             self._audit_unit(who, "component.expire", unit_id, format_datetime(unit.expires_at))
             return moved
 
     def release_unit(self, unit_id: str, *, actor: str,
-                     at: datetime | None = None) -> ComponentUnit:
+                     at: datetime | None = None) -> units.ComponentUnit:
         with self._write(actor, at) as who:
             unit = self._fetch(unit_id)
-            if unit.status is not ComponentStatus.QUARANTINED:
+            if unit.status is not units.ComponentStatus.QUARANTINED:
                 # Reuse the state machine so the code stays stable.
-                unit.transition_to(ComponentStatus.AVAILABLE)
+                unit.transition_to(units.ComponentStatus.AVAILABLE)
             if at is not None:
                 unit.ensure_ready_at(at)
             self._ensure_donations_released(unit)
-            moved = self._move(unit, ComponentStatus.AVAILABLE)
+            moved = self._move(unit, units.ComponentStatus.AVAILABLE)
             self._audit_unit(who, "component.release", unit_id, unit.blood_group.value)
             return moved
 
-    def _ensure_donations_released(self, unit: ComponentUnit) -> None:
+    def _ensure_donations_released(self, unit: units.ComponentUnit) -> None:
         source_rows = self._query(
             f"{ANCESTOR_CTE} SELECT DISTINCT d.donation_id, d.status FROM lineage"
             " JOIN component_units u ON u.unit_id = lineage.unit_id"

@@ -7,18 +7,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date
 
+from veinline import validation
 from veinline.records import Noted
 from veinline.timeutil import add_months
-from veinline.validation import (
-    ParseableEnum,
-    cleaned_record,
-    require_identifier,
-    require_int_range,
-    require_text,
-)
 
 
-class CompetencyArea(ParseableEnum):
+class CompetencyArea(validation.ParseableEnum):
     COLLECTION = "collection"
     TESTING = "testing"
     COMPONENTS = "components"
@@ -27,14 +21,14 @@ class CompetencyArea(ParseableEnum):
     CLINICAL = "clinical"
 
 
-class AssessmentMethod(ParseableEnum):
+class AssessmentMethod(validation.ParseableEnum):
     OBSERVATION = "observation"
     EXAMINATION = "examination"
     SIMULATION = "simulation"
     PORTFOLIO = "portfolio"
 
 
-class AssessmentOutcome(ParseableEnum):
+class AssessmentOutcome(validation.ParseableEnum):
     COMPETENT = "competent"
     NOT_YET = "not_yet"
 
@@ -57,8 +51,10 @@ def validate_definition(definition: CompetencyDefinition) -> CompetencyDefinitio
     longer than five years outlives the procedures it certifies, so
     both ends are refused rather than quietly stored.
     """
-    require_int_range(definition.validity_months, "validity_months", minimum=1, maximum=60)
-    return cleaned_record(definition, competency_id=require_identifier, title=require_text)
+    validation.require_int_range(
+        definition.validity_months, "validity_months", minimum=1, maximum=60)
+    return validation.cleaned_record(
+        definition, competency_id=validation.require_identifier, title=validation.require_text)
 
 
 @dataclass(frozen=True)
@@ -79,8 +75,9 @@ def validate_staff_member(member: StaffMember) -> StaffMember:
     a competency back to the actor on a mutation, which is the whole
     point of keeping the record.
     """
-    return cleaned_record(member, staff_id=require_identifier, operator_name=require_text,
-                          full_name=require_text, job_title=member.job_title.strip())
+    return validation.cleaned_record(
+        member, staff_id=validation.require_identifier, operator_name=validation.require_text,
+        full_name=validation.require_text, job_title=member.job_title.strip())
 
 
 @dataclass(frozen=True)
@@ -96,15 +93,16 @@ class TrainingRecord(Noted):
 
 def _subject_ids(staff_id: str, competency_id: str) -> tuple[str, str]:
     """Validated (staff, competency) pair both ledger records carry."""
-    return (require_identifier(staff_id, "staff_id"),
-            require_identifier(competency_id, "competency_id"))
+    return (validation.require_identifier(staff_id, "staff_id"),
+            validation.require_identifier(competency_id, "competency_id"))
 
 
 def validate_training(record: TrainingRecord) -> TrainingRecord:
     """Return a normalised training record naming who taught it."""
     staff_id, competency_id = _subject_ids(record.staff_id, record.competency_id)
-    return cleaned_record(record, staff_id=staff_id, competency_id=competency_id,
-                          training_id=require_identifier, trainer=require_text)
+    return validation.cleaned_record(
+        record, staff_id=staff_id, competency_id=competency_id,
+        training_id=validation.require_identifier, trainer=validation.require_text)
 
 
 @dataclass(frozen=True)
@@ -128,9 +126,10 @@ def validate_assessment(assessment: CompetencyAssessment) -> CompetencyAssessmen
     verdict rests on must be recorded with it, either way it went.
     """
     staff_id, competency_id = _subject_ids(assessment.staff_id, assessment.competency_id)
-    return cleaned_record(assessment, staff_id=staff_id, competency_id=competency_id,
-                          assessment_id=require_identifier, assessor=require_text,
-                          evidence=require_text)
+    return validation.cleaned_record(
+        assessment, staff_id=staff_id, competency_id=competency_id,
+        assessment_id=validation.require_identifier, assessor=validation.require_text,
+        evidence=validation.require_text)
 
 
 def renewal_due(definition: CompetencyDefinition, assessment: CompetencyAssessment) -> date:

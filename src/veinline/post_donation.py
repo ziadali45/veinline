@@ -19,7 +19,7 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 
 from veinline.failures import reject
-from veinline.records import Noted, Reasoned
+from veinline.records import Acted, Reasoned
 from veinline.timeutil import require_aware
 from veinline.validation import ParseableEnum, cleaned_record, require_identifier, require_text
 
@@ -116,7 +116,7 @@ _TERMINAL = frozenset({ComponentState.EXPIRED, ComponentState.DISCARDED})
 
 
 @dataclass(frozen=True)
-class PdiReport(Noted):
+class PdiReport(Acted):
     """One donor-initiated report against one donation."""
 
     report_id: str
@@ -132,7 +132,6 @@ class PdiReport(Noted):
     triaged_at: datetime | None = None
     actioned_at: datetime | None = None
     closed_at: datetime | None = None
-    actor: str = ""
 
     @property
     def onset_days_after_donation(self) -> int:
@@ -387,7 +386,7 @@ def sla_verdict(report: PdiReport, assessment: PdiAssessment, *,
 
 
 @dataclass(frozen=True)
-class ComponentAction(Noted):
+class ComponentAction(Acted):
     """One stored disposition, mirroring ``pdi_component_actions``."""
 
     action_id: str
@@ -397,7 +396,6 @@ class ComponentAction(Noted):
     disposition: Disposition
     reason: str
     hospital_id: str = ""
-    actor: str = ""
 
 
 class LetterTemplate(ParseableEnum):
@@ -415,7 +413,7 @@ class NotificationChannel(ParseableEnum):
 
 
 @dataclass(frozen=True)
-class DonorNotification(Noted):
+class DonorNotification(Acted):
     """One recorded dispatch of a donor letter, by channel and date."""
 
     notification_id: str
@@ -424,7 +422,6 @@ class DonorNotification(Noted):
     template: LetterTemplate
     channel: NotificationChannel
     dispatched_on: date
-    actor: str = ""
 
 
 def select_template(report: PdiReport, assessment: PdiAssessment) -> LetterTemplate:

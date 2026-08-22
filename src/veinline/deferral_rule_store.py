@@ -17,21 +17,8 @@ import json
 from dataclasses import dataclass
 from datetime import date
 
+from veinline import deferral_rules as dr
 from veinline.assessment_store import AssessmentStore
-from veinline.deferral_rules import (
-    CATALOGUE_VERSION,
-    QUESTIONS,
-    RULES,
-    DeferralRule,
-    ScreeningAnswers,
-    ScreeningFinding,
-    ScreeningOutcome,
-    ScreeningQuestion,
-    answers_from_payload,
-    answers_payload,
-    evaluate_screening,
-    validate_answers,
-)
 from veinline.deferrals import DeferralKind, DonorDeferral
 from veinline.donors import Donor
 from veinline.records import Noted
@@ -63,8 +50,8 @@ class RecordedScreening(Noted):
     screening_id: str
     donor_id: str
     screened_on: date
-    answers: ScreeningAnswers
-    outcome: ScreeningOutcome
+    answers: dr.ScreeningAnswers
+    outcome: dr.ScreeningOutcome
     deferral_id: str | None
     actor: str
 
@@ -72,16 +59,16 @@ class RecordedScreening(Noted):
 class DeferralRuleStore(Repository):
     """Screenings and the rule catalogue, composing deferrals."""
 
-    def questions(self) -> tuple[ScreeningQuestion, ...]:
+    def questions(self) -> tuple[dr.ScreeningQuestion, ...]:
         """The questionnaire, in the order it is asked."""
-        return QUESTIONS
+        return dr.QUESTIONS
 
-    def rules_catalogue(self) -> tuple[str, tuple[DeferralRule, ...]]:
+    def rules_catalogue(self) -> tuple[str, tuple[dr.DeferralRule, ...]]:
         """Catalogue version plus every rule, for listing and audit."""
-        return CATALOGUE_VERSION, RULES
+        return dr.CATALOGUE_VERSION, dr.RULES
 
     def record_screening(
-        self, screening_id: str, donor_id: str, on: date, answers: ScreeningAnswers, *,
+        self, screening_id: str, donor_id: str, on: date, answers: dr.ScreeningAnswers, *,
         actor: str, notes: str = "",
     ) -> RecordedScreening:
         """Screen, persist, and derive the deferral in one transaction.
@@ -95,11 +82,11 @@ class DeferralRuleStore(Repository):
             require_identifier(donor_id, "donor_id")
             donor = self._store.get_donor(donor_id)
             self._require_new("donor_screenings", screening_id, "duplicate_screening")
-            cleaned = validate_answers(answers, on=on)
-            outcome = evaluate_screening(cleaned, on=on)
+            cleaned = dr.validate_answers(answers, on=on)
+            outcome = dr.evaluate_screening(cleaned, on=on)
             record = ScreeningRecord(
                 screening_id, donor_id, on, outcome.catalogue_version,
-                json.dumps(answers_payload(cleaned), sort_keys=True), outcome.eligible,
+                json.dumps(dr.answers_payload(cleaned), sort_keys=True), outcome.eligible,
                 outcome.permanent, outcome.earliest_eligible_on, outcome.reassess_on,
                 None, screener, notes=notes.strip())
             self._insert("donor_screenings", record)
@@ -113,7 +100,7 @@ class DeferralRuleStore(Repository):
             return self.get_screening(screening_id)
 
     def _derive_deferral(
-        self, record: ScreeningRecord, outcome: ScreeningOutcome, donor: Donor, *, actor: str
+        self, record: ScreeningRecord, outcome: dr.ScreeningOutcome, donor: Donor, *, actor: str
     ) -> str | None:
         if outcome.eligible or donor.permanently_deferred:
             return None
@@ -150,12 +137,12 @@ class DeferralRuleStore(Repository):
         # Rowid order is insertion order: the order findings fired in,
         # preserved even if a later catalogue would judge differently.
         findings = self._page("screening_findings", {"screening_id": record.screening_id},
-                              "rowid", ScreeningFinding, limit=1000)
-        outcome = ScreeningOutcome(
+                              "rowid", dr.ScreeningFinding, limit=1000)
+        outcome = dr.ScreeningOutcome(
             record.screened_on, record.eligible, record.permanent,
             record.earliest_eligible_on, record.reassess_on, findings,
             record.catalogue_version)
-        answers = answers_from_payload(json.loads(record.answers_json))
+        answers = dr.answers_from_payload(json.loads(record.answers_json))
         return RecordedScreening(
             record.screening_id, record.donor_id, record.screened_on, answers, outcome,
             record.deferral_id, record.actor, notes=record.notes)

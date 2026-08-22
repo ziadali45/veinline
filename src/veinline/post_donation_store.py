@@ -22,7 +22,6 @@ from veinline import post_donation as pd
 from veinline.failures import block, missing, reject
 from veinline.repository import Repository
 from veinline.timeutil import format_datetime
-from veinline.validation import validate_page
 
 _IN_STOCK = {"available", "reserved", "quarantined", "return_quarantine"}
 _TERMINAL = {"expired": pd.ComponentState.EXPIRED,
@@ -104,7 +103,6 @@ class PostDonationStore(Repository):
                      category: pd.PdiCategory | None = None,
                      limit: int = 100,
                      offset: int = 0) -> tuple[pd.PdiReport, ...]:
-        validate_page(limit, offset)
         return self._page(
             "pdi_reports",
             {"status": status, "donor_id": donor_id, "category": category},
@@ -255,10 +253,8 @@ class PostDonationStore(Repository):
 
     def actions(self, report_id: str) -> tuple[pd.ComponentAction, ...]:
         self.get(report_id)
-        return self._query_records(
-            pd.ComponentAction,
-            "SELECT * FROM pdi_component_actions WHERE report_id = ?"
-            " ORDER BY unit_id", (report_id.strip(),))
+        return self._rows_for(pd.ComponentAction, "pdi_component_actions", "report_id",
+                              report_id.strip(), "unit_id")
     def notify(self, notification: pd.DonorNotification, *, at: datetime,
                actor: str) -> pd.DonorNotification:
         """Record dispatch of the donor letter for an actioned case."""
@@ -270,22 +266,19 @@ class PostDonationStore(Repository):
             judged = self.assess(report.report_id)
             checked = pd.validate_notification(
                 replace(notification, actor=recorder), report, judged)
-            self._require_new("pdi_notifications", checked.notification_id,
-                              "duplicate_pdi_notification")
-            self._insert("pdi_notifications", checked)
-            self._audit_event(
-                recorder, "post_donation.notified", checked.report_id,
-                f"donor {checked.donor_id} {checked.template.value} "
-                f"via {checked.channel.value} "
-                f"on {checked.dispatched_on.isoformat()}")
+            self._insert_new(
+                "pdi_notifications", checked, key=checked.notification_id,
+                code="duplicate_pdi_notification", recorder=recorder,
+                action="post_donation.notified", entity=checked.report_id,
+                detail=(f"donor {checked.donor_id} {checked.template.value} "
+                        f"via {checked.channel.value} "
+                        f"on {checked.dispatched_on.isoformat()}"))
         return checked
 
     def notifications(self, report_id: str) -> tuple[pd.DonorNotification, ...]:
         self.get(report_id)
-        return self._query_records(
-            pd.DonorNotification,
-            "SELECT * FROM pdi_notifications WHERE report_id = ?"
-            " ORDER BY dispatched_on, notification_id", (report_id.strip(),))
+        return self._rows_for(pd.DonorNotification, "pdi_notifications", "report_id",
+                              report_id.strip(), "dispatched_on, notification_id")
 
     def standing(self, report_id: str, *, as_of: datetime) -> CaseStanding:
         report = self.get(report_id)

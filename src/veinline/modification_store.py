@@ -23,7 +23,6 @@ from veinline.components import ComponentStatus
 from veinline.failures import block
 from veinline.records import render_values
 from veinline.timeutil import format_datetime
-from veinline.validation import validate_page
 
 
 @dataclass(frozen=True)
@@ -74,7 +73,6 @@ class ModificationStore(ComponentRepository):
                     modification_type: md.ModificationType | None = None,
                     unit_id: str | None = None, limit: int = 100,
                     offset: int = 0) -> tuple[md.ModificationOrder, ...]:
-        validate_page(limit, offset)
         return self._page(
             "modification_orders",
             {"status": status, "modification_type": modification_type,
@@ -84,10 +82,8 @@ class ModificationStore(ComponentRepository):
 
     def aliquots(self, order_id: str) -> tuple[md.AliquotChild, ...]:
         self.get(order_id)
-        return self._query_records(
-            md.AliquotChild,
-            "SELECT * FROM modification_aliquots WHERE order_id = ?"
-            " ORDER BY sequence", (order_id.strip(),))
+        return self._rows_for(md.AliquotChild, "modification_aliquots", "order_id",
+                              order_id.strip(), "sequence")
 
     def standing(self, order_id: str, *, at: datetime) -> md.OrderStanding:
         return md.standing(self.get(order_id), at=at)
@@ -104,40 +100,41 @@ class ModificationStore(ComponentRepository):
         self._audit_event(moved.actor, action, order_id, detail)
         return moved
 
-    def approve(self, order_id: str, *, actor: str,
-                at: datetime) -> md.ModificationOrder:
+    def _decide(self, order_id: str, verb: str, *, actor: str, at: datetime,
+                reason: str = "") -> md.ModificationOrder:
+        """One decision verb: load, move in the domain, store, audit."""
         with self._write(actor, at):
             order = self.get(order_id)
-            moved = md.approve(order, actor=actor, at=at)
-            return self._transition(
-                order.order_id, moved, "modification.approve",
-                f"requested by {order.requested_by}")
+            if verb == "approve":
+                moved = md.approve(order, actor=actor, at=at)
+                detail = f"requested by {order.requested_by}"
+            elif verb == "start":
+                unit = self._fetch(order.unit_id)
+                unit.ensure_live("modification_unit_not_live")
+                moved = md.start(order, actor=actor, at=at)
+                detail = f"unit {order.unit_id}"
+            elif verb == "reject":
+                moved = md.reject_order(order, actor=actor, at=at, reason=reason)
+                detail = moved.decision_reason
+            else:
+                moved = md.cancel(order, actor=actor, at=at, reason=reason)
+                detail = moved.decision_reason
+            return self._transition(order.order_id, moved,
+                                    f"modification.{verb}", detail)
+
+    def approve(self, order_id: str, *, actor: str, at: datetime) -> md.ModificationOrder:
+        return self._decide(order_id, "approve", actor=actor, at=at)
 
     def reject(self, order_id: str, *, actor: str, at: datetime,
                reason: str) -> md.ModificationOrder:
-        with self._write(actor, at):
-            order = self.get(order_id)
-            moved = md.reject_order(order, actor=actor, at=at, reason=reason)
-            return self._transition(order.order_id, moved,
-                                    "modification.reject", moved.decision_reason)
+        return self._decide(order_id, "reject", actor=actor, at=at, reason=reason)
 
     def cancel(self, order_id: str, *, actor: str, at: datetime,
                reason: str) -> md.ModificationOrder:
-        with self._write(actor, at):
-            order = self.get(order_id)
-            moved = md.cancel(order, actor=actor, at=at, reason=reason)
-            return self._transition(order.order_id, moved,
-                                    "modification.cancel", moved.decision_reason)
+        return self._decide(order_id, "cancel", actor=actor, at=at, reason=reason)
 
-    def start(self, order_id: str, *, actor: str,
-              at: datetime) -> md.ModificationOrder:
-        with self._write(actor, at):
-            order = self.get(order_id)
-            unit = self._fetch(order.unit_id)
-            unit.ensure_live("modification_unit_not_live")
-            moved = md.start(order, actor=actor, at=at)
-            return self._transition(order.order_id, moved,
-                                    "modification.start", f"unit {order.unit_id}")
+    def start(self, order_id: str, *, actor: str, at: datetime) -> md.ModificationOrder:
+        return self._decide(order_id, "start", actor=actor, at=at)
 
     def complete(self, order_id: str, *, actor: str, at: datetime,
                  residual_leukocytes: int = 0) -> md.ModificationOrder:

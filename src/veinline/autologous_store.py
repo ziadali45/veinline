@@ -16,7 +16,6 @@ from fractions import Fraction
 
 from veinline import autologous as au
 from veinline.repository import Repository
-from veinline.validation import validate_page
 
 
 class AutologousStore(Repository):
@@ -45,7 +44,6 @@ class AutologousStore(Repository):
     def list_programmes(self, *, status: au.ProgrammeStatus | None = None,
                         limit: int = 100,
                         offset: int = 0) -> tuple[au.AutologousProgramme, ...]:
-        validate_page(limit, offset)
         return self._page("autologous_programmes", {"status": status},
                           "surgery_on, programme_id", au.AutologousProgramme,
                           limit=limit, offset=offset)

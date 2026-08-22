@@ -6,7 +6,7 @@ from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
-from conftest import refused
+from conftest import build, refused
 from veinline import post_donation as pd
 
 DONATED = date(2027, 1, 4)  # a Monday
@@ -14,15 +14,13 @@ DONATED = date(2027, 1, 4)  # a Monday
 
 def report(category: pd.PdiCategory = pd.PdiCategory.ILLNESS,
            onset_days: int = 3, **changes: object) -> pd.PdiReport:
-    values: dict[str, object] = {
+    return build(pd.PdiReport, {
         "report_id": "PDI-1", "donor_id": "D-1", "donation_id": "DON-1",
         "donated_on": DONATED,
         "reported_at": datetime(2027, 6, 1, 9, 0, tzinfo=timezone.utc),
         "onset_on": DONATED + timedelta(days=onset_days),
         "category": category, "details": "fever and sore throat",
-        "channel": pd.ReporterChannel.PHONE}
-    values.update(changes)
-    return pd.PdiReport(**values)  # type: ignore[arg-type]
+        "channel": pd.ReporterChannel.PHONE}, changes)
 
 
 def unit(state: pd.ComponentState, unit_id: str = "U-1") -> pd.AffectedComponent:
@@ -248,13 +246,11 @@ def test_letter_wording_per_template() -> None:
 
 
 def notification(**changes: object) -> pd.DonorNotification:
-    values: dict[str, object] = {
+    return build(pd.DonorNotification, {
         "notification_id": "N-1", "report_id": "PDI-1", "donor_id": "D-1",
         "template": pd.LetterTemplate.DEFERRAL,
         "channel": pd.NotificationChannel.LETTER,
-        "dispatched_on": date(2027, 6, 2)}
-    values.update(changes)
-    return pd.DonorNotification(**values)  # type: ignore[arg-type]
+        "dispatched_on": date(2027, 6, 2)}, changes)
 
 
 def test_notification_validation() -> None:

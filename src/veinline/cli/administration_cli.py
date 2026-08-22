@@ -13,6 +13,7 @@ live (exit 1 while anything needs attention). Bad input exits 2.
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable
 from decimal import Decimal, InvalidOperation
 from typing import TextIO
 
@@ -25,8 +26,8 @@ from veinline.failures import reject
 from veinline.records import render_values
 from veinline.store import Store
 
-_WASTAGE = ", ".join(item.value for item in adm.WastageReason)
-_PHASES = ", ".join(item.value for item in mon.VitalsPhase)
+_WASTAGE = cli.enum_help(adm.WastageReason)
+_PHASES = cli.enum_help(mon.VitalsPhase)
 
 
 def register(sub: cli.SubParsers) -> None:
@@ -57,10 +58,7 @@ def register(sub: cli.SubParsers) -> None:
 
 def _register_moves(commands: cli.SubParsers) -> None:
     for verb, help_text in (("start", "start the infusion"), ("resume", "resume after a pause")):
-        move = commands.add_parser(verb, help=help_text)
-        move.add_argument("episode_id")
-        move.add_argument("event_id")
-        cli.add_mutation_arguments(move)
+        cli.add_command(commands, verb, help_text, "episode_id", "event_id", mutation=True)
     interrupt = commands.add_parser("interrupt", help="pause the infusion with a reason")
     interrupt.add_argument("episode_id")
     interrupt.add_argument("event_id")
@@ -87,9 +85,8 @@ def _register_moves(commands: cli.SubParsers) -> None:
     vitals.add_argument("--systolic", type=int, required=True, help="systolic mmHg")
     vitals.add_argument("--diastolic", type=int, required=True, help="diastolic mmHg")
     cli.add_mutation_arguments(vitals)
-    standing = commands.add_parser("standing", help="judge the episode; exit 1 if attention")
-    standing.add_argument("episode_id")
-    cli.add_at_argument(standing)
+    cli.add_command(commands, "standing", "judge the episode; exit 1 if attention",
+                    "episode_id", at=True)
     listing = commands.add_parser("list", help="list administration episodes")
     listing.add_argument("--status", default=None, help="planned, checking, running, ...")
     cli.add_patient_argument(listing)
@@ -102,10 +99,6 @@ def _episode_text(episode: adm.Episode) -> str:
             f"\tinfused {episode.infused_volume_ml}/{episode.prescribed_volume_ml}ml")
 
 
-def _emit_episode(args: argparse.Namespace, episode: adm.Episode, out: TextIO) -> int:
-    return cli.emit(args, {"episode": render_values(episode)}, _episode_text(episode), out)
-
-
 def _plan(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     at = cli.at_moment(args)
     episode = adm.Episode(
@@ -115,7 +108,7 @@ def _plan(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         consent_confirmed=args.consent_confirmed, planned_at=at, actor=args.actor,
         notes=args.notes)
     stored = AdministrationStore(store).plan(episode, at=at, actor=args.actor)
-    return _emit_episode(args, stored, out)
+    return cli.emit_record(args, "episode", stored, _episode_text(stored), out)
 
 
 def _check(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -132,40 +125,28 @@ def _check(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     return cli.emit_verdict(args, payload, text, out, ok=verdict.passed)
 
 
-def _start(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    episode = AdministrationStore(store).start(
-        args.episode_id, args.event_id, at=cli.at_moment(args), actor=args.actor,
-        notes=args.notes)
-    return _emit_episode(args, episode, out)
+def _move(verb: str, **extra: object) -> cli.Handler:
+    """One episode move verb; ``extra`` names args passed through by name."""
+
+    def call(args: argparse.Namespace, store: Store) -> adm.Episode:
+        area = AdministrationStore(store)
+        moves: dict[str, Callable[..., adm.Episode]] = {
+            "start": area.start, "resume": area.resume, "interrupt": area.interrupt,
+            "complete": area.complete, "abandon": area.abandon}
+        passed = {name: getattr(args, name) for name in extra}
+        if verb == "abandon":
+            passed["wastage"] = adm.WastageReason.parse(args.wastage_reason)
+        return moves[verb](args.episode_id, args.event_id, at=cli.at_moment(args),
+                           actor=args.actor, notes=args.notes, **passed)
+
+    return cli.record_handler("episode", _episode_text, call)
 
 
-def _resume(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    episode = AdministrationStore(store).resume(
-        args.episode_id, args.event_id, at=cli.at_moment(args), actor=args.actor,
-        notes=args.notes)
-    return _emit_episode(args, episode, out)
-
-
-def _interrupt(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    episode = AdministrationStore(store).interrupt(
-        args.episode_id, args.event_id, at=cli.at_moment(args), infused_ml=args.infused_ml,
-        reason=args.reason, actor=args.actor, notes=args.notes)
-    return _emit_episode(args, episode, out)
-
-
-def _complete(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    episode = AdministrationStore(store).complete(
-        args.episode_id, args.event_id, at=cli.at_moment(args), infused_ml=args.infused_ml,
-        actor=args.actor, notes=args.notes)
-    return _emit_episode(args, episode, out)
-
-
-def _abandon(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    episode = AdministrationStore(store).abandon(
-        args.episode_id, args.event_id, at=cli.at_moment(args), infused_ml=args.infused_ml,
-        wastage=adm.WastageReason.parse(args.wastage_reason), actor=args.actor,
-        notes=args.notes)
-    return _emit_episode(args, episode, out)
+_start = _move("start")
+_resume = _move("resume")
+_interrupt = _move("interrupt", infused_ml=None, reason=None)
+_complete = _move("complete", infused_ml=None)
+_abandon = _move("abandon", infused_ml=None)
 
 
 def _temperature_tenths(text: str) -> int:
@@ -224,12 +205,12 @@ def _standing(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     return cli.emit_verdict(args, _standing_payload(standing), text, out, ok=standing.ok)
 
 
-def _list(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    episodes = AdministrationStore(store).list_episodes(
+_list = cli.list_handler(
+    "episodes",
+    lambda args, store: AdministrationStore(store).list_episodes(
         status=cli.parse_or_none(adm.EpisodeStatus, args.status), patient_ref=args.patient,
-        **cli.page_kwargs(args))
-    return cli.emit_listing(args, "episodes", [render_values(item) for item in episodes],
-                            [_episode_text(item) for item in episodes], "no episodes", out=out)
+        **cli.page_kwargs(args)),
+    _episode_text, "no episodes")
 
 
 AREA = cli.DbArea("administration", register, cli.area_run(
