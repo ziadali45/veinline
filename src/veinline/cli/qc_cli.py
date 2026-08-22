@@ -17,18 +17,9 @@ from datetime import date
 from decimal import Decimal
 from typing import TextIO
 
+from veinline import lab_qc as labqc
 from veinline.cli import common
 from veinline.cli.common import DbArea, SubParsers, area_run, fraction_payload, rounded_decimal_text
-from veinline.lab_qc import (
-    LeveyJenningsSummary,
-    QcEvaluation,
-    QcLevel,
-    QcLot,
-    QcRun,
-    QcVerdict,
-    decimal_text,
-    parse_qc_decimal,
-)
 from veinline.lab_qc_store import LabQcStore, QcChartPoint, QcLevelStatus, QcTestStatus
 from veinline.records import render_values
 from veinline.store import Store
@@ -41,26 +32,26 @@ def _decimal_payload(value: Decimal | None) -> str | None:
     return None if value is None else rounded_decimal_text(value)
 
 
-def _lot_payload(lot: QcLot, on: date | None = None) -> dict[str, object]:
-    payload = render_values(lot, target_mean=decimal_text(lot.target_mean),
-                            target_sd=decimal_text(lot.target_sd))
+def _lot_payload(lot: labqc.QcLot, on: date | None = None) -> dict[str, object]:
+    payload = render_values(lot, target_mean=labqc.decimal_text(lot.target_mean),
+                            target_sd=labqc.decimal_text(lot.target_sd))
     if on is not None:
         payload["expired"] = lot.is_expired_on(on)
     return payload
 
 
-def _lot_line(lot: QcLot, on: date) -> str:
+def _lot_line(lot: labqc.QcLot, on: date) -> str:
     state = "\texpired" if lot.is_expired_on(on) else ""
     return (f"{lot.lot_id}\t{lot.test_code.value}\t{lot.level.value}\t{lot.lot_number}"
-            f"\tmean {decimal_text(lot.target_mean)} sd {decimal_text(lot.target_sd)} "
+            f"\tmean {labqc.decimal_text(lot.target_mean)} sd {labqc.decimal_text(lot.target_sd)} "
             f"{lot.unit}\texpires {lot.expiry_date.isoformat()}{state}")
 
 
-def _run_payload(run: QcRun) -> dict[str, object]:
-    return render_values(run, value=decimal_text(run.value))
+def _run_payload(run: labqc.QcRun) -> dict[str, object]:
+    return render_values(run, value=labqc.decimal_text(run.value))
 
 
-def _evaluation_payload(evaluation: QcEvaluation) -> dict[str, object]:
+def _evaluation_payload(evaluation: labqc.QcEvaluation) -> dict[str, object]:
     return render_values(evaluation, z=fraction_payload(evaluation.z, decimal=True))
 
 
@@ -72,7 +63,7 @@ def _point_line(point: QcChartPoint) -> str:
     rules = ",".join(point.evaluation.rules) or "-"
     z = fraction_payload(point.z, decimal=True)
     return (f"{point.run.run_id}\t{point.run.performed_at.isoformat()}"
-            f"\tvalue {decimal_text(point.run.value)}\tz {z['decimal'] if z else '-'}"
+            f"\tvalue {labqc.decimal_text(point.run.value)}\tz {z['decimal'] if z else '-'}"
             f"\t{point.evaluation.verdict.value}\trules {rules}")
 
 
@@ -112,10 +103,10 @@ def register(sub: SubParsers) -> None:
 
 def _lot_add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     at = common.moment_or_now(args.at, "at")
-    lot = QcLot(lot_id=args.id, test_code=TestCode.parse(args.test),
-                level=QcLevel.parse(args.level), lot_number=args.lot_number,
-                target_mean=parse_qc_decimal(args.target_mean, "target_mean"),
-                target_sd=parse_qc_decimal(args.target_sd, "target_sd"),
+    lot = labqc.QcLot(lot_id=args.id, test_code=TestCode.parse(args.test),
+                level=labqc.QcLevel.parse(args.level), lot_number=args.lot_number,
+                target_mean=labqc.parse_qc_decimal(args.target_mean, "target_mean"),
+                target_sd=labqc.parse_qc_decimal(args.target_sd, "target_sd"),
                 unit=args.unit, expiry_date=parse_date(args.expiry, "expiry"),
                 notes=args.notes)
     added = LabQcStore(store).add_lot(lot, actor=args.actor, at=at)
@@ -128,7 +119,7 @@ def _lots(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     on = common.on_date(args)
     lots = LabQcStore(store).list_lots(
         test_code=TestCode.parse(args.test) if args.test else None,
-        level=QcLevel.parse(args.level) if args.level else None,
+        level=labqc.QcLevel.parse(args.level) if args.level else None,
         limit=args.limit, offset=args.offset)
     return common.emit_listing(args, "lots", [_lot_payload(lot, on) for lot in lots],
                  [_lot_line(lot, on) for lot in lots], "no QC lots found", out=out)
@@ -136,7 +127,7 @@ def _lots(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 
 def _run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     outcome = LabQcStore(store).record_run(
-        args.lot_id, parse_qc_decimal(args.value, "value"),
+        args.lot_id, labqc.parse_qc_decimal(args.value, "value"),
         actor=args.actor, at=common.at_moment(args), notes=args.notes)
     common.log.info("qc.run_recorded", lot_id=outcome.lot.lot_id, run_id=outcome.run.run_id,
              verdict=outcome.evaluation.verdict.value, actor=args.actor)
@@ -145,7 +136,7 @@ def _run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
                                   "evaluation": _evaluation_payload(outcome.evaluation)}
     point = QcChartPoint(outcome.run, outcome.evaluation.z, outcome.evaluation)
     common.emit(args, payload, _point_line(point), out)
-    return 0 if outcome.evaluation.verdict is QcVerdict.ACCEPT else 1
+    return 0 if outcome.evaluation.verdict is labqc.QcVerdict.ACCEPT else 1
 
 
 def _runs(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -196,7 +187,7 @@ def _status(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     return 1 if any(status.overall in ("warning", "reject") for status in statuses) else 0
 
 
-def _summary_payload(summary: LeveyJenningsSummary) -> dict[str, object]:
+def _summary_payload(summary: labqc.LeveyJenningsSummary) -> dict[str, object]:
     payload = render_values(summary, sd=_decimal_payload(summary.sd),
                             cv_percent=_decimal_payload(summary.cv_percent))
     for name in ("mean", "variance", "bias", "bias_percent"):
@@ -219,8 +210,8 @@ def _chart(args: argparse.Namespace, store: Store, out: TextIO) -> int:
               f"\tbias {bias['decimal'] if bias else '-'} {chart.lot.unit}")
     lines = [header, *(_point_line(point) for point in chart.points)]
     common.emit(args, payload, "\n".join(lines), out)
-    latest = chart.points[-1].evaluation.verdict if chart.points else QcVerdict.ACCEPT
-    return 0 if latest is QcVerdict.ACCEPT else 1
+    latest = chart.points[-1].evaluation.verdict if chart.points else labqc.QcVerdict.ACCEPT
+    return 0 if latest is labqc.QcVerdict.ACCEPT else 1
 
 
 _HANDLERS = {"lot-add": _lot_add, "lots": _lots, "run": _run, "runs": _runs,

@@ -13,20 +13,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime
 
+from veinline import validation
 from veinline.failures import reject
 from veinline.timeutil import require_aware
-from veinline.validation import (
-    ParseableEnum,
-    cleaned_record,
-    parse_enum,
-    require_identifier,
-    require_optional_identifier,
-    require_text,
-    transitioned,
-)
 
 
-class QualityArea(ParseableEnum):
+class QualityArea(validation.ParseableEnum):
     COLLECTION = "collection"
     TESTING = "testing"
     INVENTORY = "inventory"
@@ -36,20 +28,20 @@ class QualityArea(ParseableEnum):
 
     @classmethod
     def parse(cls, text: str) -> QualityArea:
-        return parse_enum(cls, text, field="area")
+        return validation.parse_enum(cls, text, field="area")
 
 
-class NonconformanceSeverity(ParseableEnum):
+class NonconformanceSeverity(validation.ParseableEnum):
     MINOR = "minor"
     MAJOR = "major"
     CRITICAL = "critical"
 
     @classmethod
     def parse(cls, text: str) -> NonconformanceSeverity:
-        return parse_enum(cls, text, field="severity")
+        return validation.parse_enum(cls, text, field="severity")
 
 
-class NonconformanceStatus(ParseableEnum):
+class NonconformanceStatus(validation.ParseableEnum):
     OPEN = "open"
     UNDER_INVESTIGATION = "under_investigation"
     CAPA_PLANNED = "capa_planned"
@@ -93,7 +85,7 @@ class Nonconformance:
         return self.status is NonconformanceStatus.CLOSED
 
     def transition_to(self, target: NonconformanceStatus) -> Nonconformance:
-        return transitioned(self, target, NONCONFORMANCE_TRANSITIONS,
+        return validation.transitioned(self, target, NONCONFORMANCE_TRANSITIONS,
                             entity="nonconformance")
 
 
@@ -118,23 +110,23 @@ def validate_nonconformance(record: Nonconformance) -> Nonconformance:
             reject("closed_at cannot be before reported_at", "closed_before_reported")
     elif record.closed_at is not None:
         reject("only a closed nonconformance carries closed_at", "closed_at_on_open_record")
-    return cleaned_record(record, nonconformance_id=require_identifier,
-                          description=require_text, reported_by=require_text,
+    return validation.cleaned_record(record, nonconformance_id=validation.require_identifier,
+                          description=validation.require_text, reported_by=validation.require_text,
                           root_cause=record.root_cause.strip(),
-                          linked_entity_type=require_optional_identifier,
-                          linked_entity_id=require_optional_identifier)
+                          linked_entity_type=validation.require_optional_identifier,
+                          linked_entity_id=validation.require_optional_identifier)
 
 
-class CapaKind(ParseableEnum):
+class CapaKind(validation.ParseableEnum):
     CORRECTIVE = "corrective"
     PREVENTIVE = "preventive"
 
     @classmethod
     def parse(cls, text: str) -> CapaKind:
-        return parse_enum(cls, text, field="capa_kind")
+        return validation.parse_enum(cls, text, field="capa_kind")
 
 
-class CapaStatus(ParseableEnum):
+class CapaStatus(validation.ParseableEnum):
     PLANNED = "planned"
     IN_PROGRESS = "in_progress"
     DONE = "done"
@@ -169,7 +161,7 @@ class CapaAction:
     verified_by: str = ""
 
     def transition_to(self, target: CapaStatus) -> CapaAction:
-        return transitioned(self, target, CAPA_TRANSITIONS, entity="capa")
+        return validation.transitioned(self, target, CAPA_TRANSITIONS, entity="capa")
 
     def is_overdue(self, on: date) -> bool:
         """Past due and not yet verified effective.
@@ -204,9 +196,10 @@ def validate_capa_action(action: CapaAction) -> CapaAction:
     elif action.verified_at is not None or action.verified_by.strip():
         reject("only a verified CAPA action carries verification details",
                "verification_on_unverified_action")
-    return cleaned_record(action, capa_id=require_identifier,
-                          nonconformance_id=require_identifier, description=require_text,
-                          owner=require_text,
+    return validation.cleaned_record(
+        action, capa_id=validation.require_identifier,
+        nonconformance_id=validation.require_identifier, description=validation.require_text,
+                          owner=validation.require_text,
                           effectiveness_check=action.effectiveness_check.strip(),
                           verified_by=action.verified_by.strip())
 
@@ -230,14 +223,14 @@ def closure_refusal(record: Nonconformance, actions: tuple[CapaAction, ...]) -> 
     return None
 
 
-class DocumentStatus(ParseableEnum):
+class DocumentStatus(validation.ParseableEnum):
     DRAFT = "draft"
     EFFECTIVE = "effective"
     SUPERSEDED = "superseded"
 
     @classmethod
     def parse(cls, text: str) -> DocumentStatus:
-        return parse_enum(cls, text, field="document_status")
+        return validation.parse_enum(cls, text, field="document_status")
 
 
 # A document is drafted, takes effect, and is eventually replaced by
@@ -263,7 +256,7 @@ class DocumentRecord:
     supersedes_id: str | None = None
 
     def transition_to(self, target: DocumentStatus) -> DocumentRecord:
-        return transitioned(self, target, DOCUMENT_TRANSITIONS, entity="document")
+        return validation.transitioned(self, target, DOCUMENT_TRANSITIONS, entity="document")
 
     def review_overdue(self, on: date) -> bool:
         """Effective past its review date; drafts and old versions do not chase."""
@@ -290,8 +283,9 @@ def validate_document(document: DocumentRecord) -> DocumentRecord:
     if document.effective_date is not None \
             and document.review_due_date <= document.effective_date:
         reject("review_due_date must be after effective_date", "review_due_not_after_effective")
-    return cleaned_record(document, document_id=require_identifier, title=require_text,
-                          version=version, supersedes_id=require_optional_identifier)
+    return validation.cleaned_record(
+        document, document_id=validation.require_identifier, title=validation.require_text,
+        version=version, supersedes_id=validation.require_optional_identifier)
 
 
 @dataclass(frozen=True)

@@ -5,15 +5,8 @@ from __future__ import annotations
 import argparse
 from typing import TYPE_CHECKING, TextIO
 
+from veinline import genotyping as geno
 from veinline.cli import common as cli
-from veinline.genotyping import (
-    GenotypePanel,
-    PredictedPhenotype,
-    VariantFlag,
-    describe_calls,
-    parse_allele_call,
-    predict_phenotype,
-)
 from veinline.genotyping_store import DonorDiscrepancyReport, GenotypedDonor, GenotypingStore
 from veinline.phenotypes import classify_rare
 from veinline.timeutil import parse_date_or_none
@@ -22,12 +15,12 @@ if TYPE_CHECKING:
     from veinline.store import Store
 
 
-def _flag_payload(flag: VariantFlag) -> dict[str, object]:
+def _flag_payload(flag: geno.VariantFlag) -> dict[str, object]:
     return {"code": flag.code, "label": flag.label, "gene": flag.gene.value,
             "alleles": list(flag.alleles)}
 
 
-def _panel_payload(panel: GenotypePanel) -> dict[str, object]:
+def _panel_payload(panel: geno.GenotypePanel) -> dict[str, object]:
     return {
         "donor_id": panel.donor_id,
         "calls": [{"gene": call.gene.value, "alleles": list(call.alleles),
@@ -36,7 +29,8 @@ def _panel_payload(panel: GenotypePanel) -> dict[str, object]:
     }
 
 
-def _predicted_payload(predicted: PredictedPhenotype, panel: GenotypePanel) -> dict[str, object]:
+def _predicted_payload(predicted: geno.PredictedPhenotype,
+                       panel: geno.GenotypePanel) -> dict[str, object]:
     rare = classify_rare(predicted.as_phenotype(panel.tested_at))
     group = predicted.blood_group
     return {
@@ -55,11 +49,11 @@ def _predicted_payload(predicted: PredictedPhenotype, panel: GenotypePanel) -> d
     }
 
 
-def _panel_line(panel: GenotypePanel) -> str:
-    return f"{panel.donor_id}\t{describe_calls(panel)}\t{panel.assay}"
+def _panel_line(panel: geno.GenotypePanel) -> str:
+    return f"{panel.donor_id}\t{geno.describe_calls(panel)}\t{panel.assay}"
 
 
-def _predicted_line(predicted: PredictedPhenotype) -> str:
+def _predicted_line(predicted: geno.PredictedPhenotype) -> str:
     group = predicted.blood_group.value if predicted.blood_group else "-"
     flags = ",".join(flag.code for flag in predicted.variant_flags) or "-"
     return (f"{predicted.donor_id}\tpredicted {group}"
@@ -116,13 +110,13 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     genotypes = GenotypingStore(store)
     if args.genotype_command == "record":
         recorded = genotypes.record_panel(
-            GenotypePanel(donor_id=args.donor_id,
-                          calls=tuple(parse_allele_call(text) for text in args.call),
+            geno.GenotypePanel(donor_id=args.donor_id,
+                          calls=tuple(geno.parse_allele_call(text) for text in args.call),
                           tested_at=cli.moment_or_now(args.tested_at, "tested-at"),
                           assay=args.assay, notes=args.notes),
             actor=args.actor, correction_reason=args.correction_reason)
         cli.log.info("genotype.recorded", donor_id=recorded.donor_id, actor=args.actor)
-        predicted = predict_phenotype(recorded)
+        predicted = geno.predict_phenotype(recorded)
         return cli.emit(args, {"genotype": _panel_payload(recorded),
                     "predicted": _predicted_payload(predicted, recorded)},
              f"recorded genotype {_panel_line(recorded)}\n{_predicted_line(predicted)}", out)
@@ -131,7 +125,7 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         if args.genotype_command == "show":
             cli.emit(args, {"genotype": _panel_payload(panel)}, _panel_line(panel), out)
         else:
-            predicted = predict_phenotype(panel)
+            predicted = geno.predict_phenotype(panel)
             cli.emit(args, {"predicted": _predicted_payload(predicted, panel)},
                  _predicted_line(predicted), out)
         return 0

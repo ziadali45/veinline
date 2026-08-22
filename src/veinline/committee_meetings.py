@@ -11,7 +11,7 @@ from itertools import pairwise
 
 from veinline import validation
 from veinline.failures import reject
-from veinline.records import Noted
+from veinline.records import Acted
 from veinline.timeutil import add_months
 from veinline.validation import exact_rate as _rate
 
@@ -77,7 +77,7 @@ class KpiPack:
 
 
 @dataclass(frozen=True)
-class CommitteeMeeting(Noted):
+class CommitteeMeeting(Acted):
     """One sitting and its KPI pack; below quorum it is not quorate,
     and the store refuses to raise actions from such a sitting."""
 
@@ -97,7 +97,6 @@ class CommitteeMeeting(Noted):
     transfused_units: int = 0
     transfusion_episodes: int = 0
     single_unit_episodes: int = 0
-    actor: str = ""
 
     @property
     def quorate(self) -> bool:

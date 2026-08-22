@@ -2,18 +2,16 @@
 
 from fractions import Fraction
 
-from conftest import refused
+from conftest import build, refused
 from veinline import mtp
 
 ON_TARGET = mtp.LabPanel(70, 50, Fraction(3, 2), Fraction(3, 2), Fraction(11, 10))
 
 
 def panel(**changes: object) -> mtp.LabPanel:
-    values: dict[str, object] = {
+    return build(mtp.LabPanel, {
         "haemoglobin_g_l": 90, "platelets_10e9_l": 80, "fibrinogen_g_l": Fraction(2),
-        "inr": Fraction(6, 5), "ionised_calcium_mmol_l": Fraction(6, 5)}
-    values.update(changes)
-    return mtp.LabPanel(**values)  # type: ignore[arg-type]
+        "inr": Fraction(6, 5), "ionised_calcium_mmol_l": Fraction(6, 5)}, changes)
 
 
 def test_panel_exactly_on_every_target_is_compliant() -> None:

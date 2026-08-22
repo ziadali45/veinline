@@ -28,23 +28,12 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from fractions import Fraction
 
+from veinline import validation
 from veinline.blood import ComponentType
-from veinline.components import (
-    IRRADIATED_RED_CELL_DAYS,
-    WASHED_RED_CELL_HOURS,
-    ComponentUnit,
-)
+from veinline.components import IRRADIATED_RED_CELL_DAYS, WASHED_RED_CELL_HOURS, ComponentUnit
 from veinline.failures import block, reject
-from veinline.records import Noted, Reasoned
+from veinline.records import Acted, Reasoned
 from veinline.timeutil import require_all_aware, require_aware
-from veinline.validation import (
-    ParseableEnum,
-    cleaned_record,
-    ensure_transition,
-    require_identifier,
-    require_int_range,
-    require_text,
-)
 
 CELLULAR = frozenset({ComponentType.WHOLE_BLOOD, ComponentType.RED_CELLS,
                       ComponentType.PLATELETS})
@@ -67,7 +56,7 @@ TARGET_FRACTION_RANGE = (Fraction(2, 5), Fraction(9, 10))
 MAX_RESIDUAL_LEUKOCYTES = 999_999
 
 
-class ModificationType(ParseableEnum):
+class ModificationType(validation.ParseableEnum):
     IRRADIATION = "irradiation"
     WASHING = "washing"
     VOLUME_REDUCTION = "volume_reduction"
@@ -108,7 +97,7 @@ MIN_REMAINING_HOURS: dict[ModificationType, int] = {
 }
 
 
-class OrderStatus(ParseableEnum):
+class OrderStatus(validation.ParseableEnum):
     REQUESTED = "requested"
     APPROVED = "approved"
     IN_PROGRESS = "in_progress"
@@ -134,7 +123,7 @@ TRANSITIONS: dict[OrderStatus, frozenset[OrderStatus]] = {
 
 
 @dataclass(frozen=True)
-class ModificationOrder(Noted):
+class ModificationOrder(Acted):
     """One prescribed modification of one unit, with its lifecycle."""
 
     order_id: str
@@ -163,11 +152,10 @@ class ModificationOrder(Noted):
     completed_at: datetime | None = None
     modified_expires_at: datetime | None = None
     residual_ml: int | None = None
-    actor: str = ""
 
 
 @dataclass(frozen=True)
-class AliquotChild(Noted):
+class AliquotChild(Acted):
     """One paediatric aliquot cut from a parent unit by an order."""
 
     aliquot_id: str
@@ -176,7 +164,6 @@ class AliquotChild(Noted):
     sequence: int
     volume_ml: int
     expires_at: datetime
-    actor: str = ""
 
 
 @dataclass(frozen=True)
@@ -224,12 +211,12 @@ def _validate_parameters(order: ModificationOrder) -> None:
     kind = order.modification_type
     if kind is ModificationType.IRRADIATION:
         _refuse_foreign_parameters(order, frozenset({"dose_gy"}))
-        require_int_range(order.dose_gy, "dose_gy", minimum=DOSE_GY_RANGE[0],
+        validation.require_int_range(order.dose_gy, "dose_gy", minimum=DOSE_GY_RANGE[0],
                           maximum=DOSE_GY_RANGE[1],
                           code="modification_dose_out_of_range")
     elif kind is ModificationType.WASHING:
         _refuse_foreign_parameters(order, frozenset({"wash_cycles"}))
-        require_int_range(order.wash_cycles, "wash_cycles",
+        validation.require_int_range(order.wash_cycles, "wash_cycles",
                           minimum=WASH_CYCLES_RANGE[0],
                           maximum=WASH_CYCLES_RANGE[1],
                           code="modification_wash_cycles_out_of_range")
@@ -245,12 +232,12 @@ def _validate_parameters(order: ModificationOrder) -> None:
     elif kind is ModificationType.ALIQUOTING:
         _refuse_foreign_parameters(
             order, frozenset({"aliquot_volumes_ml", "open_system"}))
-        require_int_range(len(order.aliquot_volumes_ml), "aliquot_count",
+        validation.require_int_range(len(order.aliquot_volumes_ml), "aliquot_count",
                           minimum=ALIQUOT_COUNT_RANGE[0],
                           maximum=ALIQUOT_COUNT_RANGE[1],
                           code="modification_aliquot_count_out_of_range")
         for volume in order.aliquot_volumes_ml:
-            require_int_range(volume, "aliquot_volume_ml",
+            validation.require_int_range(volume, "aliquot_volume_ml",
                               minimum=ALIQUOT_VOLUME_RANGE[0],
                               maximum=ALIQUOT_VOLUME_RANGE[1],
                               code="modification_aliquot_volume_out_of_range")
@@ -265,7 +252,7 @@ def _validate_parameters(order: ModificationOrder) -> None:
                    "modification_residual_too_large")
     elif kind.is_leukodepletion:
         _refuse_foreign_parameters(order, frozenset({"filter_lot"}))
-        require_identifier(order.filter_lot, "filter_lot")
+        validation.require_identifier(order.filter_lot, "filter_lot")
 
 
 def _check_windows(order: ModificationOrder, at: datetime) -> None:
@@ -330,9 +317,9 @@ def validate_request(order: ModificationOrder,
     _check_remaining(order, order.requested_at)
     require_all_aware(order.requested_at, order.collected_at,
                       order.original_expires_at)
-    return cleaned_record(order, order_id=require_identifier,
-                          unit_id=require_identifier,
-                          requested_by=require_identifier,
+    return validation.cleaned_record(order, order_id=validation.require_identifier,
+                          unit_id=validation.require_identifier,
+                          requested_by=validation.require_identifier,
                           filter_lot=order.filter_lot.strip())
 
 
@@ -362,9 +349,9 @@ def modified_expiry(order: ModificationOrder,
 def _move(order: ModificationOrder, target: OrderStatus, actor: str,
           at: datetime, *, segregated: bool = False) -> str:
     """Guard one lifecycle move; return the cleaned actor."""
-    who = require_identifier(actor, "actor")
+    who = validation.require_identifier(actor, "actor")
     require_aware(at)
-    ensure_transition(order.status, target, TRANSITIONS,
+    validation.ensure_transition(order.status, target, TRANSITIONS,
                       entity="modification_order")
     if segregated and who == order.requested_by:
         block("the approver must differ from the requester",
@@ -391,7 +378,7 @@ def reject_order(order: ModificationOrder, *, actor: str, at: datetime,
     """Reject a requested order with a stated reason, segregated."""
     who = _move(order, OrderStatus.REJECTED, actor, at, segregated=True)
     return replace(order, status=OrderStatus.REJECTED, decision_by=who,
-                   decision_at=at, decision_reason=require_text(reason, "reason"),
+                   decision_at=at, decision_reason=validation.require_text(reason, "reason"),
                    actor=who)
 
 
@@ -400,7 +387,7 @@ def cancel(order: ModificationOrder, *, actor: str, at: datetime,
     """Cancel an open order with a stated reason."""
     who = _move(order, OrderStatus.CANCELLED, actor, at)
     return replace(order, status=OrderStatus.CANCELLED, decision_by=who,
-                   decision_at=at, decision_reason=require_text(reason, "reason"),
+                   decision_at=at, decision_reason=validation.require_text(reason, "reason"),
                    actor=who)
 
 
@@ -429,7 +416,7 @@ def complete(order: ModificationOrder, *, actor: str, at: datetime,
         block("the unit expired before the modification completed",
               "modification_completed_after_expiry")
     if order.modification_type.is_leukodepletion:
-        require_int_range(residual_leukocytes, "residual_leukocytes",
+        validation.require_int_range(residual_leukocytes, "residual_leukocytes",
                           minimum=1, maximum=MAX_RESIDUAL_LEUKOCYTES,
                           code="modification_residual_leukocytes_out_of_range")
     elif residual_leukocytes != 0:

@@ -35,6 +35,17 @@ class Noted:
 
 
 @dataclass(frozen=True, kw_only=True)
+class Acted(Noted):
+    """Operator who recorded the record, beside its notes.
+
+    Records stamped with the acting operator at write time share
+    this trailing pair instead of redeclaring ``actor`` per area.
+    """
+
+    actor: str = ""
+
+
+@dataclass(frozen=True, kw_only=True)
 class Reasoned:
     """Stable reason codes explaining an assessment or refusal."""
 

@@ -5,27 +5,8 @@ from __future__ import annotations
 import argparse
 from typing import TextIO, TypeVar
 
-from veinline.cli.common import (
-    DbArea,
-    SubParsers,
-    add_at_argument,
-    add_datetime_argument,
-    add_page_arguments,
-    at_moment,
-    command_group,
-    emit,
-    emit_listing,
-    log,
-)
-from veinline.haemovigilance import (
-    AdverseEvent,
-    AdverseReactionType,
-    EventOutcome,
-    Imputability,
-    InvestigationStatus,
-    OnsetTiming,
-    recall_decision,
-)
+from veinline import haemovigilance as hv
+from veinline.cli import common as cli
 from veinline.haemovigilance_store import HaemovigilanceStore, RecallReport
 from veinline.reactions import ReactionSeverity
 from veinline.records import render_values
@@ -41,20 +22,20 @@ def _optional(enum_type: type[EnumT], text: str | None) -> EnumT | None:
     return enum_type.parse(text) if text else None
 
 
-def event_payload(event: AdverseEvent) -> dict[str, object]:
-    decision = recall_decision(event)
+def event_payload(event: hv.AdverseEvent) -> dict[str, object]:
+    decision = hv.recall_decision(event)
     return render_values(event, recall_required=decision.required,
                          recall_reason=decision.reason)
 
 
-def _event_line(event: AdverseEvent) -> str:
+def _event_line(event: hv.AdverseEvent) -> str:
     return (f"{event.event_id}\t{event.unit_id}\t{event.hospital_id}"
             f"\t{event.reaction_type.value}\t{event.severity.value}"
             f"\t{event.imputability.value}\t{event.status.value}")
 
 
-def _emit_event(args: argparse.Namespace, event: AdverseEvent, out: TextIO) -> int:
-    return emit(args, {"event": event_payload(event)}, _event_line(event), out)
+def _emit_event(args: argparse.Namespace, event: hv.AdverseEvent, out: TextIO) -> int:
+    return cli.emit(args, {"event": event_payload(event)}, _event_line(event), out)
 
 
 def _recall_payload(report: RecallReport) -> dict[str, object]:
@@ -88,13 +69,13 @@ def _recall_text(report: RecallReport) -> str:
     return "\n".join(lines)
 
 
-def register(sub: SubParsers) -> None:
-    vigilance_sub = command_group(sub, "vigilance", "adverse transfusion reactions and recall")
+def register(sub: cli.SubParsers) -> None:
+    vigilance_sub = cli.command_group(sub, "vigilance", "adverse transfusion reactions and recall")
     report = vigilance_sub.add_parser("report", help="report a reaction against an issued unit")
     report.add_argument("--id", required=True, help="unique adverse event identifier")
     report.add_argument("--unit", required=True, help="issued unit identifier")
     report.add_argument("--hospital", required=True, help="reporting hospital identifier")
-    add_datetime_argument(report, "--reported-at", required=True)
+    cli.add_datetime_argument(report, "--reported-at", required=True)
     report.add_argument("--onset", required=True, help="immediate or delayed")
     report.add_argument("--type", required=True,
                         help="febrile, allergic, haemolytic, trali, taco, bacterial, or other")
@@ -111,7 +92,7 @@ def register(sub: SubParsers) -> None:
     events_listing.add_argument("--unit", default=None)
     events_listing.add_argument("--type", default=None)
     events_listing.add_argument("--imputability", default=None)
-    add_page_arguments(events_listing)
+    cli.add_page_arguments(events_listing)
     show = vigilance_sub.add_parser("show", help="show one adverse event and its recall")
     show.add_argument("event_id")
     investigate = vigilance_sub.add_parser("investigate", help="open the investigation")
@@ -122,32 +103,32 @@ def register(sub: SubParsers) -> None:
     conclude.add_argument("--findings", required=True)
     conclude.add_argument("--imputability", default=None, help="final imputability, if revised")
     conclude.add_argument("--outcome", default=None, help="final outcome, if revised")
-    add_at_argument(conclude)
+    cli.add_at_argument(conclude)
     recall = vigilance_sub.add_parser("recall", help="recall sibling units from the donation")
     recall.add_argument("event_id")
     recall.add_argument("--id", default=None, help="recall identifier (default REC-<event>)")
-    add_at_argument(recall)
+    cli.add_at_argument(recall)
 
 
 def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     vigilance = HaemovigilanceStore(store)
     if args.vigilance_command == "report":
-        event = AdverseEvent(
+        event = hv.AdverseEvent(
             args.id, args.unit, args.hospital,
-            parse_datetime(args.reported_at, "reported-at"), OnsetTiming.parse(args.onset),
-            AdverseReactionType.parse(args.type), ReactionSeverity.parse(args.severity),
-            Imputability.parse(args.imputability), EventOutcome.parse(args.outcome),
+            parse_datetime(args.reported_at, "reported-at"), hv.OnsetTiming.parse(args.onset),
+            hv.AdverseReactionType.parse(args.type), ReactionSeverity.parse(args.severity),
+            hv.Imputability.parse(args.imputability), hv.EventOutcome.parse(args.outcome),
             args.description)
         recorded = vigilance.report_event(event, actor=args.actor)
-        log.info("vigilance.reported", event_id=recorded.event_id, actor=args.actor)
+        cli.log.info("vigilance.reported", event_id=recorded.event_id, actor=args.actor)
         return _emit_event(args, recorded, out)
     if args.vigilance_command == "list":
         listed = vigilance.list_events(
-            status=_optional(InvestigationStatus, args.status), hospital_id=args.hospital,
-            unit_id=args.unit, reaction_type=_optional(AdverseReactionType, args.type),
-            imputability=_optional(Imputability, args.imputability),
+            status=_optional(hv.InvestigationStatus, args.status), hospital_id=args.hospital,
+            unit_id=args.unit, reaction_type=_optional(hv.AdverseReactionType, args.type),
+            imputability=_optional(hv.Imputability, args.imputability),
             limit=args.limit, offset=args.offset)
-        return emit_listing(args, "events", [event_payload(item) for item in listed],
+        return cli.emit_listing(args, "events", [event_payload(item) for item in listed],
                      [_event_line(item) for item in listed], "no adverse events found", out=out)
     if args.vigilance_command == "show":
         event = vigilance.get_event(args.event_id)
@@ -158,22 +139,22 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         text = _event_line(event)
         if stored:
             text += f"\nrecall {stored[0].recall_id}: {len(stored[1])} units quarantined"
-        return emit(args, {"event": payload}, text, out)
+        return cli.emit(args, {"event": payload}, text, out)
     if args.vigilance_command == "investigate":
         return _emit_event(args, vigilance.investigate_event(
             args.event_id, actor=args.actor, notes=args.notes), out)
     if args.vigilance_command == "conclude":
         final_event = vigilance.conclude_event(
             args.event_id, findings=args.findings, actor=args.actor,
-            imputability=_optional(Imputability, args.imputability),
-            outcome=_optional(EventOutcome, args.outcome), at=at_moment(args))
+            imputability=_optional(hv.Imputability, args.imputability),
+            outcome=_optional(hv.EventOutcome, args.outcome), at=cli.at_moment(args))
         return _emit_event(args, final_event, out)
     # recall: finding siblings in stock (or already issued elsewhere)
     # is a partial/negative answer, exit 1 with the full payload.
     report = vigilance.recall_siblings(
-        args.event_id, actor=args.actor, recall_id=args.id, at=at_moment(args))
-    emit(args, {"recall_report": _recall_payload(report)}, _recall_text(report), out)
+        args.event_id, actor=args.actor, recall_id=args.id, at=cli.at_moment(args))
+    cli.emit(args, {"recall_report": _recall_payload(report)}, _recall_text(report), out)
     return 1 if report.quarantined or report.issued_siblings else 0
 
 
-AREA = DbArea("vigilance", register, run)
+AREA = cli.DbArea("vigilance", register, run)

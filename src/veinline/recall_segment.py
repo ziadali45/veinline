@@ -8,18 +8,11 @@ from dataclasses import dataclass
 from datetime import datetime
 from fractions import Fraction
 
+from veinline import validation
 from veinline.blood import BloodGroup
 from veinline.failures import reject
 from veinline.orders import normalise_antigens
 from veinline.records import Noted
-from veinline.validation import (
-    cleaned_record,
-    exact_rate,
-    require_exact_in_band,
-    require_identifier,
-    require_int_range,
-    require_text,
-)
 
 MAX_LAPSED_DAYS = 3650
 
@@ -65,14 +58,14 @@ class ChannelMix:
         """Exact share of the segment reached through one channel."""
         if channel not in CHANNELS:
             reject(f"unknown channel {channel!r}", "unknown_channel")
-        return exact_rate(getattr(self, f"{channel}_contacts"), self.total_contacts)
+        return validation.exact_rate(getattr(self, f"{channel}_contacts"), self.total_contacts)
 
 
 def validate_mix(mix: ChannelMix, segment_size: int) -> ChannelMix:
     for channel in CHANNELS:
-        require_int_range(getattr(mix, f"{channel}_contacts"), f"{channel}_contacts",
+        validation.require_int_range(getattr(mix, f"{channel}_contacts"), f"{channel}_contacts",
                           minimum=0, maximum=MAX_SEGMENT)
-        require_int_range(getattr(mix, f"{channel}_cost_minor"), f"{channel}_cost_minor",
+        validation.require_int_range(getattr(mix, f"{channel}_cost_minor"), f"{channel}_cost_minor",
                           minimum=0, maximum=MAX_MINOR)
     if mix.total_contacts != segment_size:
         reject(f"channel mix contacts {mix.total_contacts} must equal segment"
@@ -114,20 +107,21 @@ _BOUNDS = (
 def validate_campaign(campaign: RecallCampaign) -> RecallCampaign:
     """Refuse a campaign whose segment, mix, or budget cannot cohere."""
     for field, low, high in _BOUNDS:
-        require_int_range(getattr(campaign, field), field, minimum=low, maximum=high)
+        validation.require_int_range(getattr(campaign, field), field, minimum=low, maximum=high)
     if campaign.lapsed_min_days > campaign.lapsed_max_days:
         reject("lapsed window is inverted", "lapsed_window_inverted")
     if campaign.target_usable_units > campaign.segment_size:
         reject("target usable units cannot exceed one per segment donor",
                "target_exceeds_segment")
-    require_exact_in_band(campaign.min_response_rate, "min_response_rate",
+    validation.require_exact_in_band(campaign.min_response_rate, "min_response_rate",
                           (Fraction(1, 1000), Fraction(1)))
     validate_mix(campaign.mix, campaign.segment_size)
     if campaign.mix.planned_cost_minor > campaign.budget_minor:
         reject(f"planned channel cost {campaign.mix.planned_cost_minor} minor"
                f" exceeds budget {campaign.budget_minor} minor", "campaign_over_budget")
-    return cleaned_record(
-        campaign, campaign_id=require_identifier, name=require_text, actor=require_text,
+    return validation.cleaned_record(
+        campaign, campaign_id=validation.require_identifier, name=validation.require_text,
+        actor=validation.require_text,
         required_antigens=normalise_antigens(campaign.required_antigens))
 
 
@@ -192,13 +186,13 @@ def select_segment(campaign: RecallCampaign,
          "never_donated", "too_recent", "too_lapsed"), 0)
     chosen: list[RecallCandidate] = []
     for donor in candidates:
-        require_identifier(donor.donor_id, "donor_id")
+        validation.require_identifier(donor.donor_id, "donor_id")
         if donor.donor_id in seen:
             reject(f"donor {donor.donor_id} considered twice", "duplicate_candidate")
         seen.add(donor.donor_id)
         normalise_antigens(donor.negative_antigens)
         if donor.days_since_last_donation is not None:
-            require_int_range(donor.days_since_last_donation, "days_since_last_donation",
+            validation.require_int_range(donor.days_since_last_donation, "days_since_last_donation",
                               minimum=0, maximum=MAX_LAPSED_DAYS * 10)
         reason = _exclusion(checked, donor)
         if reason is None:

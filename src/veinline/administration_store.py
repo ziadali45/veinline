@@ -12,7 +12,7 @@ from veinline import administration_monitoring as mon
 from veinline.failures import block, reject
 from veinline.records import RecordT, render_values
 from veinline.repository import Repository
-from veinline.validation import cleaned_record, require_identifier, require_text, validate_page
+from veinline.validation import cleaned_record, require_identifier, require_text
 
 _EPISODES = "administration_episodes"
 _BASELINE = mon.VitalsPhase.BASELINE
@@ -37,12 +37,13 @@ class AdministrationStore(Repository):
     def plan(self, episode: adm.Episode, *, at: datetime, actor: str) -> adm.Episode:
         with self._write(actor, at) as recorder:
             checked = adm.validate_episode(replace(episode, actor=recorder))
-            self._require_new(_EPISODES, checked.episode_id, "duplicate_administration_episode")
-            self._insert(_EPISODES, checked)
-            self._audit_event(recorder, "administration.planned", checked.episode_id,
-                              f"{checked.patient_ref} unit {checked.unit_id} "
-                              f"{checked.component_type.value} {checked.prescribed_volume_ml}ml"
-                              f" at {checked.prescribed_rate_ml_hr}ml/hr")
+            self._insert_new(
+                _EPISODES, checked, key=checked.episode_id,
+                code="duplicate_administration_episode", recorder=recorder,
+                action="administration.planned",
+                detail=(f"{checked.patient_ref} unit {checked.unit_id} "
+                        f"{checked.component_type.value} {checked.prescribed_volume_ml}ml"
+                        f" at {checked.prescribed_rate_ml_hr}ml/hr"))
         return checked
 
     def get_episode(self, episode_id: str) -> adm.Episode:
@@ -52,15 +53,13 @@ class AdministrationStore(Repository):
     def list_episodes(self, *, status: adm.EpisodeStatus | None = None,
                       patient_ref: str | None = None, limit: int = 100, offset: int = 0
                       ) -> tuple[adm.Episode, ...]:
-        validate_page(limit, offset)
         return self._page(_EPISODES, {"status": status, "patient_ref": patient_ref},
                           "planned_at, episode_id", adm.Episode, limit=limit, offset=offset)
 
     def _rows(self, table: str, record: type[RecordT], episode_id: str,
               order: str) -> tuple[RecordT, ...]:
         self.get_episode(episode_id)
-        sql = f"SELECT * FROM {table} WHERE episode_id = ? ORDER BY {order}"
-        return self._query_records(record, sql, (episode_id.strip(),))
+        return self._rows_for(record, table, "episode_id", episode_id.strip(), order)
 
     def checks(self, episode_id: str) -> tuple[adm.BedsideCheck, ...]:
         return self._rows("administration_checks", adm.BedsideCheck, episode_id,

@@ -13,18 +13,12 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from enum import Enum
 
+from veinline import validation
 from veinline.failures import reject
 from veinline.timeutil import require_aware
-from veinline.validation import (
-    ParseableEnum,
-    parse_enum,
-    require_identifier,
-    require_optional_identifier,
-    require_text,
-)
 
 
-class ReactionType(ParseableEnum):
+class ReactionType(validation.ParseableEnum):
     VASOVAGAL = "vasovagal"
     HAEMATOMA = "haematoma"
     CITRATE_REACTION = "citrate_reaction"
@@ -42,7 +36,7 @@ class ReactionSeverity(Enum):
 
     @classmethod
     def parse(cls, text: str) -> ReactionSeverity:
-        return parse_enum(cls, text, field="severity")
+        return validation.parse_enum(cls, text, field="severity")
 
 
 # Days after the reaction by which follow-up contact is due; severe
@@ -85,10 +79,10 @@ class DonorReaction:
 
 def validate_reaction(reaction: DonorReaction, *, now: datetime) -> DonorReaction:
     """Return a normalised reaction, refusing inconsistent records."""
-    require_identifier(reaction.reaction_id, "reaction_id")
-    require_identifier(reaction.donor_id, "donor_id")
-    require_optional_identifier(reaction.donation_id, "donation_id")
-    require_text(reaction.symptoms, "symptoms")
+    validation.require_identifier(reaction.reaction_id, "reaction_id")
+    validation.require_identifier(reaction.donor_id, "donor_id")
+    validation.require_optional_identifier(reaction.donation_id, "donation_id")
+    validation.require_text(reaction.symptoms, "symptoms")
     require_aware(reaction.occurred_at, message="occurred_at must carry a timezone")
     if reaction.occurred_at > now:
         message = f"occurred_at {reaction.occurred_at.isoformat()} is in the future"

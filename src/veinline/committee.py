@@ -25,7 +25,7 @@ from veinline.committee_meetings import (
     validate_meeting,
 )
 from veinline.failures import reject
-from veinline.records import Noted
+from veinline.records import Acted
 from veinline.timeutil import add_months
 from veinline.validation import exact_rate as _rate
 
@@ -84,7 +84,7 @@ AGE_BUCKETS = ("0_30", "31_60", "61_90", "over_90")
 
 
 @dataclass(frozen=True)
-class CommitteeAction(Noted):
+class CommitteeAction(Acted):
     """One action a quorate meeting raised, owned until it closes."""
 
     action_id: str
@@ -98,7 +98,6 @@ class CommitteeAction(Noted):
     status: ActionStatus = ActionStatus.OPEN
     closed_on: date | None = None
     closure_note: str = ""
-    actor: str = ""
 
     @property
     def is_open(self) -> bool:
