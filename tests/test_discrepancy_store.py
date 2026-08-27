@@ -68,7 +68,7 @@ def test_step_starts_investigation_and_resolve_is_guarded(store: Store) -> None:
     refused("discrepancy_case_not_accepting_steps", lambda: area.record_step(
         step(dc.StepKind.LECTIN_H, dc.Finding.INCONCLUSIVE, step_id="STEP-4"),
         at=AT, actor=ACTOR))
-    closed = area.close_case("DIS-1", at=AT, actor=ACTOR)
+    closed = area.close("DIS-1", at=AT, actor=ACTOR)
     assert closed.status is dc.CaseStatus.CLOSED and closed.closed_at == AT
     assert area.analysis("DIS-1").assigned_group is BloodGroup.A_POS
     actions = audit_values(store, "action")
@@ -97,11 +97,11 @@ def test_open_begin_cancel_and_refusals(store: Store) -> None:
     refused("discrepancy_step_before_opened", lambda: area.record_step(
         step(dc.StepKind.REPEAT_WASHED, dc.Finding.INCONCLUSIVE),
         at=OPENED - timedelta(hours=1), actor=ACTOR))
-    cancelled = area.cancel_case("DIS-1", at=AT, actor=ACTOR)
+    cancelled = area.cancel("DIS-1", at=AT, actor=ACTOR)
     assert cancelled.status is dc.CaseStatus.CANCELLED
     assert area.analysis("DIS-1").assigned_group is None
     refused("invalid_discrepancy_case_transition",
-            lambda: area.close_case("DIS-1", at=AT, actor=ACTOR))
+            lambda: area.close("DIS-1", at=AT, actor=ACTOR))
 
 
 def test_overdue_lists_only_breached_unresolved(store: Store) -> None:
@@ -111,5 +111,5 @@ def test_overdue_lists_only_breached_unresolved(store: Store) -> None:
     assert area.overdue(now=OPENED + timedelta(hours=3)) == ()
     breached = area.overdue(now=OPENED + timedelta(hours=5))
     assert [item.case_id for item in breached] == ["DIS-1"]
-    area.cancel_case("DIS-1", at=AT, actor=ACTOR)
+    area.cancel("DIS-1", at=AT, actor=ACTOR)
     assert area.overdue(now=OPENED + timedelta(days=3))[0].case_id == "DIS-2"
