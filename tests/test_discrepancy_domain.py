@@ -130,6 +130,10 @@ def test_assignment_only_when_resolved_or_historical_agrees() -> None:
     # Weak forward antigen is not a clean forward group.
     weak = dc.analyse(case(anti_a=2, b_cells=0, historical_group=BloodGroup.A_POS))
     assert weak.assigned_group is None
+    # Mixed field is not a clean forward group either.
+    mixed = dc.analyse(case(b_cells=0, mixed_field=("anti_a",),
+                            historical_group=BloodGroup.A_POS))
+    assert mixed.assigned_group is None
     # Rh must agree too.
     rh = dc.analyse(case(b_cells=0, historical_group=BloodGroup.A_NEG))
     assert rh.assigned_group is None
