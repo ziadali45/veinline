@@ -132,6 +132,7 @@ written to the audit trail), and `--version`.
 | `antibody` | Antibody investigation: dosage rule-out, 3+3 identification, permanent history |
 | `modification` | Modification orders: irradiation, washing, aliquots, leukodepletion |
 | `post-donation` | Post-donation information: risk windows, quarantine, donor letters |
+| `discrepancy` | ABO/Rh discrepancy: pattern, ranked causes, safe components, SLA |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -368,6 +369,10 @@ guides live in `docs/`:
   risk windows, component quarantine and hospital/lookback
   dispositions, triage and same-day hospital-notice SLAs, and
   donor notification letters that carry no patient data.
+- `docs/discrepancy.md` — ABO/Rh discrepancy resolution: forward
+  and reverse grades classified, causes ranked, no group assigned
+  until resolved or historical-plus-forward agree, group O red
+  cells and AB plasma while unresolved, and the priority SLA.
 
 ## Configuration
 
@@ -488,7 +493,8 @@ Exit codes are stable and safe to script against:
   directed donation not accepted for its patient, or a
   post-donation report needing component action, a hospital
   notice or lookback referral still owed, or an open or
-  SLA-breached post-donation case.
+  SLA-breached post-donation case, or an ABO/Rh discrepancy
+  with no proven group or past its SLA.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database, a failed
   health check, a malformed `VEINLINE_SENTRY_DSN`, or an unexpected

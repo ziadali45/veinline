@@ -42,6 +42,7 @@ from veinline.cli import (
     custody_cli,
     data_cli,
     directed_cli,
+    discrepancy_cli,
     dispatch_cli,
     donation_cli,
     donor_cli,
@@ -165,6 +166,7 @@ AREAS: tuple[Area, ...] = (
     directed_cli.AREA,
     antibody_cli.AREA,
     modification_cli.AREA,
+    discrepancy_cli.AREA,
 )
 
 
