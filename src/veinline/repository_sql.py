@@ -185,6 +185,9 @@ _KEY_COLUMNS = {
     "modification_orders": "order_id", "modification_aliquots": "aliquot_id",
     "pdi_reports": "report_id", "pdi_component_actions": "action_id",
     "pdi_notifications": "notification_id",
+    "bacterial_samples": "sample_id", "bacterial_events": "event_id",
+    # Siblings are keyed by the (sample, unit) pair; sample pages.
+    "bacterial_siblings": "sample_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and
