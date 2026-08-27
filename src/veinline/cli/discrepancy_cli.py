@@ -74,9 +74,8 @@ def register(sub: cli.SubParsers) -> None:
         cli.add_mutation_arguments(command)
     listing = commands.add_parser("list", help="list discrepancy cases")
     listing.add_argument("--patient", default=None, help="patient reference")
-    listing.add_argument("--status", default=None,
-                         help="open, investigating, resolved, closed, or cancelled")
-    cli.add_page_arguments(listing)
+    listing.add_argument("--status", default=None, help="case status filter")
+    cli.add_page_arguments(listing)  # --limit/--offset
     overdue = commands.add_parser(
         "overdue", help="unresolved cases past SLA; exit 1 if any")
     cli.add_datetime_argument(overdue, "--as-of")
@@ -90,8 +89,7 @@ def _case_line(case: dc.DiscrepancyCase) -> str:
 
 def _analysis_payload(case: dc.DiscrepancyCase, analysis: dc.Analysis,
                       sla: dc.SlaAssessment) -> dict[str, object]:
-    return {
-        "case": render_values(case),
+    return {"case": render_values(case),
         "forward_abo": analysis.forward_abo.value,
         "reverse_abo": analysis.reverse_abo.value,
         "candidate_abo": analysis.candidate_abo.value,
@@ -115,13 +113,13 @@ def _analysis_payload(case: dc.DiscrepancyCase, analysis: dc.Analysis,
     }
 
 
-def _open(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+def _open_case(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     at = cli.at_moment(args)
     grades = {flag.replace("-", "_"): getattr(args, flag.replace("-", "_"))
               for flag in _GRADES}
     case = dc.DiscrepancyCase(
-        case_id=args.case_id, patient_ref=args.ref, sample_id=args.sample,
-        opened_at=at, age_years=args.age, autocontrol=args.autocontrol,
+        case_id=args.case_id, patient_ref=args.ref, sample_id=args.sample, opened_at=at,
+        age_years=args.age, autocontrol=args.autocontrol,
         priority=dc.Priority.parse(args.priority),
         historical_group=(BloodGroup.parse(args.historical_group)
                           if args.historical_group else None),
@@ -153,7 +151,7 @@ def _step(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     return cli.emit(args, {"step": render_values(stored)}, text, out)
 
 
-def _analyse(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+def _analyse_case(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     area = DiscrepancyStore(store)
     case = area.get_case(args.case_id)
     analysis = area.analysis(args.case_id)
@@ -180,33 +178,33 @@ def _resolve(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 
 
 def _move(verb: str) -> cli.Handler:
-    def handler(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+    def move_handler(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         area = DiscrepancyStore(store)
-        moves = {"begin": area.begin, "close": area.close_case,
-                 "cancel": area.cancel_case}
+        moves = {"begin": area.begin, "close": area.close,
+                 "cancel": area.cancel}
         case = moves[verb](args.case_id, at=cli.at_moment(args), actor=args.actor)
         return cli.emit(args, {"case": render_values(case)}, _case_line(case), out)
-    return handler
+    return move_handler
 
 
-def _list(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+def _list_cases(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     cases = DiscrepancyStore(store).list_cases(
         patient_ref=args.patient,
         status=cli.parse_or_none(dc.CaseStatus, args.status), **cli.page_kwargs(args))
     return cli.emit_records(args, "cases", cases, _case_line, "no cases", out=out)
 
 
-def _overdue(args: argparse.Namespace, store: Store, out: TextIO) -> int:
+def _overdue_cases(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     now = cli.moment_or_now(args.as_of, "as_of")
     cases = DiscrepancyStore(store).overdue(now=now)
-    payload: dict[str, object] = {
-        "cases": [render_values(case) for case in cases], "count": len(cases)}
+    payload: dict[str, object] = {"count": len(cases),
+                                  "cases": [render_values(c) for c in cases]}
     lines = [f"{_case_line(case)}\tdue {case.sla_due_at.isoformat()}" for case in cases]
     return cli.emit_verdict(args, payload, "\n".join(lines) or "no overdue cases",
                             out, ok=not cases)
 
 
 AREA = cli.DbArea("discrepancy", register, cli.area_run(
-    {"open": _open, "step": _step, "analyse": _analyse, "resolve": _resolve,
+    {"open": _open_case, "step": _step, "analyse": _analyse_case, "resolve": _resolve,
      "begin": _move("begin"), "close": _move("close"), "cancel": _move("cancel"),
-     "list": _list, "overdue": _overdue}, "discrepancy_command"))
+     "list": _list_cases, "overdue": _overdue_cases}, "discrepancy_command"))

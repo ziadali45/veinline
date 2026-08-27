@@ -20,17 +20,10 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
+from veinline import validation as _v
 from veinline.blood import AboGroup, BloodGroup
 from veinline.failures import reject
 from veinline.records import Noted, Reasoned
-from veinline.validation import (
-    ParseableEnum,
-    cleaned_record,
-    normalise_codes,
-    require_identifier,
-    require_int_range,
-    transitioned,
-)
 
 # Reaction names in bench order; mixed-field flags cite these names.
 REACTIONS = ("anti_a", "anti_b", "anti_d", "anti_a1", "anti_ab",
@@ -39,12 +32,12 @@ MAX_GRADE, STRONG, ELDERLY = 4, 3, 65
 SLA_HOURS = {"urgent": 4, "routine": 24}
 
 
-class Priority(ParseableEnum):
+class Priority(_v.ParseableEnum):
     URGENT = "urgent"
     ROUTINE = "routine"
 
 
-class CaseStatus(ParseableEnum):
+class CaseStatus(_v.ParseableEnum):
     OPEN = "open"
     INVESTIGATING = "investigating"
     RESOLVED = "resolved"
@@ -68,7 +61,7 @@ TRANSITIONS: dict[CaseStatus, frozenset[CaseStatus]] = {
     CaseStatus.CLOSED: frozenset(), CaseStatus.CANCELLED: frozenset()}
 
 
-class Pattern(ParseableEnum):
+class Pattern(_v.ParseableEnum):
     CONCORDANT = "concordant"
     MISSING_ANTIGEN = "missing_antigen"
     WEAK_ANTIGEN = "weak_antigen"
@@ -78,7 +71,7 @@ class Pattern(ParseableEnum):
     MIXED_FIELD = "mixed_field"
 
 
-class Cause(ParseableEnum):
+class Cause(_v.ParseableEnum):
     SUBGROUP = "subgroup"
     ACQUIRED_B = "acquired_b"
     COLD_AUTOANTIBODY = "cold_autoantibody"
@@ -91,7 +84,7 @@ class Cause(ParseableEnum):
     BOMBAY = "bombay_phenotype"
 
 
-class StepKind(ParseableEnum):
+class StepKind(_v.ParseableEnum):
     HISTORICAL_CHECK = "historical_group_check"
     REPEAT_WASHED = "repeat_washed_cells"
     ROOM_TEMPERATURE = "room_temperature_incubation"
@@ -106,7 +99,7 @@ class StepKind(ParseableEnum):
 STEP_ORDER = tuple(StepKind)
 
 
-class Finding(ParseableEnum):
+class Finding(_v.ParseableEnum):
     CONCORDANT_REPEAT = "concordant_repeat"
     SUBGROUP_CONFIRMED = "subgroup_confirmed"
     ACQUIRED_B_CONFIRMED = "acquired_b_confirmed"
@@ -182,11 +175,11 @@ def _abo(has_a: bool, has_b: bool) -> AboGroup:
 
 def validate_case(case: DiscrepancyCase) -> DiscrepancyCase:
     for name in REACTIONS:
-        require_int_range(case.grade(name), name, minimum=0, maximum=MAX_GRADE,
+        _v.require_int_range(case.grade(name), name, minimum=0, maximum=MAX_GRADE,
                           code="discrepancy_grade_out_of_range")
-    require_int_range(case.age_years, "age_years", minimum=0, maximum=130,
+    _v.require_int_range(case.age_years, "age_years", minimum=0, maximum=130,
                       code="discrepancy_age_out_of_range")
-    mixed = normalise_codes(case.mixed_field, frozenset(REACTIONS), "reaction")
+    mixed = _v.normalise_codes(case.mixed_field, frozenset(REACTIONS), "reaction")
     for name in mixed:
         if not case.grade(name):
             reject(f"mixed field in {name} needs a reaction to be mixed",
@@ -201,8 +194,8 @@ def validate_case(case: DiscrepancyCase) -> DiscrepancyCase:
                "discrepancy_resolution_incomplete")
     if case.status.is_final and case.closed_at is None:
         reject("a final case needs its closing moment", "discrepancy_closed_at_required")
-    return cleaned_record(case, case_id=require_identifier,
-                          patient_ref=require_identifier, sample_id=require_identifier,
+    return _v.cleaned_record(case, case_id=_v.require_identifier,
+                          patient_ref=_v.require_identifier, sample_id=_v.require_identifier,
                           mixed_field=mixed, resolution_basis=case.resolution_basis.strip())
 
 
@@ -211,7 +204,7 @@ def move_case(case: DiscrepancyCase, target: CaseStatus, *, at: datetime) -> Dis
     checked = validate_case(case)
     if at < checked.opened_at:
         reject("status moment precedes the case opening", "discrepancy_moved_before_opened")
-    moved = transitioned(checked, target, TRANSITIONS, entity="discrepancy_case")
+    moved = _v.transitioned(checked, target, TRANSITIONS, entity="discrepancy_case")
     return replace(moved, closed_at=at) if target.is_final else moved
 
 
@@ -232,7 +225,7 @@ def validate_step(step: ResolutionStep) -> ResolutionStep:
     if step.finding is Finding.INCONCLUSIVE and step.suggested_group is not None:
         reject("an inconclusive step cannot suggest a group",
                "discrepancy_inconclusive_suggests_group")
-    return cleaned_record(step, step_id=require_identifier, case_id=require_identifier)
+    return _v.cleaned_record(step, step_id=_v.require_identifier, case_id=_v.require_identifier)
 
 
 @dataclass(frozen=True)
