@@ -52,7 +52,7 @@ class DiscrepancyStore(Repository):
                    status: dc.CaseStatus | None = None, limit: int = 100,
                    offset: int = 0) -> tuple[dc.DiscrepancyCase, ...]:
         validate_page(limit, offset)
-        return self._page("discrepancy_cases",
+        return self._page("discrepancy_cases",  # one paged query
                           {"patient_ref": patient_ref.strip() if patient_ref else None,
                            "status": status},
                           "opened_at, case_id", dc.DiscrepancyCase,
@@ -136,13 +136,13 @@ class DiscrepancyStore(Repository):
                          "resolution_basis": analysis.assignment_basis,
                          "resolved_at": at})
 
-    def close_case(self, case_id: str, *, at: datetime,
+    def close(self, case_id: str, *, at: datetime,
                    actor: str) -> dc.DiscrepancyCase:
         with self._write(actor, at) as recorder:
             return self._move(self.get_case(case_id), dc.CaseStatus.CLOSED,
                               at=at, recorder=recorder, detail="case closed")
 
-    def cancel_case(self, case_id: str, *, at: datetime,
+    def cancel(self, case_id: str, *, at: datetime,
                     actor: str) -> dc.DiscrepancyCase:
         with self._write(actor, at) as recorder:
             return self._move(self.get_case(case_id), dc.CaseStatus.CANCELLED,
