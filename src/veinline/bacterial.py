@@ -21,7 +21,7 @@ from datetime import datetime, timedelta
 from fractions import Fraction
 
 from veinline.failures import reject
-from veinline.records import Noted, Reasoned
+from veinline.records import Noted
 from veinline.timeutil import require_aware
 from veinline.validation import ParseableEnum, cleaned_record, require_identifier, require_int_range
 
@@ -267,3 +267,113 @@ def validate_sibling(sibling: SiblingUnit) -> SiblingUnit:
         if sibling.hospital_id.strip() else ""
     return cleaned_record(sibling, sample_id=require_identifier, unit_id=require_identifier,
                           donation_id=require_identifier, hospital_id=hospital)
+
+
+def _flagged(event: CultureEvent) -> set[Bottle]:
+    return {Bottle.AEROBIC, Bottle.ANAEROBIC} if event.bottle is Bottle.BOTH else {event.bottle}
+
+
+def _check_quiet(sample: ScreeningSample, event: CultureEvent, positive: bool) -> bool:
+    """Negative-to-date / final-negative timing; True when final."""
+    hours = NEGATIVE_TO_DATE_HOURS if event.kind is EventKind.NEGATIVE_TO_DATE \
+        else FINAL_INCUBATION_HOURS
+    if positive:
+        reject(f"{event.kind.value} cannot follow a positive signal",
+               "bacterial_negative_after_positive" if hours == NEGATIVE_TO_DATE_HOURS
+               else "bacterial_final_after_positive")
+    if event.occurred_at < sample.inoculated_at + timedelta(hours=hours):
+        reject(f"{event.kind.value} needs {hours} hours of incubation",
+               "bacterial_negative_to_date_too_early" if hours == NEGATIVE_TO_DATE_HOURS
+               else "bacterial_final_negative_too_early")
+    return event.kind is EventKind.FINAL_NEGATIVE
+
+
+def _check_positive(sample: ScreeningSample, event: CultureEvent,
+                    flagged_so_far: set[Bottle]) -> None:
+    if event.bottle is not Bottle.AEROBIC and not sample.anaerobic_volume_ml:
+        reject("that bottle was not inoculated", "bacterial_bottle_not_inoculated")
+    if _flagged(event) & flagged_so_far:
+        reject("that bottle has already flagged positive", "duplicate_bacterial_positive")
+    flagged_so_far |= _flagged(event)
+
+
+def _ordered(sample: ScreeningSample, events: tuple[CultureEvent, ...]) -> tuple[CultureEvent, ...]:
+    """Validate the event sequence against the sample; return it sorted."""
+    checked = validate_sample(sample)
+    ordered = tuple(sorted((validate_event(event) for event in events),
+                           key=lambda event: (event.occurred_at, event.event_id)))
+    if len({event.event_id for event in ordered}) != len(ordered):
+        reject("a culture event is recorded twice", "duplicate_bacterial_event")
+    flagged: set[Bottle] = set()
+    final = confirmatory = False
+    for event in ordered:
+        if event.sample_id != checked.sample_id:
+            reject(f"event {event.event_id} belongs to sample {event.sample_id}",
+                   "bacterial_event_sample_mismatch")
+        if event.occurred_at < checked.inoculated_at:
+            reject("a culture event cannot precede inoculation",
+                   "bacterial_event_before_inoculation")
+        if final:
+            reject("no culture event follows a final negative", "bacterial_event_after_final")
+        if event.kind in {EventKind.NEGATIVE_TO_DATE, EventKind.FINAL_NEGATIVE}:
+            final = _check_quiet(checked, event, bool(flagged))
+        elif event.kind is EventKind.POSITIVE_SIGNAL:
+            _check_positive(checked, event, flagged)
+        else:
+            if not flagged:
+                reject(f"{event.kind.value} needs a prior positive signal",
+                       "bacterial_event_without_positive")
+            if event.kind in {EventKind.CONFIRMATORY_POSITIVE,
+                              EventKind.CONFIRMATORY_NEGATIVE}:
+                if confirmatory:
+                    reject("a confirmatory repeat is recorded once",
+                           "duplicate_bacterial_confirmatory")
+                confirmatory = True
+    return ordered
+
+
+def _first(events: tuple[CultureEvent, ...], kind: EventKind) -> CultureEvent | None:
+    return next((event for event in events if event.kind is kind), None)
+
+
+def _organism(events: tuple[CultureEvent, ...]) -> str:
+    for kind in (EventKind.ORGANISM_IDENTIFIED, EventKind.CONFIRMATORY_POSITIVE):
+        event = _first(events, kind)
+        if event is not None:
+            return event.organism
+    return ""
+
+
+def classify(sample: ScreeningSample, events: tuple[CultureEvent, ...]) -> Classification:
+    """True/false-positive classification of a positive screen.
+
+    The same organism in unit and patient, a confirmatory repeat that
+    grows it again, or both bottles flagging each prove the bag was
+    contaminated. Skin flora in a single bottle whose confirmatory
+    repeat stays negative -- and which the patient does not carry --
+    is the classic sampling contaminant. Anything else with a
+    negative repeat stays indeterminate: a non-skin organism in one
+    bottle is not waved away on one quiet repeat.
+    """
+    ordered = _ordered(sample, events)
+    positives = [event for event in ordered if event.kind is EventKind.POSITIVE_SIGNAL]
+    if not positives:
+        final = _first(ordered, EventKind.FINAL_NEGATIVE)
+        return Classification.NOT_APPLICABLE if final else Classification.PENDING
+    organism = _organism(ordered)
+    identified = _first(ordered, EventKind.ORGANISM_IDENTIFIED)
+    confirmed = _first(ordered, EventKind.CONFIRMATORY_POSITIVE)
+    patient_match = sample.transfused and bool(organism) \
+        and sample.patient_organism == organism
+    repeat_match = confirmed is not None and (not identified
+                                        or confirmed.organism == identified.organism)
+    both_bottles = sum(event.bottle.count for event in positives) >= Bottle.BOTH.count
+    if patient_match or repeat_match or both_bottles:
+        return Classification.TRUE_POSITIVE
+    if _first(ordered, EventKind.CONFIRMATORY_NEGATIVE):
+        if not organism or (organism in SKIN_FLORA and sample.patient_organism != organism):
+            return Classification.FALSE_POSITIVE
+        return Classification.INDETERMINATE
+    return Classification.PENDING
+
+
