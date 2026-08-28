@@ -21,7 +21,7 @@ from datetime import datetime, timedelta
 from fractions import Fraction
 
 from veinline.failures import reject
-from veinline.records import Noted
+from veinline.records import Noted, Reasoned
 from veinline.timeutil import require_aware
 from veinline.validation import ParseableEnum, cleaned_record, require_identifier, require_int_range
 
@@ -377,3 +377,212 @@ def classify(sample: ScreeningSample, events: tuple[CultureEvent, ...]) -> Class
     return Classification.PENDING
 
 
+def sibling_disposition(state: SiblingState, *, positive: bool,
+                        classification: Classification) -> Disposition:
+    """What a screen verdict means for one sibling component."""
+    if classification is Classification.FALSE_POSITIVE:
+        return Disposition.RELEASE if state is SiblingState.IN_STOCK else Disposition.NO_ACTION
+    if not positive:
+        return Disposition.NONE
+    if state is SiblingState.IN_STOCK:
+        return Disposition.DISCARD if classification is Classification.TRUE_POSITIVE \
+            else Disposition.QUARANTINE
+    if state is SiblingState.ISSUED:
+        return Disposition.RECALL_NOTICE
+    if state is SiblingState.TRANSFUSED:
+        return Disposition.LOOKBACK_REFERRAL
+    return Disposition.NO_ACTION
+
+
+@dataclass(frozen=True)
+class ShelfLife(Reasoned):
+    """The 5-day shelf, or the earned 7-day extension, with its reasons."""
+
+    extended: bool
+    shelf_days: int
+    expires_at: datetime
+
+
+def shelf_life(sample: ScreeningSample, events: tuple[CultureEvent, ...]) -> ShelfLife:
+    """Judge the 5-to-7-day extension: large volume, both bottles,
+    inoculated 24-48 hours post collection, negative-to-date, and no
+    positive signal at any point. Every failed condition is named."""
+    ordered = _ordered(sample, events)
+    reasons: list[str] = []
+    if not sample.anaerobic_volume_ml:
+        reasons.append("anaerobic_bottle_missing")
+    if sample.total_volume_ml < EXTENSION_MIN_TOTAL_ML:
+        reasons.append("volume_below_large_volume")
+    if min(sample.aerobic_volume_ml, sample.anaerobic_volume_ml or 99) < EXTENSION_MIN_BOTTLE_ML:
+        reasons.append("bottle_volume_below_8ml")
+    if sample.sample_delay_hours > EXTENSION_LATEST_INOCULATION_HOURS:
+        reasons.append("inoculation_after_48h")
+    if _first(ordered, EventKind.POSITIVE_SIGNAL):
+        reasons.append("positive_signal")
+    if not _first(ordered, EventKind.NEGATIVE_TO_DATE) \
+            and not _first(ordered, EventKind.FINAL_NEGATIVE):
+        reasons.append("negative_to_date_missing")
+    extended = not reasons
+    days = EXTENDED_SHELF_DAYS if extended else BASE_SHELF_DAYS
+    return ShelfLife(extended=extended, shelf_days=days,
+                     expires_at=sample.collected_at + timedelta(days=days),
+                     reason_codes=tuple(reasons))
+
+
+@dataclass(frozen=True)
+class SiblingAction:
+    unit_id: str
+    state: SiblingState
+    disposition: Disposition
+
+
+@dataclass(frozen=True)
+class Assessment(Reasoned):
+    """The live verdict for one sample at one moment."""
+
+    sample_id: str
+    status: SampleStatus
+    classification: Classification
+    organism: str
+    gram_result: str
+    positive_bottles: tuple[str, ...]
+    time_to_positivity_hours: Fraction | None
+    incubation_hours: Fraction
+    releasable: bool
+    unit_disposition: Disposition
+    sibling_actions: tuple[SiblingAction, ...]
+    shelf: ShelfLife
+
+
+
+def _status(events: tuple[CultureEvent, ...], classification: Classification,
+            positive: bool) -> SampleStatus:
+    if _first(events, EventKind.FINAL_NEGATIVE):
+        return SampleStatus.FINAL_NEGATIVE
+    if classification is Classification.FALSE_POSITIVE:
+        return SampleStatus.FALSE_POSITIVE
+    if classification is Classification.TRUE_POSITIVE:
+        return SampleStatus.CONFIRMED_POSITIVE
+    if positive:
+        return SampleStatus.POSITIVE
+    if _first(events, EventKind.NEGATIVE_TO_DATE):
+        return SampleStatus.NEGATIVE_TO_DATE
+    return SampleStatus.INCUBATING
+
+
+def assess(sample: ScreeningSample, events: tuple[CultureEvent, ...],
+           siblings: tuple[SiblingUnit, ...] = (), *, at: datetime) -> Assessment:
+    """Derive status, release, disposition and shelf life at ``at``."""
+    require_aware(at)
+    ordered = _ordered(sample, events)
+    if at < sample.inoculated_at:
+        reject("assessment moment precedes inoculation", "bacterial_assessment_before_inoculation")
+    classification = classify(sample, ordered)
+    positive = _first(ordered, EventKind.POSITIVE_SIGNAL)
+    gram = _first(ordered, EventKind.GRAM_STAIN)
+    organism = _organism(ordered)
+    status = _status(ordered, classification, bool(positive))
+    shelf = shelf_life(sample, ordered)
+    reasons: list[str] = []
+    if status is SampleStatus.INCUBATING:
+        due = sample.inoculated_at + timedelta(hours=NEGATIVE_TO_DATE_HOURS)
+        reasons.append("negative_to_date_due" if at >= due else "awaiting_negative_to_date")
+    if positive:
+        reasons.append("positive_signal_quarantine")
+        if classification is Classification.PENDING:
+            reasons.append("confirmatory_pending")
+        if organism in SKIN_FLORA and sum(
+                event.bottle.count for event in ordered
+                if event.kind is EventKind.POSITIVE_SIGNAL) == 1:
+            reasons.append("skin_flora_single_bottle")
+        if sample.patient_organism and sample.patient_organism == organism:
+            reasons.append("patient_organism_match")
+        if gram and organism and gram.gram_result not in {
+                ORGANISMS[organism][0].value, GramResult.NO_ORGANISMS_SEEN.value}:
+            reasons.append("gram_organism_mismatch")
+    expired = at >= shelf.expires_at
+    if expired:
+        reasons.append("expired")
+    releasable = status in {SampleStatus.NEGATIVE_TO_DATE, SampleStatus.FINAL_NEGATIVE,
+                            SampleStatus.FALSE_POSITIVE} and not expired and not sample.transfused
+    if classification is Classification.TRUE_POSITIVE:
+        unit = Disposition.LOOKBACK_REFERRAL if sample.transfused else Disposition.DISCARD
+    elif positive and classification is not Classification.FALSE_POSITIVE:
+        unit = Disposition.LOOKBACK_REFERRAL if sample.transfused else Disposition.QUARANTINE
+    elif releasable:
+        unit = Disposition.RELEASE
+    else:
+        unit = Disposition.QUARANTINE
+    actions = tuple(SiblingAction(
+        unit_id=sibling.unit_id, state=sibling.state,
+        disposition=sibling_disposition(sibling.state, positive=bool(positive),
+                                        classification=classification))
+        for sibling in siblings)
+    return Assessment(
+        sample_id=sample.sample_id, status=status, classification=classification,
+        organism=organism, gram_result=gram.gram_result if gram else "",
+        positive_bottles=tuple(sorted({bottle.value for event in ordered
+                                       if event.kind is EventKind.POSITIVE_SIGNAL
+                                       for bottle in ({Bottle.AEROBIC, Bottle.ANAEROBIC}
+                                                      if event.bottle is Bottle.BOTH
+                                                      else {event.bottle})})),
+        time_to_positivity_hours=_hours(sample.inoculated_at, positive.occurred_at)
+        if positive else None,
+        incubation_hours=_hours(sample.inoculated_at, at), releasable=releasable,
+        unit_disposition=unit, sibling_actions=actions, shelf=shelf,
+        reason_codes=tuple(reasons))
+
+
+def per_10000(count: int, total: int) -> Fraction | None:
+    """Exact rate per 10,000 screened; no screened units, no rate."""
+    return Fraction(count * 10000, total) if total else None
+
+
+@dataclass(frozen=True)
+class ContaminationSummary:
+    """Screening yield over a set of samples, exact fractions only."""
+
+    screened: int
+    initial_positive: int
+    true_positive: int
+    false_positive: int
+    indeterminate: int
+    pending_positive: int
+    final_negative: int
+    initial_rate_per_10000: Fraction | None
+    true_rate_per_10000: Fraction | None
+    false_rate_per_10000: Fraction | None
+    organism_counts: tuple[tuple[str, int], ...]
+
+
+def contamination_summary(
+        screened: tuple[tuple[ScreeningSample, tuple[CultureEvent, ...]], ...]
+) -> ContaminationSummary:
+    """Count classifications and organisms; rates stay exact per 10k."""
+    counts = dict.fromkeys(Classification, 0)
+    organisms: dict[str, int] = {}
+    initial = final_negative = pending_positive = 0
+    for sample, events in screened:
+        ordered = _ordered(sample, events)
+        verdict = classify(sample, ordered)
+        counts[verdict] += 1
+        if _first(ordered, EventKind.POSITIVE_SIGNAL):
+            initial += 1
+            pending_positive += verdict is Classification.PENDING
+            organism = _organism(ordered)
+            if organism:
+                organisms[organism] = organisms.get(organism, 0) + 1
+        if _first(ordered, EventKind.FINAL_NEGATIVE):
+            final_negative += 1
+    total = len(screened)
+    return ContaminationSummary(
+        screened=total, initial_positive=initial,
+        true_positive=counts[Classification.TRUE_POSITIVE],
+        false_positive=counts[Classification.FALSE_POSITIVE],
+        indeterminate=counts[Classification.INDETERMINATE],
+        pending_positive=pending_positive,
+        final_negative=final_negative,
+        initial_rate_per_10000=per_10000(initial, total),
+        true_rate_per_10000=per_10000(counts[Classification.TRUE_POSITIVE], total),
+        false_rate_per_10000=per_10000(counts[Classification.FALSE_POSITIVE], total),
+        organism_counts=tuple(sorted(organisms.items(), key=lambda item: (-item[1], item[0]))))
