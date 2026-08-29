@@ -132,6 +132,7 @@ written to the audit trail), and `--version`.
 | `antibody` | Antibody investigation: dosage rule-out, 3+3 identification, permanent history |
 | `modification` | Modification orders: irradiation, washing, aliquots, leukodepletion |
 | `post-donation` | Post-donation information: risk windows, quarantine, donor letters |
+| `bacterial-screening` | Platelet bacterial screening: culture, quarantine/recall, 7-day shelf |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -368,6 +369,11 @@ guides live in `docs/`:
   risk windows, component quarantine and hospital/lookback
   dispositions, triage and same-day hospital-notice SLAs, and
   donor notification letters that carry no patient data.
+- `docs/bacterial-screening.md` — platelet bacterial screening:
+  24-hour sampling rule, aerobic/anaerobic bottles,
+  negative-to-date release, positive-signal quarantine with sibling
+  recall/lookback, true/false-positive classification, earned
+  5-to-7-day shelf extension, exact rates per 10,000.
 
 ## Configuration
 
