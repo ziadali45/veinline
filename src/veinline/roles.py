@@ -231,6 +231,9 @@ MUTATION_VERBS_BY_AREA = {"pbm": frozenset({"screen", "plan", "salvage", "episod
                           # Component-QC sample records an audited QC
                           # sample; audit sample only reads a cycle.
                           "component-qc": frozenset({"sample"}),
+                          # Bacterial sample inoculates bottles; audit
+                          # ``sample`` above only reads a cycle.
+                          "bacterial-screening": frozenset({"sample"}),
                           "fractionation": frozenset({"lookback"}),
                           # Capacity plan/scenario record audited plans
                           # and deltas; summary above only reads.
