@@ -68,8 +68,7 @@ def register(sub: cli.SubParsers) -> None:
     patient.add_argument("sample_id")
     patient.add_argument("--organism", required=True, help="organism grown from the patient")
     cli.add_mutation_arguments(patient)
-    assess = commands.add_parser(
-        "assess", help="live verdict; exit 1 unless the unit is releasable")
+    assess = commands.add_parser("assess", help="live verdict; exit 1 unless releasable")
     assess.add_argument("sample_id")
     cli.add_at_argument(assess)
     listing = commands.add_parser("list", help="list screening samples")
@@ -77,8 +76,7 @@ def register(sub: cli.SubParsers) -> None:
     listing.add_argument("--unit", default=None, help="unit filter")
     listing.add_argument("--donation", default=None, help="donation filter")
     cli.add_page_arguments(listing)
-    summary = commands.add_parser(
-        "summary", help="exact contamination rates per 10,000; exit 1 if unclassified")
+    summary = commands.add_parser("summary", help="exact rates per 10,000; exit 1 if pending")
     cli.add_at_argument(summary)
 
 
@@ -92,9 +90,9 @@ def _assessment_payload(judged: bac.Assessment) -> dict[str, object]:
     return {"sample_id": judged.sample_id, "status": judged.status.value,
             "classification": judged.classification.value, "organism": judged.organism,
             "gram_result": judged.gram_result, "positive_bottles": list(judged.positive_bottles),
-            "time_to_positivity_hours": cli.fraction_payload(judged.time_to_positivity_hours,
-                                                             decimal=True),
-            "incubation_hours": cli.fraction_payload(judged.incubation_hours, decimal=True),
+            "time_to_positivity_hours": cli.decimal_fraction_payload(
+                judged.time_to_positivity_hours),
+            "incubation_hours": cli.decimal_fraction_payload(judged.incubation_hours),
             "releasable": judged.releasable, "unit_disposition": judged.unit_disposition.value,
             "sibling_actions": [{"unit_id": action.unit_id, "state": action.state.value,
                                  "disposition": action.disposition.value}
@@ -128,8 +126,8 @@ def _sample(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         inoculated_at=parse_datetime(args.inoculated_at, "inoculated_at"),
         aerobic_volume_ml=args.aerobic_ml, anaerobic_volume_ml=args.anaerobic_ml,
         incubation_temp_tenths_c=args.temp_tenths, actor=args.actor, notes=args.notes)
-    stored = BacterialStore(store).record_sample(sample, at=cli.at_moment(args),
-                                                 actor=args.actor)
+    stored = BacterialStore(store).record_sample(
+        sample, at=cli.at_moment(args), actor=args.actor)
     return cli.emit(args, {"sample": render_values(stored)}, _sample_line(stored), out)
 
 
@@ -138,8 +136,8 @@ def _sibling(args: argparse.Namespace, store: Store, out: TextIO) -> int:
                               donation_id=args.donation,
                               state=bac.SiblingState.parse(args.state),
                               hospital_id=args.hospital, actor=args.actor, notes=args.notes)
-    stored = BacterialStore(store).add_sibling(sibling, at=cli.at_moment(args),
-                                               actor=args.actor)
+    stored = BacterialStore(store).add_sibling(
+        sibling, at=cli.at_moment(args), actor=args.actor)
     text = (f"{stored.sample_id}\t{stored.unit_id}\t{stored.state.value}"
             f"\t{stored.disposition.value}")
     held = stored.disposition in {bac.Disposition.QUARANTINE, bac.Disposition.DISCARD,
@@ -161,14 +159,14 @@ def _event(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 
 
 def _patient(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    judged = BacterialStore(store).link_patient(args.sample_id, args.organism,
-                                                at=cli.at_moment(args), actor=args.actor)
+    judged = BacterialStore(store).link_patient(
+        args.sample_id, args.organism, at=cli.at_moment(args), actor=args.actor)
     return _verdict(args, judged, out)
 
 
 def _assess(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    return _verdict(args, BacterialStore(store).assessment(args.sample_id,
-                                                           at=cli.at_moment(args)), out)
+    judged = BacterialStore(store).assessment(args.sample_id, at=cli.at_moment(args))
+    return _verdict(args, judged, out)
 
 
 def _list(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -185,10 +183,9 @@ def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         "true_positive": judged.true_positive, "false_positive": judged.false_positive,
         "indeterminate": judged.indeterminate, "pending_positive": judged.pending_positive,
         "final_negative": judged.final_negative,
-        "initial_rate_per_10000": cli.fraction_payload(judged.initial_rate_per_10000,
-                                                       decimal=True),
-        "true_rate_per_10000": cli.fraction_payload(judged.true_rate_per_10000, decimal=True),
-        "false_rate_per_10000": cli.fraction_payload(judged.false_rate_per_10000, decimal=True),
+        "initial_rate_per_10000": cli.decimal_fraction_payload(judged.initial_rate_per_10000),
+        "true_rate_per_10000": cli.decimal_fraction_payload(judged.true_rate_per_10000),
+        "false_rate_per_10000": cli.decimal_fraction_payload(judged.false_rate_per_10000),
         "organism_counts": [{"organism": name, "count": count}
                             for name, count in judged.organism_counts]}
     rate = judged.true_rate_per_10000

@@ -61,17 +61,15 @@ class BacterialStore(Repository):
 
     def events(self, sample_id: str) -> tuple[bac.CultureEvent, ...]:
         self.get_sample(sample_id)
-        return self._query_records(
-            bac.CultureEvent,
-            "SELECT * FROM bacterial_events WHERE sample_id = ?"
-            " ORDER BY occurred_at, event_id", (sample_id.strip(),))
+        return self._query_records(bac.CultureEvent, "SELECT * FROM bacterial_events"
+                                   " WHERE sample_id = ? ORDER BY occurred_at, event_id",
+                                   (sample_id.strip(),))  # one sample, in culture order
 
     def siblings(self, sample_id: str) -> tuple[bac.SiblingUnit, ...]:
         self.get_sample(sample_id)
-        return self._query_records(
-            bac.SiblingUnit,
-            "SELECT * FROM bacterial_siblings WHERE sample_id = ? ORDER BY unit_id",
-            (sample_id.strip(),))
+        return self._query_records(bac.SiblingUnit, "SELECT * FROM bacterial_siblings"
+                                   " WHERE sample_id = ? ORDER BY unit_id",
+                                   (sample_id.strip(),))
 
     def add_sibling(self, sibling: bac.SiblingUnit, *, at: datetime,
                     actor: str) -> bac.SiblingUnit:
@@ -83,9 +81,8 @@ class BacterialStore(Repository):
                       "bacterial_sibling_donation_mismatch")
             if checked.unit_id == sample.unit_id:
                 block("the sampled unit is not its own sibling", "bacterial_sibling_is_unit")
-            if self._exists("SELECT 1 FROM bacterial_siblings"
-                            " WHERE sample_id = ? AND unit_id = ?",
-                            (checked.sample_id, checked.unit_id)):
+            if self._exists("SELECT 1 FROM bacterial_siblings WHERE sample_id = ?"
+                            " AND unit_id = ?", (checked.sample_id, checked.unit_id)):
                 block(f"sibling {checked.unit_id} already recorded",
                       "duplicate_bacterial_sibling")
             # A sibling registered after a positive inherits the
@@ -107,8 +104,8 @@ class BacterialStore(Repository):
                      {"status": judged.status.value,
                       "classification": judged.classification.value})
         for action in judged.sibling_actions:
-            self._execute("UPDATE bacterial_siblings SET disposition = ?"
-                          " WHERE sample_id = ? AND unit_id = ?",
+            self._execute("UPDATE bacterial_siblings SET disposition = ? WHERE sample_id = ?"
+                          " AND unit_id = ?",
                           (action.disposition.value, sample.sample_id, action.unit_id))
         if judged.status.needs_attention or judged.classification in {
                 bac.Classification.FALSE_POSITIVE, bac.Classification.INDETERMINATE}:
@@ -166,12 +163,10 @@ class BacterialStore(Repository):
 
     def summary(self) -> bac.ContaminationSummary:
         """Contamination rates over every sample, in two queries."""
-        samples = self._query_records(
-            bac.ScreeningSample,
-            "SELECT * FROM bacterial_samples ORDER BY sample_id")
-        events = self._query_records(
-            bac.CultureEvent,
-            "SELECT * FROM bacterial_events ORDER BY sample_id, occurred_at, event_id")
+        samples = self._query_records(bac.ScreeningSample,
+                                      "SELECT * FROM bacterial_samples ORDER BY sample_id")
+        events = self._query_records(bac.CultureEvent, "SELECT * FROM bacterial_events"
+                                     " ORDER BY sample_id, occurred_at, event_id")
         grouped = {sample_id: tuple(group)
                    for sample_id, group in groupby(events, key=lambda event: event.sample_id)}
         return bac.contamination_summary(

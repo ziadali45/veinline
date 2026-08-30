@@ -39,6 +39,10 @@ def positive(organism: str = "staphylococcus_epidermidis",
             event(bac.EventKind.ORGANISM_IDENTIFIED, 40, organism=organism))
 
 
+def confirmatory(organism: str) -> bac.CultureEvent:
+    return event(bac.EventKind.CONFIRMATORY_POSITIVE, 60, organism=organism)
+
+
 def siblings() -> tuple[bac.SiblingUnit, ...]:
     states = [(bac.SiblingState.IN_STOCK, ""), (bac.SiblingState.ISSUED, "H-1"),
               (bac.SiblingState.TRANSFUSED, "H-1"), (bac.SiblingState.DISCARDED, ""),
@@ -169,9 +173,7 @@ def test_false_positive_skin_flora_single_bottle_releases() -> None:
 
 
 def test_true_positive_routes_and_indeterminate() -> None:
-    confirmed = (*positive("escherichia_coli"),
-                 event(bac.EventKind.CONFIRMATORY_POSITIVE, 60,
-                       organism="escherichia_coli"))
+    confirmed = (*positive("escherichia_coli"), confirmatory("escherichia_coli"))
     judged = bac.assess(sample(), confirmed, siblings(), at=COLLECTED + timedelta(hours=100))
     assert judged.classification is bac.Classification.TRUE_POSITIVE
     assert judged.status is bac.SampleStatus.CONFIRMED_POSITIVE
@@ -193,8 +195,7 @@ def test_true_positive_routes_and_indeterminate() -> None:
     other_patient = sample(transfused=True, patient_organism="escherichia_coli")
     skin_quiet = (*positive(), event(bac.EventKind.CONFIRMATORY_NEGATIVE, 60))
     assert bac.classify(other_patient, skin_quiet) is bac.Classification.FALSE_POSITIVE
-    mismatched_repeat = (*positive(), event(bac.EventKind.CONFIRMATORY_POSITIVE, 60,
-                                            organism="escherichia_coli"))
+    mismatched_repeat = (*positive(), confirmatory("escherichia_coli"))
     assert bac.classify(sample(), mismatched_repeat) is bac.Classification.PENDING
 
 
@@ -242,9 +243,7 @@ def test_contamination_rates_are_exact_per_10000() -> None:
                                    event_id=f"{item.event_id}-{index}") for item in events)
 
     screened = (
-        variant(1, (*positive("escherichia_coli"),
-                    event(bac.EventKind.CONFIRMATORY_POSITIVE, 60,
-                          organism="escherichia_coli"))),
+        variant(1, (*positive("escherichia_coli"), confirmatory("escherichia_coli"))),
         variant(2, (*positive(), event(bac.EventKind.CONFIRMATORY_NEGATIVE, 60))),
         variant(3, positive()),
         variant(4, (event(bac.EventKind.FINAL_NEGATIVE, 120),)),
