@@ -17,6 +17,25 @@ from veinline.store import Store
 AT = COLLECTED + timedelta(hours=31)
 
 
+def assessment_of(payload: dict[str, object]) -> dict[str, object]:
+    assessment = payload["assessment"]
+    assert isinstance(assessment, dict)
+    return assessment
+
+
+def cli_sample(db: Path) -> None:
+    cli_json(db, 0, "--actor", ACTOR, *SAMPLE_ARGS)
+
+
+def cli_assess_text(db: Path, at: str, expect: int = 0) -> str:
+    return cli_text(db, expect, "bacterial-screening", "assess", "BS-1", "--at", at)
+
+
+def record_positive(area: BacterialStore) -> None:
+    for item in positive():
+        area.add_event(item, at=item.occurred_at, actor=ACTOR)
+
+
 def test_store_positive_then_false_positive_moves_siblings(store: Store) -> None:
     area = BacterialStore(store)
     assert store.schema_version >= 74
@@ -25,8 +44,7 @@ def test_store_positive_then_false_positive_moves_siblings(store: Store) -> None
     for sibling in siblings():
         assert area.add_sibling(sibling, at=AT, actor=ACTOR).disposition \
             is bac.Disposition.NONE
-    for item in positive():
-        area.add_event(item, at=item.occurred_at, actor=ACTOR)
+    record_positive(area)
     judged = area.assessment("BS-1", at=COLLECTED + timedelta(hours=80))
     assert judged.status is bac.SampleStatus.POSITIVE
     assert [s.disposition for s in area.siblings("BS-1")] == [
@@ -51,8 +69,7 @@ def test_store_positive_then_false_positive_moves_siblings(store: Store) -> None
 def test_store_patient_link_confirms_and_late_sibling_inherits(store: Store) -> None:
     area = BacterialStore(store)
     area.record_sample(sample(), at=AT, actor=ACTOR)
-    for item in positive():
-        area.add_event(item, at=item.occurred_at, actor=ACTOR)
+    record_positive(area)
     late = area.add_sibling(siblings()[1], at=COLLECTED + timedelta(hours=80), actor=ACTOR)
     assert late.disposition is bac.Disposition.RECALL_NOTICE
     judged = area.link_patient("BS-1", "staphylococcus_epidermidis",
@@ -111,12 +128,11 @@ def test_cli_negative_to_date_flow_releases_with_extension(db: Path) -> None:
     judged = cli_json(db, 0, "--actor", ACTOR, "bacterial-screening", "event", "BS-1",
                       "EV-1", "--kind", "negative_to_date",
                       "--occurred-at", "2027-01-12T16:00", "--at", "2027-01-12T16:00")
-    assessment = judged["assessment"]
-    assert isinstance(assessment, dict) and assessment["releasable"] is True
+    assessment = assessment_of(judged)
+    assert assessment["releasable"] is True
     shelf = assessment["shelf_life"]
     assert isinstance(shelf, dict) and shelf["shelf_days"] == 7 and shelf["extended"] is True
-    text = cli_text(db, 0, "bacterial-screening", "assess", "BS-1",
-                    "--at", "2027-01-13T09:00")
+    text = cli_assess_text(db, "2027-01-13T09:00")
     assert "negative_to_date" in text and "shelf 7d" in text
     listing = cli_text(db, 0, "bacterial-screening", "list", "--status", "negative_to_date")
     assert "BS-1\tPLT-1\tpool\t18ml both" in listing
@@ -125,7 +141,7 @@ def test_cli_negative_to_date_flow_releases_with_extension(db: Path) -> None:
 
 
 def test_cli_positive_quarantine_then_false_positive(db: Path) -> None:
-    cli_json(db, 0, "--actor", ACTOR, *SAMPLE_ARGS)
+    cli_sample(db)
     sibling = cli_json(db, 0, "--actor", ACTOR, "bacterial-screening", "sibling", "BS-1",
                        "RBC-1", "--donation", "DON-1", "--state", "issued",
                        "--hospital", "H-1", "--at", "2027-01-11T17:00")
@@ -136,8 +152,7 @@ def test_cli_positive_quarantine_then_false_positive(db: Path) -> None:
              "--occurred-at", "2027-01-12T10:00", "--at", "2027-01-12T10:00")
     judged = cli_json(db, 1, "bacterial-screening", "assess", "BS-1",
                       "--at", "2027-01-12T11:00")
-    assessment = judged["assessment"]
-    assert isinstance(assessment, dict)
+    assessment = assessment_of(judged)
     assert assessment["unit_disposition"] == "quarantine"
     assert assessment["sibling_actions"] == [
         {"unit_id": "RBC-1", "state": "issued", "disposition": "recall_notice"}]
@@ -153,21 +168,19 @@ def test_cli_positive_quarantine_then_false_positive(db: Path) -> None:
         cli_json(db, 1 if kind != "confirmatory_negative" else 0, "--actor", ACTOR,
                  "bacterial-screening", "event", "BS-1", event_id, "--kind", kind,
                  "--occurred-at", "2027-01-13T10:00", "--at", "2027-01-13T10:00", *extra)
-    text = cli_text(db, 0, "bacterial-screening", "assess", "BS-1",
-                    "--at", "2027-01-13T11:00")
+    text = cli_assess_text(db, "2027-01-13T11:00")
     assert "false_positive" in text and "RBC-1:no_action" in text
     assert "screened 1" in cli_text(db, 0, "bacterial-screening", "summary")
 
 
 def test_cli_patient_link_and_bad_input(db: Path) -> None:
-    cli_json(db, 0, "--actor", ACTOR, *SAMPLE_ARGS)
+    cli_sample(db)
     cli_json(db, 1, "--actor", ACTOR, "bacterial-screening", "event", "BS-1", "EV-1",
              "--kind", "positive_signal", "--bottle", "both",
              "--occurred-at", "2027-01-12T10:00", "--at", "2027-01-12T10:00")
     judged = cli_json(db, 1, "--actor", ACTOR, "bacterial-screening", "patient", "BS-1",
                       "--organism", "staphylococcus_aureus", "--at", "2027-01-13T10:00")
-    assessment = judged["assessment"]
-    assert isinstance(assessment, dict)
+    assessment = assessment_of(judged)
     assert assessment["classification"] == "true_positive"  # both bottles flagged
     assert assessment["unit_disposition"] == "lookback_referral"
     too_early = cli_json(db, 2, "--actor", ACTOR, "bacterial-screening", "sample", "BS-2",

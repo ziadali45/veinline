@@ -16,7 +16,7 @@ shelf-life extension from five days to seven.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from fractions import Fraction
 
@@ -148,11 +148,18 @@ def _hours(start: datetime, end: datetime) -> Fraction:
     return Fraction(int((end - start).total_seconds()), 3600)
 
 
-@dataclass(frozen=True)
-class ScreeningSample(Noted):
-    """One platelet unit or pool sampled into culture bottles."""
+@dataclass(frozen=True, kw_only=True)
+class _SampleRecord(Noted):
+    """Fields every screening record carries: its sample and actor."""
 
     sample_id: str
+    actor: str = ""
+
+
+@dataclass(frozen=True)
+class ScreeningSample(_SampleRecord):
+    """One platelet unit or pool sampled into culture bottles."""
+
     unit_id: str
     donation_id: str
     unit_kind: UnitKind
@@ -166,7 +173,6 @@ class ScreeningSample(Noted):
     classification: Classification = Classification.PENDING
     patient_organism: str = ""
     transfused: bool = False
-    actor: str = ""
 
     @property
     def total_volume_ml(self) -> int:
@@ -207,17 +213,15 @@ def validate_sample(sample: ScreeningSample) -> ScreeningSample:
 
 
 @dataclass(frozen=True)
-class CultureEvent(Noted):
+class CultureEvent(_SampleRecord):
     """One observation over a sample's incubation."""
 
     event_id: str
-    sample_id: str
     kind: EventKind
     bottle: Bottle
     occurred_at: datetime
     organism: str = ""
     gram_result: str = ""
-    actor: str = ""
 
 
 def validate_event(event: CultureEvent) -> CultureEvent:
@@ -246,16 +250,14 @@ def validate_event(event: CultureEvent) -> CultureEvent:
 
 
 @dataclass(frozen=True)
-class SiblingUnit(Noted):
+class SiblingUnit(_SampleRecord):
     """A component from the same donation a positive may implicate."""
 
-    sample_id: str
     unit_id: str
     donation_id: str
     state: SiblingState
     disposition: Disposition = Disposition.NONE
     hospital_id: str = ""
-    actor: str = ""
 
 
 def validate_sibling(sibling: SiblingUnit) -> SiblingUnit:
@@ -273,11 +275,11 @@ def _flagged(event: CultureEvent) -> set[Bottle]:
     return {Bottle.AEROBIC, Bottle.ANAEROBIC} if event.bottle is Bottle.BOTH else {event.bottle}
 
 
-def _check_quiet(sample: ScreeningSample, event: CultureEvent, positive: bool) -> bool:
+def _check_quiet(sample: ScreeningSample, event: CultureEvent, signalled: bool) -> bool:
     """Negative-to-date / final-negative timing; True when final."""
     hours = NEGATIVE_TO_DATE_HOURS if event.kind is EventKind.NEGATIVE_TO_DATE \
         else FINAL_INCUBATION_HOURS
-    if positive:
+    if signalled:
         reject(f"{event.kind.value} cannot follow a positive signal",
                "bacterial_negative_after_positive" if hours == NEGATIVE_TO_DATE_HOURS
                else "bacterial_final_after_positive")
@@ -345,6 +347,11 @@ def _organism(events: tuple[CultureEvent, ...]) -> str:
 
 
 def classify(sample: ScreeningSample, events: tuple[CultureEvent, ...]) -> Classification:
+    """Classify a screen; see ``_classify`` for the rules."""
+    return _classify(sample, _ordered(sample, events))
+
+
+def _classify(sample: ScreeningSample, ordered: tuple[CultureEvent, ...]) -> Classification:
     """True/false-positive classification of a positive screen.
 
     The same organism in unit and patient, a confirmatory repeat that
@@ -355,7 +362,6 @@ def classify(sample: ScreeningSample, events: tuple[CultureEvent, ...]) -> Class
     negative repeat stays indeterminate: a non-skin organism in one
     bottle is not waved away on one quiet repeat.
     """
-    ordered = _ordered(sample, events)
     positives = [event for event in ordered if event.kind is EventKind.POSITIVE_SIGNAL]
     if not positives:
         final = _first(ordered, EventKind.FINAL_NEGATIVE)
@@ -377,12 +383,12 @@ def classify(sample: ScreeningSample, events: tuple[CultureEvent, ...]) -> Class
     return Classification.PENDING
 
 
-def sibling_disposition(state: SiblingState, *, positive: bool,
+def sibling_disposition(state: SiblingState, *, signalled: bool,
                         classification: Classification) -> Disposition:
     """What a screen verdict means for one sibling component."""
     if classification is Classification.FALSE_POSITIVE:
         return Disposition.RELEASE if state is SiblingState.IN_STOCK else Disposition.NO_ACTION
-    if not positive:
+    if not signalled:
         return Disposition.NONE
     if state is SiblingState.IN_STOCK:
         return Disposition.DISCARD if classification is Classification.TRUE_POSITIVE \
@@ -404,36 +410,33 @@ class ShelfLife(Reasoned):
 
 
 def shelf_life(sample: ScreeningSample, events: tuple[CultureEvent, ...]) -> ShelfLife:
-    """Judge the 5-to-7-day extension: large volume, both bottles,
-    inoculated 24-48 hours post collection, negative-to-date, and no
-    positive signal at any point. Every failed condition is named."""
-    ordered = _ordered(sample, events)
-    reasons: list[str] = []
+    """Judge the extension; see ``_shelf_life`` for the conditions."""
+    return _shelf_life(sample, _ordered(sample, events))
+
+
+def _shelf_life(sample: ScreeningSample, ordered: tuple[CultureEvent, ...]) -> ShelfLife:
+    """The 5-to-7-day extension: large volume, both bottles, inoculated
+    24-48 hours post collection, negative-to-date, and no positive
+    signal at any point. Every failed condition is named."""
+    failures: list[str] = []
     if not sample.anaerobic_volume_ml:
-        reasons.append("anaerobic_bottle_missing")
+        failures.append("anaerobic_bottle_missing")
     if sample.total_volume_ml < EXTENSION_MIN_TOTAL_ML:
-        reasons.append("volume_below_large_volume")
+        failures.append("volume_below_large_volume")
     if min(sample.aerobic_volume_ml, sample.anaerobic_volume_ml or 99) < EXTENSION_MIN_BOTTLE_ML:
-        reasons.append("bottle_volume_below_8ml")
+        failures.append("bottle_volume_below_8ml")
     if sample.sample_delay_hours > EXTENSION_LATEST_INOCULATION_HOURS:
-        reasons.append("inoculation_after_48h")
+        failures.append("inoculation_after_48h")
     if _first(ordered, EventKind.POSITIVE_SIGNAL):
-        reasons.append("positive_signal")
+        failures.append("positive_signal")
     if not _first(ordered, EventKind.NEGATIVE_TO_DATE) \
             and not _first(ordered, EventKind.FINAL_NEGATIVE):
-        reasons.append("negative_to_date_missing")
-    extended = not reasons
+        failures.append("negative_to_date_missing")
+    extended = not failures
     days = EXTENDED_SHELF_DAYS if extended else BASE_SHELF_DAYS
     return ShelfLife(extended=extended, shelf_days=days,
                      expires_at=sample.collected_at + timedelta(days=days),
-                     reason_codes=tuple(reasons))
-
-
-@dataclass(frozen=True)
-class SiblingAction:
-    unit_id: str
-    state: SiblingState
-    disposition: Disposition
+                     reason_codes=tuple(failures))
 
 
 @dataclass(frozen=True)
@@ -450,7 +453,7 @@ class Assessment(Reasoned):
     incubation_hours: Fraction
     releasable: bool
     unit_disposition: Disposition
-    sibling_actions: tuple[SiblingAction, ...]
+    sibling_actions: tuple[SiblingUnit, ...]
     shelf: ShelfLife
 
 
@@ -477,32 +480,32 @@ def assess(sample: ScreeningSample, events: tuple[CultureEvent, ...],
     ordered = _ordered(sample, events)
     if at < sample.inoculated_at:
         reject("assessment moment precedes inoculation", "bacterial_assessment_before_inoculation")
-    classification = classify(sample, ordered)
+    classification = _classify(sample, ordered)
     positive = _first(ordered, EventKind.POSITIVE_SIGNAL)
     gram = _first(ordered, EventKind.GRAM_STAIN)
-    organism = _organism(ordered)
+    organism = _organism(ordered)  # identified or confirmatory organism
     status = _status(ordered, classification, bool(positive))
-    shelf = shelf_life(sample, ordered)
-    reasons: list[str] = []
+    shelf = _shelf_life(sample, ordered)
+    codes: list[str] = []
     if status is SampleStatus.INCUBATING:
         due = sample.inoculated_at + timedelta(hours=NEGATIVE_TO_DATE_HOURS)
-        reasons.append("negative_to_date_due" if at >= due else "awaiting_negative_to_date")
+        codes.append("negative_to_date_due" if at >= due else "awaiting_negative_to_date")
     if positive:
-        reasons.append("positive_signal_quarantine")
+        codes.append("positive_signal_quarantine")
         if classification is Classification.PENDING:
-            reasons.append("confirmatory_pending")
+            codes.append("confirmatory_pending")
         if organism in SKIN_FLORA and sum(
                 event.bottle.count for event in ordered
                 if event.kind is EventKind.POSITIVE_SIGNAL) == 1:
-            reasons.append("skin_flora_single_bottle")
+            codes.append("skin_flora_single_bottle")
         if sample.patient_organism and sample.patient_organism == organism:
-            reasons.append("patient_organism_match")
+            codes.append("patient_organism_match")
         if gram and organism and gram.gram_result not in {
                 ORGANISMS[organism][0].value, GramResult.NO_ORGANISMS_SEEN.value}:
-            reasons.append("gram_organism_mismatch")
+            codes.append("gram_organism_mismatch")
     expired = at >= shelf.expires_at
     if expired:
-        reasons.append("expired")
+        codes.append("expired")
     releasable = status in {SampleStatus.NEGATIVE_TO_DATE, SampleStatus.FINAL_NEGATIVE,
                             SampleStatus.FALSE_POSITIVE} and not expired and not sample.transfused
     if classification is Classification.TRUE_POSITIVE:
@@ -513,10 +516,8 @@ def assess(sample: ScreeningSample, events: tuple[CultureEvent, ...],
         unit = Disposition.RELEASE
     else:
         unit = Disposition.QUARANTINE
-    actions = tuple(SiblingAction(
-        unit_id=sibling.unit_id, state=sibling.state,
-        disposition=sibling_disposition(sibling.state, positive=bool(positive),
-                                        classification=classification))
+    actions = tuple(replace(sibling, disposition=sibling_disposition(
+        sibling.state, signalled=bool(positive), classification=classification))
         for sibling in siblings)
     return Assessment(
         sample_id=sample.sample_id, status=status, classification=classification,
@@ -530,7 +531,7 @@ def assess(sample: ScreeningSample, events: tuple[CultureEvent, ...],
         if positive else None,
         incubation_hours=_hours(sample.inoculated_at, at), releasable=releasable,
         unit_disposition=unit, sibling_actions=actions, shelf=shelf,
-        reason_codes=tuple(reasons))
+        reason_codes=tuple(codes))
 
 
 def per_10000(count: int, total: int) -> Fraction | None:
@@ -564,7 +565,7 @@ def contamination_summary(
     initial = final_negative = pending_positive = 0
     for sample, events in screened:
         ordered = _ordered(sample, events)
-        verdict = classify(sample, ordered)
+        verdict = _classify(sample, ordered)
         counts[verdict] += 1
         if _first(ordered, EventKind.POSITIVE_SIGNAL):
             initial += 1
