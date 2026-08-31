@@ -201,7 +201,9 @@ READ_VERBS_BY_AREA = {"qc": frozenset({"status"}), "ferritin": frozenset({"statu
                       "mtp": frozenset({"assess"}),
                       # Threshold assess only judges a decision;
                       # shortage/competency assess record and mutate.
-                      "thresholds": frozenset({"assess"})}
+                      "thresholds": frozenset({"assess"}),
+                      # Bacterial assess only judges the culture.
+                      "bacterial-screening": frozenset({"assess"})}
 
 # Mutation verbs whose spelling is a read in another area: ``pbm plan``
 # records a bundle plan, while ``neonatal plan`` only reports volumes,
@@ -229,6 +231,9 @@ MUTATION_VERBS_BY_AREA = {"pbm": frozenset({"screen", "plan", "salvage", "episod
                           # Component-QC sample records an audited QC
                           # sample; audit sample only reads a cycle.
                           "component-qc": frozenset({"sample"}),
+                          # Bacterial sample inoculates bottles; audit
+                          # ``sample`` above only reads a cycle.
+                          "bacterial-screening": frozenset({"sample"}),
                           "fractionation": frozenset({"lookback"}),
                           # Capacity plan/scenario record audited plans
                           # and deltas; summary above only reads.
