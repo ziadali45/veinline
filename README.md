@@ -133,6 +133,7 @@ written to the audit trail), and `--version`.
 | `modification` | Modification orders: irradiation, washing, aliquots, leukodepletion |
 | `post-donation` | Post-donation information: risk windows, quarantine, donor letters |
 | `discrepancy` | ABO/Rh discrepancy: pattern, ranked causes, safe components, SLA |
+| `bacterial-screening` | Platelet bacterial screening: culture, quarantine/recall, 7-day shelf |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -373,6 +374,11 @@ guides live in `docs/`:
   and reverse grades classified, causes ranked, no group assigned
   until resolved or historical-plus-forward agree, group O red
   cells and AB plasma while unresolved, and the priority SLA.
+- `docs/bacterial-screening.md` — platelet bacterial screening:
+  24-hour sampling rule, aerobic/anaerobic bottles,
+  negative-to-date release, positive-signal quarantine with sibling
+  recall/lookback, true/false-positive classification, earned
+  5-to-7-day shelf extension, exact rates per 10,000.
 
 ## Configuration
 

@@ -28,6 +28,7 @@ from veinline.cli import (
     audit_dataset_cli,
     autologous_cli,
     backup_cli,
+    bacterial_cli,
     billing_cli,
     capacity_cli,
     cold_chain_cli,
@@ -167,6 +168,7 @@ AREAS: tuple[Area, ...] = (
     antibody_cli.AREA,
     modification_cli.AREA,
     discrepancy_cli.AREA,
+    bacterial_cli.AREA,
 )
 
 
