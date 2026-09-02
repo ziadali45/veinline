@@ -128,6 +128,12 @@ written to the audit trail), and `--version`.
 | `remote-issue` | Remote blood fridge: par stock, electronic issue, excursion, replenishment |
 | `autologous` | Autologous predeposit: schedule, haemoglobin gate, no-crossover units |
 | `directed` | Directed donations: deferral honoured, irradiation, confidential exclusion |
+| `administration` | Bedside administration: two-person check, two clocks, vitals, volume |
+| `antibody` | Antibody investigation: dosage rule-out, 3+3 identification, permanent history |
+| `modification` | Modification orders: irradiation, washing, aliquots, leukodepletion |
+| `post-donation` | Post-donation information: risk windows, quarantine, donor letters |
+| `discrepancy` | ABO/Rh discrepancy: pattern, ranked causes, safe components, SLA |
+| `bacterial-screening` | Platelet bacterial screening: culture, quarantine/recall, 7-day shelf |
 
 Run `uv run veinline <command> --help` for subcommands and
 `uv run veinline <command> <subcommand> --help` for flags. User
@@ -348,6 +354,31 @@ guides live in `docs/`:
   honoured for relatives, mandatory irradiation of cellular
   components, confidential unit exclusion, and no release to
   general inventory.
+- `docs/administration.md` — bedside transfusion administration:
+  consent and indication on the prescription, two-person identity
+  check blocking the start, infusion and maximum-duration clocks,
+  scheduled vitals judged against baseline, and exact volume and
+  wastage accounting.
+- `docs/antibody.md` — red-cell antibody investigation: dosage-aware
+  rule-out, 3+3 identification with exact Fisher p-values, and the
+  permanent historical record that survives a negative screen.
+- `docs/modification.md` — component modification orders: segregated
+  approval, exact dose/volume parameters, expiry caps per type,
+  paediatric aliquot children with exact residual arithmetic, and
+  leukodepletion residual counts.
+- `docs/post-donation.md` — post-donation information: category
+  risk windows, component quarantine and hospital/lookback
+  dispositions, triage and same-day hospital-notice SLAs, and
+  donor notification letters that carry no patient data.
+- `docs/discrepancy.md` — ABO/Rh discrepancy resolution: forward
+  and reverse grades classified, causes ranked, no group assigned
+  until resolved or historical-plus-forward agree, group O red
+  cells and AB plasma while unresolved, and the priority SLA.
+- `docs/bacterial-screening.md` — platelet bacterial screening:
+  24-hour sampling rule, aerobic/anaerobic bottles,
+  negative-to-date release, positive-signal quarantine with sibling
+  recall/lookback, true/false-positive classification, earned
+  5-to-7-day shelf extension, exact rates per 10,000.
 
 ## Configuration
 
@@ -457,7 +488,19 @@ Exit codes are stable and safe to script against:
   coverage, a remote fridge below par, holding an excursion,
   or needing replenishment, an autologous programme whose
   schedule is infeasible or whose reserve falls short, or a
-  directed donation not accepted for its patient.
+  directed donation not accepted for its patient, a bedside check
+  that does not pass, reaction-suspect vitals, or an administration
+  standing that needs attention.
+  directed donation not accepted for its patient, an antibody panel
+  unresolved, or a patient whose historical antibodies require
+  antigen-negative units.
+  directed donation not accepted for its patient, or a modification
+  order open past its unit expiry or no longer actionable.
+  directed donation not accepted for its patient, or a
+  post-donation report needing component action, a hospital
+  notice or lookback referral still owed, or an open or
+  SLA-breached post-donation case, or an ABO/Rh discrepancy
+  with no proven group or past its SLA.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database, a failed
   health check, a malformed `VEINLINE_SENTRY_DSN`, or an unexpected

@@ -20,12 +20,15 @@ from typing import TextIO
 from veinline import __version__
 from veinline.cli import (
     accreditation_cli,
+    administration_cli,
+    antibody_cli,
     apheresis_cli,
     appointments_cli,
     audit_cli,
     audit_dataset_cli,
     autologous_cli,
     backup_cli,
+    bacterial_cli,
     billing_cli,
     capacity_cli,
     cold_chain_cli,
@@ -40,6 +43,7 @@ from veinline.cli import (
     custody_cli,
     data_cli,
     directed_cli,
+    discrepancy_cli,
     dispatch_cli,
     donation_cli,
     donor_cli,
@@ -62,6 +66,7 @@ from veinline.cli import (
     iron_program_cli,
     logistics_cli,
     maintenance_cli,
+    modification_cli,
     mtp_cli,
     neonatal_cli,
     operator_cli,
@@ -69,6 +74,7 @@ from veinline.cli import (
     pathogen_cli,
     pbm_cli,
     phenotype_cli,
+    post_donation_cli,
     qc_cli,
     quality_cli,
     rare_blood_cli,
@@ -104,9 +110,11 @@ from veinline.store import Store
 # Command areas register here; adding an area is one module plus one
 # entry in this tuple, never surgery on the dispatcher.
 AREAS: tuple[Area, ...] = (
+    administration_cli.AREA,
     donor_cli.AREA, compat_cli.AREA, session_cli.AREA, donation_cli.AREA, component_cli.AREA,
     reaction_cli.AREA, inventory_cli.AREA, testing_cli.AREA, hospital_cli.AREA, order_cli.AREA,
-    dispatch_cli.AREA, *recipient_cli.AREAS, phenotype_cli.AREA, genotype_cli.AREA,
+    dispatch_cli.AREA, *recipient_cli.AREAS, phenotype_cli.AREA,
+    post_donation_cli.AREA, genotype_cli.AREA,
     haemovigilance_cli.AREA,
     apheresis_cli.AREA, quality_cli.AREA, qc_cli.AREA, reporting_cli.AREA,
     operator_cli.AREA, backup_cli.AREA, data_cli.AREA, billing_cli.AREA,
@@ -157,6 +165,10 @@ AREAS: tuple[Area, ...] = (
     remote_issue_cli.AREA,
     autologous_cli.AREA,
     directed_cli.AREA,
+    antibody_cli.AREA,
+    modification_cli.AREA,
+    discrepancy_cli.AREA,
+    bacterial_cli.AREA,
 )
 
 

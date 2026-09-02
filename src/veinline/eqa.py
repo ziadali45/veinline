@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from fractions import Fraction
 
+from veinline import validation
 from veinline.eqa_records import (
     DISTRIBUTION_TRANSITIONS,
     MAX_DISTRIBUTIONS_PER_YEAR,
@@ -28,13 +29,6 @@ from veinline.eqa_records import (
 from veinline.failures import reject
 from veinline.lab_qc import require_qc_decimal
 from veinline.records import Noted
-from veinline.validation import (
-    ParseableEnum,
-    cleaned_record,
-    require_identifier,
-    require_optional_identifier,
-    require_text,
-)
 
 __all__ = [
     "CONSECUTIVE_UNSATISFACTORY",
@@ -75,7 +69,7 @@ __all__ = [
 SATISFACTORY_LIMIT = 2
 QUESTIONABLE_LIMIT = 3
 
-class PerformanceClass(ParseableEnum):
+class PerformanceClass(validation.ParseableEnum):
     SATISFACTORY = "satisfactory"
     QUESTIONABLE = "questionable"
     UNSATISFACTORY = "unsatisfactory"
@@ -191,10 +185,11 @@ class CorrectiveActionLink(Noted):
 def validate_link(link: CorrectiveActionLink) -> CorrectiveActionLink:
     if link.nonconformance_id is None and link.capa_id is None:
         reject("link a nonconformance, a CAPA action, or both", "corrective_link_empty")
-    return cleaned_record(link, link_id=require_identifier, result_id=require_identifier,
-                          reason=require_text,
-                          nonconformance_id=require_optional_identifier,
-                          capa_id=require_optional_identifier)
+    return validation.cleaned_record(
+        link, link_id=validation.require_identifier, result_id=validation.require_identifier,
+        reason=validation.require_text,
+        nonconformance_id=validation.require_optional_identifier,
+        capa_id=validation.require_optional_identifier)
 
 
 # Persistent poor performance windows, in scored results for one

@@ -15,23 +15,15 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 
+from veinline import validation
 from veinline.failures import block, reject
 from veinline.timeutil import require_aware
-from veinline.validation import (
-    ParseableEnum,
-    cleaned_record,
-    parse_enum,
-    require_identifier,
-    require_int_range,
-    require_optional_identifier,
-    require_text,
-)
 
 MAX_LOT_QUANTITY = 1_000_000
 MAX_PAR_LEVEL = 1_000_000
 
 
-class ConsumableItemType(ParseableEnum):
+class ConsumableItemType(validation.ParseableEnum):
     ANTISERA = "antisera"
     SCREENING_KIT = "screening_kit"
     BAG = "bag"
@@ -40,10 +32,10 @@ class ConsumableItemType(ParseableEnum):
 
     @classmethod
     def parse(cls, text: str) -> ConsumableItemType:
-        return parse_enum(cls, text, field="item_type")
+        return validation.parse_enum(cls, text, field="item_type")
 
 
-class StorageBand(ParseableEnum):
+class StorageBand(validation.ParseableEnum):
     """The temperature band a lot must be kept in, per its label."""
 
     AMBIENT = "ambient"
@@ -51,7 +43,7 @@ class StorageBand(ParseableEnum):
     FROZEN = "frozen"
 
 
-class LotStatus(ParseableEnum):
+class LotStatus(validation.ParseableEnum):
     IN_STOCK = "in_stock"
     QUARANTINED = "quarantined"
     EXHAUSTED = "exhausted"
@@ -59,7 +51,7 @@ class LotStatus(ParseableEnum):
 
     @classmethod
     def parse(cls, text: str) -> LotStatus:
-        return parse_enum(cls, text, field="lot_status")
+        return validation.parse_enum(cls, text, field="lot_status")
 
 
 @dataclass(frozen=True)
@@ -98,17 +90,19 @@ class ReagentLot:
 def validate_lot(lot: ReagentLot) -> ReagentLot:
     """Return a normalised lot, refusing inconsistent state."""
     require_aware(lot.received_at, message="received_at must carry a timezone")
-    quantity = require_int_range(lot.quantity, "quantity", minimum=0, maximum=MAX_LOT_QUANTITY)
+    quantity = validation.require_int_range(
+        lot.quantity, "quantity", minimum=0, maximum=MAX_LOT_QUANTITY)
     # Exhausted is exactly "nothing left": a lot holding units is not
     # exhausted, and an empty lot is never still in stock, held, or
     # awaiting disposal as expired.
     if (quantity == 0) is not (lot.status is LotStatus.EXHAUSTED):
         reject("only an exhausted lot holds zero quantity", "lot_quantity_status_mismatch")
-    return cleaned_record(lot, lot_id=require_identifier, lot_number=require_text,
-                          quantity=quantity)
+    return validation.cleaned_record(
+        lot, lot_id=validation.require_identifier, lot_number=validation.require_text,
+        quantity=quantity)
 
 
-class MovementKind(ParseableEnum):
+class MovementKind(validation.ParseableEnum):
     RECEIVE = "receive"
     ISSUE = "issue"
     WASTE = "waste"
@@ -116,7 +110,7 @@ class MovementKind(ParseableEnum):
 
     @classmethod
     def parse(cls, text: str) -> MovementKind:
-        return parse_enum(cls, text, field="movement_kind")
+        return validation.parse_enum(cls, text, field="movement_kind")
 
 
 @dataclass(frozen=True)
@@ -161,9 +155,10 @@ def validate_movement(movement: StockMovement) -> StockMovement:
     if movement.kind in (MovementKind.WASTE, MovementKind.ADJUST) and not reason:
         reject(f"a {movement.kind.value} movement requires a reason",
                "movement_reason_required")
-    return cleaned_record(movement, movement_id=require_identifier,
-                          lot_id=require_identifier, reason=reason,
-                          session_id=require_optional_identifier, actor=require_text)
+    return validation.cleaned_record(
+        movement, movement_id=validation.require_identifier,
+        lot_id=validation.require_identifier, reason=reason,
+        session_id=validation.require_optional_identifier, actor=validation.require_text)
 
 
 def fefo_order(lots: tuple[ReagentLot, ...], on: date) -> tuple[ReagentLot, ...]:
@@ -183,7 +178,7 @@ def plan_fefo_issue(
     "order more" and "dispose of the expired lot first" are
     different instructions to the operator.
     """
-    wanted = require_int_range(quantity, "quantity", minimum=1, maximum=MAX_LOT_QUANTITY)
+    wanted = validation.require_int_range(quantity, "quantity", minimum=1, maximum=MAX_LOT_QUANTITY)
     ordered = fefo_order(lots, on)
     issuable_total = sum(lot.quantity for lot in ordered)
     if issuable_total < wanted:
@@ -230,7 +225,8 @@ class ParLevel:
 
 
 def validate_par_level(par: ParLevel) -> ParLevel:
-    checked = require_int_range(par.par_level, "par_level", minimum=0, maximum=MAX_PAR_LEVEL)
+    checked = validation.require_int_range(
+        par.par_level, "par_level", minimum=0, maximum=MAX_PAR_LEVEL)
     return replace(par, par_level=checked)
 
 

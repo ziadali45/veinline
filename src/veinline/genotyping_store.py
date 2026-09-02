@@ -14,21 +14,10 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
 
+from veinline import genotyping as geno
 from veinline.blood import BloodGroup, ComponentType, compatible
 from veinline.errors import NotFoundError
 from veinline.failures import missing, reject
-from veinline.genotyping import (
-    AlleleCall,
-    Discrepancy,
-    Gene,
-    GenotypePanel,
-    PredictedPhenotype,
-    describe_calls,
-    discrepancies_for,
-    parse_variant_flag,
-    predict_phenotype,
-    validate_panel,
-)
 from veinline.orders import normalise_antigens
 from veinline.phenotype_store import PhenotypeStore, is_recruitable
 from veinline.phenotypes import DonorPhenotype, DonorSnapshotEntry
@@ -41,8 +30,8 @@ from veinline.validation import validate_page
 class GenotypedDonor(DonorSnapshotEntry):
     """A donor with their genotype panel and its predicted phenotype."""
 
-    panel: GenotypePanel
-    predicted: PredictedPhenotype
+    panel: geno.GenotypePanel
+    predicted: geno.PredictedPhenotype
 
 
 @dataclass(frozen=True)
@@ -52,20 +41,20 @@ class DonorDiscrepancyReport:
     donor_id: str
     blood_group: BloodGroup
     has_recorded_phenotype: bool
-    discrepancies: tuple[Discrepancy, ...]
+    discrepancies: tuple[geno.Discrepancy, ...]
 
     @property
     def unexplained(self) -> int:
         return sum(1 for item in self.discrepancies if not item.explained)
 
 
-def _summary(panel: GenotypePanel) -> str:
-    calls = describe_calls(panel)
-    flags = ",".join(flag.code for flag in predict_phenotype(panel).variant_flags)
+def _summary(panel: geno.GenotypePanel) -> str:
+    calls = geno.describe_calls(panel)
+    flags = ",".join(flag.code for flag in geno.predict_phenotype(panel).variant_flags)
     return f"{calls}; assay {panel.assay}" + (f"; variants {flags}" if flags else "")
 
 
-def _corrections(old: GenotypePanel, new: GenotypePanel) -> list[str]:
+def _corrections(old: geno.GenotypePanel, new: geno.GenotypePanel) -> list[str]:
     """Established calls the new panel contradicts or drops."""
     changes = []
     for call in old.calls:
@@ -81,14 +70,14 @@ def _corrections(old: GenotypePanel, new: GenotypePanel) -> list[str]:
 class GenotypingStore(Repository):
     """Genotype panels over a shared store."""
 
-    def record_panel(self, panel: GenotypePanel, *, actor: str,
-                     correction_reason: str = "") -> GenotypePanel:
+    def record_panel(self, panel: geno.GenotypePanel, *, actor: str,
+                     correction_reason: str = "") -> geno.GenotypePanel:
         return self._record_snapshot(
-            validate_panel(panel), actor=actor, correction_reason=correction_reason,
+            geno.validate_panel(panel), actor=actor, correction_reason=correction_reason,
             noun="genotype", load=self._load, corrections=_corrections, summary=_summary,
             write=self._write_panel)
 
-    def _write_panel(self, checked: GenotypePanel) -> None:
+    def _write_panel(self, checked: geno.GenotypePanel) -> None:
         self._execute(
             "INSERT INTO donor_genotypes (donor_id, tested_at, assay, notes)"
             " VALUES (?, ?, ?, ?) ON CONFLICT (donor_id) DO UPDATE SET"
@@ -103,27 +92,27 @@ class GenotypingStore(Repository):
                           " (donor_id, gene, allele_one, allele_two) VALUES (?, ?, ?, ?)",
                           (checked.donor_id, call.gene.value, *call.alleles))
 
-    def get_panel(self, donor_id: str) -> GenotypePanel:
+    def get_panel(self, donor_id: str) -> geno.GenotypePanel:
         self._store.get_donor(donor_id)
         panel = self._load(donor_id)
         if panel is None:
             missing(f"donor {donor_id} has no recorded genotype panel", "genotype_not_found")
         return panel
 
-    def predicted_phenotype(self, donor_id: str) -> PredictedPhenotype:
+    def predicted_phenotype(self, donor_id: str) -> geno.PredictedPhenotype:
         """The phenotype this donor's stored panel predicts."""
-        return predict_phenotype(self.get_panel(donor_id))
+        return geno.predict_phenotype(self.get_panel(donor_id))
 
-    def _load(self, donor_id: str) -> GenotypePanel | None:
+    def _load(self, donor_id: str) -> geno.GenotypePanel | None:
         header = self._query_one("SELECT tested_at, assay, notes FROM donor_genotypes"
                                  " WHERE donor_id = ?", (donor_id,))
         if header is None:
             return None
         rows = self._query("SELECT gene, allele_one, allele_two FROM donor_genotype_calls"
                            " WHERE donor_id = ?", (donor_id,))
-        calls = tuple(AlleleCall(Gene.parse(str(row["gene"])), str(row["allele_one"]),
+        calls = tuple(geno.AlleleCall(geno.Gene.parse(str(row["gene"])), str(row["allele_one"]),
                                  str(row["allele_two"])) for row in rows)
-        return validate_panel(GenotypePanel(
+        return geno.validate_panel(geno.GenotypePanel(
             donor_id=donor_id, calls=calls,
             tested_at=stored_datetime(str(header["tested_at"])),
             assay=str(header["assay"]), notes=str(header["notes"])))
@@ -137,7 +126,7 @@ class GenotypingStore(Repository):
             if panel is None:  # joined above, so this is defensive
                 missing(f"donor {row['donor_id']} has no genotype panel", "genotype_not_found")
             entries.append(GenotypedDonor(
-                donor_id=panel.donor_id, panel=panel, predicted=predict_phenotype(panel),
+                donor_id=panel.donor_id, panel=panel, predicted=geno.predict_phenotype(panel),
                 blood_group=BloodGroup.parse(str(row["blood_group"])),
                 active=is_recruitable(row, on)))
         return tuple(entries)
@@ -166,7 +155,7 @@ class GenotypingStore(Repository):
         reports = []
         for entry in entries:
             recorded = self._recorded_phenotype(entry.donor_id)
-            found = discrepancies_for(entry.panel, recorded, entry.blood_group)
+            found = geno.discrepancies_for(entry.panel, recorded, entry.blood_group)
             if found or donor_id is not None:
                 reports.append(DonorDiscrepancyReport(
                     donor_id=entry.donor_id, blood_group=entry.blood_group,
@@ -182,7 +171,7 @@ class GenotypingStore(Repository):
         negative for every antigen named, so a variant list can double
         as a recruitment shortlist.
         """
-        code = parse_variant_flag(flag)
+        code = geno.parse_variant_flag(flag)
         return self._shortlist(on, required_antigens, limit, offset,
                                keep=lambda entry: entry.predicted.has_flag(code)
                                and (entry.active or not active_only))
