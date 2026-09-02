@@ -12,13 +12,8 @@ from dataclasses import dataclass
 from datetime import date
 from fractions import Fraction
 
+from veinline import haemoglobin_indices as idx
 from veinline.failures import reject
-from veinline.haemoglobin_indices import (
-    HBA2_RAISED_ABOVE_PCT,
-    RedCellIndices,
-    require_fraction_fields,
-    validate_indices,
-)
 from veinline.haemoglobin_variants import HbVariant
 from veinline.records import Noted, RecordedBy
 from veinline.validation import ParseableEnum, cleaned_record, require_identifier, require_text
@@ -45,7 +40,7 @@ class VariantRecord(Noted, RecordedBy):
     variant: HbVariant
     tested_on: date
     method: ConfirmationMethod
-    indices: RedCellIndices
+    indices: idx.RedCellIndices
     hba2_pct: Fraction
     hbf_pct: Fraction
     variant_pct: Fraction
@@ -68,10 +63,10 @@ def _pattern_refusal(record: VariantRecord) -> str | None:
          (HbVariant.BETA_THAL_MAJOR, HbVariant.BETA_THAL_INTERMEDIA, HbVariant.HBH),
          "disease pattern needs a dominant variant peak"),
         (variant is HbVariant.BETA_THAL_TRAIT
-         and record.hba2_pct <= HBA2_RAISED_ABOVE_PCT,
+         and record.hba2_pct <= idx.HBA2_RAISED_ABOVE_PCT,
          "beta-thalassaemia trait needs raised HbA2"),
         (variant is HbVariant.ALPHA_THAL_TRAIT
-         and record.hba2_pct > HBA2_RAISED_ABOVE_PCT,
+         and record.hba2_pct > idx.HBA2_RAISED_ABOVE_PCT,
          "raised HbA2 points at beta, not alpha, trait"),
     )
     return next((message for hit, message in checks if hit), None)
@@ -79,8 +74,8 @@ def _pattern_refusal(record: VariantRecord) -> str | None:
 
 def validate_record(record: VariantRecord, *, today: date) -> VariantRecord:
     """Normalise a record, refusing captures that contradict themselves."""
-    validate_indices(record.indices)
-    require_fraction_fields(record, ("hba2", "hbf", "variant"))
+    idx.validate_indices(record.indices)
+    idx.require_fraction_fields(record, ("hba2", "hbf", "variant"))
     if record.tested_on > today:
         reject(f"tested_on {record.tested_on.isoformat()} is in the future", "future_tested_on")
     refusal = _pattern_refusal(record)

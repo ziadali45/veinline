@@ -8,16 +8,9 @@ from dataclasses import dataclass
 from datetime import datetime
 from fractions import Fraction
 
+from veinline import validation
 from veinline.failures import reject
 from veinline.records import Noted
-from veinline.validation import (
-    ParseableEnum,
-    cleaned_record,
-    require_exact_in_band,
-    require_identifier,
-    require_int_range,
-    require_text,
-)
 
 MAX_MINOR = 10**12
 
@@ -46,12 +39,12 @@ MAX_SESSIONS_HELD = 1_464
 MAX_ATTENDEES = 10_000_000
 
 
-class SiteKind(ParseableEnum):
+class SiteKind(validation.ParseableEnum):
     ESTABLISHED = "established"
     TRIAL = "trial"
 
 
-class Recommendation(ParseableEnum):
+class Recommendation(validation.ParseableEnum):
     KEEP = "keep"
     RELOCATE = "relocate"
     DROP = "drop"
@@ -107,7 +100,7 @@ _MEASURE_BOUNDS = (
 def validate_measures(measures: VenueMeasures) -> VenueMeasures:
     """Refuse measures that cannot describe a real venue."""
     for field, low, high in _MEASURE_BOUNDS:
-        require_int_range(getattr(measures, field), field, minimum=low, maximum=high)
+        validation.require_int_range(getattr(measures, field), field, minimum=low, maximum=high)
     return measures
 
 
@@ -202,17 +195,18 @@ _HISTORY_BOUNDS = (
 def validate_evaluation(evaluation: SiteEvaluation) -> SiteEvaluation:
     """Refuse a history that cannot have happened as recorded."""
     for field, low, high in _HISTORY_BOUNDS:
-        require_int_range(getattr(evaluation, field), field, minimum=low, maximum=high)
+        validation.require_int_range(getattr(evaluation, field), field, minimum=low, maximum=high)
     if evaluation.donations > evaluation.attendees:
         reject(f"donations {evaluation.donations} exceed attendees"
                f" {evaluation.attendees}", "donations_exceed_attendees")
     if evaluation.usable_units > evaluation.donations:
         reject(f"usable units {evaluation.usable_units} exceed donations"
                f" {evaluation.donations}", "usable_exceeds_donations")
-    require_exact_in_band(evaluation.min_overall_score, "min_overall_score",
+    validation.require_exact_in_band(evaluation.min_overall_score, "min_overall_score",
                           (Fraction(1, 10), Fraction(1)))
-    return cleaned_record(
-        evaluation, evaluation_id=require_identifier, site_id=require_identifier,
-        site_name=require_text, actor=require_text,
+    return validation.cleaned_record(
+        evaluation, evaluation_id=validation.require_identifier,
+        site_id=validation.require_identifier,
+        site_name=validation.require_text, actor=validation.require_text,
         measures=validate_measures(evaluation.measures))
 

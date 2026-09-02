@@ -11,64 +11,39 @@ from __future__ import annotations
 import argparse
 from typing import TextIO
 
-from veinline.cli.common import (
-    DbArea,
-    SubParsers,
-    add_at_argument,
-    add_datetime_argument,
-    add_page_arguments,
-    area_run,
-    at_moment,
-    command_group,
-    emit,
-    emit_record,
-    emit_records,
-    log,
-    moment_or_now,
-    on_date,
-)
-from veinline.quality import (
-    CapaAction,
-    CapaKind,
-    CapaStatus,
-    DocumentRecord,
-    DocumentStatus,
-    Nonconformance,
-    NonconformanceSeverity,
-    NonconformanceStatus,
-    QualityArea,
-)
+from veinline import quality as qa
+from veinline.cli import common as cli
 from veinline.quality_store import QualityStore
 from veinline.records import render_values
 from veinline.store import Store
 from veinline.timeutil import parse_date, parse_date_or_none
 
 
-def _nc_line(record: Nonconformance) -> str:
+def _nc_line(record: qa.Nonconformance) -> str:
     link = f"\t{record.linked_entity_type}:{record.linked_entity_id}" \
         if record.linked_entity_id else ""
     return (f"{record.nonconformance_id}\t{record.area.value}\t{record.severity.value}"
             f"\t{record.status.value}\t{record.description}{link}")
 
 
-def _capa_line(action: CapaAction) -> str:
+def _capa_line(action: qa.CapaAction) -> str:
     return (f"{action.capa_id}\t{action.nonconformance_id}\t{action.kind.value}"
             f"\t{action.status.value}\tdue {action.due_date.isoformat()}\t{action.owner}"
             f"\t{action.description}")
 
 
-def _document_line(document: DocumentRecord) -> str:
+def _document_line(document: qa.DocumentRecord) -> str:
     effective = document.effective_date.isoformat() if document.effective_date else "-"
     return (f"{document.document_id}\tv{document.version}\t{document.status.value}"
             f"\teffective {effective}\treview due {document.review_due_date.isoformat()}"
             f"\t{document.title}")
 
 
-def _emit_nc(args: argparse.Namespace, record: Nonconformance, out: TextIO) -> int:
-    return emit_record(args, "nonconformance", record, _nc_line(record), out)
+def _emit_nc(args: argparse.Namespace, record: qa.Nonconformance, out: TextIO) -> int:
+    return cli.emit_record(args, "nonconformance", record, _nc_line(record), out)
 
 
-def _register_reports(commands: SubParsers) -> None:
+def _register_reports(commands: cli.SubParsers) -> None:
     raise_cmd = commands.add_parser("raise", help="report a nonconformance")
     raise_cmd.add_argument("--id", required=True, help="unique nonconformance identifier")
     raise_cmd.add_argument("--area", required=True,
@@ -76,7 +51,7 @@ def _register_reports(commands: SubParsers) -> None:
     raise_cmd.add_argument("--severity", required=True, help="minor, major, or critical")
     raise_cmd.add_argument("--description", required=True, help="what did not go as planned")
     raise_cmd.add_argument("--reported-by", default="", help="reporter (default: the actor)")
-    add_datetime_argument(raise_cmd, "--reported-at")
+    cli.add_datetime_argument(raise_cmd, "--reported-at")
     raise_cmd.add_argument("--linked-type", default=None, help="linked entity type, e.g. donation")
     raise_cmd.add_argument("--linked-id", default=None, help="linked entity identifier")
     raise_cmd.add_argument("--root-cause", default="", help="root cause, if already known")
@@ -85,7 +60,7 @@ def _register_reports(commands: SubParsers) -> None:
     listing.add_argument("--severity", default=None)
     listing.add_argument("--status", default=None,
                          help="open, under_investigation, capa_planned, or closed")
-    add_page_arguments(listing)
+    cli.add_page_arguments(listing)
     show = commands.add_parser("show", help="show one nonconformance and its CAPA actions")
     show.add_argument("nonconformance_id")
     investigate = commands.add_parser("investigate", help="open the investigation")
@@ -94,10 +69,10 @@ def _register_reports(commands: SubParsers) -> None:
     close = commands.add_parser("close", help="close once every CAPA action is verified")
     close.add_argument("nonconformance_id")
     close.add_argument("--root-cause", default="", help="final root cause, if not yet recorded")
-    add_at_argument(close)
+    cli.add_at_argument(close)
 
 
-def _register_actions_and_documents(commands: SubParsers) -> None:
+def _register_actions_and_documents(commands: cli.SubParsers) -> None:
     capa_add = commands.add_parser("capa-add", help="plan a corrective/preventive action")
     capa_add.add_argument("--id", required=True, help="unique CAPA identifier")
     capa_add.add_argument("--nonconformance", required=True, help="nonconformance it answers")
@@ -108,11 +83,11 @@ def _register_actions_and_documents(commands: SubParsers) -> None:
     progress = commands.add_parser("capa-progress", help="move a CAPA action forward")
     progress.add_argument("capa_id")
     progress.add_argument("--status", required=True, help="in_progress or done")
-    add_at_argument(progress)
+    cli.add_at_argument(progress)
     verify = commands.add_parser("capa-verify", help="verify a done CAPA action effective")
     verify.add_argument("capa_id")
     verify.add_argument("--effectiveness", required=True, help="how effectiveness was checked")
-    add_at_argument(verify)
+    cli.add_at_argument(verify)
     doc_add = commands.add_parser("document-add", help="register a controlled document")
     doc_add.add_argument("--id", required=True, help="unique document identifier")
     doc_add.add_argument("--title", required=True)
@@ -129,37 +104,37 @@ def _register_actions_and_documents(commands: SubParsers) -> None:
     supersede.add_argument("--review-due", required=True, help="review due date, YYYY-MM-DD")
     documents = commands.add_parser("documents", help="list controlled documents")
     documents.add_argument("--status", default=None, help="draft, effective, or superseded")
-    add_page_arguments(documents)
+    cli.add_page_arguments(documents)
     overdue = commands.add_parser("overdue", help="CAPA and document reviews past due")
     overdue.add_argument("--on", default=None, help="as-of date, YYYY-MM-DD (default: today)")
     summary = commands.add_parser("summary", help="quality counts by area, severity, status")
     summary.add_argument("--on", default=None, help="as-of date, YYYY-MM-DD (default: today)")
 
 
-def register(sub: SubParsers) -> None:
-    commands = command_group(sub, "quality", "nonconformances, CAPA, controlled documents")
+def register(sub: cli.SubParsers) -> None:
+    commands = cli.command_group(sub, "quality", "nonconformances, CAPA, controlled documents")
     _register_reports(commands)
     _register_actions_and_documents(commands)
 
 
 def _raise(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    record = Nonconformance(
-        args.id, QualityArea.parse(args.area), NonconformanceSeverity.parse(args.severity),
-        args.description, moment_or_now(args.reported_at, "reported-at"),
+    record = qa.Nonconformance(
+        args.id, qa.QualityArea.parse(args.area), qa.NonconformanceSeverity.parse(args.severity),
+        args.description, cli.moment_or_now(args.reported_at, "reported-at"),
         args.reported_by or args.actor, root_cause=args.root_cause,
         linked_entity_type=args.linked_type, linked_entity_id=args.linked_id)
     raised = QualityStore(store).raise_nonconformance(record, actor=args.actor)
-    log.info("quality.raised", nonconformance_id=raised.nonconformance_id, actor=args.actor)
+    cli.log.info("quality.raised", nonconformance_id=raised.nonconformance_id, actor=args.actor)
     return _emit_nc(args, raised, out)
 
 
 def _list(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     records = QualityStore(store).list_nonconformances(
-        area=QualityArea.parse(args.area) if args.area else None,
-        severity=NonconformanceSeverity.parse(args.severity) if args.severity else None,
-        status=NonconformanceStatus.parse(args.status) if args.status else None,
+        area=qa.QualityArea.parse(args.area) if args.area else None,
+        severity=qa.NonconformanceSeverity.parse(args.severity) if args.severity else None,
+        status=qa.NonconformanceStatus.parse(args.status) if args.status else None,
         limit=args.limit, offset=args.offset)
-    return emit_records(args, "nonconformances", records, _nc_line,
+    return cli.emit_records(args, "nonconformances", records, _nc_line,
                         "no nonconformances found", out=out)
 
 
@@ -170,7 +145,7 @@ def _show(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     payload: dict[str, object] = {"nonconformance": render_values(record),
                                   "capa_actions": [render_values(action) for action in actions]}
     text = "\n".join([_nc_line(record), *(_capa_line(action) for action in actions)])
-    return emit(args, payload, text, out)
+    return cli.emit(args, payload, text, out)
 
 
 def _investigate(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -181,61 +156,62 @@ def _investigate(args: argparse.Namespace, store: Store, out: TextIO) -> int:
 
 def _close(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     record = QualityStore(store).close_nonconformance(
-        args.nonconformance_id, actor=args.actor, at=at_moment(args),
+        args.nonconformance_id, actor=args.actor, at=cli.at_moment(args),
         root_cause=args.root_cause)
     return _emit_nc(args, record, out)
 
 
 def _capa_add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    action = CapaAction(args.id, args.nonconformance, CapaKind.parse(args.kind),
+    action = qa.CapaAction(args.id, args.nonconformance, qa.CapaKind.parse(args.kind),
                         args.description, args.owner, parse_date(args.due, "due"))
     added = QualityStore(store).add_capa_action(action, actor=args.actor)
-    return emit_record(args, "capa_action", added, _capa_line(added), out)
+    return cli.emit_record(args, "capa_action", added, _capa_line(added), out)
 
 
 def _capa_progress(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     moved = QualityStore(store).progress_capa_action(
-        args.capa_id, CapaStatus.parse(args.status), actor=args.actor, at=at_moment(args))
-    return emit_record(args, "capa_action", moved, _capa_line(moved), out)
+        args.capa_id, qa.CapaStatus.parse(args.status), actor=args.actor, at=cli.at_moment(args))
+    return cli.emit_record(args, "capa_action", moved, _capa_line(moved), out)
 
 
 def _capa_verify(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     verified = QualityStore(store).verify_capa_action(
-        args.capa_id, actor=args.actor, at=at_moment(args),
+        args.capa_id, actor=args.actor, at=cli.at_moment(args),
         effectiveness_check=args.effectiveness)
-    return emit_record(args, "capa_action", verified, _capa_line(verified), out)
+    return cli.emit_record(args, "capa_action", verified, _capa_line(verified), out)
 
 
 def _document_add(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    document = DocumentRecord(
+    document = qa.DocumentRecord(
         args.id, args.title, args.version, parse_date(args.review_due, "review-due"),
-        status=DocumentStatus.parse(args.status),
+        status=qa.DocumentStatus.parse(args.status),
         effective_date=parse_date_or_none(args.effective, "effective"))
     added = QualityStore(store).register_document(document, actor=args.actor)
-    return emit_record(args, "document", added, _document_line(added), out)
+    return cli.emit_record(args, "document", added, _document_line(added), out)
 
 
 def _document_supersede(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     quality = QualityStore(store)
     title = args.title or quality.get_document(args.document_id).title
-    replacement = DocumentRecord(
+    replacement = qa.DocumentRecord(
         args.id, title, args.version, parse_date(args.review_due, "review-due"),
         effective_date=parse_date(args.effective, "effective"))
     superseding = quality.supersede_document(args.document_id, replacement, actor=args.actor)
-    return emit_record(args, "document", superseding, _document_line(superseding), out)
+    return cli.emit_record(args, "document", superseding, _document_line(superseding), out)
 
 
 def _documents(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     listed = QualityStore(store).list_documents(
-        status=DocumentStatus.parse(args.status) if args.status else None,
+        status=qa.DocumentStatus.parse(args.status) if args.status else None,
         limit=args.limit, offset=args.offset)
-    return emit_records(args, "documents", listed, _document_line, "no documents found", out=out)
+    return cli.emit_records(args, "documents", listed, _document_line,
+                            "no documents found", out=out)
 
 
 
 
 def _overdue(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    on = on_date(args)
+    on = cli.on_date(args)
     report = QualityStore(store).overdue_report(on)
     payload: dict[str, object] = {
         "on": on.isoformat(), "count": report.total,
@@ -247,12 +223,12 @@ def _overdue(args: argparse.Namespace, store: Store, out: TextIO) -> int:
              for action in report.capa_actions]
     lines += [f"overdue review\t{_document_line(document)}"
               f"\t{document.days_review_overdue(on)} days" for document in report.documents]
-    emit(args, payload, "\n".join(lines) or f"nothing overdue on {on.isoformat()}", out)
+    cli.emit(args, payload, "\n".join(lines) or f"nothing overdue on {on.isoformat()}", out)
     return 1 if report.total else 0
 
 
 def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:
-    on = on_date(args)
+    on = cli.on_date(args)
     summary = QualityStore(store).quality_summary(on)
     payload: dict[str, object] = {"on": on.isoformat(), "summary": render_values(summary)}
 
@@ -265,7 +241,7 @@ def _summary(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         f"unverified CAPA {summary.unverified_capa} (overdue {summary.overdue_capa})",
         f"effective documents {summary.effective_documents}"
         f" (review overdue {summary.overdue_document_reviews})"])
-    return emit(args, payload, text, out)
+    return cli.emit(args, payload, text, out)
 
 
 _HANDLERS = {"raise": _raise, "list": _list, "show": _show,
@@ -275,4 +251,4 @@ _HANDLERS = {"raise": _raise, "list": _list, "show": _show,
              "documents": _documents, "overdue": _overdue, "summary": _summary}
 
 
-AREA = DbArea("quality", register, area_run(_HANDLERS, "quality_command"))
+AREA = cli.DbArea("quality", register, cli.area_run(_HANDLERS, "quality_command"))

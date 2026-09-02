@@ -6,18 +6,7 @@ import argparse
 from typing import TYPE_CHECKING, TextIO
 
 from veinline.blood import BloodGroup
-from veinline.cli.common import (
-    DbArea,
-    SubParsers,
-    add_at_argument,
-    add_datetime_argument,
-    add_notes_argument,
-    add_page_arguments,
-    command_group,
-    emit,
-    log,
-    moment_or_now,
-)
+from veinline.cli import common as cli
 from veinline.cli.lookback_cli import antibodies_command, lookback_command, summary_command
 from veinline.donation_release import release_donation
 from veinline.errors import ConflictError
@@ -61,44 +50,44 @@ def _panel_payload(panel: PanelStatus) -> dict[str, object]:
     }
 
 
-def register(sub: SubParsers) -> None:
-    test_sub = command_group(sub, "test", "laboratory testing, release, and lookback")
+def register(sub: cli.SubParsers) -> None:
+    test_sub = cli.command_group(sub, "test", "laboratory testing, release, and lookback")
     test_record = test_sub.add_parser("record", help="record one test result")
     test_record.add_argument("donation_id")
     test_record.add_argument("--code", required=True, help="test code, for example hiv_nat")
     test_record.add_argument("--stage", required=True, help="initial, repeat, or confirmatory")
     result_help = "negative, reactive, indeterminate, invalid"
     test_record.add_argument("--result", required=True, help=result_help)
-    add_datetime_argument(test_record, "--performed-at")
+    cli.add_datetime_argument(test_record, "--performed-at")
     group_help = "laboratory group, for example O-"
     test_record.add_argument("--confirmed-group", default=None, help=group_help)
     detail_help = "antibody specificity on identification"
     test_record.add_argument("--detail", default="", help=detail_help)
-    add_notes_argument(test_record)
+    cli.add_notes_argument(test_record)
     test_panel = test_sub.add_parser("panel", help="show panel status and release blocking reasons")
     test_panel.add_argument("donation_id")
     test_release = test_sub.add_parser("release", help="release a donation whose panel is complete")
     test_release.add_argument("donation_id")
-    add_at_argument(test_release)
-    lookback_sub = command_group(
+    cli.add_at_argument(test_release)
+    lookback_sub = cli.command_group(
         test_sub, "lookback", "lookback cases from confirmed positives")
     lookback_list_help = "list lookback cases, released priors first"
     lookback_listing = lookback_sub.add_parser("list", help=lookback_list_help)
     lookback_status_help = "open, cleared, confirmed, or closed"
     lookback_listing.add_argument("--status", default=None, help=lookback_status_help)
     lookback_listing.add_argument("--donor", default=None)
-    add_page_arguments(lookback_listing)
+    cli.add_page_arguments(lookback_listing)
     lookback_resolve_help = "clear, confirm, or close a lookback case"
     lookback_resolve = lookback_sub.add_parser("resolve", help=lookback_resolve_help)
     lookback_resolve.add_argument("case_id")
     lookback_resolve.add_argument("--outcome", required=True, help="cleared, confirmed, or closed")
     lookback_resolve.add_argument("--notes", required=True)
-    add_at_argument(lookback_resolve)
+    cli.add_at_argument(lookback_resolve)
     donor_antibodies = test_sub.add_parser("antibodies", help="identified antibodies for a donor")
     donor_antibodies.add_argument("donor_id")
     testing_summary = test_sub.add_parser("summary", help="grouped result and lookback counts")
-    add_datetime_argument(testing_summary, "--from", dest="from_at")
-    add_datetime_argument(testing_summary, "--to", dest="to_at")
+    cli.add_datetime_argument(testing_summary, "--from", dest="from_at")
+    cli.add_datetime_argument(testing_summary, "--to", dest="to_at")
 
 
 def _record(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -106,7 +95,7 @@ def _record(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     outcome = TestingStore(store).record_result(
         args.donation_id, TestCode.parse(args.code), Stage.parse(args.stage),
         Result.parse(args.result), actor=args.actor, confirmed_group=group, detail=args.detail,
-        performed_at=moment_or_now(args.performed_at, "performed-at"), notes=args.notes,
+        performed_at=cli.moment_or_now(args.performed_at, "performed-at"), notes=args.notes,
     )
     item = outcome.interpretation
     payload: dict[str, object] = {"result_id": outcome.result_id,
@@ -118,12 +107,13 @@ def _record(args: argparse.Namespace, store: Store, out: TextIO) -> int:
                                   "donor_permanently_deferred": outcome.donor_permanently_deferred,
                                   "antibody_specificity": outcome.antibody_specificity or None,
                                   "antibody_recorded": outcome.antibody_recorded}
-    log.info("test.result_recorded", donation_id=args.donation_id, test_code=item.test_code.value)
+    cli.log.info("test.result_recorded", donation_id=args.donation_id,
+                 test_code=item.test_code.value)
     text = (
         f"{args.donation_id} {item.test_code.value}: {item.status.value} "
         f"(donation {outcome.donation_status})"
     )
-    return emit(args, payload, text=text, out=out)
+    return cli.emit(args, payload, text=text, out=out)
 
 
 def _panel(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -138,7 +128,7 @@ def _panel(args: argparse.Namespace, store: Store, out: TextIO) -> int:
         f"blocked {r.code} {r.test_code.value if r.test_code else '-'}: {r.message}"
         for r in panel.evaluation.blocking
     )
-    emit(args, _panel_payload(panel), text="\n".join(lines), out=out)
+    cli.emit(args, _panel_payload(panel), text="\n".join(lines), out=out)
     return 0 if panel.evaluation.releasable else 1
 
 
@@ -158,7 +148,7 @@ def _release(args: argparse.Namespace, store: Store, out: TextIO) -> int:
             f"{r.code}:{r.test_code.value if r.test_code else '-'}"
             for r in panel.evaluation.blocking
         )
-        emit(args, payload, text=f"{args.donation_id} cannot be released: {reasons}", out=out)
+        cli.emit(args, payload, text=f"{args.donation_id} cannot be released: {reasons}", out=out)
         return 1
     payload = {
         "donation_id": outcome.donation_id, "released": True, "blocking_reasons": [],
@@ -167,7 +157,7 @@ def _release(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     }
     units_text = ", ".join(outcome.units_released) or "none"
     text = f"released {outcome.donation_id}; units available: {units_text}"
-    return emit(args, payload, text=text, out=out)
+    return cli.emit(args, payload, text=text, out=out)
 
 
 def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
@@ -178,4 +168,4 @@ def run(args: argparse.Namespace, store: Store, out: TextIO) -> int:
     return handler(args, store, out)
 
 
-AREA = DbArea("test", register, run)
+AREA = cli.DbArea("test", register, run)

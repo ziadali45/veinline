@@ -175,6 +175,20 @@ _KEY_COLUMNS = {
     "remote_fridge_stock": "stock_id", "remote_issues": "issue_id",
     "autologous_programmes": "programme_id", "autologous_units": "unit_id",
     "directed_requests": "request_id", "directed_donations": "donation_id",
+    "administration_episodes": "episode_id", "administration_checks": "check_id",
+    "administration_events": "event_id", "administration_vitals": "observation_id",
+    "antibody_cases": "case_id", "antibody_conclusions": "case_id",
+    "antibody_history": "history_id",
+    # Panel cells are keyed by the (case, cell) pair; the case column
+    # is the allowlist key for paging.
+    "antibody_panel_cells": "case_id",
+    "modification_orders": "order_id", "modification_aliquots": "aliquot_id",
+    "pdi_reports": "report_id", "pdi_component_actions": "action_id",
+    "pdi_notifications": "notification_id",
+    "discrepancy_cases": "case_id", "discrepancy_steps": "step_id",
+    "bacterial_samples": "sample_id", "bacterial_events": "event_id",
+    # Siblings are keyed by the (sample, unit) pair; sample pages.
+    "bacterial_siblings": "sample_id",
 }
 
 # Audit entity types that differ from the action's prefix: unit and

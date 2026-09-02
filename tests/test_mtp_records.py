@@ -3,29 +3,25 @@
 from datetime import datetime, timedelta, timezone
 from fractions import Fraction
 
-from conftest import NOW, refused
+from conftest import NOW, build, refused
 from veinline import mtp
 
 
 def activation(**changes: object) -> mtp.Activation:
-    values: dict[str, object] = {
+    return build(mtp.Activation, {
         "activation_id": "MTP-1", "patient_ref": "PAT-1",
         "mechanism": mtp.Mechanism.PENETRATING, "systolic_bp": 80, "heart_rate": 130,
         "fast_positive": True, "abc_score": 4, "shock_index": Fraction(13, 8),
         "status": mtp.ActivationStatus.ACTIVE, "activated_at": NOW,
-        "activated_by": "nurse-1"}
-    values.update(changes)
-    return mtp.Activation(**values)  # type: ignore[arg-type]
+        "activated_by": "nurse-1"}, changes)
 
 
 def pack(**changes: object) -> mtp.PackIssue:
-    values: dict[str, object] = {
+    return build(mtp.PackIssue, {
         "pack_id": "MTP-1-P1", "activation_id": "MTP-1", "pack_number": 1,
         "issued_at": NOW, "issued_by": "nurse-1", "rbc_issued": 6, "plasma_issued": 6,
         "platelet_doses_issued": 1, "rbc_transfused": 5, "plasma_transfused": 6,
-        "platelet_doses_transfused": 1, "rbc_returned": 1}
-    values.update(changes)
-    return mtp.PackIssue(**values)  # type: ignore[arg-type]
+        "platelet_doses_transfused": 1, "rbc_returned": 1}, changes)
 
 
 def test_valid_records_normalise() -> None:

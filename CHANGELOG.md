@@ -5,6 +5,27 @@ Keep a Changelog and versions follow Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.25.0] - 2024-12-26
+
+### Added
+
+- Bedside transfusion administration (migration v69): two-person
+  checks, infusion clocks, vitals reaction thresholds, volume.
+- Red-cell antibody investigation (migration v70): dosage-aware
+  panel rule-out, Fisher-exact identification, historical record.
+- Component modification orders (migration v71): irradiation,
+  washing, volume reduction, aliquoting, leukodepletion.
+- Post-donation information (migration v72): risk windows,
+  component dispositions, donor notification letters.
+- ABO/Rh discrepancy resolution (migration v73) and platelet
+  bacterial screening (migration v74).
+
+### Changed
+
+- EditorConfig matching the enforced format; shared CLI/store
+  builders and namespace unification cut filtered duplication
+  to 8.84% under the 9% ceiling.
+
 ## [0.24.0] - 2024-12-26
 
 ### Added

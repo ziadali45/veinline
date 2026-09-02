@@ -8,15 +8,9 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from fractions import Fraction
 
+from veinline import validation
 from veinline.failures import reject
 from veinline.records import Noted
-from veinline.validation import (
-    cleaned_record,
-    require_exact_in_band,
-    require_identifier,
-    require_int_range,
-    require_text,
-)
 
 MAX_PERIOD_DAYS = 366
 MAX_SESSIONS = 1464  # four sessions a day for a leap year
@@ -71,10 +65,10 @@ _INPUT_BOUNDS = (
 def validate_inputs(inputs: CapacityInputs) -> CapacityInputs:
     """Refuse inputs that cannot describe a runnable centre."""
     for field, low, high in _INPUT_BOUNDS:
-        require_int_range(getattr(inputs, field), field, minimum=low, maximum=high)
+        validation.require_int_range(getattr(inputs, field), field, minimum=low, maximum=high)
     if inputs.stations < 1:
         reject("a centre needs at least one chair or bed", "no_stations")
-    require_exact_in_band(inputs.yield_fraction, "yield_fraction",
+    validation.require_exact_in_band(inputs.yield_fraction, "yield_fraction",
                           (Fraction(1, 1000), Fraction(1)))
     return inputs
 
@@ -91,8 +85,8 @@ class CapacityPlan(Noted):
 
 
 def validate_plan(plan: CapacityPlan) -> CapacityPlan:
-    return cleaned_record(plan, plan_id=require_identifier,
-                          centre_name=require_text, actor=require_text,
+    return validation.cleaned_record(plan, plan_id=validation.require_identifier,
+                          centre_name=validation.require_text, actor=validation.require_text,
                           inputs=validate_inputs(plan.inputs))
 
 
@@ -124,12 +118,12 @@ _DELTA_BOUNDS = (
 def validate_scenario(scenario: ScenarioRecord) -> ScenarioRecord:
     """Bound every delta; a scenario that changes nothing is refused."""
     for field, high in _DELTA_BOUNDS:
-        require_int_range(getattr(scenario, field), field, minimum=0, maximum=high)
+        validation.require_int_range(getattr(scenario, field), field, minimum=0, maximum=high)
     if not any(getattr(scenario, field) for field, _ in _DELTA_BOUNDS):
         reject("a scenario must add sessions, minutes, stations, or staff",
                "empty_scenario")
-    return cleaned_record(scenario, scenario_id=require_identifier,
-                          plan_id=require_identifier, actor=require_text)
+    return validation.cleaned_record(scenario, scenario_id=validation.require_identifier,
+                          plan_id=validation.require_identifier, actor=validation.require_text)
 
 
 def scenario_inputs(plan: CapacityPlan, scenario: ScenarioRecord) -> CapacityInputs:

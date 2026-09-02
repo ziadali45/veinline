@@ -7,15 +7,10 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
 
+from veinline import validation
 from veinline.blood import ComponentType
 from veinline.failures import reject
 from veinline.records import Noted
-from veinline.validation import (
-    ParseableEnum,
-    require_identifier,
-    require_int_range,
-    transition_refusal,
-)
 
 MAX_MINOR_UNITS = 100_000_000
 
@@ -33,7 +28,7 @@ def require_minor_units(value: int, field: str, *, minimum: int = 0) -> int:
     """A money amount: a true ``int`` (never bool/float) in range."""
     if type(value) is not int:
         reject(f"{field} must be integer minor units, got {value!r}", f"invalid_{field}")
-    return require_int_range(value, field, minimum=minimum, maximum=MAX_MINOR_UNITS)
+    return validation.require_int_range(value, field, minimum=minimum, maximum=MAX_MINOR_UNITS)
 
 
 def percent_of(amount_minor: int, percent: int) -> int:
@@ -94,7 +89,8 @@ def validate_price_list(price_list: PriceList) -> PriceList:
                                 require_minor_units(priced.unit_price_minor, "unit_price_minor"))
                   for priced in price_list.items)
     return replace(
-        price_list, price_list_id=require_identifier(price_list.price_list_id, "price_list_id"),
+        price_list,
+        price_list_id=validation.require_identifier(price_list.price_list_id, "price_list_id"),
         items=items,
         irradiated_surcharge_minor=require_minor_units(
             price_list.irradiated_surcharge_minor, "irradiated_surcharge_minor"),
@@ -104,7 +100,7 @@ def validate_price_list(price_list: PriceList) -> PriceList:
             price_list.emergency_delivery_fee_minor, "emergency_delivery_fee_minor"))
 
 
-class ContractStatus(ParseableEnum):
+class ContractStatus(validation.ParseableEnum):
     DRAFT = "draft"
     ACTIVE = "active"
     EXPIRED = "expired"
@@ -125,7 +121,7 @@ _CONTRACT_TRANSITIONS: dict[ContractStatus, frozenset[ContractStatus]] = {
 def contract_transition_refusal(
     current: ContractStatus, target: ContractStatus
 ) -> str | None:
-    return transition_refusal(current, target, _CONTRACT_TRANSITIONS, entity="contract")
+    return validation.transition_refusal(current, target, _CONTRACT_TRANSITIONS, entity="contract")
 
 
 def parse_contract_status(text: str) -> ContractStatus:
@@ -150,11 +146,11 @@ class BillingTerms:
 
 def validate_terms(terms: BillingTerms) -> BillingTerms:
     return BillingTerms(
-        require_int_range(terms.discount_percent, "discount_percent",
+        validation.require_int_range(terms.discount_percent, "discount_percent",
                           minimum=0, maximum=MAX_DISCOUNT_PERCENT),
-        require_int_range(terms.tax_percent, "tax_percent",
+        validation.require_int_range(terms.tax_percent, "tax_percent",
                           minimum=0, maximum=MAX_TAX_PERCENT),
-        require_int_range(terms.payment_terms_days, "payment_terms_days",
+        validation.require_int_range(terms.payment_terms_days, "payment_terms_days",
                           minimum=0, maximum=MAX_PAYMENT_TERMS_DAYS))
 
 
@@ -180,9 +176,10 @@ class Contract(Noted):
 def validate_contract(contract: Contract) -> Contract:
     if contract.ends_on is not None and contract.ends_on < contract.starts_on:
         reject("contract ends_on is before starts_on", "contract_end_before_start")
-    return replace(contract, contract_id=require_identifier(contract.contract_id, "contract_id"),
-        hospital_id=require_identifier(contract.hospital_id, "hospital_id"),
-        price_list_id=require_identifier(contract.price_list_id, "price_list_id"),
+    return replace(
+        contract, contract_id=validation.require_identifier(contract.contract_id, "contract_id"),
+        hospital_id=validation.require_identifier(contract.hospital_id, "hospital_id"),
+        price_list_id=validation.require_identifier(contract.price_list_id, "price_list_id"),
         terms=validate_terms(contract.terms), notes=contract.notes.strip())
 
 

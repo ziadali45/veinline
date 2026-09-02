@@ -8,17 +8,12 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime
 from fractions import Fraction
 
+from veinline import validation
 from veinline.blood import COMPONENT_SPECS, BloodGroup, ComponentType
 from veinline.failures import reject
 from veinline.orders import normalise_antigens
 from veinline.records import Noted
 from veinline.timeutil import require_aware
-from veinline.validation import (
-    parse_weight_grams,
-    require_identifier,
-    require_int_range,
-    require_text,
-)
 
 # Standard top-up dose per component and the per-kilogram ceiling a
 # single prescribed aliquot may not cross without a different order.
@@ -46,14 +41,14 @@ def _require_aliquot_ml(aliquot_ml: int) -> None:
 
 
 def validate_weight_grams(weight_grams: int) -> int:
-    return require_int_range(weight_grams, "weight_grams", minimum=MIN_WEIGHT_GRAMS,
+    return validation.require_int_range(weight_grams, "weight_grams", minimum=MIN_WEIGHT_GRAMS,
                              maximum=MAX_WEIGHT_GRAMS,
                              message=f"weight {weight_grams}g outside neonatal/paediatric range")
 
 
 def parse_weight_kg(text: str) -> int:
     """Exact kilograms to grams within the neonatal/paediatric range."""
-    return parse_weight_grams(text, minimum=MIN_WEIGHT_GRAMS, maximum=MAX_WEIGHT_GRAMS,
+    return validation.parse_weight_grams(text, minimum=MIN_WEIGHT_GRAMS, maximum=MAX_WEIGHT_GRAMS,
                               outside="neonatal/paediatric range")
 
 
@@ -125,7 +120,8 @@ def exchange_volume(weight_grams: int, *, blood_volume_ml_per_kg: int = 85,
     arithmetic stays fractional until the final round-up.
     """
     validate_weight_grams(weight_grams)
-    require_int_range(blood_volume_ml_per_kg, "blood_volume_ml_per_kg", minimum=70, maximum=100,
+    validation.require_int_range(
+        blood_volume_ml_per_kg, "blood_volume_ml_per_kg", minimum=70, maximum=100,
                       message=f"blood volume factor {blood_volume_ml_per_kg}ml/kg implausible")
     if not Fraction(1, 2) <= exchange_volumes <= Fraction(3):
         reject(f"exchange of {exchange_volumes} blood volumes is outside 1/2..3",
@@ -161,9 +157,10 @@ def validate_patient(patient: NeonatalPatient) -> NeonatalPatient:
     if patient.date_of_birth > patient.registered_at.date():
         reject("date of birth is after registration", "date_of_birth_in_future")
     _require_not_adult(patient.date_of_birth, patient.registered_at.date())
-    return replace(patient, patient_ref=require_identifier(patient.patient_ref, "patient_ref"),
-                   registered_by=require_text(patient.registered_by, "registered_by"),
-                   notes=patient.notes.strip())
+    return replace(
+        patient, patient_ref=validation.require_identifier(patient.patient_ref, "patient_ref"),
+        registered_by=validation.require_text(patient.registered_by, "registered_by"),
+        notes=patient.notes.strip())
 
 
 def age_days(patient: NeonatalPatient, on: date) -> int:
@@ -193,7 +190,8 @@ def validate_requirements(requirements: NeonatalRequirements,
         reject("only red cells can be required irradiated", "irradiation_not_applicable")
     if requirements.max_age_days is not None:
         shelf = COMPONENT_SPECS[component_type].shelf_life_days
-        require_int_range(requirements.max_age_days, "max_age_days", minimum=1, maximum=shelf,
+        validation.require_int_range(
+            requirements.max_age_days, "max_age_days", minimum=1, maximum=shelf,
                           message=f"fresh-unit limit {requirements.max_age_days}d outside "
                                   f"1..{shelf} for {component_type.value}")
     antigens = normalise_antigens(requirements.required_antigens)
@@ -237,7 +235,8 @@ def validate_neonatal_order(patient: NeonatalPatient, component_type: ComponentT
     _require_not_adult(patient.date_of_birth, at.date())
     if band == "neonate":
         _neonate_rules(component_type, checked)
-    require_int_range(aliquot_count, "aliquot_count", minimum=1, maximum=MAX_ALIQUOTS_PER_SET,
+    validation.require_int_range(
+        aliquot_count, "aliquot_count", minimum=1, maximum=MAX_ALIQUOTS_PER_SET,
                       message=f"aliquot count {aliquot_count} outside 1..{MAX_ALIQUOTS_PER_SET}")
     calculation = dose_volume(component_type, patient.weight_grams)
     aliquot_ml = calculation.dose_ml if requested_ml is None else requested_ml
