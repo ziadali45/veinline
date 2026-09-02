@@ -11,6 +11,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from fractions import Fraction
 
+from veinline import validation
 from veinline.failures import reject
 from veinline.reactions_donor import (
     FOLLOW_UP_DUE_AFTER_DAYS,
@@ -35,12 +36,6 @@ from veinline.reactions_grading import (
     reporting_deadlines,
 )
 from veinline.timeutil import require_aware
-from veinline.validation import (
-    normalise_codes,
-    require_identifier,
-    require_optional_identifier,
-    require_text,
-)
 
 __all__ = [
     "EVIDENCE_CODES", "FOLLOW_UP_DUE_AFTER_DAYS", "ONSET_WINDOW_MINUTES",
@@ -89,7 +84,7 @@ def required_workup(kind: TransfusionReactionType) -> tuple[str, ...]:
 
 
 def normalise_tests(codes: tuple[str, ...]) -> tuple[str, ...]:
-    return normalise_codes(codes, WORKUP_TESTS, "workup test")
+    return validation.normalise_codes(codes, WORKUP_TESTS, "workup test")
 
 
 @dataclass(frozen=True)
@@ -206,11 +201,11 @@ class WorkupItem:
 def validate_transfusion_reaction(reaction: TransfusionReaction, *,
                                   now: datetime) -> TransfusionReaction:
     """Return a normalised reaction, refusing inconsistent records."""
-    require_identifier(reaction.reaction_id, "reaction_id")
-    require_identifier(reaction.patient_ref, "patient_ref")
-    require_identifier(reaction.unit_id, "unit_id")
-    require_optional_identifier(reaction.transfusion_id, "transfusion_id")
-    symptoms = require_text(reaction.symptoms, "symptoms")
+    validation.require_identifier(reaction.reaction_id, "reaction_id")
+    validation.require_identifier(reaction.patient_ref, "patient_ref")
+    validation.require_identifier(reaction.unit_id, "unit_id")
+    validation.require_optional_identifier(reaction.transfusion_id, "transfusion_id")
+    symptoms = validation.require_text(reaction.symptoms, "symptoms")
     require_aware(reaction.onset_at, message="onset_at must carry a timezone")
     require_aware(reaction.reported_at, message="reported_at must carry a timezone")
     if reaction.reported_at < reaction.onset_at:

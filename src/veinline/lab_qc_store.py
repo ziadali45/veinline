@@ -23,55 +23,41 @@ from datetime import date, datetime
 from decimal import Decimal
 from fractions import Fraction
 
+from veinline import lab_qc as labqc
 from veinline.failures import block, reject
-from veinline.lab_qc import (
-    LeveyJenningsSummary,
-    QcEvaluation,
-    QcLevel,
-    QcLot,
-    QcRun,
-    QcVerdict,
-    decimal_text,
-    evaluate_z_series,
-    summarise_values,
-    validate_qc_lot,
-    validate_qc_run,
-    z_score,
-)
 from veinline.records import from_row
 from veinline.repository import Repository
 from veinline.testing import TestCode
-from veinline.validation import validate_page
 
 
 @dataclass(frozen=True)
 class QcRunOutcome:
-    lot: QcLot
-    run: QcRun
-    evaluation: QcEvaluation
+    lot: labqc.QcLot
+    run: labqc.QcRun
+    evaluation: labqc.QcEvaluation
 
 
 @dataclass(frozen=True)
 class QcChartPoint:
-    run: QcRun
+    run: labqc.QcRun
     z: Fraction
-    evaluation: QcEvaluation
+    evaluation: labqc.QcEvaluation
 
 
 @dataclass(frozen=True)
 class QcChart:
-    lot: QcLot
-    summary: LeveyJenningsSummary
+    lot: labqc.QcLot
+    summary: labqc.LeveyJenningsSummary
     points: tuple[QcChartPoint, ...]
 
 
 @dataclass(frozen=True)
 class QcLevelStatus:
     test_code: TestCode
-    level: QcLevel
-    lot: QcLot | None
-    latest_run: QcRun | None
-    evaluation: QcEvaluation | None
+    level: labqc.QcLevel
+    lot: labqc.QcLot | None
+    latest_run: labqc.QcRun | None
+    evaluation: labqc.QcEvaluation | None
     expired: bool
 
     @property
@@ -106,9 +92,9 @@ class QcTestStatus:
 class LabQcStore(Repository):
     """QC lots, runs, status, and chart data over a shared Store."""
 
-    def add_lot(self, lot: QcLot, *, actor: str, at: datetime) -> QcLot:
+    def add_lot(self, lot: labqc.QcLot, *, actor: str, at: datetime) -> labqc.QcLot:
         """Book QC material in; an expired lot is refused at the door."""
-        checked = validate_qc_lot(lot)
+        checked = labqc.validate_qc_lot(lot)
         if checked.is_expired_on(at.date()):
             reject(f"QC lot {checked.lot_id} expired on {checked.expiry_date}",
                    "qc_lot_expired_on_receipt")
@@ -120,38 +106,37 @@ class LabQcStore(Repository):
                 block(f"lot number {checked.lot_number} already held for "
                       f"{checked.test_code.value} {checked.level.value}",
                       "duplicate_qc_lot_number")
-            self._insert("qc_lots", checked, target_mean=decimal_text(checked.target_mean),
-                         target_sd=decimal_text(checked.target_sd))
+            self._insert("qc_lots", checked, target_mean=labqc.decimal_text(checked.target_mean),
+                         target_sd=labqc.decimal_text(checked.target_sd))
             detail = (f"{checked.test_code.value} {checked.level.value} "
-                      f"mean {decimal_text(checked.target_mean)} "
-                      f"sd {decimal_text(checked.target_sd)} {checked.unit}")
+                      f"mean {labqc.decimal_text(checked.target_mean)} "
+                      f"sd {labqc.decimal_text(checked.target_sd)} {checked.unit}")
             self._audit(receiver, "qc.lot_added", "qc_lot", checked.lot_id, detail)
         return self.get_lot(checked.lot_id)
 
-    def get_lot(self, lot_id: str) -> QcLot:
-        return self._get("qc_lots", lot_id.strip(), "qc_lot_not_found", QcLot)
+    def get_lot(self, lot_id: str) -> labqc.QcLot:
+        return self._get("qc_lots", lot_id.strip(), "qc_lot_not_found", labqc.QcLot)
 
-    def list_lots(self, *, test_code: TestCode | None = None, level: QcLevel | None = None,
-                  limit: int = 100, offset: int = 0) -> tuple[QcLot, ...]:
+    def list_lots(self, *, test_code: TestCode | None = None, level: labqc.QcLevel | None = None,
+                  limit: int = 100, offset: int = 0) -> tuple[labqc.QcLot, ...]:
         filters: dict[str, object] = {"test_code": test_code, "level": level}
         return self._page("qc_lots", filters, "test_code, level, expiry_date, lot_id",
-                          QcLot, limit=limit, offset=offset)
+                          labqc.QcLot, limit=limit, offset=offset)
 
-    def _runs(self, lot_id: str) -> tuple[QcRun, ...]:
-        return self._query_records(
-            QcRun, "SELECT * FROM qc_runs WHERE lot_id = ? ORDER BY rowid", (lot_id,))
+    def _runs(self, lot_id: str) -> tuple[labqc.QcRun, ...]:
+        return self._rows_for(labqc.QcRun, "qc_runs", "lot_id", lot_id, "rowid")
 
-    def runs_for(self, lot_id: str, *, limit: int = 100, offset: int = 0) -> tuple[QcRun, ...]:
+    def runs_for(self, lot_id: str, *, limit: int = 100,
+                 offset: int = 0) -> tuple[labqc.QcRun, ...]:
         lot = self.get_lot(lot_id)
-        validate_page(limit, offset)
-        return self._runs(lot.lot_id)[offset:offset + limit]
+        return self._page_of(list(self._runs(lot.lot_id)), limit, offset)
 
-    def _points(self, lot: QcLot) -> tuple[QcChartPoint, ...]:
+    def _points(self, lot: labqc.QcLot) -> tuple[QcChartPoint, ...]:
         points: list[QcChartPoint] = []
         zs: list[Fraction] = []
         for run in self._runs(lot.lot_id):
-            zs.append(z_score(lot, run.value))
-            points.append(QcChartPoint(run, zs[-1], evaluate_z_series(zs)))
+            zs.append(labqc.z_score(lot, run.value))
+            points.append(QcChartPoint(run, zs[-1], labqc.evaluate_z_series(zs)))
         return tuple(points)
 
     def record_run(self, lot_id: str, value: Decimal, *, actor: str, at: datetime,
@@ -171,15 +156,15 @@ class LabQcStore(Repository):
             if history and at < history[-1].performed_at:
                 reject(f"QC runs for {lot.lot_id} must be recorded in performed order",
                        "qc_run_out_of_order")
-            run = validate_qc_run(QcRun(
+            run = labqc.validate_qc_run(labqc.QcRun(
                 run_id=self._next_derived_id("qc_runs", "lot_id", lot.lot_id, "QCR"),
                 lot_id=lot.lot_id, value=value, performed_at=at,
                 performed_by=recorder, notes=notes))
-            self._insert("qc_runs", run, value=decimal_text(run.value))
+            self._insert("qc_runs", run, value=labqc.decimal_text(run.value))
             evaluation = self._points(lot)[-1].evaluation
             rules = ",".join(evaluation.rules) or "-"
             detail = (f"{lot.test_code.value} {lot.level.value} value "
-                      f"{decimal_text(run.value)} z {evaluation.z} "
+                      f"{labqc.decimal_text(run.value)} z {evaluation.z} "
                       f"{evaluation.verdict.value} rules {rules}")
             self._audit(recorder, "qc.run_recorded", "qc_lot", lot.lot_id, detail)
             return QcRunOutcome(lot, run, evaluation)
@@ -196,18 +181,18 @@ class LabQcStore(Repository):
             reject("last must be at least 1", "bad_last")
         points = self._points(lot)
         shown = points if last is None else points[-last:]
-        summary = summarise_values(lot, [point.run.value for point in shown])
+        summary = labqc.summarise_values(lot, [point.run.value for point in shown])
         return QcChart(lot, summary, shown)
 
-    def _current_lot(self, test_code: TestCode, level: QcLevel) -> QcLot | None:
+    def _current_lot(self, test_code: TestCode, level: labqc.QcLevel) -> labqc.QcLot | None:
         row = self._query_one(
             "SELECT * FROM qc_lots WHERE test_code = ? AND level = ? ORDER BY rowid DESC",
             (test_code.value, level.value))
-        return None if row is None else from_row(QcLot, row)
+        return None if row is None else from_row(labqc.QcLot, row)
 
     def status_for_test(self, test_code: TestCode, *, on: date) -> QcTestStatus:
         levels: list[QcLevelStatus] = []
-        for level in QcLevel:
+        for level in labqc.QcLevel:
             lot = self._current_lot(test_code, level)
             if lot is None:
                 levels.append(QcLevelStatus(test_code, level, None, None, None, False))
@@ -227,7 +212,7 @@ class LabQcStore(Repository):
             blocked.extend(self.status_for_test(code, on=on).blocking)
         return tuple(blocked)
 
-    def verdict_for(self, lot_id: str) -> QcVerdict | None:
+    def verdict_for(self, lot_id: str) -> labqc.QcVerdict | None:
         """Latest verdict for one lot, or None before its first run."""
         points = self.chart(lot_id).points
         return points[-1].evaluation.verdict if points else None

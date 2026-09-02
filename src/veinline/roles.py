@@ -185,6 +185,9 @@ READ_VERBS = frozenset({
     # Remote-issue reads: ``stock`` and ``summary`` above only
     # report the latest fridge standing; ``issue`` records an
     # audited issue against a frozen stock snapshot and mutates.
+    # Antibody reads: ``analyse`` and ``history`` only report;
+    # open/cell/conclude/history-record and status moves mutate.
+    "analyse",
 })
 
 # Read verbs whose spelling is a mutation in another area: ``qc``
@@ -192,11 +195,15 @@ READ_VERBS = frozenset({
 # the hospital, so the verb alone cannot decide. Area-scoped reads
 # are listed here and checked with the area in hand.
 READ_VERBS_BY_AREA = {"qc": frozenset({"status"}), "ferritin": frozenset({"status"}),
+                      # Post-donation letter only renders; notify records.
+                      "post-donation": frozenset({"letter"}),
                       # MTP assess only judges criteria; competency assess mutates.
                       "mtp": frozenset({"assess"}),
                       # Threshold assess only judges a decision;
                       # shortage/competency assess record and mutate.
-                      "thresholds": frozenset({"assess"})}
+                      "thresholds": frozenset({"assess"}),
+                      # Bacterial assess only judges the culture.
+                      "bacterial-screening": frozenset({"assess"})}
 
 # Mutation verbs whose spelling is a read in another area: ``pbm plan``
 # records a bundle plan, while ``neonatal plan`` only reports volumes,
@@ -224,6 +231,9 @@ MUTATION_VERBS_BY_AREA = {"pbm": frozenset({"screen", "plan", "salvage", "episod
                           # Component-QC sample records an audited QC
                           # sample; audit sample only reads a cycle.
                           "component-qc": frozenset({"sample"}),
+                          # Bacterial sample inoculates bottles; audit
+                          # ``sample`` above only reads a cycle.
+                          "bacterial-screening": frozenset({"sample"}),
                           "fractionation": frozenset({"lookback"}),
                           # Capacity plan/scenario record audited plans
                           # and deltas; summary above only reads.
@@ -232,7 +242,14 @@ MUTATION_VERBS_BY_AREA = {"pbm": frozenset({"screen", "plan", "salvage", "episod
                           # assessments/actions; summary above reads.
                           # ``action`` alone is the committee container.
                           "shortage": frozenset({"assess", "action"}),
-                          "site-eval": frozenset({"evaluate"})}
+                          "site-eval": frozenset({"evaluate"}),
+                          # Administration plan/check record audited
+                          # prescriptions and bedside checks; the
+                          # generic check/plan reads are other areas'.
+                          "administration": frozenset({"plan", "check"}),
+                          # Post-donation action quarantines units;
+                          # ``action`` alone is the committee container.
+                          "post-donation": frozenset({"action"})}
 
 
 def minimum_role(area: str) -> Role:

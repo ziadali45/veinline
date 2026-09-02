@@ -10,12 +10,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from fractions import Fraction
 
+from veinline import haemoglobin_indices as idx
 from veinline.failures import reject
-from veinline.haemoglobin_indices import (
-    HBA2_RAISED_ABOVE_PCT,
-    HBF_RAISED_ABOVE_PCT,
-    require_fraction_fields,
-)
 from veinline.haemoglobin_variants import HbVariant
 
 
@@ -46,7 +42,7 @@ class HplcFractions:
 
 
 def validate_hplc(fractions: HplcFractions) -> HplcFractions:
-    require_fraction_fields(fractions, ("hba", "hba2", "hbf", "hbs", "hbc", "hbe", "hbd"))
+    idx.require_fraction_fields(fractions, ("hba", "hba2", "hbf", "hbs", "hbc", "hbe", "hbd"))
     # Fractions of one run must account for the whole sample; a
     # total far from 100 means a peak was dropped or double-counted.
     if not Fraction(95) <= fractions.total_pct <= Fraction(105):
@@ -85,11 +81,11 @@ def interpret_hplc(fractions: HplcFractions) -> HplcInterpretation:
         read = HplcInterpretation(None, ("multiple_variant_peaks",))
     elif raised:
         read = _single_peak_read(raised[0], peaks[raised[0]], f, a_present)
-    elif f.hba2_pct > HBA2_RAISED_ABOVE_PCT:
-        reasons = ("hba2_raised", "hbf_raised") if f.hbf_pct > HBF_RAISED_ABOVE_PCT \
+    elif f.hba2_pct > idx.HBA2_RAISED_ABOVE_PCT:
+        reasons = ("hba2_raised", "hbf_raised") if f.hbf_pct > idx.HBF_RAISED_ABOVE_PCT \
             else ("hba2_raised",)
         read = HplcInterpretation(HbVariant.BETA_THAL_TRAIT, reasons)
-    elif f.hbf_pct > HBF_RAISED_ABOVE_PCT:
+    elif f.hbf_pct > idx.HBF_RAISED_ABOVE_PCT:
         read = HplcInterpretation(None, ("hbf_raised_without_variant",))
     return read
 
@@ -102,7 +98,7 @@ def _single_peak_read(trait: HbVariant, pct: Fraction, f: HplcFractions,
     if a_present and pct <= Fraction(50):
         return HplcInterpretation(trait, (f"{trait.value}_peak_with_hba",))
     if disease is not None and not a_present and pct >= Fraction(60):
-        if trait is HbVariant.AS and f.hba2_pct > HBA2_RAISED_ABOVE_PCT:
+        if trait is HbVariant.AS and f.hba2_pct > idx.HBA2_RAISED_ABOVE_PCT:
             return HplcInterpretation(HbVariant.S_BETA_THAL, ("hbs_dominant", "hba2_raised"))
         return HplcInterpretation(disease, (f"{trait.value}_peak_without_hba",))
     return HplcInterpretation(None, ("variant_peak_pattern_ambiguous",))

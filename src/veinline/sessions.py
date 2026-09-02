@@ -11,22 +11,16 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 
+from veinline import validation
 from veinline.failures import reject
 from veinline.records import Noted
 from veinline.timeutil import require_all_aware, require_ordered
-from veinline.validation import (
-    ParseableEnum,
-    ensure_transition,
-    require_identifier,
-    require_int_range,
-    require_text,
-)
 
 MIN_SESSION_CAPACITY = 1
 MAX_SESSION_CAPACITY = 500
 
 
-class SessionStatus(ParseableEnum):
+class SessionStatus(validation.ParseableEnum):
     PLANNED = "planned"
     OPEN = "open"
     CLOSED = "closed"
@@ -64,10 +58,10 @@ class CollectionSession(Noted):
 
 def validate_session(session: CollectionSession) -> CollectionSession:
     """Return a normalised session, refusing anything inconsistent."""
-    session_id = require_identifier(session.session_id, "session_id")
-    site_name = require_text(session.site_name, "site_name")
-    lead_actor = require_text(session.lead_actor, "lead_actor")
-    require_int_range(
+    session_id = validation.require_identifier(session.session_id, "session_id")
+    site_name = validation.require_text(session.site_name, "site_name")
+    lead_actor = validation.require_text(session.lead_actor, "lead_actor")
+    validation.require_int_range(
         session.capacity, "capacity", minimum=MIN_SESSION_CAPACITY, maximum=MAX_SESSION_CAPACITY
     )
     aware_message = "session times must carry a timezone"
@@ -86,7 +80,7 @@ def validate_session(session: CollectionSession) -> CollectionSession:
 
 
 def ensure_session_transition(current: SessionStatus, target: SessionStatus) -> None:
-    ensure_transition(current, target, SESSION_TRANSITIONS, entity="session")
+    validation.ensure_transition(current, target, SESSION_TRANSITIONS, entity="session")
 
 
 def sessions_overlap(first: CollectionSession, second: CollectionSession) -> bool:

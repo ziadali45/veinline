@@ -14,18 +14,11 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from datetime import datetime
 
+from veinline import validation
 from veinline.blood import BloodGroup, ComponentType
 from veinline.failures import reject
 from veinline.records import Noted
 from veinline.timeutil import require_all_aware
-from veinline.validation import (
-    ParseableEnum,
-    normalise_names,
-    require_identifier,
-    require_int_range,
-    require_text,
-    transition_refusal,
-)
 
 MAX_ORDER_LINE_QUANTITY = 100
 MAX_ORDER_LINES = 50
@@ -37,7 +30,7 @@ KNOWN_ANTIGENS = frozenset({
 })
 
 
-class HospitalStatus(ParseableEnum):
+class HospitalStatus(validation.ParseableEnum):
     ACTIVE = "active"
     SUSPENDED = "suspended"
     CLOSED = "closed"
@@ -53,7 +46,7 @@ _HOSPITAL_TRANSITIONS: dict[HospitalStatus, frozenset[HospitalStatus]] = {
 
 
 def hospital_transition_refusal(current: HospitalStatus, target: HospitalStatus) -> str | None:
-    return transition_refusal(current, target, _HOSPITAL_TRANSITIONS, entity="hospital")
+    return validation.transition_refusal(current, target, _HOSPITAL_TRANSITIONS, entity="hospital")
 
 
 @dataclass(frozen=True)
@@ -65,13 +58,13 @@ class Hospital(Noted):
 
 
 def validate_hospital(hospital: Hospital) -> Hospital:
-    hospital_id = require_identifier(hospital.hospital_id, "hospital_id")
-    name = require_text(hospital.name, "hospital_name")
+    hospital_id = validation.require_identifier(hospital.hospital_id, "hospital_id")
+    name = validation.require_text(hospital.name, "hospital_name")
     contact, notes = hospital.contact.strip(), hospital.notes.strip()
     return replace(hospital, hospital_id=hospital_id, name=name, contact=contact, notes=notes)
 
 
-class Urgency(ParseableEnum):
+class Urgency(validation.ParseableEnum):
     ROUTINE = "routine"
     URGENT = "urgent"
     EMERGENCY = "emergency"
@@ -91,7 +84,7 @@ class Urgency(ParseableEnum):
 _RESERVATION_HOURS = {Urgency.EMERGENCY: 4, Urgency.URGENT: 24, Urgency.ROUTINE: 72}
 
 
-class OrderStatus(ParseableEnum):
+class OrderStatus(validation.ParseableEnum):
     PLACED = "placed"
     PARTIALLY_ALLOCATED = "partially_allocated"
     ALLOCATED = "allocated"
@@ -147,7 +140,7 @@ def normalise_antigens(required: tuple[str, ...]) -> tuple[str, ...]:
     antigens), so they are never upper-cased into each other; only
     surrounding whitespace is stripped.
     """
-    return normalise_names(required, KNOWN_ANTIGENS, label="antigen",
+    return validation.normalise_names(required, KNOWN_ANTIGENS, label="antigen",
                            unknown_code="unknown_antigen",
                            duplicate_message="required antigens must not repeat",
                            duplicate_code="duplicate_antigen_requirement")
@@ -155,7 +148,7 @@ def normalise_antigens(required: tuple[str, ...]) -> tuple[str, ...]:
 
 def validate_order_line(line: OrderLine, *, placed_at: datetime) -> OrderLine:
     require_all_aware(placed_at, line.required_by)
-    require_int_range(
+    validation.require_int_range(
         line.quantity, "order_quantity", minimum=1, maximum=MAX_ORDER_LINE_QUANTITY,
         message=f"line quantity {line.quantity} outside 1..{MAX_ORDER_LINE_QUANTITY}",
     )
@@ -165,9 +158,9 @@ def validate_order_line(line: OrderLine, *, placed_at: datetime) -> OrderLine:
         reject("only red cells can be required irradiated", "irradiation_not_applicable")
     if line.washed_required and line.component_type is not ComponentType.RED_CELLS:
         reject("only red cells can be required washed", "washing_not_applicable")
-    line_id = require_identifier(line.line_id, "line_id")
-    order_id = require_identifier(line.order_id, "order_id")
-    patient_ref = require_identifier(line.patient_ref, "patient_ref")
+    line_id = validation.require_identifier(line.line_id, "line_id")
+    order_id = validation.require_identifier(line.order_id, "order_id")
+    patient_ref = validation.require_identifier(line.patient_ref, "patient_ref")
     antigens = normalise_antigens(line.required_antigens)
     return replace(line, line_id=line_id, order_id=order_id, patient_ref=patient_ref,
                    required_antigens=antigens, notes=line.notes.strip())
@@ -192,9 +185,9 @@ def validate_order(
         reject("an order needs at least one line", "order_without_lines")
     if len(lines) > MAX_ORDER_LINES:
         reject(f"an order may have at most {MAX_ORDER_LINES} lines", "too_many_order_lines")
-    order_id = require_identifier(order.order_id, "order_id")
-    hospital_id = require_identifier(order.hospital_id, "hospital_id")
-    placed_by = require_text(order.placed_by, "placed_by")
+    order_id = validation.require_identifier(order.order_id, "order_id")
+    hospital_id = validation.require_identifier(order.hospital_id, "hospital_id")
+    placed_by = validation.require_text(order.placed_by, "placed_by")
     cleaned_order = replace(order, order_id=order_id, hospital_id=hospital_id,
                             placed_by=placed_by, notes=order.notes.strip())
     cleaned_lines = tuple(validate_order_line(line, placed_at=order.placed_at) for line in lines)
