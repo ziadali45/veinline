@@ -5,6 +5,17 @@ Keep a Changelog and versions follow Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.25.1] - 2024-12-26
+
+### Fixed
+
+- Repository row ordering now passes through the same identifier
+  allowlist as every other SQL clause; injection-shaped orderings
+  fail typed.
+- README exit-code section rewritten as a grouped summary (the
+  per-area run-on list had repeated fragments); duplicate
+  changelog section headings merged.
+
 ## [0.25.0] - 2024-12-26
 
 ### Added
