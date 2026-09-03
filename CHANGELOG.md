@@ -62,8 +62,6 @@ Keep a Changelog and versions follow Semantic Versioning.
 - Split inventory optimisation 575 and exchange 575 at real
   seams; public imports unchanged.
 
-### Added
-
 - Transfusion threshold decision support (migration v63): exact
   Hb/platelet/INR/fibrinogen thresholds, single-unit policy,
   reassessment windows, override capture, appropriateness classes.
@@ -110,8 +108,6 @@ Keep a Changelog and versions follow Semantic Versioning.
 - Split god modules at real seams with matching deletions:
   eligibility_adv 804→226, sla 663→64, rare_blood 745→141,
   donor_safety 682→74; public imports unchanged.
-
-### Added
 
 - Real observability: `health metrics --prometheus` exposition
   (`prometheus-client`) with gauges counted from the live database,
@@ -172,8 +168,6 @@ Keep a Changelog and versions follow Semantic Versioning.
 - Dedup refactors: shared record-field mixins, collaborator
   wiring, CLI namespace style, pbm bundle split
   (duplication 8.98% -> 8.71%).
-
-### Added
 
 - Donor appointments (migration v49): session plans with exact
   chair/staff capacity, slot booking with eligibility-interval
@@ -242,8 +236,6 @@ Keep a Changelog and versions follow Semantic Versioning.
 - Blood wastage management (migration v37): reason taxonomy, exact
   wastage rates and target bands, Pareto root cause, expiry-risk
   forecast, wastage cost.
-
-### Added
 
 - Accreditation and standards compliance (migration v35): standards
   catalogue with clause groups and requirement levels, evidence
