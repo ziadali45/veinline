@@ -398,109 +398,18 @@ The database file and its WAL sidecars are created owner-only
 Exit codes are stable and safe to script against:
 
 - `0` — answered (including "compatible" and empty lists).
-- `1` — negative or partial answer: incompatible, panel incomplete,
-  stock shortage, excursion found, no FEFO match, allocation
-  shortfall, delivery excursion, refused return, no matching donor
-  for a phenotype recruitment match, recall finding sibling units
-  in stock or already issued, report cover/forecast flagging a cell
-  below target or short against forecast demand, backup verification
-  failure, permission denied for the actor's role, a recruitment
-  campaign short of its goal or of recruitable donors, inviting an
-  opted-out donor, logistics plan not ready to depart or a
-  vehicle/crew double-booking, consumable stock below par level,
-  equipment past a calibration/maintenance due date, laboratory QC
-  warning or rejection, a donor screening that defers the donor, no
-  inter-site transfer suggestion, a short transfer receipt, an
-  operator not currently competent for an area, a competency
-  expired or due for renewal, an audit cycle below its compliance
-  target, a ferritin answer that is deficient or at risk, an
-  iron-programme donor who is non-adherent, no
-  suitable unit for a neonatal aliquot plan or reserve, a
-  serology-vs-genotype discrepancy found, no adequate cord unit
-  in a stem cell search, a PBM answer that is anaemic, below the
-  optimisation target, or bundle-non-compliant, massive transfusion
-  activation criteria met, a lab panel missing its targets, or
-  cumulative transfusion ratios outside the compliant band, an
-  EQA result or performance summary that is questionable or
-  unsatisfactory, a degraded health check, a donor notification
-  duty still incomplete or overdue, a pathogen-reduction check
-  or unit summary that is ineligible or failed its quality limits,
-  or an accreditation standard that is not ready, a compliance
-  score carrying a major finding, a corrective action overdue, a
-  platelet-refractory patient, no selectable HLA-matched donor, a
-  wastage summary with a component over its target ceiling, or an
-  expiry-risk forecast flagging expiring stock demand cannot
-  absorb, a transfusion reaction that is severe or whose workup
-  is incomplete, or a screening-algorithm evaluation or NAT pool
-  that is reactive, held, or discarded, a haemoglobin answer with
-  a variant present, an ineligible donor, or screening still
-  needing action, an inventory-optimisation par assessment below
-  par, a policy simulation with a stockout, or a shelf age
-  profile holding expired units, a retention at-risk list naming
-  donors at or above the lapse-score floor, or a reactivation run
-  with nobody targetable, a distribution route plan that is
-  infeasible (capacity, delivery window, cold-chain leg, or shift)
-  or a route summary naming infeasible plans, or a red-cell
-  exchange session or summary whose measured HbS or haematocrit
-  missed the plan target, a rare-blood search with no matching
-  donor or frozen unit, a thaw/wash quality check that failed, an
-  international rare-blood request local stock cannot cover, or a
-  rare-blood summary with expired frozen stock or an overdue open
-  request, or a roster that is infeasible (understaffed, unavailable,
-  competency lapsed, or a working-time limit breached), or a
-  maintenance schedule or calibration overdue, an open breakdown,
-  a spare part at or below its reorder level, a service contract
-  noncompliant on response or visits, or a maintenance summary
-  needing attention, a donor adverse event that is severe, a follow-up
-  finding the donor worsened or referred or still overdue, an
-  events list containing a severe event, a donor-safety summary
-  holding severe events or an overdue chase, or a forecast model
-  whose backtest accuracy is poor, an appointment booking refused
-  (session full or donor ineligible) or only waitlisted, a reminder
-  due, a no-show outcome, or an appointment summary whose expected
-  attendance exceeds real places, a national audit return that is
-  incomplete or a benchmark outlier, a cold-chain qualification or
-  mapping study that failed, or a cold-chain summary holding an
-  unqualified, overdue, or due-soon storage asset, or an SLA period
-  measurement that breached its fill, on-time, or emergency delivery
-  promise, or a monthly SLA scorecard holding a breached, unmeasured,
-  or no-activity agreement, or an SLA at-risk chase list naming an
-  incomplete order near or past its deadline, a component QC
-  sample outside its specification limits, or a component-qc
-  monthly summary with a sampling shortfall or a parameter below
-  its pass-rate criterion, or an advanced
-  eligibility assessment that defers the donor or needs review, or
-  an eligibility summary whose latest standing defers any donor, or
-  a typed donor panel below its coverage or readiness targets, or
-  a fractionation pool assembled short of target or inside its
-  inventory hold, a shipment attempted before the hold ends, a
-  product yield outside its recovery band, a lookback that
-  implicates a pool, or a fractionation summary holding a short,
-  quarantined, or recalled pool or an out-of-band yield, or a
-  capacity plan, scenario, or summary whose effective capacity
-  falls short of demand, or a shortage assessment, action, or
-  summary whose cell stands at amber or red, or a recall campaign launched at a pace
-  beyond booking capacity or still below its usable-unit target, or a
-  transfusion threshold decision, assessment, or summary classified
-  inappropriate against its indication/procedure threshold, or a
-  site evaluation, ranking, or summary holding a drop
-  recommendation, a donor consent summary below required
-  coverage, a remote fridge below par, holding an excursion,
-  or needing replenishment, an autologous programme whose
-  schedule is infeasible or whose reserve falls short, or a
-  directed donation not accepted for its patient, a bedside check
-  that does not pass, reaction-suspect vitals, or an administration
-  standing that needs attention.
-  directed donation not accepted for its patient, an antibody panel
-  unresolved, or a patient whose historical antibodies require
-  antigen-negative units.
-  directed donation not accepted for its patient, or a modification
-  order open past its unit expiry or no longer actionable.
-  directed donation not accepted for its patient, or a
-  post-donation report needing component action, a hospital
-  notice or lookback referral still owed, or an open or
-  SLA-breached post-donation case, or an ABO/Rh discrepancy
-  with no proven group or past its SLA.
+- `1` — negative or partial answer. The command ran and the answer is
+  "no", "short", or "needs attention": an incompatible crossmatch, an
+  incomplete testing panel, a stock shortage or allocation shortfall,
+  a temperature excursion, a refused return, a recall or lookback
+  finding units still in stock or already issued, a forecast or
+  capacity plan below target, a failed backup verification, a role
+  permission denial, a quality, audit, EQA, or accreditation finding,
+  a breached SLA or overdue case, an unresolved antibody panel or
+  blood-group discrepancy, a bedside check that does not pass, or any
+  per-area summary whose standing is amber, red, breached, or
+  otherwise flagged in its own guide under `docs/`. The verdict line
+  and the record fields say exactly which condition fired.
 - `2` — unusable input or environment: unknown identifiers, invalid
   values, missing `--actor`, unreadable database, a failed
   health check, a malformed `VEINLINE_SENTRY_DSN`, or an unexpected

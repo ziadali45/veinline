@@ -17,6 +17,7 @@ from veinline.repository_sql import (
     SnapshotT,
     _column,
     _key_column,
+    _order,
     _table,
     audit,
     chosen,
@@ -180,7 +181,7 @@ class Repository:
         """
         sql = f"SELECT * FROM {_table(table)} WHERE {_column(column)} = ?"
         if order is not None:
-            sql += f" ORDER BY {order}"
+            sql += f" ORDER BY {_order(order)}"
         return self._query_records(record_type, sql, (value,))
 
     def _update(self, table: str, value: str, changes: dict[str, object]) -> None:
