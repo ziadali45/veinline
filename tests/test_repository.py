@@ -55,7 +55,11 @@ def make_session(session_id: str, site: str, day: int, capacity: int, lead: str,
     lambda store: insert(store, "donations", {"donation_id) VALUES (1": "x"}),
     lambda store: update(store, "donations", "DON-1", {"status = 'x' --": "y"}),
     lambda store: page(store, "donations", [], "collected_at; DROP TABLE donations", (10, 0)),
-    lambda store: page(store, "donations", [], "collected_at SIDEWAYS", (10, 0))])
+    lambda store: page(store, "donations", [], "collected_at SIDEWAYS", (10, 0)),
+    lambda store: Repository(store)._rows_for(
+        Sample, "donations", "donor_id", "D-1", "collected_at; DROP TABLE donations"),
+    lambda store: Repository(store)._rows_for(
+        Sample, "donations", "donor_id", "D-1", "collected_at SIDEWAYS")])
 def test_identifiers_outside_allowlist_fail_typed(store: Store, call: object) -> None:
     refused("storage_error", lambda: call(store))
 
