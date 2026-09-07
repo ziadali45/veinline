@@ -221,7 +221,9 @@ def deferral_recommendation(report: PdiReport) -> DeferralRecommendation:
     if checked.category is PdiCategory.OTHER and not checked.within_window:
         return DeferralRecommendation(DeferralKind.NONE, None, None, "outside_window")
     days = checked.category.deferral_days
-    assert days is not None  # only a positive test defers permanently
+    if days is None:  # only a positive test defers permanently, handled above
+        reject(f"category {checked.category.value} has no temporary deferral",
+               "pdi_category_without_deferral")
     return DeferralRecommendation(
         DeferralKind.TEMPORARY, days, checked.onset_on + timedelta(days=days),
         checked.category.value)
