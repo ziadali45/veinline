@@ -9,7 +9,7 @@ description = "Operations CLI for a blood transfusion service: donors, donations
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.10"
-authors = [{ name = "Veinline Contributors", email = "dev@veinline.dev" }]
+authors = [{ name = "Veinline Contributors" }]
 keywords = ["blood-bank", "transfusion", "cli", "traceability"]
 classifiers = [
     "Development Status :: 3 - Alpha",
