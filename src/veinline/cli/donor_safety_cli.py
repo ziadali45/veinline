@@ -182,7 +182,8 @@ def _exact_payload(record: object, fraction_fields: tuple[str, ...],
     payload = render_values(record)
     for field in fraction_fields:
         value = getattr(record, field)
-        assert value is None or isinstance(value, Fraction)
+        if value is not None and not isinstance(value, Fraction):
+            reject(f"field {field} is not an exact fraction", "fraction_field_invalid")
         payload[(rename or {}).get(field, field)] = \
             cli.decimal_fraction_payload(value)
         if rename and field in rename:

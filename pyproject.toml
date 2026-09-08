@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "veinline"
-version = "0.25.1"
+version = "0.25.2"
 description = "Operations CLI for a blood transfusion service: donors, donations, components, testing, allocation and traceability."
 readme = "README.md"
 license = { text = "MIT" }

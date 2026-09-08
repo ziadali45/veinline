@@ -11,7 +11,7 @@ from datetime import datetime
 
 from veinline import neonatal as neo
 from veinline.blood import BloodGroup, ComponentType
-from veinline.component_records import ensure_new_unit_id, fetch_unit, insert_unit
+from veinline.component_records import UNIT_COLUMNS, ensure_new_unit_id, fetch_unit, insert_unit
 from veinline.components import ComponentStatus, ComponentUnit
 from veinline.failures import block, missing, reject
 from veinline.neonatal_records import (
@@ -90,26 +90,25 @@ class NeonatalStore(Repository):
             units: tuple[ComponentUnit, ...] = (fetch_unit(self._store, unit_id),)
         else:
             rows = self._query(
-                "SELECT unit_id FROM component_units WHERE component_type = ?"
-                " AND status = 'available' ORDER BY expires_at, unit_id",
+                f"SELECT {UNIT_COLUMNS} FROM component_units"
+                " WHERE component_type = ? AND status = 'available'"
+                " ORDER BY expires_at, unit_id",
                 (component_type.value,))
-            units = tuple(fetch_unit(self._store, str(row["unit_id"])) for row in rows)
+            units = tuple(from_row(ComponentUnit, row) for row in rows)
         antigens: dict[str, set[str]] = {}
         for row in self._query(
                 "SELECT unit_id, antigen FROM unit_antigen_results WHERE negative = 1"):
             antigens.setdefault(str(row["unit_id"]), set()).add(str(row["antigen"]))
-        found: list[neo.UnitFacts] = []
-        for unit in units:
-            donor_row = self._query_one(
-                "SELECT donor_id FROM donations WHERE donation_id = ?", (unit.donation_id,))
-            cmv_row = self._query_one(
-                "SELECT cmv_negative FROM neonatal_unit_cmv WHERE unit_id = ?", (unit.unit_id,))
-            found.append(neo.facts_from_unit(
-                unit,
-                cmv_negative=None if cmv_row is None else bool(cmv_row["cmv_negative"]),
-                antigen_negative=frozenset(antigens.get(unit.unit_id, set())),
-                donor_id=None if donor_row is None else str(donor_row["donor_id"])))
-        return tuple(found)
+        donors = {str(row["donation_id"]): str(row["donor_id"]) for row in self._query(
+            "SELECT donation_id, donor_id FROM donations")}
+        cmv = {str(row["unit_id"]): bool(row["cmv_negative"]) for row in self._query(
+            "SELECT unit_id, cmv_negative FROM neonatal_unit_cmv")}
+        return tuple(neo.facts_from_unit(
+            unit,
+            cmv_negative=cmv.get(unit.unit_id),
+            antigen_negative=frozenset(antigens.get(unit.unit_id, set())),
+            donor_id=donors.get(unit.donation_id) if unit.donation_id else None)
+            for unit in units)
 
     def plan(self, patient_ref: str, component_type: ComponentType,
              requirements: neo.NeonatalRequirements, *, at: datetime, aliquot_count: int = 4,
