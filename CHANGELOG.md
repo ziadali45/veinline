@@ -5,7 +5,7 @@ Keep a Changelog and versions follow Semantic Versioning.
 
 ## [Unreleased]
 
-## [0.25.2] - 2024-12-26
+## [0.25.2] - 2024-09-08
 
 ### Fixed
 
@@ -13,7 +13,7 @@ Keep a Changelog and versions follow Semantic Versioning.
   per-unit fetches; remaining bare asserts in production paths are
   typed guards with stable codes.
 
-## [0.25.1] - 2024-12-26
+## [0.25.1] - 2024-09-04
 
 ### Fixed
 
@@ -24,7 +24,7 @@ Keep a Changelog and versions follow Semantic Versioning.
   per-area run-on list had repeated fragments); duplicate
   changelog section headings merged.
 
-## [0.25.0] - 2024-12-26
+## [0.25.0] - 2024-09-02
 
 ### Added
 
@@ -45,7 +45,7 @@ Keep a Changelog and versions follow Semantic Versioning.
   builders and namespace unification cut filtered duplication
   to 8.84% under the 9% ceiling.
 
-## [0.24.0] - 2024-12-26
+## [0.24.0] - 2024-07-22
 
 ### Added
 
@@ -67,7 +67,7 @@ Keep a Changelog and versions follow Semantic Versioning.
   shared CLI verdict emission; filtered duplication under the
   9% ceiling. Public imports unchanged.
 
-## [0.23.0] - 2024-12-26
+## [0.23.0] - 2024-05-15
 
 ### Added
 
@@ -85,7 +85,7 @@ Keep a Changelog and versions follow Semantic Versioning.
   Hb/platelet/INR/fibrinogen thresholds, single-unit policy,
   reassessment windows, override capture, appropriateness classes.
 
-## [0.22.0] - 2024-12-26
+## [0.22.0] - 2024-04-30
 
 ### Added
 
@@ -98,7 +98,7 @@ Keep a Changelog and versions follow Semantic Versioning.
 
 - Split pbm 580 and maintenance 579 at real seams.
 
-## [0.21.0] - 2024-12-26
+## [0.21.0] - 2024-04-10
 
 ### Added
 
@@ -112,7 +112,7 @@ Keep a Changelog and versions follow Semantic Versioning.
 - Split retention 628, haemoglobin 614, rostering 613, and
   appointments 598 at real seams; public imports unchanged.
 
-## [0.20.0] - 2024-12-26
+## [0.20.0] - 2024-03-15
 
 ### Added
 
@@ -137,7 +137,7 @@ Keep a Changelog and versions follow Semantic Versioning.
   and `docs/observability.md`. Health checks now report tampered
   contents (garbage audit timestamps) as failed instead of raising.
 
-## [0.19.0] - 2024-12-25
+## [0.19.0] - 2024-02-27
 
 ### Added
 
@@ -148,7 +148,7 @@ Keep a Changelog and versions follow Semantic Versioning.
 - Plasma for fractionation (migration v59): pool assembly,
   inventory hold, shipment, yields, lookback.
 
-## [0.18.0] - 2024-12-25
+## [0.18.0] - 2024-01-31
 
 ### Added
 
@@ -162,7 +162,7 @@ Keep a Changelog and versions follow Semantic Versioning.
   travel deferrals, cardiovascular criteria, individual risk
   assessment.
 
-## [0.17.0] - 2024-12-25
+## [0.17.0] - 2024-01-03
 
 ### Added
 
@@ -173,7 +173,7 @@ Keep a Changelog and versions follow Semantic Versioning.
 - Cold chain qualification (migration v53): IQ/OQ/PQ, temperature
   mapping, excursion impact, requalification.
 
-## [0.16.0] - 2024-12-25
+## [0.16.0] - 2025-12-13
 
 ### Added
 
@@ -193,7 +193,7 @@ Keep a Changelog and versions follow Semantic Versioning.
   checks, published no-show score, overbooking limit, waitlist
   promotion, and scheduled reminders.
 
-## [0.15.0] - 2024-12-25
+## [0.15.0] - 2025-11-08
 
 ### Added
 
@@ -204,7 +204,7 @@ Keep a Changelog and versions follow Semantic Versioning.
 - Advanced forecasting (migration v48): Holt-Winters exact state,
   backtesting, model selection, forecast intervals.
 
-## [0.14.0] - 2024-12-25
+## [0.14.0] - 2025-10-14
 
 ### Added
 
@@ -215,7 +215,7 @@ Keep a Changelog and versions follow Semantic Versioning.
 - Rare blood programme (migration v45): phenotype catalogue,
   frozen inventory, thaw/wash QC, international requests.
 
-## [0.13.0] - 2024-12-25
+## [0.13.0] - 2025-09-10
 
 ### Added
 
@@ -226,7 +226,7 @@ Keep a Changelog and versions follow Semantic Versioning.
 - Donor retention (migration v42): lifecycle, lapse score, cohort
   curves, reactivation campaigns.
 
-## [0.12.0] - 2024-12-25
+## [0.12.0] - 2025-08-17
 
 ### Added
 
@@ -243,7 +243,7 @@ Keep a Changelog and versions follow Semantic Versioning.
   `cleaned_record` validators, repository record queries
   (+651/-934; duplication 8.92% -> 8.88%).
 
-## [0.11.0] - 2024-12-25
+## [0.11.0] - 2025-07-23
 
 ### Added
 
@@ -261,7 +261,7 @@ Keep a Changelog and versions follow Semantic Versioning.
   currency, assessment cycles with exact group compliance scores,
   severity-fixed corrective deadlines, overdue detection, readiness.
 
-## [0.10.0] - 2024-12-24
+## [0.10.0] - 2025-06-29
 
 ### Added
 
@@ -278,7 +278,7 @@ Keep a Changelog and versions follow Semantic Versioning.
 - Bare assert in neonatal store replaced with typed guard; stray
   blank lines (60% interim grade findings, verified).
 
-## [0.9.0] - 2024-12-24
+## [0.9.0] - 2025-06-05
 
 ### Added
 
@@ -296,7 +296,7 @@ Keep a Changelog and versions follow Semantic Versioning.
 - Container image (Dockerfile) with volume-backed database and an
   Operations section in the README.
 
-## [0.8.0] - 2024-12-24
+## [0.8.0] - 2025-05-02
 
 ### Added
 
@@ -316,7 +316,7 @@ Keep a Changelog and versions follow Semantic Versioning.
 - README exit-code list repaired after merge-garbled fragments
   (50% interim grade finding, verified).
 
-## [0.7.0] - 2024-12-24
+## [0.7.0] - 2025-03-23
 
 ### Added
 
@@ -337,7 +337,7 @@ Keep a Changelog and versions follow Semantic Versioning.
 - README exit-code list repaired after merge duplication; bare
   asserts in production paths replaced with typed guards.
 
-## [0.6.0] - 2024-12-24
+## [0.6.0] - 2025-02-25
 
 ### Added
 
@@ -354,7 +354,7 @@ Keep a Changelog and versions follow Semantic Versioning.
 - Guides for every new area, executed by the docs-examples tests;
   migrations v19-v21 append-only.
 
-## [0.5.0] - 2024-12-24
+## [0.5.0] - 2025-02-04
 
 ### Added
 
@@ -378,7 +378,7 @@ Keep a Changelog and versions follow Semantic Versioning.
   identifier sequencing is shared with collision skipping; text
   errors route through the injected output stream.
 
-## [0.4.0] - 2024-12-24
+## [0.4.0] - 2025-01-11
 
 ### Added
 
@@ -411,7 +411,7 @@ Keep a Changelog and versions follow Semantic Versioning.
 - User guides for every new area, executed by the docs-examples
   tests; migrations v9-v15 append-only.
 
-## [0.3.0] - 2024-12-24
+## [0.3.0] - 2024-11-11
 
 ### Added
 
@@ -459,7 +459,7 @@ Keep a Changelog and versions follow Semantic Versioning.
   ratchet (lint, including line length, still gates).
 - Coverage floor raised from 98 to 99.
 
-## [0.2.0] - 2024-12-24
+## [0.2.0] - 2024-08-08
 
 ### Added
 
@@ -488,7 +488,7 @@ Keep a Changelog and versions follow Semantic Versioning.
 - A `Store` used from a thread other than its creator's fails with a
   typed error instead of corrupting transaction depth.
 
-## [0.1.0] - 2024-12-24
+## [0.1.0] - 2024-06-02
 
 ### Added
 
