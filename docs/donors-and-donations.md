@@ -67,7 +67,7 @@ check character) before a bag is accepted anywhere downstream.
 
 ```bash
 uv run veinline --db service.db --actor nurse-1 reaction add --id R-1 --donor D-1 --donation DON-1 --type vasovagal --severity mild --occurred-at 2026-12-20T10:05 --symptoms "felt faint" --follow-up
-uv run veinline --db service.db reaction follow-ups
+uv run veinline --db service.db reaction follow-ups  # exit 1
 uv run veinline --db service.db --actor nurse-1 reaction resolve R-1 --resolved-at 2026-12-21T09:00 --follow-up-notes recovered
 uv run veinline --db service.db reaction list --donor D-1
 ```
