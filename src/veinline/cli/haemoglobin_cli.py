@@ -71,7 +71,8 @@ def _hplc(args: argparse.Namespace) -> hb.HplcFractions | None:
 def _record_payload(record: hb.VariantRecord) -> dict[str, object]:
     payload = render_values(record)
     indices = payload["indices"]
-    assert isinstance(indices, dict)
+    if not isinstance(indices, dict):
+        reject("variant record indices did not render as a mapping", "indices_invalid")
     for field in ("mcv_fl", "mch_pg", "mchc_g_dl", "rbc_10e12_l",
                   "haemoglobin_g_dl", "haematocrit_pct"):
         indices[field] = cli.fraction_payload(getattr(record.indices, field),
