@@ -5,6 +5,14 @@ Keep a Changelog and versions follow Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.25.2] - 2026-12-26
+
+### Fixed
+
+- Neonatal candidate facts load in four batched queries instead of
+  per-unit fetches; remaining bare asserts in production paths are
+  typed guards with stable codes.
+
 ## [0.25.1] - 2026-12-26
 
 ### Fixed
